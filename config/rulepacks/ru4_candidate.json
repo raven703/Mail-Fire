@@ -2767,55 +2767,6 @@
       "rules": [
         {
           "kind": "keywords",
-          "title": "Персональное предложение с тарифом",
-          "enabled": true,
-          "risk": 67,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "клиент",
-              "weight": 2,
-              "required": false
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 3,
-              "required": true
-            },
-            {
-              "text": "скидка",
-              "weight": 4,
-              "required": true
-            },
-            {
-              "text": "согласовать",
-              "weight": 2,
-              "required": false
-            },
-            {
-              "text": "цена",
-              "weight": 2,
-              "required": false
-            },
-            {
-              "text": "покупатель",
-              "weight": 2,
-              "required": false
-            },
-            {
-              "text": "контрагент",
-              "weight": 2,
-              "required": false
-            }
-          ],
-          "min_score": 9,
-          "window": 14,
-          "ordered": false,
-          "exclude_phrases": []
-        },
-        {
-          "kind": "keywords",
           "title": "Закрытая себестоимость и наценка",
           "enabled": true,
           "risk": 70,
@@ -2865,208 +2816,6 @@
           ],
           "min_score": 9,
           "window": 14,
-          "ordered": false,
-          "exclude_phrases": []
-        },
-        {
-          "kind": "keywords",
-          "title": "Явные коммерческие пометки",
-          "enabled": true,
-          "risk": 65,
-          "priority": 40,
-          "match_type": "morphology",
-          "phrases": [
-            "индивидуальные условия поставки",
-            "закрытый прайс лист",
-            "коммерческое предложение конфиденциально",
-            "специальная цена для клиента",
-            "закрытые коммерческие условия",
-            "конфиденциальный прайс",
-            "закупочная цена для внутреннего использования",
-            "внутренняя калькуляция себестоимости",
-            "индивидуальный тариф клиента",
-            "непубличная ценовая политика",
-            "закрытые закупочные цены",
-            "конфиденциальные закупочные цены",
-            "непубличные расценки",
-            "закрытые расценки",
-            "конфиденциальные тарифы",
-            "непубличный прайс-лист",
-            "закрытая калькуляция себестоимости",
-            "индивидуальная скидка для клиента",
-            "персональная скидка для покупателя"
-          ],
-          "exclude_phrases": []
-        },
-        {
-          "kind": "keywords",
-          "title": "Скидка и ограничение доступа",
-          "enabled": true,
-          "risk": 72,
-          "priority": 60,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "скидка",
-              "weight": 4,
-              "required": true
-            },
-            {
-              "text": "конфиденциальная скидка",
-              "weight": 5,
-              "required": false
-            },
-            {
-              "text": "закрытая скидка",
-              "weight": 5,
-              "required": false
-            },
-            {
-              "text": "непубличная скидка",
-              "weight": 5,
-              "required": false
-            },
-            {
-              "text": "скидка для внутреннего использования",
-              "weight": 5,
-              "required": false
-            },
-            {
-              "text": "скидка не для публикации",
-              "weight": 5,
-              "required": false
-            }
-          ],
-          "min_score": 9,
-          "window": 10,
-          "ordered": false,
-          "exclude_phrases": []
-        },
-        {
-          "kind": "keywords",
-          "title": "Индивидуальные коммерческие условия: индивидуальный тариф",
-          "enabled": true,
-          "risk": 68,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "индивидуальный тариф",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "клиент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "покупатель",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "заказчик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "партнер",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договор",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "контрагент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "непубличный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "закрытый",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 16,
-          "ordered": false,
-          "exclude_phrases": []
-        },
-        {
-          "kind": "keywords",
-          "title": "Индивидуальные коммерческие условия: персональная скидка",
-          "enabled": true,
-          "risk": 68,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "персональная скидка",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "клиент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "покупатель",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "заказчик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "партнер",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договор",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "контрагент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "непубличный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "закрытый",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 16,
           "ordered": false,
           "exclude_phrases": []
         },
@@ -3136,178 +2885,6 @@
         },
         {
           "kind": "keywords",
-          "title": "Индивидуальные коммерческие условия: особая ставка",
-          "enabled": true,
-          "risk": 68,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "особая ставка",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "клиент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "покупатель",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "заказчик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "партнер",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договор",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "контрагент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "непубличный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "закрытый",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 16,
-          "ordered": false,
-          "exclude_phrases": []
-        },
-        {
-          "kind": "keywords",
-          "title": "Индивидуальные коммерческие условия: персональные коммерческие условия",
-          "enabled": true,
-          "risk": 68,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "персональные коммерческие условия",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "клиент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "покупатель",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "заказчик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "партнер",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договор",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "контрагент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "непубличный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "закрытый",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 16,
-          "ordered": false,
-          "exclude_phrases": []
-        },
-        {
-          "kind": "keywords",
-          "title": "Ограниченные ценовые показатели: закупочная стоимость",
-          "enabled": true,
-          "risk": 70,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "закупочная стоимость",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "закрытый",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "конфиденциальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "непубличный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "внутренний",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 12,
-          "ordered": false,
-          "exclude_phrases": []
-        },
-        {
-          "kind": "keywords",
           "title": "RU4: Переговорные пределы",
           "enabled": true,
           "risk": 67,
@@ -3331,37 +2908,6 @@
             "целевая цена закупки",
             "резерв для торга",
             "ценовой потолок"
-          ],
-          "exclude_phrases": []
-        },
-        {
-          "kind": "keywords",
-          "title": "RU4: Индивидуальные уступки и договорные исключения",
-          "enabled": true,
-          "risk": 67,
-          "priority": 50,
-          "match_type": "morphology",
-          "phrases": [
-            "персональные условия",
-            "индивидуальная ставка",
-            "индивидуальная цена",
-            "персональная цена",
-            "индивидуальная отсрочка",
-            "индивидуальный коэффициент",
-            "договорная скидка",
-            "персональная уступка",
-            "коммерческое исключение",
-            "нестандартные условия оплаты",
-            "индивидуальная комиссия",
-            "особые условия оплаты",
-            "специальный коэффициент",
-            "согласованный дисконт",
-            "закрытая ценовая сетка",
-            "арендные каникулы",
-            "договорная ставка",
-            "индивидуальный бонус",
-            "индивидуальная расценка",
-            "персональный тариф"
           ],
           "exclude_phrases": []
         },
@@ -3394,930 +2940,6 @@
         },
         {
           "kind": "keywords",
-          "title": "RU4: договорной коммерческий контекст — цена",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "цена",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "персональный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "специальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "нестандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договорный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласовать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласиться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договориться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "утвердить",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "уступка",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "исключение",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "торг",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "переговоры",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "порог",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "предел",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не распространять",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не обещать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "только для",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "вместо обычного",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "по остальным",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "для других",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "типовой",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "стандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
-          "title": "RU4: договорной коммерческий контекст — ставка",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "ставка",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "персональный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "специальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "нестандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договорный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласовать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласиться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договориться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "утвердить",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "уступка",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "исключение",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "торг",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "переговоры",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "порог",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "предел",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не распространять",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не обещать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "только для",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "вместо обычного",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "по остальным",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "для других",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "типовой",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "стандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
-          "title": "RU4: договорной коммерческий контекст — скидка",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "скидка",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "персональный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "специальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "нестандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договорный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласовать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласиться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договориться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "утвердить",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "уступка",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "исключение",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "торг",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "переговоры",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "порог",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "предел",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не распространять",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не обещать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "только для",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "вместо обычного",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "по остальным",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "для других",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "типовой",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "стандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
-          "title": "RU4: договорной коммерческий контекст — тариф",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "тариф",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "персональный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "специальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "нестандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договорный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласовать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласиться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договориться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "утвердить",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "уступка",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "исключение",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "торг",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "переговоры",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "порог",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "предел",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не распространять",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не обещать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "только для",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "вместо обычного",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "по остальным",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "для других",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "типовой",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "стандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
-          "title": "RU4: договорной коммерческий контекст — расценка",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "расценка",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "персональный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "специальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "нестандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договорный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласовать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласиться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договориться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "утвердить",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "уступка",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "исключение",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "торг",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "переговоры",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "порог",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "предел",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не распространять",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не обещать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "только для",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "вместо обычного",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "по остальным",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "для других",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "типовой",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "стандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
-          "title": "RU4: договорной коммерческий контекст — отсрочка",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "отсрочка",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "персональный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "специальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "нестандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договорный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласовать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласиться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договориться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "утвердить",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "уступка",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "исключение",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "торг",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "переговоры",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "порог",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "предел",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не распространять",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не обещать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "только для",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "вместо обычного",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "по остальным",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "для других",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "типовой",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "стандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
           "title": "RU4: договорной коммерческий контекст — предоплата",
           "enabled": true,
           "risk": 66,
@@ -4326,314 +2948,6 @@
           "terms": [
             {
               "text": "предоплата",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "персональный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "специальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "нестандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договорный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласовать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласиться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договориться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "утвердить",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "уступка",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "исключение",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "торг",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "переговоры",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "порог",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "предел",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не распространять",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не обещать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "только для",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "вместо обычного",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "по остальным",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "для других",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "типовой",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "стандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
-          "title": "RU4: договорной коммерческий контекст — комиссия",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "комиссия",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "персональный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "специальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "нестандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договорный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласовать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласиться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договориться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "утвердить",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "уступка",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "исключение",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "торг",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "переговоры",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "порог",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "предел",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не распространять",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не обещать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "только для",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "вместо обычного",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "по остальным",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "для других",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "типовой",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "стандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
-          "title": "RU4: договорной коммерческий контекст — арендная плата",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "арендная плата",
               "weight": 6,
               "required": true
             },
@@ -5088,160 +3402,6 @@
         },
         {
           "kind": "keywords",
-          "title": "RU4: договорной коммерческий контекст — ретробонус",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "ретробонус",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "персональный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "специальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "нестандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договорный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласовать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласиться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договориться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "утвердить",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "уступка",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "исключение",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "торг",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "переговоры",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "порог",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "предел",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не распространять",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не обещать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "только для",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "вместо обычного",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "по остальным",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "для других",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "типовой",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "стандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
           "title": "RU4: договорной коммерческий контекст — роялти",
           "enabled": true,
           "risk": 66,
@@ -5250,314 +3410,6 @@
           "terms": [
             {
               "text": "роялти",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "персональный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "специальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "нестандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договорный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласовать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласиться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договориться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "утвердить",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "уступка",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "исключение",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "торг",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "переговоры",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "порог",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "предел",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не распространять",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не обещать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "только для",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "вместо обычного",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "по остальным",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "для других",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "типовой",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "стандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
-          "title": "RU4: договорной коммерческий контекст — лизинговый платеж",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "лизинговый платеж",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "персональный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "специальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "нестандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договорный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласовать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласиться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договориться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "утвердить",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "уступка",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "исключение",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "торг",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "переговоры",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "порог",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "предел",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не распространять",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не обещать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "только для",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "вместо обычного",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "по остальным",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "для других",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "типовой",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "стандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
-          "title": "RU4: договорной коммерческий контекст — стоимость",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "стоимость",
               "weight": 6,
               "required": true
             },
@@ -5858,160 +3710,6 @@
         },
         {
           "kind": "keywords",
-          "title": "RU4: договорной коммерческий контекст — маржа",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "маржа",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "персональный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "специальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "нестандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договорный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласовать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласиться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договориться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "утвердить",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "уступка",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "исключение",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "торг",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "переговоры",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "порог",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "предел",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не распространять",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не обещать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "только для",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "вместо обычного",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "по остальным",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "для других",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "типовой",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "стандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
           "title": "RU4: договорной коммерческий контекст — себестоимость",
           "enabled": true,
           "risk": 66,
@@ -6145,522 +3843,6 @@
             },
             {
               "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
-          "title": "RU4: договорной коммерческий контекст — закупка",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "закупка",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "персональный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "специальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "нестандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договорный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласовать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласиться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договориться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "утвердить",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "уступка",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "исключение",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "торг",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "переговоры",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "порог",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "предел",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не распространять",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не обещать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "только для",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "вместо обычного",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "по остальным",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "для других",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "типовой",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "стандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
-          "title": "RU4: договорной коммерческий контекст — кредитный лимит",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "кредитный лимит",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "индивидуальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "персональный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "специальный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "нестандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договорный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласовать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "согласиться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договориться",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "утвердить",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "уступка",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "исключение",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "торг",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "переговоры",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "порог",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "предел",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не распространять",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не пересылать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не обещать",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "только для",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "вместо обычного",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "по остальным",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "для других",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "типовой",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "стандартный",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "не разглашать",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
-          "title": "RU4: нестандартная уступка в сделке — уступка",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "уступка",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "клиент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "заказчик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "покупатель",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "поставщик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "контрагент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "партнер",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договор",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "контракт",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "партия",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "заказ",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "сеть",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "лицензиат",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "арендатор",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "перевозчик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "дилер",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
-          "title": "RU4: нестандартная уступка в сделке — торг",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "торг",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "клиент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "заказчик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "покупатель",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "поставщик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "контрагент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "партнер",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договор",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "контракт",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "партия",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "заказ",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "сеть",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "лицензиат",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "арендатор",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "перевозчик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "дилер",
               "weight": 4,
               "required": false
             }
@@ -7202,110 +4384,6 @@
         },
         {
           "kind": "keywords",
-          "title": "RU4: нестандартная уступка в сделке — каникулы",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "каникулы",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "клиент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "заказчик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "покупатель",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "поставщик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "контрагент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "партнер",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договор",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "контракт",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "партия",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "заказ",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "сеть",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "лицензиат",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "арендатор",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "перевозчик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "дилер",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
           "title": "RU4: нестандартная уступка в сделке — делить доход",
           "enabled": true,
           "risk": 66,
@@ -7514,110 +4592,6 @@
         },
         {
           "kind": "keywords",
-          "title": "RU4: нестандартная уступка в сделке — особые условия",
-          "enabled": true,
-          "risk": 66,
-          "priority": 50,
-          "match_type": "flexible",
-          "terms": [
-            {
-              "text": "особые условия",
-              "weight": 6,
-              "required": true
-            },
-            {
-              "text": "клиент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "заказчик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "покупатель",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "поставщик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "контрагент",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "партнер",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "договор",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "контракт",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "партия",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "заказ",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "сеть",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "лицензиат",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "арендатор",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "перевозчик",
-              "weight": 4,
-              "required": false
-            },
-            {
-              "text": "дилер",
-              "weight": 4,
-              "required": false
-            }
-          ],
-          "min_score": 10,
-          "window": 18,
-          "ordered": false,
-          "exclude_phrases": [
-            "учебный пример",
-            "пример расчета",
-            "опубликован на сайте",
-            "открытый тариф",
-            "публичная оферта",
-            "скидка не согласована",
-            "решения о скидке нет",
-            "цена не определена",
-            "процент не определен"
-          ]
-        },
-        {
-          "kind": "keywords",
           "title": "RU4: нестандартная уступка в сделке — исключение",
           "enabled": true,
           "risk": 66,
@@ -7719,6 +4693,1143 @@
             "цена не определена",
             "процент не определен"
           ]
+        },
+        {
+          "kind": "keywords",
+          "title": "RU4: договорной коммерческий контекст — цена",
+          "enabled": true,
+          "risk": 66,
+          "priority": 50,
+          "match_type": "flexible",
+          "terms": [
+            {
+              "text": "цена",
+              "weight": 6,
+              "required": true
+            },
+            {
+              "text": "индивидуальный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "персональный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "специальный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "нестандартный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "договорный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "согласовать",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "согласиться",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "договориться",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "утвердить",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "уступка",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "исключение",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "торг",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "переговоры",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "порог",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "предел",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не распространять",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не пересылать",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не обещать",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "только для",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "вместо обычного",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "по остальным",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "для других",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "типовой",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "стандартный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не разглашать",
+              "weight": 4,
+              "required": false
+            }
+          ],
+          "min_score": 10,
+          "window": 18,
+          "ordered": false,
+          "exclude_phrases": [
+            "учебный пример",
+            "пример расчета",
+            "опубликован на сайте",
+            "открытый тариф",
+            "публичная оферта",
+            "скидка не согласована",
+            "решения о скидке нет",
+            "цена не определена",
+            "процент не определен"
+          ]
+        },
+        {
+          "kind": "keywords",
+          "title": "RU4: договорной коммерческий контекст — скидка",
+          "enabled": true,
+          "risk": 66,
+          "priority": 50,
+          "match_type": "flexible",
+          "terms": [
+            {
+              "text": "скидка",
+              "weight": 6,
+              "required": true
+            },
+            {
+              "text": "индивидуальный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "персональный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "специальный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "нестандартный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "договорный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "согласовать",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "согласиться",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "договориться",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "утвердить",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "уступка",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "исключение",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "торг",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "переговоры",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "порог",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "предел",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не распространять",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не пересылать",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не обещать",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "только для",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "вместо обычного",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "по остальным",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "для других",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "типовой",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "стандартный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не разглашать",
+              "weight": 4,
+              "required": false
+            }
+          ],
+          "min_score": 10,
+          "window": 18,
+          "ordered": false,
+          "exclude_phrases": [
+            "учебный пример",
+            "пример расчета",
+            "опубликован на сайте",
+            "открытый тариф",
+            "публичная оферта",
+            "скидка не согласована",
+            "решения о скидке нет",
+            "цена не определена",
+            "процент не определен"
+          ]
+        },
+        {
+          "kind": "keywords",
+          "title": "RU4: договорной коммерческий контекст — отсрочка",
+          "enabled": true,
+          "risk": 66,
+          "priority": 50,
+          "match_type": "flexible",
+          "terms": [
+            {
+              "text": "отсрочка",
+              "weight": 6,
+              "required": true
+            },
+            {
+              "text": "индивидуальный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "персональный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "специальный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "нестандартный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "договорный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "согласовать",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "согласиться",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "договориться",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "утвердить",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "уступка",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "исключение",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "торг",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "переговоры",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "порог",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "предел",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не распространять",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не пересылать",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не обещать",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "только для",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "вместо обычного",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "по остальным",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "для других",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "типовой",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "стандартный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не разглашать",
+              "weight": 4,
+              "required": false
+            }
+          ],
+          "min_score": 10,
+          "window": 18,
+          "ordered": false,
+          "exclude_phrases": [
+            "учебный пример",
+            "пример расчета",
+            "опубликован на сайте",
+            "открытый тариф",
+            "публичная оферта",
+            "скидка не согласована",
+            "решения о скидке нет",
+            "цена не определена",
+            "процент не определен"
+          ]
+        },
+        {
+          "kind": "keywords",
+          "title": "RU4: договорной коммерческий контекст — закупка",
+          "enabled": true,
+          "risk": 66,
+          "priority": 50,
+          "match_type": "flexible",
+          "terms": [
+            {
+              "text": "закупка",
+              "weight": 6,
+              "required": true
+            },
+            {
+              "text": "индивидуальный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "персональный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "специальный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "нестандартный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "договорный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "согласовать",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "согласиться",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "договориться",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "утвердить",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "уступка",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "исключение",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "торг",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "переговоры",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "порог",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "предел",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не распространять",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не пересылать",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не обещать",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "только для",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "вместо обычного",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "по остальным",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "для других",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "типовой",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "стандартный",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "не разглашать",
+              "weight": 4,
+              "required": false
+            }
+          ],
+          "min_score": 10,
+          "window": 18,
+          "ordered": false,
+          "exclude_phrases": [
+            "учебный пример",
+            "пример расчета",
+            "опубликован на сайте",
+            "открытый тариф",
+            "публичная оферта",
+            "скидка не согласована",
+            "решения о скидке нет",
+            "цена не определена",
+            "процент не определен"
+          ]
+        },
+        {
+          "kind": "keywords",
+          "title": "RU4: нестандартная уступка в сделке — торг",
+          "enabled": true,
+          "risk": 66,
+          "priority": 50,
+          "match_type": "flexible",
+          "terms": [
+            {
+              "text": "торг",
+              "weight": 6,
+              "required": true
+            },
+            {
+              "text": "клиент",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "заказчик",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "покупатель",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "поставщик",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "контрагент",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "партнер",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "договор",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "контракт",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "партия",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "заказ",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "сеть",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "лицензиат",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "арендатор",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "перевозчик",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "дилер",
+              "weight": 4,
+              "required": false
+            }
+          ],
+          "min_score": 10,
+          "window": 18,
+          "ordered": false,
+          "exclude_phrases": [
+            "учебный пример",
+            "пример расчета",
+            "опубликован на сайте",
+            "открытый тариф",
+            "публичная оферта",
+            "скидка не согласована",
+            "решения о скидке нет",
+            "цена не определена",
+            "процент не определен"
+          ]
+        },
+        {
+          "kind": "keywords",
+          "title": "RU4: Пределы сделки и коммерческие ставки",
+          "enabled": true,
+          "risk": 68,
+          "priority": 50,
+          "match_type": "morphology",
+          "phrases": [
+            "закрытая ставка",
+            "предельная ставка",
+            "потолок цены",
+            "потолок закупки",
+            "предел торга",
+            "порог уступки",
+            "крайняя цена",
+            "минимум по сделке",
+            "максимум по сделке",
+            "нижняя граница цены",
+            "верхняя граница цены",
+            "ниже не опускаться",
+            "выше не подниматься",
+            "допустимая уступка",
+            "закрытая расценка",
+            "переговорный предел",
+            "закрытая цена",
+            "лимит на торг"
+          ],
+          "exclude_phrases": []
+        },
+        {
+          "kind": "keywords",
+          "title": "RU4: Внутренние ценовые показатели и расчет сделки",
+          "enabled": true,
+          "risk": 68,
+          "priority": 50,
+          "match_type": "morphology",
+          "phrases": [
+            "внутренний расчет себестоимости",
+            "внутренний расчет затрат",
+            "закупочная стоимость единицы",
+            "закупочные цены",
+            "внутренние закупочные цены",
+            "фактическая цена закупки",
+            "цена реализации и себестоимость",
+            "внутренние расходы на сделку",
+            "маржа по заказу",
+            "маржа по контракту",
+            "себестоимость изделия",
+            "закупочная цена сырья",
+            "дилерская цена",
+            "внутренние расценки"
+          ],
+          "exclude_phrases": []
+        },
+        {
+          "kind": "keywords",
+          "title": "RU4: Коммерческие уступки и платежные условия",
+          "enabled": true,
+          "risk": 68,
+          "priority": 50,
+          "match_type": "morphology",
+          "phrases": [
+            "первые месяцы бесплатно",
+            "отсрочка первого платежа",
+            "отсрочка оплаты",
+            "оплата по частям",
+            "оплата в рассрочку",
+            "индивидуальная рассрочка",
+            "бесплатное обслуживание",
+            "бесплатный монтаж",
+            "бесплатное страхование",
+            "за свой счет",
+            "не тарифицировать",
+            "льготный период оплаты",
+            "платеж после приемки",
+            "освобождение от комиссии",
+            "без минимального платежа",
+            "без минимальной комиссии"
+          ],
+          "exclude_phrases": []
+        },
+        {
+          "kind": "keywords",
+          "title": "RU4: Переговорный потолок",
+          "enabled": true,
+          "risk": 68,
+          "priority": 50,
+          "match_type": "flexible",
+          "terms": [
+            {
+              "text": "потолок",
+              "weight": 6,
+              "required": true
+            },
+            {
+              "text": "цена",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "ставка",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "торг",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "переговоры",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "заказчик",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "поставщик",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "подрядчик",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "закупка",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "договор",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "контракт",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "за метр",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "за тонну",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "за единицу",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "предложение",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "оффер",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "стартовать",
+              "weight": 4,
+              "required": false
+            }
+          ],
+          "min_score": 10,
+          "window": 18,
+          "ordered": false,
+          "exclude_phrases": [
+            "высота потолка",
+            "натяжной потолок",
+            "подвесной потолок"
+          ]
+        },
+        {
+          "kind": "keywords",
+          "title": "RU4: Нижняя граница договорной цены",
+          "enabled": true,
+          "risk": 68,
+          "priority": 50,
+          "match_type": "flexible",
+          "terms": [
+            {
+              "text": "край",
+              "weight": 6,
+              "required": true
+            },
+            {
+              "text": "цена",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "торг",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "ставка",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "заказчик",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "клиент",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "дилер",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "покупатель",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "поставка",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "переговоры",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "комплект",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "предложить",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "согласовать",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "соглашаться",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "оффер",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "за штуку",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "за единицу",
+              "weight": 4,
+              "required": false
+            }
+          ],
+          "min_score": 10,
+          "window": 18,
+          "ordered": false,
+          "exclude_phrases": [
+            "край изделия",
+            "край листа",
+            "край детали",
+            "край изображения"
+          ]
+        },
+        {
+          "kind": "keywords",
+          "title": "RU4: Отдельные условия расчетов",
+          "enabled": true,
+          "risk": 68,
+          "priority": 50,
+          "match_type": "flexible",
+          "terms": [
+            {
+              "text": "отсрочка",
+              "weight": 6,
+              "required": true
+            },
+            {
+              "text": "день",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "месяц",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "год",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "платеж",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "оплата",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "поставщик",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "заказчик",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "лицензиат",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "договор",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "партия",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "контракт",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "покупатель",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "фабрика",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "только для",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "предложить",
+              "weight": 4,
+              "required": false
+            },
+            {
+              "text": "согласовать",
+              "weight": 4,
+              "required": false
+            }
+          ],
+          "min_score": 10,
+          "window": 18,
+          "ordered": false,
+          "exclude_phrases": [
+            "запрос на отсрочку",
+            "условия пока не согласованы"
+          ]
+        },
+        {
+          "kind": "keywords",
+          "title": "RU4: Англоязычные условия сделки",
+          "enabled": true,
+          "risk": 68,
+          "priority": 50,
+          "match_type": "morphology",
+          "phrases": [
+            "revenue share",
+            "revshare",
+            "revenue sharing",
+            "minimum fee",
+            "minimum guarantee",
+            "price floor",
+            "price cap",
+            "discount cap",
+            "deal margin",
+            "unit cost",
+            "purchase price",
+            "net price",
+            "rebate rate",
+            "payment terms",
+            "waive the fee",
+            "fee waiver"
+          ],
+          "exclude_phrases": []
         }
       ]
     },
