@@ -44,6 +44,27 @@
       "combine": "subtract",
       "aggregation": "max",
       "threshold": 0.1
+    },
+    "local_trade_economics": {
+      "positive_hypotheses": [
+        "В тексте указано конкретное коммерческое условие сделки с клиентом, поставщиком или партнером: индивидуальная ставка, предел торга, цена за единицу, условия оплаты, бесплатная часть услуги, доля дохода либо внутренняя экономика сделки.",
+        "The text reveals a concrete negotiated deal parameter, an internal purchasing or selling price, cost breakdown or negotiation boundary, even if it is only a single sentence among unrelated financial or operational information."
+      ],
+      "excluding_hypotheses": [],
+      "combine": "max",
+      "aggregation": "max",
+      "threshold": 0.1
+    },
+    "deal_disclosure_vs_operations": {
+      "positive_hypotheses": [
+        "Раскрыт конкретный непубличный параметр сделки или ее внутренней экономики: предложенная цена или ставка, допустимая уступка, особый график оплаты, освобождение от платы, доля дохода, закупочная цена, себестоимость или маржа."
+      ],
+      "excluding_hypotheses": [
+        "В отрывке только описаны стандартные публичные тарифы, техническая терминология, возврат или комплектность имущества, исправление ошибочного начисления, обычное исполнение уже согласованного договора или запрос условий без раскрытия конкретных непубличных параметров сделки."
+      ],
+      "combine": "subtract",
+      "aggregation": "max",
+      "threshold": 0.1
     }
   }
 }
