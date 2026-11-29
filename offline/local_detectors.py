@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import struct
-import subprocess
 from pathlib import Path
 
 from build_bundle import sha
@@ -86,7 +85,7 @@ def horizon(source, containers):
     raise RuntimeError("Horizon checkpoint unavailable/unconfirmed for " + model + "@" + revision + "; " + "; ".join(errors))
 
 
-def preflight(source, containers):
+def preflight(source, containers, cache):
     """Fail before release builds, DB export or heavyweight Docker export."""
     errors, models = [], []
     try:
@@ -95,22 +94,36 @@ def preflight(source, containers):
     except RuntimeError as exc:
         errors.append(str(exc))
     semantic_model = constant(source / "records/semantic.py", "MODEL")
-    semantic_image = os.environ.get("MICE_OFFLINE_SEMANTIC_IMAGE", "mice-semantic:latest")
-    found = subprocess.run(["docker", "image", "inspect", semantic_image], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    if found.returncode:
-        errors.append("Semantic Reference requires local fastembed==0.9.1 runtime image; unavailable: " + semantic_image +
-                      ". Neural is not a substitute (fastembed is absent). No package installation/build/download attempted")
-    # Use the existing fastembed cache format; never substitute a PyTorch checkpoint.
-    cache = os.environ.get("MICE_OFFLINE_SEMANTIC_DIR")
-    if not cache:
-        errors.append("Semantic Reference ONNX cache for " + semantic_model +
-                      " is not configured/found. Supply MICE_OFFLINE_SEMANTIC_DIR pointing to a complete local fastembed cache")
-    elif not Path(cache).is_dir() or not any(Path(cache).rglob("*.onnx")):
-        errors.append("Semantic Reference ONNX weights missing: " + cache)
-    else:
-        # Presence of arbitrary ONNX files is not proof of fastembed identity/revision.
-        errors.append("Semantic cache requires confirmed fastembed resolver/revision metadata from its local runtime image; "
-                      "generic ONNX presence is insufficient. No unverified checkpoint will be packaged")
+    try:
+        cache = Path(cache)
+        metadata = json.loads((cache / "SEMANTIC.json").read_text())
+        if metadata["model"] != semantic_model or metadata["fastembed"] != "0.9.1":
+            raise ValueError("Semantic identity/version mismatch")
+        if metadata["repository"] != "Qdrant/paraphrase-multilingual-MiniLM-L12-v2-onnx-Q":
+            raise ValueError("Repository does not match FastEmbed 0.9.1 model registry")
+        if len(metadata["revision"]) != 40:
+            raise ValueError("Semantic revision must be pinned")
+        if metadata["lock_sha256"] != sha(source / "requirements.semantic.lock"):
+            raise ValueError("Semantic dependency lock changed; explicitly prepare new local wheels")
+        if not any(n.endswith("model_optimized.onnx") for n in metadata["files"]):
+            raise ValueError("Semantic ONNX weights absent")
+        for name in ("config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "refs/main"):
+            if not any(n.endswith("/" + name) for n in metadata["files"]):
+                raise ValueError("Semantic cache missing required file: " + name)
+        for group, folder in (("files", "models"), ("wheels", "wheels")):
+            for name, digest in metadata[group].items():
+                path = Path(name)
+                if path.is_absolute() or ".." in path.parts:
+                    raise ValueError("Unsafe cached Semantic path")
+                if sha(cache / folder / path) != digest:
+                    raise ValueError("Semantic cached artifact checksum mismatch: " + name)
+        models.append({"engine": "semantic", "required": True, "model": semantic_model,
+                       "revision": metadata["revision"], "repository": metadata["repository"],
+                       "files": metadata["files"], "storage": "image", "target": "/opt/embedding-models",
+                       "activation_default": False})
+    except (OSError, ValueError, KeyError) as exc:
+        errors.append("Semantic local preparation missing/incompatible: " + str(exc) +
+                      ". Run offline/prepare_semantic.py --allow-download explicitly once; build.sh never downloads")
     report = {"models": models, "semantic_model": semantic_model, "errors": errors,
               "downloads": False, "application_execution": False}
     if errors:

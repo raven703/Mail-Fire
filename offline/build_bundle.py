@@ -135,8 +135,10 @@ def configuration(project, containers):
         args += ["-f", filename]
     compose = query(args + ["--profile", "*", "config", "--format", "json"], env=env)
     compose.pop("name", None)
-    compose["services"] = {n: s for n, s in compose["services"].items() if n in containers}
-    if set(compose["services"]) != set(containers):
+    if "llm" in containers:
+        raise RuntimeError("External LLM service must be excluded explicitly; refusing to export it")
+    compose["services"] = {n: s for n, s in compose["services"].items() if n in containers or n == "semantic"}
+    if set(compose["services"]) - {"semantic"} != set(containers) - {"semantic"}:
         raise RuntimeError("Container services differ from deployment Compose")
     return source, compose
 
@@ -157,6 +159,13 @@ def safe_environment(current):
                 raise RuntimeError("External endpoint needs offline configuration: " + key)
             result[key] = value.replace("$", "$$")
     result.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1", WANDB_DISABLED="true")
+    # Deployment gates permit the existing UI controls; database detector flags
+    # remain OFF on installation. LLM is configured independently, never included.
+    for key in ("MICE_HORIZON_INFERENCE_ENABLED", "MICE_SEMANTIC_INFERENCE_ENABLED"):
+        if key in result:
+            result[key] = "true"
+    if "MICE_LLM_INFERENCE_ENABLED" in result:
+        result["MICE_LLM_INFERENCE_ENABLED"] = "false"
     if "DJANGO_ALLOWED_HOSTS" in result:
         result.update(DJANGO_ALLOWED_HOSTS="localhost,127.0.0.1", MICE_COOKIE_SECURE="false")
     return result
@@ -323,7 +332,7 @@ def audit_images(path, expected):
             "inventories": inventories}
 
 
-def required_models(containers, data, verification, stage):
+def required_models(containers, data, verification, stage, detector_plan):
     """Presence only. Never imports model libraries or performs inference."""
     result = list(data["models"])
     # Availability is independent of activation. Never publish the old reduced
@@ -348,9 +357,18 @@ def required_models(containers, data, verification, stage):
         for image in verification["inventories"]:
             if containers[service].get("ReleaseTag") in image["tags"]:
                 paths += [p for p in image["files"] if p.startswith(target.lstrip("/") + "/")]
+                wanted = {"fastembed", "onnxruntime", "tokenizers"} if engine == "semantic" else {"torch", "transformers", "tokenizers"}
+                packages = [p.split("/")[-2] for p in image["files"] if p.endswith(".dist-info/METADATA")
+                            and p.split("/")[-2].split("-")[0] in wanted]
+                if {p.split("-")[0] for p in packages} != wanted:
+                    raise RuntimeError("Required dependency distribution metadata missing: " + service)
+                for package in packages:
+                    if not any(p.endswith("/" + package + "/METADATA") for p in image["files"]):
+                        raise RuntimeError("Required dependency metadata absent from " + service + ": " + package)
         if not any(p.endswith((".safetensors", ".onnx", "pytorch_model.bin")) for p in paths):
             raise RuntimeError("Required " + engine + " weights missing at deployed model location")
-        result.append({"engine": engine, "required": True, "storage": "deployed-model-mount-or-image"})
+        model = next(m for m in detector_plan["models"] if m["engine"] == engine)
+        result.append({k: v for k, v in model.items() if k != "source"})
     if "ocr-parser" in containers:
         tag = containers["ocr-parser"]["ReleaseTag"]
         files = set().union(*(i["files"] for i in verification["inventories"] if tag in i["tags"]))
@@ -461,9 +479,46 @@ def build(project=None, output=None, image_plan=None):
             source, compose = configuration(project, containers)
             print(f"Discovered {project}: {len(containers)} services; source {source}", flush=True)
             from local_detectors import preflight
-            preflight(source, containers)
+            semantic_cache = ROOT / "dist/semantic-preparation"
+            detector_plan = preflight(source, containers, semantic_cache)
+            # Native Compose service, even if production did not start its profile.
+            release_containers = copy.deepcopy(containers)
+            semantic = compose["services"].get("semantic")
+            if not semantic:
+                raise RuntimeError("Working Compose does not define the native semantic worker")
+            synthetic = copy.deepcopy(containers["web"])
+            synthetic["Mounts"] = [m for m in synthetic["Mounts"] if m["Destination"] in
+                                    {"/mice-metrics", "/run/mice-resource-probe.sh"}]
+            synthetic["Config"]["Env"] = [k + "=" + str(v or "") for k, v in semantic["environment"].items()]
+            synthetic["Config"]["Env"] += ["EMBEDDING_CACHE_DIR=/opt/embedding-models"]
+            release_containers["semantic"] = synthetic
+            semantic["environment"]["EMBEDDING_CACHE_DIR"] = "/opt/embedding-models"
+            semantic["environment"]["EMBEDDING_OFFLINE"] = "true"
+            horizon = next(m for m in detector_plan["models"] if m["engine"] == "horizon")
+            model_identity = hashlib.sha256(json.dumps(horizon["files"], sort_keys=True).encode()).hexdigest()
+            cached_horizon = output / "cache/models" / model_identity
+            cached_horizon.mkdir(parents=True, exist_ok=True)
+            for name, digest in horizon["files"].items():
+                target = cached_horizon / name
+                if not target.is_file() or sha(target) != digest:
+                    shutil.copy2(Path(horizon["source"]) / name, target)
+                if sha(target) != digest:
+                    raise RuntimeError("Horizon changed during copying: " + name)
+            for c in release_containers.values():
+                for mount in c["Mounts"]:
+                    if mount["Destination"] == "/opt/horizon":
+                        mount["Source"] = str(cached_horizon)
+                    if mount["Destination"] == "/opt/neural-models":
+                        # Training base-model mount is not used by inference. Keep
+                        # it empty instead of recursively duplicating Horizon.
+                        empty = Path(work) / "empty-neural-training-models"
+                        empty.mkdir(exist_ok=True)
+                        mount["Source"] = str(empty)
+            if not any(m["Destination"] == "/opt/horizon" for m in release_containers["neural"]["Mounts"]):
+                release_containers["neural"]["Mounts"].append({"Type": "bind", "Source": str(cached_horizon),
+                                                               "Destination": "/opt/horizon", "RW": False})
             from release_images import prepare_release
-            selected, substitutions, source_hash = prepare_release(source, containers, work)
+            selected, substitutions, source_hash = prepare_release(source, release_containers, work, semantic_cache)
             if image_plan:
                 selected, extra = select_export_images(selected, image_plan)
                 substitutions += extra
@@ -483,7 +538,7 @@ def build(project=None, output=None, image_plan=None):
             print(f"Saving {len(images)} pinned release images", flush=True)
             run(["docker", "save", "-o", str(stage / "images.tar"), *sorted({v['tag'] for v in images.values()})])
             verification = audit_images(stage / "images.tar", images)
-            model_manifest = required_models(selected, data, verification, stage)
+            model_manifest = required_models(selected, data, verification, stage, detector_plan)
             verification.pop("inventories")
             if snapshot(discover(project)[1]) != before:
                 raise RuntimeError("Deployment changed during export; retry for consistent snapshot")

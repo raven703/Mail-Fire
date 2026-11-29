@@ -59,5 +59,11 @@ with transaction.atomic():
         found.add(digest)
     if selected - found:
         raise RuntimeError("Missing selected model hashes: " + ", ".join(sorted(selected - found)))
-    print(json.dumps({"fixture": json.loads(serializers.serialize("json", objects)),
+    fixture = json.loads(serializers.serialize("json", objects))
+    detectors = next((obj for obj in fixture if obj["model"] == "records.setting" and obj["pk"] == "detectors"), None)
+    if detectors is None:
+        detectors = {"model": "records.setting", "pk": "detectors", "fields": {"value": {}}}
+        fixture.append(detectors)
+    detectors["fields"]["value"].update(horizon=False, semantic=False)
+    print(json.dumps({"fixture": fixture,
                       "models": models, "transaction_read_only": True}))

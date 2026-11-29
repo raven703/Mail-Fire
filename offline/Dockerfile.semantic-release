@@ -1,0 +1,16 @@
+# Offline adaptation of the working Dockerfile.django-semantic. Never executes
+# scripts/prepare_embeddings.py: that script performs inference, forbidden here.
+ARG RUNTIME_IMAGE
+FROM ${RUNTIME_IMAGE} AS dependencies
+USER root
+COPY wheels /tmp/semantic-wheels
+COPY requirements.semantic.lock /tmp/requirements.semantic.lock
+RUN uv pip install --offline --no-index --find-links /tmp/semantic-wheels --python /app/.venv/bin/python -r /tmp/requirements.semantic.lock && rm -rf /tmp/semantic-wheels
+FROM ${RUNTIME_IMAGE}
+USER root
+COPY --from=dependencies /app/.venv /app/.venv
+COPY models /opt/embedding-models
+COPY SEMANTIC.json /opt/semantic-release.json
+RUN chmod -R a+rX /opt/embedding-models /opt/semantic-release.json
+USER mice
+ENV EMBEDDING_CACHE_DIR=/opt/embedding-models EMBEDDING_OFFLINE=true HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
