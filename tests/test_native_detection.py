@@ -49,6 +49,28 @@ def test_windows_no_gaps(overlap):
     assert {i for a, b in spans(999, 127, overlap) for i in range(a, b)} == set(range(999))
 
 
+def test_historical_body128_is_not_total_context128():
+    options = dict(text_mode='windows', context_size=128, include_subject=True,
+                   overlap=.5, aggregation='top2_mean', semantics='body-windows-b1000-v1')
+    text = '  '+'a'*260+'  '
+    chunks = fragments(Tokenizer(), text, 'subject', options, 512)
+    assert [(c['start'], c['end']) for c in chunks] == [(2, 130), (66, 194), (130, 258), (194, 262)]
+    assert len(chunks[0]['input_ids']) == 128+len('subject\n')+2
+    assert all(c['excerpt'] == text[c['start']:c['end']] for c in chunks)
+    with pytest.raises(ValueError, match='B1000'):
+        context_validate(options | {'overlap': .25})
+    with pytest.raises(ValueError, match='512'):
+        fragments(Tokenizer(), text, '', options, 128)
+
+
+def test_historical_subject_bounded_retokenization():
+    options = dict(text_mode='windows', context_size=128, include_subject=True,
+                   semantics='body-windows-b1000-v1')
+    chunks = fragments(Tokenizer(), 'a'*128, 's'*400, options, 512)
+    assert len(chunks) > 1
+    assert all(len(c['input_ids']) <= 512 for c in chunks)
+
+
 def test_context_rejects_invalid_or_unsupported_without_hidden_truncation():
     for options in ({'context_size': 129}, {'overlap': 1}, {'overlap': float('nan')},
                     {'include_subject': 1}, {'aggregation': 'mean'}, {'extra': True}):

@@ -25,7 +25,9 @@ class Command(BaseCommand):
                 pack = parse(options['path'].read_bytes())
                 inspect(pack, require_models=not options['stage_categories'])
                 if options['commit']:
-                    apply_settings(pack, 'management-command', stage_categories=options['stage_categories'], overwrite=options['overwrite'])
+                    report = apply_settings(pack, 'management-command', stage_categories=options['stage_categories'], overwrite=options['overwrite'])
+                    if report:
+                        self.stdout.write(json.dumps(report, ensure_ascii=False))
                 self.stdout.write('Committed' if options['commit'] else 'Validated; no changes (--commit to apply)')
         except (ValueError, TypeError, KeyError, OSError) as exc:
             raise CommandError(str(exc)) from exc

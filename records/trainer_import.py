@@ -27,7 +27,7 @@ def preview(source, *, check_runtime=True):
     return manifest
 
 
-def import_models(source, selected=None, *, trusted=False, commit=False, name="MICE Trainer import"):
+def import_models(source, selected=None, *, trusted=False, commit=False, name="MICE Trainer import", idempotent=False):
     if not trusted:
         raise ValueError("Explicit trust confirmation is required before deserialization")
     if hasattr(source, "is_dir") and source.is_dir():
@@ -59,6 +59,21 @@ def import_models(source, selected=None, *, trusted=False, commit=False, name="M
             source.seek(0)
         with zipfile.ZipFile(source) as archive:
             entries = [(m, archive.read(m["artifact"])) for m in manifest["models"] if m["id"] in selected]
+    if idempotent:
+        installed = {}
+        for row in MLModel.objects.all():
+            installed.setdefault(hashlib.sha256(bytes(row.artifact)).hexdigest(), []).append(row)
+        pending = []
+        for meta, raw in entries:
+            existing = installed.get(hashlib.sha256(raw).hexdigest(), [])
+            if existing:
+                if not any(row.eligible == meta['eligible'] and row.engine == meta['engine']
+                           and row.category_id == meta['category_id']
+                           and row.metrics.get('versions') == meta['versions'] for row in existing):
+                    raise ValueError('Existing checksum has incompatible model metadata')
+            else:
+                pending.append((meta, raw))
+        entries = pending
     for meta, raw in entries:
         model = SimpleNamespace(id="import-check", engine=meta["engine"], category_id=meta["category_id"],
                                 artifact=raw, metrics=meta["metrics"])
@@ -71,6 +86,12 @@ def import_models(source, selected=None, *, trusted=False, commit=False, name="M
     if not commit:
         return []
     with transaction.atomic():
+        if idempotent:
+            from django.db import connection
+            with connection.cursor() as cursor:
+                cursor.execute('LOCK TABLE ml_models IN SHARE ROW EXCLUSIVE MODE')
+            existing = {hashlib.sha256(bytes(row.artifact)).hexdigest() for row in MLModel.objects.all()}
+            entries = [(meta, raw) for meta, raw in entries if hashlib.sha256(raw).hexdigest() not in existing]
         return [MLModel.objects.create(engine=meta["engine"], category_id=meta["category_id"],
                 name=f"{name}: {meta['engine']} {meta['category_id'] or 'global'}", artifact=raw,
                 metrics={**meta['metrics'], 'artifact_sha256': meta['artifact_sha256'],

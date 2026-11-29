@@ -24,6 +24,8 @@ class StructuredRuleForm(forms.ModelForm):
     overlap = forms.FloatField(required=False, initial=.5, min_value=0, max_value=.99, label='Перекрытие окон (доля 0–0.99)')
     include_subject = forms.BooleanField(required=False, label='Учитывать тему письма')
     ml_aggregation = forms.ChoiceField(required=False, initial='max', label='Агрегация ML', choices=[('max', 'max'), ('top2_mean', 'top2_mean')])
+    semantics = forms.ChoiceField(required=False, initial='context-v3', label='Семантика токенов', choices=[
+        ('context-v3', 'Общий бюджет v3'), ('body-windows-b1000-v1', 'B1000: 128 токенов тела, затем тема; предел 512')])
     positive_hypotheses = forms.CharField(required=False, label='Horizon: положительные гипотезы (по одной на строку)', widget=forms.Textarea(attrs={'rows': 4}))
     excluding_hypotheses = forms.CharField(required=False, label='Horizon: исключающие гипотезы (по одной на строку)', widget=forms.Textarea(attrs={'rows': 3}))
     horizon_threshold = forms.FloatField(required=False, initial=.5, min_value=.01, max_value=1, label='Порог Horizon')
@@ -100,7 +102,8 @@ class StructuredRuleForm(forms.ModelForm):
                 config['context'] = dict(text_mode=values.get('text_mode') or 'whole',
                     context_size=values.get('context_size') or 512,
                     overlap=values['overlap'] if values.get('overlap') is not None else .5,
-                    include_subject=values.get('include_subject', False), aggregation=values.get('ml_aggregation') or 'max')
+                    include_subject=values.get('include_subject', False), aggregation=values.get('ml_aggregation') or 'max',
+                    semantics=values.get('semantics') or 'context-v3')
         elif kind == 'horizon':
             config = {key: [s.strip() for s in values.get(key, '').splitlines() if s.strip()] for key in ('positive_hypotheses', 'excluding_hypotheses')}
             config.update(threshold=values.get('horizon_threshold') if values.get('horizon_threshold') is not None else .5,

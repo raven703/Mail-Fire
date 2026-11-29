@@ -1,3 +1,9 @@
+# RC2 supersedes RC1 for configured automatic assembly
+
+See `docs/DETECTION-RC2-HANDOFF.md` and `docs/DETECTION-RC2-VALIDATION.md`.
+RC1 instructions below describe the immutable inactive review candidate, not
+the active RU4 RC2 deployment. Use the RC2 release installer for the second PC.
+
 # Передача MICE на второй ПК — кандидат для приёмки, 2026-11-29
 
 > RC1: историческая инструкция. Для новой автоматической сборки см. [требования RC2](DETECTION-RC2-REQUIREMENTS.md). RC2 ещё требуется реализовать и опубликовать на первом ПК.

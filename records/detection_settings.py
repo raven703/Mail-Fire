@@ -14,13 +14,14 @@ from django.views.decorators.http import require_http_methods
 
 from app.detector_combination import validate as validate_combination
 from policy_engine.rule_config import validate_config
-from records.models import Audit, Category, CategoryRule, MLModel, Reference, Setting
+from records.models import Audit, Category, CategoryRule, MLModel, Policy, Reference, Setting
 from records.operations import admin_access
 
 LIMIT = 4 * 1024 * 1024
 SETTING_KEYS = {'normalizer', 'detectors', 'semantic_detection', 'horizon_detection'}
 CATEGORY_FIELDS = ('id', 'name', 'group_name', 'description', 'mode', 'match_mode', 'active', 'combination', 'keywords')
 RULE_FIELDS = ('id', 'category_id', 'kind', 'title', 'enabled', 'risk', 'priority', 'config')
+POLICY_FIELDS = ('id', 'name', 'enabled', 'shadow', 'archived', 'priority', 'conditions')
 
 
 def model_identity(model):
@@ -41,9 +42,10 @@ def export_settings():
     identities = {m['sha256']: m for m in models}
     if hashes - identities.keys():
         raise ValueError('Settings reference missing models')
-    return dict(schema='mice-detection-settings', version=1,
+    return dict(schema='mice-detection-settings', version=2,
                 categories=list(Category.objects.exclude(mode='label').order_by('pk').values(*CATEGORY_FIELDS)),
                 rules=rules, models=[identities[h] for h in sorted(hashes)],
+                policies=list(Policy.objects.order_by('pk').values(*POLICY_FIELDS)), managed_pack=None,
                 settings=dict(Setting.objects.filter(pk__in=SETTING_KEYS).values_list('pk', 'value')))
 
 
@@ -60,9 +62,14 @@ def parse(raw):
             result[k] = v
         return result
     pack = json.loads(raw, object_pairs_hook=pairs, parse_constant=lambda s: (_ for _ in ()).throw(ValueError(s)))
-    if not isinstance(pack, dict) or set(pack) != {'schema', 'version', 'categories', 'rules', 'models', 'settings'}:
+    if not isinstance(pack, dict):
+        raise ValueError('Invalid settings package')
+    fields = {'schema', 'version', 'categories', 'rules', 'models', 'settings'}
+    if pack.get('version') == 2:
+        fields |= {'policies', 'managed_pack'}
+    if set(pack) != fields:
         raise ValueError('Invalid settings package fields')
-    if pack['schema'] != 'mice-detection-settings' or type(pack['version']) is not int or pack['version'] != 1:
+    if pack['schema'] != 'mice-detection-settings' or type(pack['version']) is not int or pack['version'] not in {1, 2}:
         raise ValueError('Unsupported settings package version')
     for key, limit in [('categories', 500), ('rules', 5000), ('models', 100)]:
         if not isinstance(pack[key], list) or len(pack[key]) > limit or any(not isinstance(r, dict) for r in pack[key]):
@@ -119,6 +126,29 @@ def parse(raw):
     for cat in categories.values():
         if cat['match_mode'] == 'priority':
             validate_combination(cat['combination'], [r['id'] for r in rules.values() if r['category_id'] == cat['id'] and r['enabled']])
+    if pack['version'] == 2:
+        from app.detector_catalog import DETECTORS
+        from policy_engine.catalog_service import validate
+        if not isinstance(pack['policies'], list) or len(pack['policies']) > 500:
+            raise ValueError('Invalid policies list')
+        ids, names = set(), set()
+        available = set(categories) | {c for entry in DETECTORS.values() for c in entry[2]}
+        for policy in pack['policies']:
+            if not isinstance(policy, dict) or set(policy) != set(POLICY_FIELDS):
+                raise ValueError('Invalid policy fields')
+            if not isinstance(policy['id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,36}', policy['id']) or policy['id'] in ids or policy['name'] in names:
+                raise ValueError('Invalid/duplicate policy identity')
+            if type(policy['archived']) is not bool or not isinstance(policy['conditions'], dict):
+                raise ValueError('Invalid policy values')
+            from policy_engine.rulepacks import CONDITIONS
+            if set(policy['conditions']) - CONDITIONS:
+                raise ValueError('Unknown native policy conditions')
+            validate({**policy['conditions'], **{k: policy[k] for k in ('name', 'enabled', 'shadow', 'priority')}}, available_categories=available)
+            ids.add(policy['id'])
+            names.add(policy['name'])
+        if pack['managed_pack'] is not None:
+            from policy_engine.ru4 import validate_managed
+            validate_managed(pack)
     return pack
 
 
@@ -168,8 +198,11 @@ def apply_settings(pack, actor, *, stage_categories=False, overwrite=False):
     # Serialize native configuration writers; no partial import on validation errors.
     from django.db import connection
     with connection.cursor() as cursor:
-        cursor.execute('LOCK TABLE categories, category_rules, ml_models IN SHARE ROW EXCLUSIVE MODE')
+        cursor.execute('LOCK TABLE categories, category_rules, ml_models, policies, settings IN SHARE ROW EXCLUSIVE MODE')
     pack = inspect(pack, require_models=not stage_categories)
+    if pack.get('managed_pack') and not stage_categories:
+        from policy_engine.ru4 import apply_managed
+        return apply_managed(pack, actor)
     if stage_categories:
         for cat in pack['categories']:
             if cat['mode'] != 'builtin':
@@ -190,6 +223,24 @@ def apply_settings(pack, actor, *, stage_categories=False, overwrite=False):
         if Category.objects.get(pk=rule['category_id']).mode == 'builtin' and not rule['config'].get('builtin_context'):
             raise ValueError('Native categories accept context annotations only')
         CategoryRule.objects.update_or_create(pk=rule['id'], defaults={k: v for k, v in rule.items() if k != 'id'})
+    from policy_engine.catalog_service import revision, validate
+    for spec in pack.get('policies', []):
+        row = Policy.objects.filter(pk=spec['id']).first()
+        if row and (row.name != spec['name'] or not overwrite):
+            raise ValueError('Existing policy requires matching identity and explicit overwrite')
+        if Policy.objects.filter(name=spec['name']).exclude(pk=spec['id']).exists():
+            raise ValueError('Policy name belongs to unrelated identity')
+        validate({**spec['conditions'], **{k: spec[k] for k in ('name', 'enabled', 'shadow', 'priority')}})
+        if row:
+            revision(row)
+        row = row or Policy(pk=spec['id'], version=0)
+        if any(getattr(row, k) != spec[k] for k in POLICY_FIELDS if k != 'id'):
+            for k in POLICY_FIELDS:
+                if k != 'id':
+                    setattr(row, k, spec[k])
+            row.version += 1
+            row.save()
+            revision(row)
     # Deliberately never delete absent rules, change model publication, or enable
     # deployment gates. Detector enablement still needs explicit administrator review.
     for key, value in pack['settings'].items():
@@ -221,7 +272,7 @@ def page(request):
                     raise ValueError('Preview the same package and explicitly confirm import')
                 apply_settings(pack, request.user.pk, stage_categories=request.POST.get('stage') == 'yes', overwrite=request.POST.get('overwrite') == 'yes')
                 request.session.pop('detection_preview', None)
-                context['success'] = 'Настройки импортированы. Публикация моделей и deployment gates не изменены.'
+                context['success'] = 'Настройки и политики импортированы. Публикация моделей и deployment gates не изменены.'
             else:
                 inspect(pack, require_models=False)
                 request.session['detection_preview'] = digest

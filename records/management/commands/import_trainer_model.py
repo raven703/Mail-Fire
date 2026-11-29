@@ -15,11 +15,13 @@ class Command(BaseCommand):
         parser.add_argument("--commit", action="store_true")
         parser.add_argument("--name", default="MICE Trainer import")
         parser.add_argument("--model", action="append", dest="selected")
+        parser.add_argument("--idempotent", action="store_true")
 
     def handle(self, *args, **options):
         try:
             imported = import_models(options["folder"].expanduser().resolve(), options.get("selected"),
-                trusted=options.get("trust_local_artifact", False), commit=options["commit"], name=options["name"])
+                trusted=options.get("trust_local_artifact", False), commit=options["commit"], name=options["name"],
+                idempotent=options.get('idempotent', False))
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise CommandError(str(exc)) from exc
         self.stdout.write(f"Validated on CPU; imported {len(imported)} inactive models; activation remains manual")

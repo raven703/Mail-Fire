@@ -27,7 +27,7 @@ def public(row):
     }
 
 
-def validate(body):
+def validate(body, *, available_categories=None):
     if not isinstance(body, dict):
         raise PolicyError("Некорректные данные")
     if not isinstance(body.get("name"), str) or not 1 <= len(body["name"]) <= 200:
@@ -56,7 +56,7 @@ def validate(body):
         raise PolicyError("Некорректный режим категорий")
     if result["category_match"] == "all" and not result["categories"]:
         raise PolicyError("Для режима «Все категории» выберите хотя бы одну категорию")
-    available = set(
+    available = (set(available_categories) & set(result['categories'])) if available_categories is not None else set(
         Category.objects.filter(pk__in=result["categories"], active=True)
         .exclude(mode="label")
         .values_list("pk", flat=True)
