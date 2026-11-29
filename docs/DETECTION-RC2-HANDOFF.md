@@ -15,16 +15,22 @@ PR #29. RC1 не изменяется. Точная ревизия записа�
 проект для существующей БД: это создаст отдельное развёртывание.
 
 ```bash
-curl --fail --location --output /tmp/install_detection_rc2.sh \
-  https://github.com/raven703/Mail-Fire/releases/download/mice-detection-20261129-rc2/install_detection_rc2.sh
+curl --fail --location --output ./install_detection_rc2.sh \
+  https://raw.githubusercontent.com/raven703/Mail-Fire/main/scripts/install_detection_rc2.sh
 MICE_ENV_FILE=/absolute/path/to/existing/.env \
 MICE_RC2_DIRECTORY=/absolute/path/to/mice-rc2 \
-MICE_COMPOSE_PROJECT=mice bash /tmp/install_detection_rc2.sh
+MICE_COMPOSE_PROJECT=mice bash ./install_detection_rc2.sh
 ```
 
-При желании сначала проверьте скачанный установщик по `SHA256SUMS` Release.
-Сам установщик скачивает все артефакты и проверяет контрольные суммы перед
-работой с исходниками/БД. Никаких ручных web-действий, обучения, подбора
+Используйте исправленный скрипт из main: исходный RC2 Release сохраняется
+без изменений, включая его исторический установщик и SHA256SUMS. Новый скрипт
+по-прежнему проверяет все оригинальные артефакты RC2, включая исторический
+скрипт, но не запускает его. Временные management-контейнеры используют
+отдельный Compose override без healthcheck, а штатный neural worker
+сохраняет обычный healthcheck. Перед первым запуском worker удаляется только
+его устаревший файл метрик, когда сервис остановлен. Это устраняет конфликт
+UID при установке от root или обычного пользователя; права каталога 1777 не
+меняются. Уже работающему RC2 переустановка не нужна. Никаких ручных web-действий, обучения, подбора
 порогов или повторной оценки корпусов не требуется.
 
 Сценарий: блокировка повторного запуска → загрузка Release → SHA256SUMS →

@@ -77,7 +77,21 @@ fi
 "${DC[@]}" stop web publisher beat ingestion analysis extraction ocr detection policy notifications maintenance neural
 "${DC[@]}" up -d --wait db rabbitmq
 "${DC[@]}" run --rm migrate python manage.py migrate --noinput
-RUN=("${DC[@]}" run --rm --no-deps --user "$(id -u):$(id -g)" -v "$ROOT/assets:/handoff:ro" -v "$BACKUP:/backup" neural python manage.py)
+# One-off management containers run as the host UID to read/write private
+# handoff files. Their inherited neural healthcheck must not write the shared
+# sticky-directory sample owned by the long-running mice user.
+cat > "$ROOT/rc2.management.compose.yaml" <<'EOF'
+services:
+  neural:
+    healthcheck:
+      disable: true
+EOF
+MANAGEMENT_DC=("${DC[@]}" -f "$ROOT/rc2.management.compose.yaml")
+"${MANAGEMENT_DC[@]}" config --quiet
+# The normal neural service is stopped above. Remove only its stale sample
+# (e.g. left by a previous installer), never change directory permissions.
+"${MANAGEMENT_DC[@]}" run --rm --no-deps --user 0 neural rm -f /mice-metrics/samples/neural
+RUN=("${MANAGEMENT_DC[@]}" run --rm --no-deps --user "$(id -u):$(id -g)" -v "$ROOT/assets:/handoff:ro" -v "$BACKUP:/backup" neural python manage.py)
 "${RUN[@]}" detection_settings export /backup/detection-before.json
 "${RUN[@]}" detection_settings import /handoff/detection-settings.json --stage-categories --commit
 "${RUN[@]}" import_trainer_model /handoff/models.zip --trust-local-artifact --idempotent --commit
