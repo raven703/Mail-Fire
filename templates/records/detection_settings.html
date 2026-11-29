@@ -1,0 +1,18 @@
+{% extends 'records/ml_base.html' %}
+{% block ml_content %}
+<h2>Перенос настроек обнаружения</h2>
+<p>Категории, правила и словари фраз, политики, гипотезы Horizon, точные привязки моделей и параметры анализа. Веса импортируются отдельно. Независимые отсутствующие правила сохраняются; managed RU4 архивирует только принадлежащие RU3 правила и сохраняет историю. Эталоны документов и секреты не переносятся этим пакетом.</p>
+<a href="?export=1">Экспорт настроек JSON</a>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if success %}<p role="status">{{ success }}</p>{% endif %}
+<form method="post" enctype="multipart/form-data">{% csrf_token %}
+<label>Пакет настроек <input type="file" name="package" accept="application/json" required></label>
+<button name="action" value="preview">Предпросмотр</button>
+{% if preview %}<pre>{{ preview }}</pre>
+<p>Повторно выберите тот же файл. Для первой установки сначала создайте категории, затем импортируйте models.zip, затем примените полный пакет.</p>
+<label><input type="checkbox" name="stage" value="yes">Только создать отсутствующие категории неактивными</label>
+<label><input type="checkbox" name="overwrite" value="yes">Разрешить обновление существующих категорий и правил пакета</label>
+<label><input type="checkbox" name="confirm" value="yes" required>Подтверждаю импорт доверенных настроек</label>
+<button name="action" value="apply">Применить</button>{% endif %}
+</form>
+{% endblock %}

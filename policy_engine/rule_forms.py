@@ -2,7 +2,7 @@
 from django import forms
 
 from policy_engine.rule_config import validate_config
-from records.models import CategoryRule, Reference
+from records.models import CategoryRule, MLModel, Reference
 
 
 class StructuredRuleForm(forms.ModelForm):
@@ -17,6 +17,15 @@ class StructuredRuleForm(forms.ModelForm):
     reference_ids = forms.MultipleChoiceField(required=False, label="Эталонные документы", widget=forms.CheckboxSelectMultiple)
     min_similarity = forms.FloatField(required=False, initial=.8, min_value=.5, max_value=1, label="Минимальное сходство")
     min_confidence = forms.FloatField(required=False, initial=.7, min_value=0, max_value=1, label="Минимальная уверенность ML")
+    model_sha256 = forms.ChoiceField(required=False, label='Обученная модель (точный SHA-256)')
+    configure_context = forms.BooleanField(required=False, label='Настроить фрагментацию (иначе прежнее поведение)')
+    text_mode = forms.ChoiceField(required=False, label='Анализ текста', choices=[('whole', 'Целый текст'), ('paragraph', 'По абзацам'), ('windows', 'Скользящие окна')])
+    context_size = forms.TypedChoiceField(required=False, coerce=int, initial=512, label='Контекст, включая тему и спецтокены', choices=[(n, n) for n in (128, 256, 512, 768, 1024, 1536, 2048)])
+    overlap = forms.FloatField(required=False, initial=.5, min_value=0, max_value=.99, label='Перекрытие окон (доля 0–0.99)')
+    include_subject = forms.BooleanField(required=False, label='Учитывать тему письма')
+    ml_aggregation = forms.ChoiceField(required=False, initial='max', label='Агрегация ML', choices=[('max', 'max'), ('top2_mean', 'top2_mean')])
+    semantics = forms.ChoiceField(required=False, initial='context-v3', label='Семантика токенов', choices=[
+        ('context-v3', 'Общий бюджет v3'), ('body-windows-b1000-v1', 'B1000: 128 токенов тела, затем тема; предел 512')])
     positive_hypotheses = forms.CharField(required=False, label='Horizon: положительные гипотезы (по одной на строку)', widget=forms.Textarea(attrs={'rows': 4}))
     excluding_hypotheses = forms.CharField(required=False, label='Horizon: исключающие гипотезы (по одной на строку)', widget=forms.Textarea(attrs={'rows': 3}))
     horizon_threshold = forms.FloatField(required=False, initial=.5, min_value=.01, max_value=1, label='Порог Horizon')
@@ -33,6 +42,20 @@ class StructuredRuleForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields["reference_ids"].choices = list(Reference.objects.order_by("name").values_list("pk", "name"))
         config = self.instance.config or {}
+        import hashlib
+        self._models = {}
+        choices = [('', 'Активные модели категории (прежнее поведение)')]
+        model_rows = MLModel.objects.defer('artifact').order_by('name', 'pk') if (
+            self.instance.kind == 'ml' or (self.is_bound and self.data.get(self.add_prefix('kind')) == 'ml')) else []
+        for model in model_rows:
+            sha = model.metrics.get('artifact_sha256') or hashlib.sha256(bytes(model.artifact)).hexdigest()
+            self._models[sha] = model
+            choices.append((sha, f'{model.name} / {model.engine} / {sha[:12]}'))
+        self.fields['model_sha256'].choices = choices
+        self.initial['model_sha256'] = config.get('model_sha256', '')
+        self.initial['configure_context'] = 'context' in config
+        self.initial.update(config.get('context', {}))
+        self.initial['ml_aggregation'] = config.get('context', {}).get('aggregation', 'max')
         for key in ("phrases", "exclude_phrases", 'positive_hypotheses', 'excluding_hypotheses'):
             self.initial[key] = "\n".join(config.get(key, []))
         self.initial['horizon_threshold'] = config.get('threshold', .5)
@@ -65,6 +88,22 @@ class StructuredRuleForm(forms.ModelForm):
             config.update(reference_ids=values.get("reference_ids", []), min_similarity=values.get("min_similarity") if values.get("min_similarity") is not None else .8)
         elif kind == "ml":
             config["min_confidence"] = values.get("min_confidence") if values.get("min_confidence") is not None else .7
+            sha = values.get('model_sha256')
+            if sha:
+                selected = self._models[sha]
+                if self.instance.category_id and selected.category_id not in (None, self.instance.category_id):
+                    raise forms.ValidationError('Модель обучена для другой категории')
+                config['model_sha256'] = sha
+                if not selected.eligible:
+                    raise forms.ValidationError('Модель не прошла quality gate')
+            if values.get('configure_context'):
+                if not sha or self._models[sha].engine == 'tfidf':
+                    raise forms.ValidationError('Выберите SetFit или RuBERT для фрагментации')
+                config['context'] = dict(text_mode=values.get('text_mode') or 'whole',
+                    context_size=values.get('context_size') or 512,
+                    overlap=values['overlap'] if values.get('overlap') is not None else .5,
+                    include_subject=values.get('include_subject', False), aggregation=values.get('ml_aggregation') or 'max',
+                    semantics=values.get('semantics') or 'context-v3')
         elif kind == 'horizon':
             config = {key: [s.strip() for s in values.get(key, '').splitlines() if s.strip()] for key in ('positive_hypotheses', 'excluding_hypotheses')}
             config.update(threshold=values.get('horizon_threshold') if values.get('horizon_threshold') is not None else .5,
@@ -76,10 +115,17 @@ class StructuredRuleForm(forms.ModelForm):
                 previous = validate_config(kind, original)
                 # Editing one weight must not sort phrases or materialize absent
                 # defaults in an imported original configuration.
-                self.instance.config = {
+                updated = {
                     **original,
                     **{key: value for key, value in validated.items() if value != previous.get(key)},
                 }
+                if kind == 'ml':
+                    # Explicitly clearing a selected model/context must not leave
+                    # obsolete keys behind through the legacy preservation merge.
+                    for key in ('model_sha256', 'context'):
+                        if key not in validated:
+                            updated.pop(key, None)
+                self.instance.config = updated
             else:
                 self.instance.config = validated
         except (ValueError, TypeError, KeyError) as exc:

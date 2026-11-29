@@ -1,0 +1,70 @@
+{
+  "pack-ru2-financial-plans": {
+    "concrete_internal_plan": {
+      "positive_hypotheses": [
+        "Письмо раскрывает конкретные внутренние финансовые показатели будущих периодов: ожидаемые доходы, расходы, инвестиции, потребность в деньгах, остатки, дефицит или источники финансирования организации.",
+        "The message reveals actual figures or decisions from an internal company financial forecast, planned spending, investment funding or cash-flow scenario, even when confidentiality is not explicitly stated."
+      ],
+      "excluding_hypotheses": [],
+      "combine": "max",
+      "aggregation": "max",
+      "threshold": 0.25
+    },
+    "specific_vs_discussion": {
+      "positive_hypotheses": [
+        "В тексте раскрываются конкретные непубличные финансовые планы, прогнозные значения или решения о будущих вложениях и финансировании самой организации."
+      ],
+      "excluding_hypotheses": [
+        "Текст только обсуждает методику, запрашивает будущий расчет или пересказывает уже опубликованную отчетность и не раскрывает конкретных внутренних финансовых планов."
+      ],
+      "combine": "subtract",
+      "aggregation": "max",
+      "threshold": 0.25
+    }
+  },
+  "pack-ru2-pricing": {
+    "concrete_deal_terms": {
+      "positive_hypotheses": [
+        "В письме раскрыты реальные индивидуально согласованные или предложенные условия конкретной сделки: цена, ставка, срок оплаты, отсрочка, скидка, бесплатная услуга, исключение из типовых условий или распределение доходов.",
+        "В письме раскрывается внутренний предел переговоров по цене, допустимая уступка, себестоимость, маржа, наценка или расчет экономики конкретной сделки.",
+        "The message reveals specific nonstandard negotiated commercial terms for a particular customer, supplier or contract, or the company's private pricing and negotiation limits, even without words such as discount or confidential."
+      ],
+      "excluding_hypotheses": [],
+      "combine": "max",
+      "aggregation": "max",
+      "threshold": 0.1
+    },
+    "specific_vs_generic": {
+      "positive_hypotheses": [
+        "Письмо раскрывает конкретные индивидуальные коммерческие условия сделки либо внутреннюю себестоимость, маржу, предел торга или ценовую стратегию организации; это не просто упоминание цены или обсуждение условий."
+      ],
+      "excluding_hypotheses": [
+        "Письмо содержит только общедоступные стандартные цены, обычный чек, методический пример, запрос условий без самих условий или общие правила ценообразования и не раскрывает индивидуальные или внутренние параметры сделки."
+      ],
+      "combine": "subtract",
+      "aggregation": "max",
+      "threshold": 0.1
+    },
+    "local_trade_economics": {
+      "positive_hypotheses": [
+        "В тексте указано конкретное коммерческое условие сделки с клиентом, поставщиком или партнером: индивидуальная ставка, предел торга, цена за единицу, условия оплаты, бесплатная часть услуги, доля дохода либо внутренняя экономика сделки.",
+        "The text reveals a concrete negotiated deal parameter, an internal purchasing or selling price, cost breakdown or negotiation boundary, even if it is only a single sentence among unrelated financial or operational information."
+      ],
+      "excluding_hypotheses": [],
+      "combine": "max",
+      "aggregation": "max",
+      "threshold": 0.1
+    },
+    "deal_disclosure_vs_operations": {
+      "positive_hypotheses": [
+        "Раскрыт конкретный непубличный параметр сделки или ее внутренней экономики: предложенная цена или ставка, допустимая уступка, особый график оплаты, освобождение от платы, доля дохода, закупочная цена, себестоимость или маржа."
+      ],
+      "excluding_hypotheses": [
+        "В отрывке только описаны стандартные публичные тарифы, техническая терминология, возврат или комплектность имущества, исправление ошибочного начисления, обычное исполнение уже согласованного договора или запрос условий без раскрытия конкретных непубличных параметров сделки."
+      ],
+      "combine": "subtract",
+      "aggregation": "max",
+      "threshold": 0.1
+    }
+  }
+}

@@ -1,3 +1,10 @@
+# Native detection integration handoff
+
+For the five-model runtime release candidate and second-PC build/import/acceptance
+instructions, see [docs/DETECTION-HANDOFF.md](docs/DETECTION-HANDOFF.md).
+Local validation and limitations: [docs/DETECTION-INTEGRATION-VALIDATION.md](docs/DETECTION-INTEGRATION-VALIDATION.md).
+Research settings are not enabled automatically; Trainer is not a runtime dependency.
+
 # MICE
 
 Пассивный анализ копий почты: Django + HTMX, Celery, RabbitMQ,

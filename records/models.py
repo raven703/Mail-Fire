@@ -252,6 +252,7 @@ class Category(models.Model):
     description = models.TextField(default="")
     mode = models.CharField(max_length=24, default="ml")
     match_mode = models.CharField(max_length=8, default="any")
+    combination = models.JSONField(default=dict)
     active = models.BooleanField(default=True)
     keywords = models.JSONField(default=list)
     reference = models.ForeignKey(

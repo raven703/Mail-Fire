@@ -133,6 +133,11 @@ def infer_horizon(job):
     run(job)
 
 
+def import_models(job):
+    from records.trainer_views import run_import
+    run_import(job)
+
+
 def analyze_message(job):
     from pipeline.analysis import analyze
 
@@ -140,6 +145,7 @@ def analyze_message(job):
 
 
 handlers = {
+    'models.import': ('neural', import_models),
     'horizon.infer': ('neural', infer_horizon),
     "analysis.analyze": ("analysis", analyze_message),
     "neural.infer": ("neural", infer_optional),

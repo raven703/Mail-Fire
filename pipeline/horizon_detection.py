@@ -25,9 +25,10 @@ def schedule(message, key):
 
 
 def evaluate_documents(parts, config, ml_predictions=(), *, cached=None, references=()):
+    from functools import partial
+
     from app.categories import evaluate_groups
     from app.horizon import MAX_PAIRS, MAX_WINDOWS, analyze_document, score_pairs
-    from functools import partial
 
     device = config.get("settings", {}).get("horizon_detection", {}).get("device", "cpu")
 
@@ -50,8 +51,11 @@ def evaluate_documents(parts, config, ml_predictions=(), *, cached=None, referen
         local_ml = [p for p in ml_predictions if p.get("document_id", "body") == identifier]
         for p in local_ml:
             scores.setdefault(p["category"], []).append(p)
-        engines = {"keywords", "regex", "horizon"}
-        if local_ml:
+        flags = config.get('settings', {}).get('detectors', {})
+        engines = {"keywords", "regex"}
+        if flags.get('horizon', False):
+            engines.add('horizon')
+        if local_ml and flags.get('ml', True):
             engines.add("ml")
         # Full category ANY/ALL evaluated per source, with all applicable evidence.
         local_references = [

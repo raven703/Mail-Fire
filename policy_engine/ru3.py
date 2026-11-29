@@ -101,6 +101,8 @@ def upgrade(*, backup_dir, apply=False):
     with connection.cursor() as cursor:
         cursor.execute("LOCK TABLE categories, category_rules, policies, settings IN SHARE ROW EXCLUSIVE MODE")
     marker = Setting.objects.filter(pk="dlp_rulepack").first()
+    if Setting.objects.filter(pk='dlp_ru4_managed').exists() or (marker and marker.value.get('name') == 'RU4'):
+        raise ValueError('Managed RU4 installed; RU3 bootstrap is prohibited')
     if marker and marker.value.get("sha256") == digest:
         return {"applied": False, "already_applied": True, "sha256": digest}
     if marker:

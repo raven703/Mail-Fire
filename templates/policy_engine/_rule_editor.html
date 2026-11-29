@@ -3,6 +3,15 @@
 <div data-rule-kind="keywords"><label>Режим сопоставления{{ rule.match_type }}</label><label data-rule-phrases>{{ rule.phrases.label }}{{ rule.phrases }}{{ rule.phrases.errors }}</label>{% include 'policy_engine/_weighted_terms.html' %}</div>
 <div data-rule-kind="regex"><label>{{ rule.pattern.label }}{{ rule.pattern }}{{ rule.pattern.errors }}</label><p class="muted">Без групп, альтернатив и неограниченных повторов. Ограниченные повторы — до 32.</p></div>
 <div data-rule-kind="reference"><fieldset><legend>Эталонные документы</legend>{{ rule.reference_ids }}{{ rule.reference_ids.errors }}</fieldset><label>{{ rule.min_similarity.label }}{{ rule.min_similarity }}{{ rule.min_similarity.errors }}</label></div>
-<div data-rule-kind="ml"><label>{{ rule.min_confidence.label }}{{ rule.min_confidence }}{{ rule.min_confidence.errors }}</label><p class="muted">Настройка правила не включает ML inference.</p></div>
+<div data-rule-kind="ml"><label>{{ rule.min_confidence.label }}{{ rule.min_confidence }}{{ rule.min_confidence.errors }}</label>
+{% include 'ui/field.html' with field=rule.model_sha256 %}
+{% include 'ui/field.html' with field=rule.configure_context %}
+{% include 'ui/field.html' with field=rule.text_mode %}
+{% include 'ui/field.html' with field=rule.context_size %}
+{% include 'ui/field.html' with field=rule.overlap %}
+{% include 'ui/field.html' with field=rule.include_subject %}
+{% include 'ui/field.html' with field=rule.ml_aggregation %}
+{% include 'ui/field.html' with field=rule.semantics %}
+<p class="muted">Настройка правила не включает ML inference. Контекст проверяется по фактическим возможностям модели; превышение — явная ошибка. Порог не переносится между способами фрагментации автоматически.</p></div>
 <div data-rule-kind="horizon"><p class="muted">Локальный Zero-shot; настройка не подтверждает доступность модели. До независимой калибровки оставьте выключенным. До 10 гипотез по 600 символов. subtract/product: одна положительная и одна исключающая; остальные режимы — только положительные.</p>{% include 'ui/field.html' with field=rule.positive_hypotheses %}{% include 'ui/field.html' with field=rule.excluding_hypotheses %}{% include 'ui/field.html' with field=rule.horizon_threshold %}{% include 'ui/field.html' with field=rule.combine %}{% include 'ui/field.html' with field=rule.aggregation %}</div>
 <label>{{ rule.exclude_phrases.label }}{{ rule.exclude_phrases }}{{ rule.exclude_phrases.errors }}</label>{% if rule.DELETE %}<span hidden>{{ rule.DELETE }}</span>{% endif %}</div>
