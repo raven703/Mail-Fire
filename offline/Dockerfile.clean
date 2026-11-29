@@ -1,0 +1,28 @@
+# Build from the WORKING source revision, with the PR's context filters applied.
+# DEPENDENCY_IMAGE and BASE_IMAGE must be existing, explicitly pinned LOCAL images.
+# Only installed Python dependencies cross from the donor. No donor rootfs layers,
+# /app source, /root caches, test-data or training reports enter the final image.
+# No pip/uv/apt, model download, CUDA compilation or network access occurs here.
+ARG BASE_IMAGE
+ARG DEPENDENCY_IMAGE
+FROM ${DEPENDENCY_IMAGE} AS dependencies
+FROM ${BASE_IMAGE}
+WORKDIR /app
+ENV UV_NO_CACHE=1 PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+COPY --from=dependencies /app/.venv /app/.venv
+COPY requirements.django.lock ./
+COPY manage.py ./
+COPY scripts/native_resource_probe.sh scripts/native_offline.py scripts/rulepacks.py ./scripts/
+COPY config/rulepacks ./config/rulepacks
+COPY mice ./mice
+COPY identity ./identity
+COPY records ./records
+COPY pipeline ./pipeline
+COPY app ./app
+COPY policy_engine ./policy_engine
+COPY templates ./templates
+COPY static ./static
+RUN useradd --uid 10001 --create-home mice && mkdir /state && chown mice:mice /state
+USER mice
+ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 WANDB_DISABLED=true
+CMD ["python", "-m", "pipeline.worker"]

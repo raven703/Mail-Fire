@@ -1,0 +1,6 @@
+# This service needs exactly two source files and its Dockerfile.
+*
+!Dockerfile
+!.dockerignore
+!server.py
+!validation.py

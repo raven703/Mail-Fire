@@ -5,13 +5,54 @@ import json
 import tarfile
 import tempfile
 import unittest
+import copy
 from pathlib import Path
 from unittest.mock import patch
 
 import build_bundle as builder
+import prepare_clean_context as clean
 
 
 class BuilderTests(unittest.TestCase):
+    def test_clean_context_filter_excludes_testing_and_keeps_management(self):
+        for path in ("app/test_ml.py", "records/tests.py", "Trainer/datasets/train.json",
+                     "app/__pycache__/module.pyc", "test-data/results/report.json"):
+            self.assertFalse(clean.allowed(Path(path)), path)
+        for path in ("records/trainer_views.py", "app/ml_engines.py", "records/management/commands/initialize_mice.py"):
+            self.assertTrue(clean.allowed(Path(path)), path)
+
+    def test_explicit_image_plan_preserves_production_inventory(self):
+        original = {"web": {"Image": "sha256:" + "a" * 64}}
+        before = copy.deepcopy(original)
+        plan = {"web": {"from": original["web"]["Image"], "to": "sha256:" + "b" * 64,
+                        "reason": "clean offline runtime"}}
+        with patch.object(builder, "query", return_value=[{}]):
+            selected, changes = builder.select_export_images(original, plan)
+        self.assertEqual(original, before)
+        self.assertEqual(selected["web"]["Image"], plan["web"]["to"])
+        self.assertEqual(len(changes), 1)
+
+    def test_image_plan_rejects_stale_source_and_mutable_target(self):
+        original = {"web": {"Image": "sha256:" + "a" * 64}}
+        for spec in ({"from": "old", "to": "sha256:" + "b" * 64, "reason": "clean"},
+                     {"from": original["web"]["Image"], "to": "mice-runtime:latest", "reason": "clean"}):
+            with self.assertRaises(RuntimeError):
+                builder.select_export_images(original, {"web": spec})
+
+    def test_dependency_dataset_module_is_not_customer_dataset(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "images.tar"
+            identity = self.image_archive(path, "app/.venv/lib/python3.12/site-packages/datasets/arrow_dataset.py")
+            self.assertEqual(builder.audit_images(path, {identity: {}})["privacy_audit"], "passed")
+
+    def test_runtime_build_has_no_benchmark_copy(self):
+        dockerfile = (builder.ROOT / "Dockerfile.django").read_text()
+        self.assertNotIn("COPY test-data", dockerfile)
+        self.assertNotIn("COPY scripts ./scripts", dockerfile)
+        ignore = (builder.ROOT / ".dockerignore").read_text().splitlines()
+        for entry in ("test-data", "Trainer", "**/datasets", "**/results*", "**/reports"):
+            self.assertIn(entry, ignore)
+
     def test_missing_image_reports_services_without_tag_fallback(self):
         from types import SimpleNamespace
         with patch.object(builder.subprocess, "run", return_value=SimpleNamespace(returncode=1)):

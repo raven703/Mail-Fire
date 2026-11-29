@@ -1,6 +1,7 @@
 """Network-free, read-only packaging of an existing Compose MICE installation."""
 import argparse
 import base64
+import copy
 import fcntl
 import gzip
 import hashlib
@@ -96,6 +97,28 @@ def preflight_images(containers):
         details = "; ".join(identity + " (" + ", ".join(names) + ")" for identity, names in missing.items())
         raise RuntimeError("Deployed images unavailable to Docker image inspect/save: " + details +
                            ". Running container filesystems are not replacement images. Restore exact image archives separately; no tag substitution/build/pull attempted")
+
+
+def select_export_images(containers, plan=None):
+    """Explicit offline-only selection; never change the production containers.
+
+    Each substitution is pinned to both the observed deployment image and the
+    chosen local image. A reason is mandatory and recorded in the manifest.
+    """
+    selected = copy.deepcopy(containers)
+    substitutions = []
+    for name, spec in (plan or {}).items():
+        if name not in containers or set(spec) != {"from", "to", "reason"}:
+            raise RuntimeError("Invalid image selection for service: " + name)
+        if spec["from"] != containers[name]["Image"]:
+            raise RuntimeError("Stale image selection plan: " + name)
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", spec["to"]) or not spec["reason"].strip():
+            raise RuntimeError("Replacement must be a full immutable ID with a reason: " + name)
+        query(["docker", "image", "inspect", spec["to"]])
+        selected[name]["Image"] = spec["to"]
+        substitutions.append({"service": name, **spec})
+        print(f"Explicit OFFLINE-ONLY image selection {name}: {spec['from']} -> {spec['to']} ({spec['reason']})", flush=True)
+    return selected, substitutions
 
 
 def configuration(project, containers):
@@ -270,7 +293,8 @@ def audit_images(path, expected):
                             raise RuntimeError("Unsafe image layer path: " + identity)
                         # OS/library test code is not customer testing output.
                         application_code = name.startswith(("app/scripts/", "app/records/", "app/pipeline/")) and name.endswith(".py")
-                        if member.isfile() and not application_code and not name.startswith(("usr/", "lib/", "bin/", "sbin/")) and forbidden.search(name):
+                        dependency = name.startswith("app/.venv/lib/") and "/site-packages/" in name
+                        if member.isfile() and not application_code and not dependency and not name.startswith(("usr/", "lib/", "bin/", "sbin/")) and forbidden.search(name):
                             raise RuntimeError("Prohibited data in existing image " + identity[:24] + ": " + name +
                                                ". Cannot strip layers without changing images; clean images required")
                 checked[layer] = digest
@@ -350,7 +374,7 @@ with transaction.atomic():
         path.unlink()
 
 
-def build(project=None, output=None):
+def build(project=None, output=None, image_plan=None):
     output = Path(output or ROOT / "dist").resolve()
     output.mkdir(parents=True, exist_ok=True)
     lockpath = output / ".mice-offline-builder.lock"
@@ -363,7 +387,8 @@ def build(project=None, output=None):
             stage.mkdir()
             project, containers = discover(project)
             before = snapshot(containers)
-            preflight_images(containers)
+            selected, substitutions = select_export_images(containers, image_plan)
+            preflight_images(selected)
             source, compose = configuration(project, containers)
             print(f"Discovered {project}: {len(containers)} services; source {source}", flush=True)
             script = (ROOT / "offline/export_config.py").read_text()
@@ -372,7 +397,7 @@ def build(project=None, output=None):
             data = query(["docker", "exec", containers["web"]["Id"], "python", "-c", wrapper])
             export_artifacts(stage, containers, data)
             print(f"Read-only snapshot: {len(data['fixture'])} objects; {len(data['models'])} inference models", flush=True)
-            images, mounts = convert_compose(compose, containers, stage)
+            images, mounts = convert_compose(compose, selected, stage)
             (stage / "compose.offline.json").write_text(json.dumps(compose, indent=2))
             for name in ("install.sh", "start.sh", "stop.sh", "verify.sh", "common.sh", "restore_config.py", "README.md"):
                 shutil.copy2(ROOT / "offline" / name, stage / name)
@@ -385,7 +410,8 @@ def build(project=None, output=None):
             if snapshot(discover(project)[1]) != before:
                 raise RuntimeError("Deployment changed during export; retry for consistent snapshot")
             manifest = {"format": 2, "project": project, "images": images, "models": data["models"],
-                        "mounts": mounts, "verification": verification, "database_read_only": True}
+                        "mounts": mounts, "verification": verification, "database_read_only": True,
+                        "image_substitutions": substitutions}
             (stage / "manifest.json").write_text(json.dumps(manifest, indent=2))
             sums = checksums(stage)
             temporary = Path(work) / "bundle.tar.gz"
@@ -419,9 +445,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", default=os.environ.get("MICE_COMPOSE_PROJECT"))
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--image-plan", type=Path, help="Reviewed JSON service -> {from,to,reason}; offline bundle only")
     args = parser.parse_args()
     try:
-        build(args.project, args.output)
+        build(args.project, args.output, json.loads(args.image_plan.read_text()) if args.image_plan else None)
     except (RuntimeError, OSError, ValueError, KeyError, tarfile.TarError) as exc:
         print(f"OFFLINE BUILD FAILED: {exc}. No new distribution published; previous archives preserved.", file=sys.stderr)
         sys.exit(1)

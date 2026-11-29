@@ -20,6 +20,12 @@ METADATA = {"kind", "title", "enabled", "risk", "priority"}
 
 def load_configuration(snapshot=None, rulepack=None):
     snapshot = Path(snapshot or settings.BASE_DIR / SNAPSHOT)
+    if not snapshot.is_file():
+        raise ValueError(
+            "Historical RU2 snapshot is not shipped in runtime images. "
+            "Provide an explicitly reviewed --snapshot file for historical restoration; "
+            "normal startup and offline configuration import do not require it."
+        )
     rulepack = Path(rulepack or settings.BASE_DIR / RULEPACK)
     source = json.loads(snapshot.read_text())
     pack = json.loads(rulepack.read_text())

@@ -2,6 +2,15 @@
 
 Status: **blocked; no distributable published**. Not a certified clean-host install.
 
+Follow-up preparation: see `COMPLETION_PLAN.md`. Both OCI descriptor digests and
+old image IDs were checked; neither resolves for the four old versions. Six local
+application images were saved/read without mutating Docker, and their layers
+scanned. Parser, frontend, converter and OCR have no prohibited MICE application
+data; runtime and neural share the benchmark snapshot ancestor. Dependency package
+APIs named datasets are not treated as customer/trainer datasets. Thirteen safety
+tests now pass. A filtered working-source context and pinned build commands have
+been generated; no clean image build or production restart has been performed.
+
 Source: Compose project `mice`, `/home/user/Mice/mice-rc2/source`.
 Discovery found 19 services. Read-only configuration export found 202 allowed
 objects and five selected inference models. Bounded binary transfer completed;

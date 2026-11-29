@@ -8,6 +8,16 @@
 ./offline/build.sh --project mice --output /absolute/path/to/releases
 ```
 
+For explicitly reviewed **offline-only** image replacements, use
+`./offline/build.sh --project mice --image-plan /absolute/path/selection.json`.
+The JSON maps service names to `{"from": "sha256:...", "to": "sha256:...", "reason": "..."}`.
+Both IDs must be full and the source must match the inspected running deployment.
+Mutable target tags and stale plans are rejected; substitutions are printed and
+recorded in the distribution manifest. No production image/container is modified.
+See `offline/COMPLETION_PLAN.md` for the current inventory, clean dependency-reuse
+Dockerfile and minimal zero-production-restart completion steps. The context
+preparer only creates local files and prints builds; it never executes them.
+
 Prerequisites: Python 3 standard library, Docker daemon read access, Compose,
 and a running MICE web container. Docker/Compose must already be installed on
 the destination too; this bundle does not redistribute the host operating system
