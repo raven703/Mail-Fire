@@ -1,57 +1,63 @@
-# Working-host validation, 2026-11-29
+# Packaging result — 2026-11-29
 
-Status: **blocked; no distributable published**. Not a certified clean-host install.
+Status: **archive created and technically verified**. No offline installation or
+application functional certification was performed, as requested by the user.
 
-Follow-up preparation: see `COMPLETION_PLAN.md`. Both OCI descriptor digests and
-old image IDs were checked; neither resolves for the four old versions. Six local
-application images were saved/read without mutating Docker, and their layers
-scanned. Parser, frontend, converter and OCR have no prohibited MICE application
-data; runtime and neural share the benchmark snapshot ancestor. Dependency package
-APIs named datasets are not treated as customer/trainer datasets. Thirteen safety
-tests now pass. A filtered working-source context and pinned build commands have
-been generated; no clean image build or production restart has been performed.
+- Archive: `/home/user/Mice-offline-auto/dist/MICE-offline-linux-amd64.tar.gz`
+- Size: 5,357,664,297 bytes (4.99 GiB).
+- SHA-256: `a415faf0d87dc7ce34a161eda64143a0101522953982581e5ed88a34ce1deded`
+- 8 release images, 97 distinct layers: digest and prohibited-path audits passed.
+- 202 allowlisted fixture objects, exported READ ONLY.
+- Five selected inference artifacts: 2 RuBERT, 2 SetFit, 1 TF-IDF, binary files
+  stored once with per-file SHA-256. Neural artifact ZIP integrity/weights checked.
+- RapidOCR detector, Cyrillic recognizer and classifier weights present in OCR image.
+- Horizon, Semantic and LLM are disabled in deployed flags; weights absent and
+  explicitly not included. Enabling these requires separately supplied local models.
+- Final archive read back completely; all packaged file SHA-256 values matched.
+- No pytest/unittest, application/library/model startup, inference, test containers,
+  trial deployment, production migrations or DB writes performed.
+- Working container IDs/images/start times unchanged against prior inventory.
 
-Source: Compose project `mice`, `/home/user/Mice/mice-rc2/source`.
-Discovery found 19 services. Read-only configuration export found 202 allowed
-objects and five selected inference models. Bounded binary transfer completed;
-the working web remained running/healthy with restart count zero.
+## Release images (full local immutable IDs)
 
-Eight standard-library unit tests pass, Python compilation and shell syntax checks
-pass. `git diff --check` passes. Docker image/tag inventories and container IDs /
-start times were unchanged by validation. No builds, pulls, migrations, pruning,
-service restarts, image tags, volume copies or database writes were performed.
+- `mice-offline-release/runtime:3461fe6012b4afaf6bc7`
+  `sha256:382dcc7634364be8422155f60df5d93a8bdfbae78802f16f5013777c40c9ee52`
+- `mice-offline-release/converter:11cf44d3c60b50f0909c`
+  `sha256:11cf44d3c60b50f0909c458b4203f535814918b8da61fd6a4daa5206b4564972`
+- `mice-offline-release/db:b513c48566e4777cd337`
+  `sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd`
+- `mice-offline-release/frontend:72d64b71097ca5b6837d`
+  `sha256:72d64b71097ca5b6837d893cf78fd82d0c42163fc10929b7759c08e34c047bd3`
+- `mice-offline-release/neural:60c0ea14c2e902edc5c7`
+  `sha256:3b513ae1e894ef095da23bb02e800791a1e88ff59d79aeb03757b0fcb5e4e9b8`
+- `mice-offline-release/ocr-parser:38b2a6f411a2599c7cdd`
+  `sha256:38b2a6f411a2599c7cdda4f52d2ea24e148de419ce01e8a0cc5dbd23df73bcfa`
+- `mice-offline-release/parser:40506a95f2cfb0bd93c5`
+  `sha256:40506a95f2cfb0bd93c5240eaaabc53a78118514ccf2788b6a1e6925015a7ece`
+- `mice-offline-release/rabbitmq:a3afd4d8dcae7d2baccc`
+  `sha256:a3afd4d8dcae7d2baccc92500da74516057ed3babb7d37cf405715bb7c798660`
 
-## Blocking source inventory
+## Model artifact checksums
 
-Four deployed image IDs cannot be inspected/saved by the current Docker daemon:
+- rubert: `66d3a4369dea7962944c6b0452749c6eccb429bd6214aeea2daa24c38ce37123` (108745353 bytes)
+- setfit: `58bc941463ee873713016e0366a724aa36d6cc4ce90af19a69584ced6ea95f76` (108754730 bytes)
+- tfidf: `63da6192db76315996800c19ced1f4b6d602cf20b4dc277d0624fc1118e69cfb` (3545012 bytes)
+- rubert: `8617ba0545f07ebb0bcddff32e03c72632314f150fb9889ce9907f639eaa0dbf` (108744654 bytes)
+- setfit: `442e46eec0bb9ddf4590e24103404e084dba1f0e3a1ad1070deb60c900cbf196` (108755992 bytes)
 
-- `5f634e5114e8…`: frontend
-- `35a22e1d619d…`: ingestion/detection/beat/policy/publisher/analysis/ocr/
-  extraction/maintenance/notifications/migrate
-- `31e10d672c63…`: parser
-- `bd47f55a2d34…`: converter
+## Limitations
 
-Running containers referencing an image do not guarantee the image is still
-exportable. Current mutable tags must not silently substitute other versions.
-The final builder fails during preflight before exporting configuration.
+No claim of successful installation/inference is made. Acceptance on a separate
+Linux amd64 offline host is delegated to the recipient. Python/base layer lineage
+matches the installed dependency donors, but native import/runtime compatibility
+was not functionally tested. No production reference documents are exported.
+Training workers/services are not included. Packaging is offline and uses existing
+local base/donor/service images; it cannot bootstrap missing dependencies from
+nothing. Reproducibility means pinned recorded content/selection, not byte-identical
+timestamps across configuration snapshots.
 
-An independent read-only save/audit of the existing web runtime also identifies
-`app/test-data/results-benchmark350-20261123/config.json` in an image layer.
-`Dockerfile.django` explicitly copies that file. The strict no-testing-results
-requirement therefore cannot currently be met by exporting this image unchanged.
-The audit supports compressed OCI layers and legacy uncompressed Docker layers.
-
-Resolution requires separately approved restoration of exact missing images and
-a decision about the benchmark configuration baked into runtime images. This PR
-does not rebuild, sanitize or alter those production images. No archive size or
-SHA-256 can be reported because publishing an incomplete/prohibited bundle is
-intentionally refused.
-
-## Remaining scope before release certification
-
-Run the builder through full image export/audit and final archive readback after
-the source inventory is corrected. Test installation on a separate offline Docker
-host. Broader model-mount formats, deduplication between mounted weights and image
-layers, and runtime completeness of optional Horizon/semantic/OCR checkpoints need
-additional fixtures and end-to-end validation; they are not certified by the
-current eight safety tests. The implementation must remain draft until then.
+The first attempt used an older already-loaded audit implementation and correctly
+refused publication for OCI index/config identity mismatch. The next attempt
+refused publication because unordered Docker mount lists compared unequal. The
+current implementation resolves OCI index identities and sorts mounts by target;
+neither fix bypasses digest/privacy checks. Final build completed successfully.

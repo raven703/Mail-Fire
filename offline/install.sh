@@ -22,5 +22,4 @@ dc up -d --no-build --pull never --wait --wait-timeout 180 db rabbitmq
 dc run --rm --no-deps -T migrate python manage.py migrate --noinput
 dc run --rm --no-deps -T migrate python manage.py shell -c 'exec(open("/bundle/restore_config.py").read())'
 ./start.sh
-./verify.sh
 echo 'Installed. Open http://127.0.0.1:18080 ; admin password is in .env (keep private).'

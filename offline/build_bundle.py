@@ -79,7 +79,8 @@ def discover(project=None):
 
 
 def snapshot(containers):
-    return {n: [c["Id"], c["Image"], c["State"]["StartedAt"], c["Mounts"]] for n, c in containers.items()}
+    return {n: [c["Id"], c["Image"], c["State"]["StartedAt"],
+                sorted(c["Mounts"], key=lambda mount: mount["Destination"])] for n, c in containers.items()}
 
 
 def preflight_images(containers):
@@ -95,8 +96,8 @@ def preflight_images(containers):
             missing[identity] = [name]
     if missing:
         details = "; ".join(identity + " (" + ", ".join(names) + ")" for identity, names in missing.items())
-        raise RuntimeError("Deployed images unavailable to Docker image inspect/save: " + details +
-                           ". Running container filesystems are not replacement images. Restore exact image archives separately; no tag substitution/build/pull attempted")
+        raise RuntimeError("Selected release images unavailable to Docker image inspect/save: " + details +
+                           ". Supply compatible local dependency/release images; historical images are not restored")
 
 
 def select_export_images(containers, plan=None):
@@ -147,6 +148,8 @@ def safe_environment(current):
             result[key] = "${" + SECRETS[key] + "}"
         elif key == "MICE_BROKER_URL":
             result[key] = "amqp://mice:${MICE_RABBIT_PASSWORD}@rabbitmq:5672/mice"
+        elif key == "MICE_CLAMAV_HOST" and value:
+            raise RuntimeError("External ClamAV service is not part of the offline deployment")
         elif re.search(r"password|secret|token|credential|api.?key", key, re.I):
             raise RuntimeError("Unapproved credential key: " + key)
         else:
@@ -193,7 +196,8 @@ def convert_compose(compose, containers, stage):
             if key in {"devices", "secrets"} and service.get(key):
                 raise RuntimeError("Unsupported deployment feature: " + key)
             service.pop(key, None)
-        service.update(image=c["Image"], pull_policy="never", platform="linux/amd64")
+        service.update(image=c.get("ReleaseTag", c["Image"]), pull_policy="never", platform="linux/amd64")
+        images[c["Image"]]["tag"] = c.get("ReleaseTag", c["Image"])
         current = dict(v.split("=", 1) for v in c["Config"]["Env"] if "=" in v)
         service["environment"] = safe_environment({k: current.get(k, str(v or ""))
                                                    for k, v in service.get("environment", {}).items()})
@@ -244,25 +248,33 @@ def convert_compose(compose, containers, stage):
 
 def audit_images(path, expected):
     """Validate image/config/layer digests and inspect even deleted lower-layer data."""
-    forbidden = re.compile(r"(^|/)(\.env(?:\.[^/]*)?|id_rsa|id_ed25519|datasets?|attachments?|"
+    forbidden = re.compile(r"(^|/)(\.env(?:\.[^/]*)?|id_rsa|id_ed25519|test-data|Trainer|reports?|datasets?|attachments?|"
                            r"incidents?|maildir|benchmark[^/]*|results[^/]*|training\.json|trainer_state\.json)(/|$)|\.(eml|msg|mbox)$", re.I)
     with tarfile.open(path, "r:*") as archive:
         members = set(archive.getnames())
         # Docker's containerd store can identify an image by OCI manifest digest,
         # rather than the legacy configuration digest. Verify those blobs too.
         expected_configs = set()
-        for identity in expected:
+        def resolve_config(identity):
             blob = "blobs/sha256/" + identity.removeprefix("sha256:")
-            if blob in members:
-                raw = archive.extractfile(blob).read()
-                if "sha256:" + hashlib.sha256(raw).hexdigest() != identity:
-                    raise RuntimeError("OCI image identity mismatch")
-                metadata = json.loads(raw)
-                expected_configs.add(metadata.get("config", {}).get("digest", identity))
-            else:
-                expected_configs.add(identity)
+            if blob not in members:
+                return {identity}
+            raw = archive.extractfile(blob).read()
+            if "sha256:" + hashlib.sha256(raw).hexdigest() != identity:
+                raise RuntimeError("OCI identity checksum mismatch")
+            meta = json.loads(raw)
+            if "manifests" in meta:
+                result = set()
+                for child in meta["manifests"]:
+                    platform = child.get("platform", {})
+                    if platform.get("os") == "linux" and platform.get("architecture") == "amd64":
+                        result.update(resolve_config(child["digest"]))
+                return result
+            return {meta.get("config", {}).get("digest", identity)}
+        for identity in expected:
+            expected_configs.update(resolve_config(identity))
         manifests = json.load(archive.extractfile("manifest.json"))
-        found, checked = set(), {}
+        found, checked, inventories = set(), {}, []
         for entry in manifests:
             config_data = archive.extractfile(entry["Config"]).read()
             identity = "sha256:" + hashlib.sha256(config_data).hexdigest()
@@ -271,10 +283,12 @@ def audit_images(path, expected):
             diffs = config.get("rootfs", {}).get("diff_ids", [])
             if len(entry["Layers"]) != len(diffs):
                 raise RuntimeError("Image layer count mismatch: " + identity)
+            inventory = set()
             for layer, diff in zip(entry["Layers"], diffs):
                 if layer in checked:
-                    if checked[layer] != diff:
+                    if checked[layer][0] != diff:
                         raise RuntimeError("Inconsistent shared layer digest")
+                    inventory.update(checked[layer][1])
                     continue
                 with archive.extractfile(layer) as stream:
                     magic = stream.read(2)
@@ -286,6 +300,7 @@ def audit_images(path, expected):
                         digest = "sha256:" + stream_sha(stream)
                 if digest != diff:
                     raise RuntimeError("Image layer checksum mismatch: " + identity)
+                files = set()
                 with tarfile.open(fileobj=archive.extractfile(layer), mode="r|*") as filesystem:
                     for member in filesystem:
                         name = member.name.lstrip("./")
@@ -297,10 +312,63 @@ def audit_images(path, expected):
                         if member.isfile() and not application_code and not dependency and not name.startswith(("usr/", "lib/", "bin/", "sbin/")) and forbidden.search(name):
                             raise RuntimeError("Prohibited data in existing image " + identity[:24] + ": " + name +
                                                ". Cannot strip layers without changing images; clean images required")
-                checked[layer] = digest
+                        if member.isfile() and member.size > 0:
+                            files.add(name)
+                checked[layer] = (digest, files)
+                inventory.update(files)
+            inventories.append({"tags": entry.get("RepoTags") or [], "config": identity, "files": inventory})
         if found != expected_configs:
             raise RuntimeError("Docker save identities differ from deployed images")
-    return {"images": len(found), "layers": len(checked), "privacy_audit": "passed"}
+    return {"images": len(found), "layers": len(checked), "privacy_audit": "passed",
+            "inventories": inventories}
+
+
+def required_models(containers, data, verification, stage):
+    """Presence only. Never imports model libraries or performs inference."""
+    result = list(data["models"])
+    envs = {n: dict(v.split("=", 1) for v in c["Config"]["Env"] if "=" in v) for n, c in containers.items()}
+    for engine, variable in (("horizon", "MICE_HORIZON_INFERENCE_ENABLED"), ("semantic", "MICE_SEMANTIC_INFERENCE_ENABLED"),
+                             ("llm", "MICE_LLM_INFERENCE_ENABLED")):
+        enabled = any(e.get(variable, "false").lower() == "true" for e in envs.values())
+        if not enabled:
+            result.append({"engine": engine, "required": False, "reason": "Disabled in deployed configuration; no weights added"})
+            continue
+        if engine == "llm":
+            raise RuntimeError("Enabled LLM requires an explicit local model adapter; external services are prohibited")
+        if engine == "semantic" and "semantic" not in containers:
+            raise RuntimeError("Semantic inference enabled but semantic worker/model image is missing")
+        service = "neural" if engine == "horizon" else "semantic"
+        variable = "MICE_HORIZON_MODEL_PATH" if engine == "horizon" else "EMBEDDING_CACHE_DIR"
+        default = "/opt/horizon" if engine == "horizon" else "/opt/embedding-models"
+        target = envs.get(service, {}).get(variable, default)
+        paths = []
+        for mount in containers[service]["Mounts"]:
+            if target == mount["Destination"] or target.startswith(mount["Destination"] + "/"):
+                folder = Path(mount["Source"]) / target.removeprefix(mount["Destination"]).lstrip("/")
+                paths += [str(p) for p in folder.rglob("*") if p.is_file() and p.stat().st_size]
+        for image in verification["inventories"]:
+            if containers[service].get("ReleaseTag") in image["tags"]:
+                paths += [p for p in image["files"] if p.startswith(target.lstrip("/") + "/")]
+        if not any(p.endswith((".safetensors", ".onnx", "pytorch_model.bin")) for p in paths):
+            raise RuntimeError("Required " + engine + " weights missing at deployed model location")
+        result.append({"engine": engine, "required": True, "storage": "deployed-model-mount-or-image"})
+    if "ocr-parser" in containers:
+        tag = containers["ocr-parser"]["ReleaseTag"]
+        files = set().union(*(i["files"] for i in verification["inventories"] if tag in i["tags"]))
+        backend = envs["ocr-parser"].get("OCR_BACKEND", "rapidocr")
+        if backend == "rapidocr":
+            needed = ("cyrillic_PP-OCRv5_rec_mobile.onnx", "ch_ppocr_mobile_v2.0_cls_mobile.onnx")
+            if not all(any(p.endswith("/rapidocr/models/" + n) for p in files) for n in needed) or not any("/rapidocr/models/" in p and "_det_" in p and p.endswith(".onnx") for p in files):
+                raise RuntimeError("Required RapidOCR detector/recognizer/classifier weights missing in release image")
+            weights = sorted(p for p in files if "/rapidocr/models/" in p and p.endswith(".onnx"))
+        elif backend == "paddleocr":
+            weights = sorted(p for p in files if p.startswith("opt/ocr-models/") and p.endswith((".pdmodel", ".pdiparams")))
+            if len(weights) < 6:
+                raise RuntimeError("Required PaddleOCR weights missing")
+        else:
+            raise RuntimeError("Unsupported deployed OCR backend for offline presence validation: " + backend)
+        result.append({"engine": backend, "required": True, "storage": "image", "files": weights})
+    return result
 
 
 def validate_compose(stage):
@@ -352,7 +420,10 @@ with transaction.atomic():
                     raise RuntimeError("Unsafe/corrupt model archive")
                 if not any(n.endswith((".safetensors", "pytorch_model.bin")) for n in names):
                     raise RuntimeError("Missing neural weights")
-        binary.unlink()
+        destination = stage / "models" / "database" / (model["sha256"] + ".weights")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        binary.replace(destination)
+        model["file"] = destination.relative_to(stage).as_posix()
     by_id = {m["id"]: m for m in data["models"]}
     with (stage / "config.json").open("w") as stream:
         stream.write("[")
@@ -361,12 +432,8 @@ with transaction.atomic():
                 stream.write(",")
             if obj["model"] == "records.mlmodel":
                 model = by_id[obj["pk"]]
-                obj["fields"]["artifact"] = "OFFLINE_BINARY_PLACEHOLDER"
-                prefix, suffix = json.dumps(obj, ensure_ascii=False).split("OFFLINE_BINARY_PLACEHOLDER")
-                stream.write(prefix)
-                with (stage / (model["sha256"] + ".b64")).open() as src:
-                    shutil.copyfileobj(src, stream)
-                stream.write(suffix)
+                obj["fields"]["artifact"] = ""
+                json.dump(obj, stream, ensure_ascii=False)
             else:
                 json.dump(obj, stream, ensure_ascii=False)
         stream.write("]")
@@ -382,15 +449,24 @@ def build(project=None, output=None, image_plan=None):
         raise RuntimeError("Unsafe builder lock")
     with lockpath.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for previous in output.glob(".mice-offline-work-*"):
+            marker = previous / ".builder-owned"
+            if previous.is_dir() and not previous.is_symlink() and marker.is_file() and marker.read_text() == "mice-offline-v2":
+                shutil.rmtree(previous)
         with tempfile.TemporaryDirectory(prefix=".mice-offline-work-", dir=output) as work:
+            (Path(work) / ".builder-owned").write_text("mice-offline-v2")
             stage = Path(work) / NAME
             stage.mkdir()
             project, containers = discover(project)
             before = snapshot(containers)
-            selected, substitutions = select_export_images(containers, image_plan)
-            preflight_images(selected)
             source, compose = configuration(project, containers)
             print(f"Discovered {project}: {len(containers)} services; source {source}", flush=True)
+            from release_images import prepare_release
+            selected, substitutions, source_hash = prepare_release(source, containers, work)
+            if image_plan:
+                selected, extra = select_export_images(selected, image_plan)
+                substitutions += extra
+            preflight_images(selected)
             script = (ROOT / "offline/export_config.py").read_text()
             wrapper = ('import os; os.environ.setdefault("DJANGO_SETTINGS_MODULE","mice.settings"); '
                        'import django; django.setup(); exec(' + repr(script) + ')')
@@ -403,15 +479,16 @@ def build(project=None, output=None, image_plan=None):
                 shutil.copy2(ROOT / "offline" / name, stage / name)
                 if name.endswith(".sh"):
                     (stage / name).chmod(0o755)
-            validate_compose(stage)
-            print(f"Saving {len(images)} existing image IDs; no tagging/build/pull", flush=True)
-            run(["docker", "save", "-o", str(stage / "images.tar"), *sorted(images)])
+            print(f"Saving {len(images)} pinned release images", flush=True)
+            run(["docker", "save", "-o", str(stage / "images.tar"), *sorted({v['tag'] for v in images.values()})])
             verification = audit_images(stage / "images.tar", images)
+            model_manifest = required_models(selected, data, verification, stage)
+            verification.pop("inventories")
             if snapshot(discover(project)[1]) != before:
                 raise RuntimeError("Deployment changed during export; retry for consistent snapshot")
-            manifest = {"format": 2, "project": project, "images": images, "models": data["models"],
+            manifest = {"format": 2, "project": project, "images": images, "models": model_manifest,
                         "mounts": mounts, "verification": verification, "database_read_only": True,
-                        "image_substitutions": substitutions}
+                        "image_substitutions": substitutions, "source_sha256": source_hash}
             (stage / "manifest.json").write_text(json.dumps(manifest, indent=2))
             sums = checksums(stage)
             temporary = Path(work) / "bundle.tar.gz"
@@ -433,10 +510,17 @@ def build(project=None, output=None, image_plan=None):
                 if seen != set(sums):
                     raise RuntimeError("Incomplete final archive")
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            archive = output / f"{NAME}-{stamp}-{os.getpid()}.tar.gz"
+            archive = output / f"{NAME}.tar.gz"
             digest = sha(temporary)
+            if archive.exists():
+                previous = output / f"{NAME}.previous-{stamp}-{os.getpid()}.tar.gz"
+                os.link(archive, previous)
+                old_sum = archive.with_name(archive.name + ".sha256")
+                if old_sum.exists():
+                    previous.with_name(previous.name + ".sha256").write_text(sha(previous) + "  " + previous.name + "\n")
             os.replace(temporary, archive)
             archive.with_name(archive.name + ".sha256").write_text(digest + "  " + archive.name + "\n")
+            (output / "last-release-manifest.json").write_text(json.dumps(manifest, indent=2))
             print(json.dumps({"archive": str(archive), "bytes": archive.stat().st_size,
                               "sha256": digest, "verification": verification}, indent=2), flush=True)
 
