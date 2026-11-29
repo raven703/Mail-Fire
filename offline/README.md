@@ -1,54 +1,80 @@
 # MICE offline Linux amd64
 
-Reference host: Docker Engine 29.6.1, Compose plugin 5.3.0.
+## One-command build on the working installation
 
-Build on the trusted staging host: `python3 offline/build_bundle.py` from the
-repository root. The `offline/` directory is currently maintained in the
-PR #40 feature branch rather than `main`; use that version on the staging
-host. The repository root must contain the Compose configuration used for
-image selection. Verify it matches the running Compose project.
+```sh
+./offline/build.sh
+# Only if several MICE installations exist:
+./offline/build.sh --project mice --output /absolute/path/to/releases
+```
 
-The builder automatically removes only its dedicated previous staging
-directory (and refuses to remove unexpected files). An existing complete
-archive is retained as a timestamped backup before the new archive replaces
-it. If the build fails, the previous complete archive remains available.
+Prerequisites: Python 3 standard library, Docker daemon read access, Compose,
+and a running MICE web container. Docker/Compose must already be installed on
+the destination too; this bundle does not redistribute the host operating system
+or Docker packages. No network is used by the builder. No pip installation needed.
 
-It reads the running web application's database in a repeatable-read, read-only
-transaction. It does not stop, recreate or write to production services.
+The builder identifies MICE via Compose container labels; reads the actual
+deployment Compose files; selects only deployed services and their immutable
+image IDs, including stopped migration services. It exports existing images by ID
+without tagging, building, pulling, loading or creating Docker objects. Mutable
+tags may differ from the images actually running: this is intentional.
 
-Transfer `dist/MICE-offline-linux-amd64.tar.gz` and its `.sha256` file. Check the
-archive checksum, extract it, enter the extracted directory and run `./install.sh`.
-Docker, Compose, POSIX shell, coreutils and tar must already be available. Allow
-at least 35 GB free disk and sufficient RAM for concurrent CPU model inference.
-Open http://127.0.0.1:18080, user `admin`. The generated password is in the private
-`.env` file. For remote access use an SSH tunnel or a separately configured TLS
-reverse proxy. This package does not configure public HTTP access.
+Configuration is read in PostgreSQL repeatable-read READ ONLY transactions.
+Only categories, live rules, nonarchived policies, explicitly approved global
+settings, and selected/active eligible inference models are exported. Dataset
+foreign keys and evaluation metrics are removed. User preferences, accounts,
+integration destinations, secrets, histories, reference documents, messages,
+attachments and incidents are not exported. Reference-backed categories fail
+closed instead of silently losing their reference material.
 
-`./start.sh`, `./stop.sh` and `./verify.sh` operate only on the installation's
-randomly generated `mice-offline-*` project. Stop preserves all installation data.
-An interrupted installation may need manual repair: do not delete `.env` and
-regenerate credentials for existing database volumes. No Docker prune is used.
+Model hashes come from live ML rules and publication records. Self-contained
+RuBERT/SetFit ZIPs are transferred in bounded chunks and verified locally without
+loading pickle weights or running inference in production. They are stored once
+in the configuration fixture, not duplicated as inference-history artifacts.
+Read-only declared model mounts are discovered from Docker, never by scanning
+benchmark/trainer directories. Embedded image weights are not copied separately.
+Unknown mount types/files, external endpoints and unsupported dependencies fail
+closed. Training-only services not deployed on the source are not added.
 
-All application networks are internal. Only nginx also joins an edge bridge,
-because Docker does not publish host ports for internal-only networks. Thus this
-is application-worker egress isolation, not an air-gapped Docker daemon. A full
-host-disconnected, empty-daemon installation must be tested separately.
+All exported image layers (including deleted lower-layer files) are checked for
+prohibited application data. Image config IDs and uncompressed layer hashes are
+verified against Docker-save metadata. An existing image containing prohibited
+data cannot be sanitized without changing the image, so the build **fails** and
+explains which image/path needs a separately approved clean replacement.
+The builder never repairs/rebuilds production images itself. This structural
+audit is not a forensic guarantee against deliberately concealed secrets.
 
-The bundle contains categories, live category rules, policies, approved current
-settings, immutable inference artifacts if present, trained model artifacts if
-present, and separately discovered on-disk RuBERT/SetFit models. No users/password
-hashes, messages, attachments, incidents, analysis output, audit, datasets,
-training reports, configuration backups or migration history are exported.
-UI preferences retain their opaque user keys; old user accounts are not restored.
-External integrations cannot work offline and require new target-side credentials.
-Models present only as files are included but are not automatically published as
-active DB models. Existing active detector switches are preserved.
+Compose is validated without starting containers. All files receive SHA-256
+checksums; the compressed archive is read back and each payload verified before
+publication. Each successful release gets a unique timestamped filename and
+checksum under `dist/`. Existing archives are never replaced/deleted. A lock
+prevents concurrent builds. Only the current invocation's private temporary
+directory is removed on normal completion/failure; SIGKILL remnants are left
+untouched rather than risking unrelated data deletion.
 
-Verification checks Django configuration, health, empty operational tables,
-Horizon CPU logits, RuBERT/SetFit local encoding, and RapidOCR initialization.
-These are smoke checks, not OCR accuracy, full detector coverage, security audit,
-or end-to-end mail processing certification. Surya image/models are included but
-Surya recognition quality is not certified by these checks.
+## Transfer and install
 
-Build artifacts and exported customer configuration stay out of Git. Review
-configuration and model provenance before distributing to another organization.
+Transfer the `.tar.gz` and `.sha256`, run `sha256sum -c ARCHIVE.sha256`, extract,
+enter the distribution and run `./install.sh`. The installer, **on the new host
+only**, loads images, creates an isolated random `mice-offline-*` project, fresh
+volumes and credentials, applies migrations, restores configuration, and starts
+the existing MICE architecture. It never reuses source volume names or passwords.
+Do not run installation scripts against the source deployment.
+
+Open `http://127.0.0.1:18080`; generated administrator password is in private `.env`.
+Docker/Compose, POSIX shell and coreutils must already exist. Plan disk space for
+both archive and extracted images, and model inference RAM. `start.sh`, `stop.sh`
+and `verify.sh` target only the isolated destination project. The source build
+does not test a clean-host installation: that requires a separate host/daemon.
+
+Application networks have no egress; only frontend joins the publishing edge
+network. Model libraries are explicitly offline. External integrations require
+separate destination-side configuration and are excluded from the fixture.
+
+## Developer checks
+
+```sh
+python3 -m unittest discover -s offline -p test_bundle.py -v
+```
+
+Generated bundles and exported configuration must never be committed to Git.

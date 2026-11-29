@@ -1,40 +1,91 @@
-"""Dependency-free safety checks for a generated staging directory."""
+"""Standard-library safety regression tests; no Docker/DB mutations."""
+import hashlib
+import io
 import json
+import tarfile
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-STAGE = Path(__file__).resolve().parents[1] / "dist/MICE-offline-linux-amd64"
+import build_bundle as builder
 
 
-@unittest.skipUnless(STAGE.exists(), "Build the distribution first")
-class BundleTests(unittest.TestCase):
-    def test_compose_is_portable_and_never_builds(self):
-        config = json.loads((STAGE / "compose.offline.json").read_text())
-        self.assertNotIn("/home/", json.dumps(config))
-        for name, service in config["services"].items():
-            self.assertNotIn("build", service)
-            self.assertNotIn("container_name", service)
-            self.assertEqual(service["pull_policy"], "never")
-            if name != "frontend":
-                self.assertNotIn("ports", service)
-        for name, network in config["networks"].items():
-            if name != "edge":
-                self.assertTrue(network["internal"])
+class BuilderTests(unittest.TestCase):
+    def test_missing_image_reports_services_without_tag_fallback(self):
+        from types import SimpleNamespace
+        with patch.object(builder.subprocess, "run", return_value=SimpleNamespace(returncode=1)):
+            with self.assertRaisesRegex(RuntimeError, "web.*no tag substitution"):
+                builder.preflight_images({"web": {"Image": "sha256:missing"}})
 
-    def test_only_allowed_database_models(self):
-        allowed = {"category", "categoryrule", "policy", "setting", "mlmodel", "inferenceartifact"}
-        for obj in json.loads((STAGE / "config.json").read_text()):
-            self.assertIn(obj["model"], {"records." + name for name in allowed})
-            if obj["model"] == "records.category":
-                self.assertIsNone(obj["fields"]["reference"])
+    def test_credentials_are_templates(self):
+        env = builder.safe_environment({"DJANGO_SECRET_KEY": "live-secret",
+                                       "POSTGRES_PASSWORD": "live-password",
+                                       "MICE_BROKER_URL": "amqp://live:password@rabbitmq/mice"})
+        self.assertNotIn("live", json.dumps(env))
+        self.assertEqual(env["POSTGRES_PASSWORD"], "${MICE_DB_PASSWORD}")
 
-    def test_no_host_secrets_or_training_reports(self):
-        self.assertFalse((STAGE / ".env").exists())
-        self.assertFalse(list((STAGE / "models").rglob("training.json")))
-        self.assertFalse((STAGE / "models/horizon/training").exists())
-        self.assertFalse((STAGE / "models/horizon/eval").exists())
-        for name in ("install", "start", "stop", "verify"):
-            self.assertTrue((STAGE / (name + ".sh")).stat().st_mode & 0o111)
+    def test_external_endpoint_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "External endpoint"):
+            builder.safe_environment({"MICE_PARSER_URL": "https://external.invalid"})
+
+    def test_unknown_credentials_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "credential"):
+            builder.safe_environment({"CUSTOM_API_KEY": "private"})
+
+    def test_model_mount_rejects_dataset_and_symlink(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, target = Path(folder) / "source", Path(folder) / "target"
+            source.mkdir()
+            target.mkdir()
+            (source / "dataset").mkdir()
+            with self.assertRaisesRegex(RuntimeError, "Unsafe model"):
+                builder.copy_models(source, target)
+            (source / "dataset").rmdir()
+            (source / "weights.bin").symlink_to("/etc/passwd")
+            with self.assertRaisesRegex(RuntimeError, "Unsafe model"):
+                builder.copy_models(source, target)
+
+    def image_archive(self, path, filename):
+        layer = io.BytesIO()
+        with tarfile.open(fileobj=layer, mode="w") as archive:
+            info = tarfile.TarInfo(filename)
+            info.size = 4
+            archive.addfile(info, io.BytesIO(b"data"))
+        raw = layer.getvalue()
+        config = json.dumps({"rootfs": {"diff_ids": ["sha256:" + hashlib.sha256(raw).hexdigest()]}}).encode()
+        identity = "sha256:" + hashlib.sha256(config).hexdigest()
+        manifest = json.dumps([{"Config": "config.json", "Layers": ["layer.tar"]}]).encode()
+        with tarfile.open(path, "w") as archive:
+            for name, content in (("config.json", config), ("manifest.json", manifest), ("layer.tar", raw)):
+                info = tarfile.TarInfo(name)
+                info.size = len(content)
+                archive.addfile(info, io.BytesIO(content))
+        return identity
+
+    def test_image_audit_rejects_test_results_in_lower_layer(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "images.tar"
+            identity = self.image_archive(path, "app/test-data/results-benchmark/config.json")
+            with self.assertRaisesRegex(RuntimeError, "Prohibited data"):
+                builder.audit_images(path, {identity: {}})
+
+    def test_image_audit_accepts_application_code(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "images.tar"
+            identity = self.image_archive(path, "app/records/models.py")
+            self.assertEqual(builder.audit_images(path, {identity: {}})["privacy_audit"], "passed")
+
+    def test_failed_build_preserves_previous_archive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)
+            previous = output / "old.tar.gz"
+            previous.write_bytes(b"previous release")
+            with patch.object(builder, "discover", side_effect=RuntimeError("missing project")):
+                with self.assertRaises(RuntimeError):
+                    builder.build(output=output)
+            self.assertEqual(previous.read_bytes(), b"previous release")
+            self.assertFalse(list(output.glob(".mice-offline-work-*")))
 
 
 if __name__ == "__main__":
