@@ -97,3 +97,32 @@ class AuthCutoverTests(TestCase):
         user.is_active = False
         user.save()
         self.assertIsNone(authenticate(username="analyst", password="test-password"))
+
+
+class TrainerImportNavigationTests(TestCase):
+    """Boosted workspace links must receive a complete #mice-content response."""
+
+    def setUp(self):
+        admin = User.objects.create_user("trainer-nav-admin", "test-password", role="admin")
+        self.client.force_login(admin)
+        session = self.client.session
+        session["mice_access_version"] = admin.access_version
+        session.save()
+
+    def test_boosted_get_contains_workspace_and_navigation_can_continue(self):
+        response = self.client.get("/models/import/", HTTP_HX_REQUEST="true",
+                                   HTTP_HX_TARGET="mice-content")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="mice-content"')
+        self.assertContains(response, 'id="trainer-import"')
+        self.assertContains(response, 'id="workspace-navigation"')
+
+    def test_import_form_post_returns_fragment_only_for_its_own_target(self):
+        response = self.client.post("/models/import/", {}, HTTP_HX_REQUEST="true",
+                                    HTTP_HX_TARGET="trainer-import")
+        self.assertEqual(response.status_code, 400)
+        self.assertContains(response, 'Импорт обученных моделей', status_code=400)
+        self.assertNotContains(response, 'id="mice-content"', status_code=400)
+        response = self.client.post("/models/import/", {}, HTTP_HX_REQUEST="true",
+                                    HTTP_HX_TARGET="mice-content")
+        self.assertContains(response, 'id="mice-content"', status_code=400)
