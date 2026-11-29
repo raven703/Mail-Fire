@@ -11,18 +11,19 @@ from app.trainer_package import MAX_FILE, MAX_MANIFEST, check_versions, inspect_
 from records.models import Category, MLModel
 
 
-def check_categories(meta):
+def check_categories(meta, *, check_runtime=True):
     labels = set(meta["categories"])
     missing = labels - set(Category.objects.filter(pk__in=labels).values_list("pk", flat=True))
     if missing:
         raise ValueError(f"Create categories first: {sorted(missing)}")
-    check_versions(meta)
+    if check_runtime:
+        check_versions(meta)
 
 
-def preview(source):
+def preview(source, *, check_runtime=True):
     manifest = inspect_package(source)
     for meta in manifest["models"]:
-        check_categories(meta)
+        check_categories(meta, check_runtime=check_runtime)
     return manifest
 
 
@@ -71,5 +72,7 @@ def import_models(source, selected=None, *, trusted=False, commit=False, name="M
         return []
     with transaction.atomic():
         return [MLModel.objects.create(engine=meta["engine"], category_id=meta["category_id"],
-                name=name, artifact=raw, metrics=meta["metrics"], eligible=meta["eligible"], active=False)
+                name=f"{name}: {meta['engine']} {meta['category_id'] or 'global'}", artifact=raw,
+                metrics={**meta['metrics'], 'artifact_sha256': meta['artifact_sha256'],
+                         'versions': meta['versions'], 'format': meta.get('format', 1)}, eligible=meta["eligible"], active=False)
                 for meta, raw in entries]

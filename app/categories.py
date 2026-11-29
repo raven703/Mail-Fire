@@ -133,8 +133,14 @@ def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=N
     if rule.kind == "ml":
         prediction = ml_scores.get(category.id)
         predictions = prediction if isinstance(prediction, list) else [prediction] if prediction else []
+        predictions = [p for p in predictions if
+                       (not config.get('model_sha256') or p.get('model_sha256') == config['model_sha256'])
+                       and (p.get('rule_id') == rule.id if config.get('model_sha256') else not p.get('rule_id'))]
         return [dict(_make_finding(category, rule, "", "custom-ml", confidence=p["confidence"]),
-                     ml_engine=p.get("engine"), model_id=p.get("model_id")) for p in predictions
+                     ml_engine=p.get("engine"), model_id=p.get("model_id"),
+                     model_sha256=p.get('model_sha256'), fragments=p.get('fragments', []),
+                     excerpt=max(p.get('fragments', []), key=lambda c: c['score'], default={}).get('excerpt', ''),
+                     threshold=config.get('min_confidence', .7)) for p in predictions
                 if p["matched"] and p["confidence"] >= float(config.get("min_confidence", .7))]
     if rule.kind == "horizon":
         prediction = ml_scores.get("horizon:" + rule.id)
@@ -146,6 +152,57 @@ def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=N
                      **{k:v for k,v in prediction.items() if k not in {"matched"}}}]
         return []
     return []
+
+
+def _priority(bucket, text, references, ml_scores, available, prepared, compiled):
+    from app.detector_combination import decide, validate
+    category = bucket['category']
+    rules = {r.id: r for r in bucket['rules'] if getattr(r, 'enabled', True) and not getattr(r, 'deleted_at', None)}
+    try:
+        config = validate(getattr(category, 'combination', {}), rules)
+    except ValueError:
+        return []
+    scores, evidence = {}, {}
+    for key in ('leader', 'supporter'):
+        rule = rules[config[key]]
+        if rule.kind not in available:
+            continue
+        if rule.kind == 'ml':
+            values = ml_scores.get(category.id, [])
+            values = values if isinstance(values, list) else [values]
+            values = [p for p in values if p and
+                      (not rule.config.get('model_sha256') or p.get('model_sha256') == rule.config['model_sha256'])
+                      and (p.get('rule_id') == rule.id if rule.config.get('model_sha256') else not p.get('rule_id'))]
+            if not values:
+                continue
+            best = max(values, key=lambda p: p['confidence'])
+            score = best['confidence']
+            hit = dict(_make_finding(category, rule, '', 'custom-ml', confidence=score),
+                       model_id=best.get('model_id'), ml_engine=best.get('engine'),
+                       model_sha256=best.get('model_sha256'), fragments=best.get('fragments', []))
+        elif rule.kind == 'horizon':
+            prediction = ml_scores.get('horizon:' + rule.id)
+            if not prediction:
+                continue
+            score = prediction['confidence']
+            hit = {**_make_finding(category, rule, prediction.get('excerpt', ''), 'custom-horizon', confidence=score),
+                   **{k: v for k, v in prediction.items() if k != 'matched'}}
+        else:
+            hits = _hits(rule, category, text, references, ml_scores, prepared=prepared, compiled=compiled)
+            score = max((h.get('confidence') if h.get('confidence') is not None else 1. for h in hits), default=0.)
+            hit = hits[0] if hits else None
+        scores[rule.id], evidence[rule.id] = score, hit
+    matched, reason = decide(scores, config)
+    if not matched:
+        return []
+    output = []
+    for identifier in (config['leader'], config['supporter']):
+        if identifier == config['supporter'] and reason == 'leading_above_upper':
+            continue
+        hit = evidence.get(identifier)
+        if hit:
+            output.append({**hit, 'combination': {'mode': 'priority', 'config': config, 'scores': scores, 'reason': reason}})
+    return output
 
 
 def custom_findings(session, text, *, references=(), ml_scores=None, available_engines=None):
@@ -175,13 +232,20 @@ def evaluate_groups(groups, text, *, references=(), ml_scores=None, available_en
         category, rules = bucket["category"], bucket["rules"]
         if not getattr(category, "active", True) or category.mode in {"builtin", "label"}:
             continue
+        if category.match_mode == 'priority':
+            result.extend(_priority(bucket, text, references, ml_scores, available_engines, prepared, compiled)[:30])
+            if len(result) >= MAX_FINDINGS:
+                return result[:MAX_FINDINGS]
+            continue
         hits = []
+        decisions = {}
         all_good = True
         for rule in rules:
             if not getattr(rule, "enabled", True) or getattr(rule, "deleted_at", None):
                 continue
             if rule.kind not in available_engines:
                 all_good = False
+                decisions[rule.id] = {'available': False, 'matched': False}
                 continue
             rule_hits = _hits(rule, category, text, references, ml_scores, prepared=prepared, compiled=compiled)
             if normalized and rule.kind in {"keywords", "regex"}:
@@ -195,9 +259,14 @@ def evaluate_groups(groups, text, *, references=(), ml_scores=None, available_en
                             rule_hits.append(mapped)
             if not rule_hits:
                 all_good = False
+            decisions[rule.id] = {'available': True, 'matched': bool(rule_hits),
+                                  'score': max((h.get('confidence') if h.get('confidence') is not None else 1.
+                                                for h in rule_hits), default=None)}
             hits.extend(rule_hits)
         if hits and (category.match_mode == "any" or all_good):
-            result.extend(hits[:30])
+            result.extend({**h, 'combination': {'mode': category.match_mode, 'scores': decisions,
+                           'reason': 'any_detector_matched' if category.match_mode == 'any' else 'all_selected_matched'}}
+                          for h in hits[:30])
         if len(result) >= MAX_FINDINGS:
             return result[:MAX_FINDINGS]
     return result

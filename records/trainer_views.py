@@ -1,5 +1,6 @@
 """Two-step package import; preview stores only a digest in the session."""
 import hashlib
+import io
 
 from django.http import HttpResponseForbidden
 from django.shortcuts import render
@@ -33,14 +34,56 @@ def trainer_import(request):
                 if request.POST.get("trust") != "yes":
                     return HttpResponseForbidden("Требуется явное подтверждение доверия")
                 selected = None if request.POST.get("all") == "yes" else request.POST.getlist("models")
-                imported = import_models(uploaded, selected, trusted=True, commit=True)
+                from django.db import transaction
+
+                from pipeline.services import enqueue
+                from records.models import Audit, InferenceArtifact
+                # Web has no torch/SetFit dependency. Recheck bounded metadata,
+                # then run trusted CPU deserialization on the existing worker.
+                manifest = preview(uploaded, check_runtime=False)
+                available = {m['id'] for m in manifest['models']}
+                selected = available if selected is None else set(selected)
+                if not selected or selected - available:
+                    raise ValueError('Select valid models')
+                uploaded.seek(0)
+                raw = uploaded.read(MAX_TOTAL+1)
+                with transaction.atomic():
+                    InferenceArtifact.objects.get_or_create(pk=checksum, defaults={'data': raw})
+                    job = enqueue('models.import', {'sha256': checksum, 'selected': sorted(selected),
+                        'actor': request.user.pk}, 'model-import:' + checksum + ':' + str(request.user.pk))
+                    Audit.objects.create(actor=request.user.pk, action='model_import_requested', target=str(job.pk),
+                                         details={'sha256': checksum, 'models': sorted(selected)})
                 request.session.pop("trainer_preview", None)
-                context["success"] = f"Импортировано неактивных моделей: {len(imported)}. Активация выполняется вручную."
+                context['success'] = f'Импорт поставлен в штатную neural-очередь: {job.pk}. Результат — в Операциях; модели появятся неактивными после CPU-проверки.'
             else:
-                context["manifest"] = preview(uploaded)
+                context["manifest"] = preview(uploaded, check_runtime=False)
                 request.session["trainer_preview"] = checksum
         except (OSError, ValueError, KeyError, TypeError) as exc:
             context["error"] = str(exc)
             status = 400
     template = "records/trainer_import_content.html" if request.headers.get("HX-Request") else "records/trainer_import.html"
     return render(request, template, context, status=status)
+
+
+def run_import(job):
+    """Idempotent fenced model import on the existing neural worker, never web."""
+    from django.db import transaction
+
+    from pipeline.services import finish, locked_current
+    from records.models import Audit, InferenceArtifact
+    row = InferenceArtifact.objects.get(pk=job.payload['sha256'])
+    raw = bytes(row.data)
+    if hashlib.sha256(raw).hexdigest() != job.payload['sha256']:
+        raise ValueError('Import snapshot checksum mismatch')
+    from identity.models import User
+    actor = User.objects.get(pk=job.payload['actor'])
+    if not actor.is_active or not actor.has_perm('identity.administer'):
+        raise ValueError('Import authorization was revoked')
+    # Fence the trusted import and its writes together. One local operator job,
+    # not mail-path inference; rollback on failure leaves no partial model rows.
+    with transaction.atomic():
+        locked_current(job.pk, job.token)
+        imported = import_models(io.BytesIO(raw), job.payload['selected'], trusted=True, commit=True)
+        Audit.objects.create(actor=job.payload['actor'], action='models_imported', target=str(job.pk),
+                             details={'sha256': job.payload['sha256'], 'model_ids': [m.pk for m in imported]})
+        finish(job.pk, job.token, {'model_ids': [m.pk for m in imported], 'active': False})

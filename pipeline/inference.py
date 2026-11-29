@@ -38,17 +38,30 @@ def route(message, key, *, after_semantic=False, after_horizon=False):
         from policy_engine.service import request_evaluation
         request_evaluation(message.pk, 'before-inference:' + key)
         model_snapshots = []
+        config = message.content.analysis.get('configuration_snapshot', {}) if getattr(message, 'content', None) else {}
+        configured_rules = [r for b in config.get('groups', []) for r in b['rules'] if r['kind'] == 'ml' and r['config'].get('model_sha256')]
+        selected_hashes = {r['config']['model_sha256'] for r in configured_rules}
         if enabled("ml"):
-            for row in MLModel.objects.filter(active=True).order_by("pk"):
+            candidates = MLModel.objects.all() if selected_hashes else MLModel.objects.filter(active=True)
+            for row in candidates.order_by("pk"):
                 data = bytes(row.artifact)
                 sha = hashlib.sha256(data).hexdigest()
+                if not row.active and (sha not in selected_hashes or not row.eligible):
+                    continue
                 InferenceArtifact.objects.get_or_create(pk=sha, defaults={"data": data})
-                model_snapshots.append({"id": row.pk, "engine": row.engine, "category_id": row.category_id,
+                model_snapshots.append({"id": row.pk, "engine": row.engine, "category_id": row.category_id, 'active': row.active,
                                         "metrics": row.metrics, "sha256": sha})
         snapshot = {
             "models": model_snapshots,
             "settings": {row.pk: row.value for row in Setting.objects.filter(pk__in=["llm_analyzer", "normalizer"])},
         }
+        if configured_rules:
+            snapshot['ml_rules'] = configured_rules
+            missing = selected_hashes - {m['sha256'] for m in model_snapshots}
+            if missing:
+                snapshot['missing_models'] = sorted(missing)
+        if getattr(message, 'subject', ''):
+            snapshot['subject'] = message.subject
         from records.models import Category
 
         snapshot["categories"] = list(Category.objects.filter(active=True).values("id", "name", "mode"))
@@ -66,6 +79,8 @@ def run(job):
     source = Content.objects.get(pk=job.payload["content_id"])
     analysis = {**source.analysis}
     findings, errors, predictions = [], [], []
+    errors.extend({'engine': 'ml', 'model_sha256': sha, 'error': 'configured_model_unavailable'}
+                  for sha in snapshot.get('missing_models', []))
     if enabled(engine):
         if engine == "ml":
             from app.ml_runtime import infer_models
@@ -76,11 +91,14 @@ def run(job):
                 if row is None or hashlib.sha256(bytes(row.data)).hexdigest() != metadata["sha256"]:
                     errors.append({"model_id": metadata["id"], "error": "snapshot_artifact_unavailable"})
                     continue
-                models.append(SimpleNamespace(id=metadata["id"], engine=metadata["engine"],
+                models.append(SimpleNamespace(id=metadata["id"], engine=metadata["engine"], active=metadata.get('active', True),
                                               category_id=metadata["category_id"], metrics=metadata["metrics"], artifact=bytes(row.data)))
             from pipeline.semantic_detection import documents
             for identifier, filename, document_text in documents(source, job.payload['message_id']):
-                local, failures = infer_models(models, document_text)
+                if snapshot.get('ml_rules'):
+                    local, failures = infer_models(models, document_text, rules=snapshot['ml_rules'], subject=snapshot.get('subject', ''))
+                else:
+                    local, failures = infer_models(models, document_text)
                 predictions.extend({**p, 'document_id':identifier, 'filename':filename} for p in local)
                 errors.extend({**e, 'document_id':identifier} for e in failures)
             # Preserve original prediction metadata; policy ML rules consume

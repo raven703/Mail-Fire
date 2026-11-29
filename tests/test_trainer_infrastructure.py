@@ -272,8 +272,18 @@ def test_web_admin_preview_import(service, monkeypatch, package):
     assert request.session["trainer_preview"] == digest(package.read_bytes())
     request.POST = QueryDict("action=import&trust=yes&models=m1")
     request.FILES = {"package": SimpleUploadedFile("models.zip", package.read_bytes())}
+    services = ModuleType('pipeline.services')
+    services.enqueue = enqueue = Mock()
+    monkeypatch.setitem(sys.modules, 'pipeline.services', services)
+    models.InferenceArtifact = artifacts = Mock()
+    models.Audit = Mock()
+    request.user.pk = 'admin'
     view.trainer_import(request)
-    assert models.MLModel.objects.create.call_args.kwargs["active"] is False
+    module.infer_models.assert_not_called()
+    models.MLModel.objects.create.assert_not_called()
+    assert enqueue.call_args.args[0] == 'models.import'
+    assert enqueue.call_args.args[1]['selected'] == ['m1']
+    assert artifacts.objects.get_or_create.call_args.kwargs['defaults']['data'] == package.read_bytes()
 
 
 def test_legacy_cli_no_training(service, monkeypatch, tmp_path):

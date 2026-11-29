@@ -34,7 +34,18 @@ def validate_config(kind, config):
             raise ValueError("Выберите уникальные эталоны (1–20)")
         return {"reference_ids": sorted(ids), "min_similarity": number("min_similarity", 0.8, 0.5, 1), "exclude_phrases": excludes}
     if kind == "ml":
-        return {"min_confidence": number("min_confidence", 0.7, 0, 1), "exclude_phrases": excludes}
+        result = {"min_confidence": number("min_confidence", 0.7, 0, 1), "exclude_phrases": excludes}
+        if config.get('model_sha256'):
+            import re
+            if not isinstance(config['model_sha256'], str) or not re.fullmatch('[0-9a-f]{64}', config['model_sha256']):
+                raise ValueError('Invalid model SHA-256')
+            result['model_sha256'] = config['model_sha256']
+        if 'context' in config:
+            from app.ml_context import validate
+            if not config.get('model_sha256'):
+                raise ValueError('Select an exact model for context configuration')
+            result['context'] = validate(config['context'])
+        return result
     if kind != "keywords":
         raise ValueError("Неизвестный тип правила")
     mode = config.get("match_type", "substring")

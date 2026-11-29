@@ -365,18 +365,25 @@ def _load_binary(digest, artifact):
     )
 
 
-def infer_binary(artifact, text, category, threshold):
+def infer_binary(artifact, text, category, threshold, *, options=None, subject=""):
     if len(artifact) > MAX_ARTIFACT:
         raise ValueError("Модель превышает лимит")
     digest = hashlib.sha256(artifact).hexdigest()
     meta, model, tokenizer = _load_binary(digest, artifact)
     if meta["category"] != category:
         raise ValueError("Модель относится к другой категории")
-    score = float(_scores(meta["engine"], model, [text], tokenizer)[0])
+    extra = {}
+    if options is None:
+        score = float(_scores(meta["engine"], model, [text], tokenizer)[0])
+    else:
+        from app.ml_context import predict
+        score, chunks, limit = predict(model, tokenizer, meta['engine'], text, subject, options)
+        extra = {'fragments': chunks, 'model_context_limit': limit, 'context_options': options}
     return {
         "category": category,
         "confidence": score,
         "threshold": threshold,
         "matched": score >= threshold,
         "uncertain": abs(score - threshold) < 0.1,
+        **extra,
     }

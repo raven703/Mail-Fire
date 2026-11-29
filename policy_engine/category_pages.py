@@ -23,6 +23,11 @@ from records.models import Audit, Category, CategoryRule
 
 class CategoryForm(forms.ModelForm):
     confirm_distinct = forms.BooleanField(required=False, label="Это другая категория, несмотря на похожее название")
+    leader = forms.ChoiceField(required=False, label='Ведущий детектор')
+    supporter = forms.ChoiceField(required=False, label='Подтверждающий детектор')
+    upper = forms.FloatField(required=False, min_value=0, max_value=1, label='Верхний порог самостоятельного обнаружения')
+    lower = forms.FloatField(required=False, min_value=0, max_value=1, label='Нижний порог ведущего')
+    support_threshold = forms.FloatField(required=False, min_value=0, max_value=1, label='Порог подтверждения')
 
     def clean_name(self):
         value = self.cleaned_data["name"]
@@ -41,6 +46,12 @@ class CategoryForm(forms.ModelForm):
         if kwargs.get("instance") is None:
             kwargs["instance"] = Category(mode="custom", group_name="Конфиденциальные данные")
         super().__init__(*args, **kwargs)
+        rows = list(CategoryRule.objects.filter(category_id=self.instance.pk, enabled=True).values_list('pk', 'title')) if self.instance.pk else []
+        for key in ('leader', 'supporter'):
+            self.fields[key].choices = [('', '— Выберите правило —')] + rows
+        for key, value in (self.instance.combination or {}).items():
+            if key in self.fields:
+                self.initial[key] = value
         self.fields["description"].required = False
         if self.instance.mode == "rules":
             self.initial["mode"] = "custom"
@@ -50,7 +61,7 @@ class CategoryForm(forms.ModelForm):
         fields = ["name", "group_name", "description", "mode", "match_mode", "active"]
         widgets = {
             "mode": forms.Select(choices=[("custom", "Правила"), ("ml", "ML (выключен)")]),
-            "match_mode": forms.Select(choices=[("any", "Любое правило"), ("all", "Все правила")]),
+            "match_mode": forms.Select(choices=[("any", "Любой детектор — OR"), ("all", "Все выбранные детекторы — AND"), ('priority', 'Приоритетное обнаружение')]),
         }
 
     def clean_mode(self):
@@ -65,9 +76,21 @@ class CategoryForm(forms.ModelForm):
 
     def clean_match_mode(self):
         value = self.cleaned_data["match_mode"]
-        if value not in {"any", "all"}:
+        if value not in {"any", "all", 'priority'}:
             raise forms.ValidationError("Неизвестная логика")
         return value
+
+    def clean(self):
+        values = super().clean()
+        if values.get('match_mode') == 'priority' and not self.errors:
+            from app.detector_combination import validate
+            try:
+                self.instance.combination = validate({k: values.get(k) for k in
+                    ('leader', 'supporter', 'upper', 'lower', 'support_threshold')},
+                    [v for v, _ in self.fields['leader'].choices if v])
+            except ValueError as exc:
+                raise forms.ValidationError(str(exc)) from exc
+        return values
 
 
 class CategoryRuleSet(BaseModelFormSet):
@@ -82,7 +105,7 @@ class CategoryRuleSet(BaseModelFormSet):
 
 CategoryRules = modelformset_factory(
     CategoryRule, form=RuleForm, formset=CategoryRuleSet, extra=0, can_delete=True, min_num=0,
-    max_num=30, validate_max=True, absolute_max=35,
+    max_num=100, validate_max=True, absolute_max=105,
 )
 
 
@@ -173,7 +196,7 @@ def categories(request, category_id=None, rule_id=None):
         if editing_rule:
             if not category:
                 return HttpResponseForbidden("Правила недоступны для этой категории")
-            form = (BuiltinContextRuleForm if context_allowed else RuleForm)(data, instance=rule)
+            form = (BuiltinContextRuleForm if context_allowed else RuleForm)(data, instance=rule or CategoryRule(category=category))
             if data is not None and form.is_valid():
                 with transaction.atomic():
                     current = Category.objects.select_for_update().get(pk=category.pk)
@@ -196,8 +219,14 @@ def categories(request, category_id=None, rule_id=None):
             if data is not None and form.is_valid():
                 needs_rules = form.cleaned_data["mode"] in {"custom", "rules"}
                 if not needs_rules or rules_form.is_valid():
-                    row = save_category(request.user, form, rules_form if needs_rules else None)
-                    return redirect(filtered_url("category-detail", category_id=row.pk))
+                    if form.cleaned_data['match_mode'] == 'priority' and needs_rules:
+                        selected = {f.instance.pk for f in rules_form.forms if f.cleaned_data.get('enabled') and not f.cleaned_data.get('DELETE')}
+                        required = {form.cleaned_data['leader'], form.cleaned_data['supporter']}
+                        if not required <= selected:
+                            form.add_error(None, 'Ведущий и подтверждающий детекторы должны остаться включёнными.')
+                    if not form.errors:
+                        row = save_category(request.user, form, rules_form if needs_rules else None)
+                        return redirect(filtered_url("category-detail", category_id=row.pk))
     rows = Category.objects.order_by("group_name", "name")
     rows = rows.exclude(pk__in=LEGACY_ALIASES).exclude(mode="label")
     if kind == "system":

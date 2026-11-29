@@ -8,7 +8,8 @@ from records.models import CategoryRule
 
 class StructuredRuleTests(SimpleTestCase):
     def form(self, **values):
-        with patch("policy_engine.rule_forms.Reference.objects") as refs:
+        with patch("policy_engine.rule_forms.Reference.objects") as refs, patch('policy_engine.rule_forms.MLModel.objects') as models:
+            models.defer.return_value.order_by.return_value = []
             refs.order_by.return_value.values_list.return_value = [("ref", "Reference")]
             return StructuredRuleForm({"title": "Rule", "risk": 70, "priority": 100, "enabled": "on", **values})
 
