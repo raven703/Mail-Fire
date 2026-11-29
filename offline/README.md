@@ -2,7 +2,17 @@
 
 Reference host: Docker Engine 29.6.1, Compose plugin 5.3.0.
 
-Build on the trusted staging host: `python3 offline/build_bundle.py` from the\nrepository root. The offline/ directory is currently maintained in the PR #40\nfeature branch rather than main; copy/use that version on the staging host.\nThe repository root must contain the Compose configuration used for the\nimage selection. Review its agreement with the running Compose project. The builder automatically removes only its dedicated previous staging directory\n(after refusing unexpected files). An existing complete archive is retained as a\ntimestamped backup before the new archive replaces it. If the build fails, the\nprevious complete archive remains available.
+Build on the trusted staging host: `python3 offline/build_bundle.py` from the
+repository root. The `offline/` directory is currently maintained in the
+PR #40 feature branch rather than `main`; use that version on the staging
+host. The repository root must contain the Compose configuration used for
+image selection. Verify it matches the running Compose project.
+
+The builder automatically removes only its dedicated previous staging
+directory (and refuses to remove unexpected files). An existing complete
+archive is retained as a timestamped backup before the new archive replaces
+it. If the build fails, the previous complete archive remains available.
+
 It reads the running web application's database in a repeatable-read, read-only
 transaction. It does not stop, recreate or write to production services.
 
