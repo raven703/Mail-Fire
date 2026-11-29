@@ -322,3 +322,7 @@ MICE policy. Production integration is a later task.
 
     python -m pytest tests/test_priority_detection.py -q
 
+
+## Moving the entire research workstation
+
+See [TRANSFER.md](TRANSFER.md) for the encrypted GitHub Release handoff of all research inputs, trained weights, base checkpoints, scores and local scripts. The source workstation must publish the actual assets first.
