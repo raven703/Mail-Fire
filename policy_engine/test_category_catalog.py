@@ -105,6 +105,97 @@ class UnifiedCatalogTests(TestCase):
         old = CategoryPicker(policy=True, selected=["RU_INN"])
         self.assertIn("RU_INN", {key for _, choices in old.choices for key, _ in choices})
 
+    def test_category_descriptions_use_readonly_modal_for_all_catalog_rows(self):
+        Category.objects.create(pk="CUSTOM_modal_test", name="Modal test", mode="custom",
+                                group_name="Test", description="Read only description")
+        rows = list(self.client.get("/categories/").context["categories"])
+        self.assertTrue(any(row.mode == "builtin" for row in rows))
+        self.assertTrue(any(row.mode == "custom" for row in rows))
+        for row in rows:
+            with self.subTest(category=row.pk):
+                response = self.client.get(f"/categories/{row.pk}/")
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, 'aria-labelledby="category-description-title"')
+                self.assertContains(response, 'class="editor-dialog category-description-dialog"')
+                self.assertNotContains(response, 'id="category-detail-panel"')
+                self.assertNotContains(response, 'class="primary">Сохранить</button>')
+        response = self.client.get("/categories/PHONE/?kind=system&q=all")
+        self.assertEqual(response.context["category_list_url"], "/categories/?kind=system&q=all")
+        self.assertContains(response, 'Правило контекста')
+        self.assertNotContains(self.client.get("/categories/PHONE/?rule=new"),
+                               'aria-labelledby="category-description-title"')
+        self.assertContains(self.client.get("/categories/CUSTOM_modal_test/?edit=1"),
+                            'aria-labelledby="category-title"')
+
+    def test_category_filters_survive_modal_navigation_and_mutations(self):
+        category = Category.objects.create(pk="CUSTOM_filter_test", name="Filter test",
+                                           mode="custom", group_name="Test")
+        filters = "kind=custom&q=Filter"
+        close_url = "/categories/?" + filters
+        listing = self.client.get(close_url)
+        self.assertContains(listing, "?new=1&amp;kind=custom&amp;q=Filter")
+        self.assertContains(listing, "?edit=1&amp;kind=custom&amp;q=Filter")
+        self.assertContains(listing, "?kind=custom&amp;q=Filter")
+        for path in ("/categories/?new=1&" + filters,
+                     f"/categories/{category.pk}/?edit=1&" + filters,
+                     f"/categories/{category.pk}/?{filters}"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.context["category_list_url"], close_url)
+            self.assertContains(response, 'data-close-url="/categories/?kind=custom&amp;q=Filter"')
+        response = self.client.post(f"/categories/{category.pk}/?{filters}", {"action": "archive"})
+        self.assertRedirects(response, close_url)
+        native_filters = "kind=system&q=RU_SNILS"
+        response = self.client.get("/categories/RU_SNILS/?" + native_filters)
+        self.assertContains(response, "?rule=new&amp;kind=system&amp;q=RU_SNILS")
+        response = self.client.get("/categories/RU_SNILS/?rule=new&" + native_filters)
+        self.assertContains(response, 'data-close-url="/categories/?kind=system&amp;q=RU_SNILS"')
+        data = {"entity": "rule", "title": "Filter context", "kind": "keywords", "risk": "0",
+                "priority": "100", "enabled": "on", "phrases": "sample token",
+                "match_type": "substring"}
+        response = self.client.post("/categories/RU_SNILS/?rule=new&" + native_filters, data)
+        detail_url = "/categories/RU_SNILS/?" + native_filters
+        self.assertRedirects(response, detail_url)
+        rule = CategoryRule.objects.get(category_id="RU_SNILS", config__builtin_context=True)
+        rule_url = f"/categories/RU_SNILS/rules/{rule.pk}/?{native_filters}"
+        response = self.client.get(rule_url)
+        self.assertContains(response, 'data-close-url="/categories/?kind=system&amp;q=RU_SNILS"')
+        response = self.client.post(rule_url, {"action": "delete_context"})
+        self.assertRedirects(response, detail_url)
+
+    def test_builtin_detector_help_covers_visible_catalog(self):
+        from policy_engine.detector_help import builtin_help
+        from app.category_catalog import LEGACY_ALIASES
+        rows = Category.objects.filter(mode="builtin").exclude(pk__in=LEGACY_ALIASES)
+        for row in rows:
+            with self.subTest(category=row.pk):
+                self.assertIsNotNone(builtin_help(row.pk))
+                response = self.client.get(f"/categories/{row.pk}/")
+                self.assertContains(response, "Что обнаруживает")
+                self.assertContains(response, "Как обнаруживает")
+                self.assertContains(response, "Технические подробности")
+        response = self.client.get("/categories/SECRET/")
+        self.assertContains(response, "Gitleaks")
+        self.assertContains(response, "Дополнительные правила контекста")
+        self.assertContains(response, 'title="Дополнительных правил контекста: 0">+0')
+        self.assertContains(response, "Только чтение")
+        category = Category.objects.create(pk="CUSTOM_help_test", name="Help test",
+                                           mode="custom", group_name="Test")
+        self.assertNotContains(self.client.get(f"/categories/{category.pk}/"),
+                               'class="builtin-detector-help"')
+
+    def test_builtin_help_uses_native_rule_source(self):
+        from app.detectors import TEXT_RULES
+        from policy_engine.detector_help import builtin_help
+        for category, pattern, risk in TEXT_RULES:
+            with self.subTest(category=category):
+                native = builtin_help(category)["rules"][0]
+                self.assertEqual(native["pattern"], pattern)
+                self.assertEqual(native["risk"], risk)
+                self.assertContains(self.client.get(f"/categories/{category}/"),
+                                    "Исходное регулярное выражение")
+        self.assertIn("Executable_PE", builtin_help("YARA")["signatures"])
+
     def test_training_labels_require_originals_permission(self):
         self.actor.originals = False
         self.actor.save(update_fields=["originals"])
