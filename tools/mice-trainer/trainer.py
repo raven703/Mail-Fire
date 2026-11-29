@@ -261,6 +261,11 @@ def smoke_data(args):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "priority":
+        import runpy
+
+        module = runpy.run_path(str(Path(__file__).with_name("priority_detection.py")))
+        return module["main"](sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("run-job")

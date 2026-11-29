@@ -1,0 +1,67 @@
+{
+  "pack-ru2-financial-plans": {
+    "score_field": "financial_scores",
+    "leaders": [
+      {
+        "feature": "SetFit"
+      },
+      {
+        "feature": "RuBERT"
+      },
+      {
+        "feature": "TF-IDF"
+      }
+    ],
+    "supporters": [
+      {
+        "feature": "SetFit"
+      },
+      {
+        "feature": "RuBERT"
+      },
+      {
+        "feature": "TF-IDF"
+      },
+      {
+        "feature": "Horizon"
+      }
+    ]
+  },
+  "pack-ru2-pricing": {
+    "score_field": "scores",
+    "leaders": [
+      {
+        "feature": "RuBERT.paragraph.subject+fragment.top2_mean"
+      },
+      {
+        "feature": "RuBERT.tokens128.subject+fragment.top2_mean"
+      },
+      {
+        "feature": "SetFit.whole"
+      },
+      {
+        "feature": "TF-IDF.paragraph.fragment-only.max"
+      }
+    ],
+    "supporters": [
+      {
+        "feature": "SetFit.whole"
+      },
+      {
+        "feature": "RuBERT.paragraph.subject+fragment.top2_mean"
+      },
+      {
+        "feature": "TF-IDF.paragraph.fragment-only.max"
+      },
+      {
+        "feature": "Horizon.specific_vs_generic.whole"
+      },
+      {
+        "feature": "Horizon.local_trade_economics.whole"
+      },
+      {
+        "feature": "RU4.development-P95-rules"
+      }
+    ]
+  }
+}

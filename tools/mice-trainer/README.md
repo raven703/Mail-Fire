@@ -271,3 +271,54 @@ It was not executed against the working database during development.
 
 Never import untrusted pickle/joblib/checkpoints: they can execute code.
 There is intentionally no public upload endpoint or automatic publication.
+
+
+## Priority detection research (replaces equal voting)
+
+Use the new offline module on cached scores, not the old local K-of-N search.
+It is intentionally separate from model training and the production runtime.
+One leading feature per category, one optional corroborating feature from a
+different detector family. A leading score at or above the upper threshold is
+accepted independently; between thresholds it requires corroboration; below
+the lower threshold it is rejected. A supporter alone cannot trigger a
+category. A standalone baseline is always evaluated, and is selected instead
+if no priority configuration improves its development ranking.
+
+Input JSONL: one row per letter with id, group_id, labels, text (or subject
+and body), and numeric score maps. The supplied priority-spec.example.json
+uses the B1000 evaluation cache layout: financial_scores for Financial and
+scores for Pricing. Adapt the B500 iteration-2 cached scores to this layout
+by ID join, preserving exact feature definitions and labels. Do not use
+predicted labels as scores. Missing features, non-finite scores, duplicate
+texts or IDs are errors, never implicit negatives. The adapter for local
+B500 artifacts is not included because those files are not tracked in Git.
+
+Calibrate exclusively on B-500-New development scores. The inspected
+B1000-A-100 is diagnostic only; do not tune on it or call it final holdout.
+Review candidate feature lists before calibration; they are illustrative,
+not proven winners. Keep model/checkpoint, rule-set, hypothesis, tokenization
+and fragment aggregation provenance identical across score caches.
+Supply explicit thresholds per candidate feature if desired; otherwise
+the default 21-point score quantile grid is deterministic. Thresholds are
+raw score cutoffs, NOT probability percentages. The high branch needs
+empirical precision >= 0.95 and at least 10 predictions by default; this
+is a development filter, not a statistical guarantee. The grid is a
+bounded search, not proof of global optimum. Choose no further feature or
+threshold variants after observing the new independent test.
+
+    python tools/mice-trainer/priority_detection.py calibrate --scores /path/to/B500-scores.jsonl --spec tools/mice-trainer/priority-spec.example.json --output /path/to/priority-dev
+    python tools/mice-trainer/priority_detection.py evaluate --scores /path/to/new-independent-scores.jsonl --config /path/to/priority-dev/detection-config.json --output /path/to/priority-holdout
+
+The calibration output contains detection-config.json and report.json
+with best standalone, priority, max recall under target precision,
+high-branch and corroboration metrics. Locked evaluation compares selected,
+standalone and best priority configurations, preserves per-letter decisions
+and reasons, reports category metrics, joint detection and exact target
+label sets. It rejects ID/group/normalized-text overlap with calibration,
+but cannot establish semantic independence or prevent tuning by the caller.
+Report high-branch quality separately on new data. No model or corpus is
+modified. The exported configuration is research-only, not an importable
+MICE policy. Production integration is a later task.
+
+    python -m pytest tests/test_priority_detection.py -q
+
