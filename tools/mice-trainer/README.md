@@ -1,3 +1,37 @@
+# Context and multiscale research (offline, no training)
+
+Run from the existing Trainer checkout/environment. Four trusted local B6000
+artifacts are loaded without changing weights. Output must not already exist.
+
+```bash
+/home/user/.venvs/mice-trainer/bin/python /home/user/Mice-Trainer/tools/mice-trainer/trainer.py multiscale \
+  --device cuda --output /home/user/mice-trainer-data/research/multiscale-context/my-new-run
+/home/user/.venvs/mice-trainer/bin/python /home/user/Mice-Trainer/tools/mice-trainer/multiscale_verify.py \
+  --output /home/user/mice-trainer-data/research/multiscale-context/my-new-run
+```
+
+Defaults point to the existing B6000 model folders, B-500-New development and
+B1000-A-100 diagnostic inputs. Override with `--models`, `--development`,
+`--diagnostic`, and `--previous` as needed. Inputs are hashed and read only.
+All four development runs finish and all configurations/ECDF transforms are
+locked before diagnostic inference starts. Diagnostic scores never tune settings.
+No equal voting or training is performed. A new independent corpus still requires
+a separately locked evaluation; the diagnostic corpus is not a blind holdout.
+
+Contexts 128/256/512/768/1024/1536/2048 include specials and optional subject.
+Token-ID windows cover the body with 50% payload overlap. Transformer word
+embedding hooks verify actual nonpadding IDs, including 2048-token and changed-tail
+probes, and native/explicit scoring parity. The preserved SetFit pooling,
+normalization and classifier head are used. RuBERT bypasses the native helper's
+hard-coded 512-token truncation only in this research module, not in MICE runtime.
+Same-model cross-scale priority is not independent-family corroboration.
+
+Required outputs include `REPORT.md`, `ALL-CONFIGURATIONS.md`, `summary.json`,
+`detection-config.json`, `predictions-all.jsonl`, `errors.jsonl`, model/input audits
+and `SHA256SUMS.json`. The verifier independently recomputes every confusion matrix,
+compares earlier frozen candidates, reports length coverage and best fixed context.
+These configurations are research artifacts, not a native import package.
+
 # MICE Trainer (experimental)
 
 ## Training jobs and deployment packages
