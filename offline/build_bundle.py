@@ -60,7 +60,7 @@ def publish_archive(temp_archive):
             current_checksum.rename(previous.with_name(previous.name + ".sha256"))
         print(f"Previous archive preserved: {previous}", flush=True)
     os.replace(temp_archive, ARCHIVE)
-    current_checksum.write_text(sha(ARCHIVE) + "  " + ARCHIVE.name + "\\n")
+    current_checksum.write_text(sha(ARCHIVE) + "  " + ARCHIVE.name + "\n")
 
 
 def build():
