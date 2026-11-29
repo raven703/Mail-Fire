@@ -326,17 +326,16 @@ def audit_images(path, expected):
 def required_models(containers, data, verification, stage):
     """Presence only. Never imports model libraries or performs inference."""
     result = list(data["models"])
+    # Availability is independent of activation. Never publish the old reduced
+    # package just because both optional inference gates happen to be disabled.
+    for engine in ("horizon", "semantic"):
+        service = "neural" if engine == "horizon" else "semantic"
+        if service not in containers:
+            raise RuntimeError("Full offline package requires " + engine + " worker/model even when disabled")
     envs = {n: dict(v.split("=", 1) for v in c["Config"]["Env"] if "=" in v) for n, c in containers.items()}
-    for engine, variable in (("horizon", "MICE_HORIZON_INFERENCE_ENABLED"), ("semantic", "MICE_SEMANTIC_INFERENCE_ENABLED"),
-                             ("llm", "MICE_LLM_INFERENCE_ENABLED")):
-        enabled = any(e.get(variable, "false").lower() == "true" for e in envs.values())
-        if not enabled:
-            result.append({"engine": engine, "required": False, "reason": "Disabled in deployed configuration; no weights added"})
-            continue
-        if engine == "llm":
-            raise RuntimeError("Enabled LLM requires an explicit local model adapter; external services are prohibited")
-        if engine == "semantic" and "semantic" not in containers:
-            raise RuntimeError("Semantic inference enabled but semantic worker/model image is missing")
+    result.append({"engine": "llm", "required": False, "included": False,
+                   "reason": "External LLM is configured separately; never part of this distribution"})
+    for engine in ("horizon", "semantic"):
         service = "neural" if engine == "horizon" else "semantic"
         variable = "MICE_HORIZON_MODEL_PATH" if engine == "horizon" else "EMBEDDING_CACHE_DIR"
         default = "/opt/horizon" if engine == "horizon" else "/opt/embedding-models"
@@ -461,6 +460,8 @@ def build(project=None, output=None, image_plan=None):
             before = snapshot(containers)
             source, compose = configuration(project, containers)
             print(f"Discovered {project}: {len(containers)} services; source {source}", flush=True)
+            from local_detectors import preflight
+            preflight(source, containers)
             from release_images import prepare_release
             selected, substitutions, source_hash = prepare_release(source, containers, work)
             if image_plan:
