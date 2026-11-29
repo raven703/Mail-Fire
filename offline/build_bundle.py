@@ -1,5 +1,8 @@
 """Build a portable bundle from explicitly selected, existing local images/assets."""
 import hashlib
+import os
+import tempfile
+from datetime import datetime, timezone
 import json
 import shutil
 import subprocess
@@ -9,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGE = ROOT / "dist" / "MICE-offline-linux-amd64"
+ARCHIVE = ROOT / "dist" / "MICE-offline-linux-amd64.tar.gz"
 
 
 def run(*args, **kwargs):
@@ -23,8 +27,44 @@ def sha(path):
     return h.hexdigest()
 
 
+def prepare_stage():
+    """Only clean the fixed builder staging folder, never Docker volumes or user files."""
+    STAGE.parent.mkdir(parents=True, exist_ok=True)
+    if STAGE.is_symlink() or (STAGE.exists() and not STAGE.is_dir()):
+        raise RuntimeError(f"Unsafe staging path: {STAGE}")
+    if STAGE.exists():
+        # This location is dedicated exclusively to generated output.
+        # Refuse to delete a directory that does not resemble our build staging.
+        known = {"install.sh", "build_bundle.py", "config.json", "manifest.json",
+                 "compose.offline.json", "images.tar", "SHA256SUMS", "models",
+                 "README.md", "restore_config.py", "native_resource_probe.sh",
+                 "start.sh", "stop.sh", "verify.sh", "common.sh"}
+        unexpected = {p.name for p in STAGE.iterdir()} - known
+        if unexpected:
+            raise RuntimeError(f"Refusing to remove unexpected staging files: {sorted(unexpected)}")
+        print(f"Removing previous temporary staging directory: {STAGE}", flush=True)
+        shutil.rmtree(STAGE)
+    STAGE.mkdir()
+
+
+def publish_archive(temp_archive):
+    """Replace the public bundle only after a fully successful build."""
+    current_checksum = ARCHIVE.with_name(ARCHIVE.name + ".sha256")
+    if ARCHIVE.exists():
+        suffix = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        previous = ARCHIVE.with_name(f"MICE-offline-linux-amd64.previous-{suffix}.tar.gz")
+        if previous.exists():
+            raise FileExistsError(previous)
+        ARCHIVE.rename(previous)
+        if current_checksum.exists():
+            current_checksum.rename(previous.with_name(previous.name + ".sha256"))
+        print(f"Previous archive preserved: {previous}", flush=True)
+    os.replace(temp_archive, ARCHIVE)
+    current_checksum.write_text(sha(ARCHIVE) + "  " + ARCHIVE.name + "\\n")
+
+
 def build():
-    STAGE.mkdir(parents=True, exist_ok=False)
+    prepare_stage()
     for p in (ROOT / "offline").glob("*.sh"):
         shutil.copy2(p, STAGE / p.name)
         (STAGE / p.name).chmod(0o755)
@@ -67,9 +107,6 @@ def build():
                 source = {"POSTGRES_PASSWORD": "MICE_DB_PASSWORD", "RABBITMQ_DEFAULT_PASS": "MICE_RABBIT_PASSWORD"}.get(key, key)
                 env[key] = "${" + source + "}"
         env.update({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1"})
-        if "MICE_DB_HOST" in env:
-            env["MICE_UNIFIED_ANALYSIS_ENABLED"] = "true"
-            env["MICE_HORIZON_INFERENCE_ENABLED"] = "true"
         if name == "web":
             env["MICE_COOKIE_SECURE"] = "false"
         service["environment"] = env
@@ -115,11 +152,19 @@ def build():
         for path in sorted(STAGE.rglob("*")):
             if path.is_file() and path.name != "SHA256SUMS":
                 f.write(sha(path) + "  " + str(path.relative_to(STAGE)) + "\n")
-    archive = ROOT / "dist/MICE-offline-linux-amd64.tar.gz"
-    with tarfile.open(archive, "w:gz", compresslevel=1) as tar:
-        tar.add(STAGE, arcname=STAGE.name, filter=lambda member: None if Path(member.name).name == ".env" else member)
-    (ROOT / "dist/MICE-offline-linux-amd64.tar.gz.sha256").write_text(sha(archive) + "  " + archive.name + "\n")
-    print(archive, archive.stat().st_size, sha(archive), flush=True)
+    # Build into a temporary archive, leaving the previous good release untouched
+    # if model discovery, Docker export or archive compression fails.
+    with tempfile.NamedTemporaryFile(prefix=".mice-offline-", suffix=".tar.gz",
+                                     dir=ARCHIVE.parent, delete=False) as output:
+        temp_archive = Path(output.name)
+    try:
+        with tarfile.open(temp_archive, "w:gz", compresslevel=1) as tar:
+            tar.add(STAGE, arcname=STAGE.name,
+                    filter=lambda member: None if Path(member.name).name == ".env" else member)
+        publish_archive(temp_archive)
+    finally:
+        temp_archive.unlink(missing_ok=True)
+    print(ARCHIVE, ARCHIVE.stat().st_size, sha(ARCHIVE), flush=True)
 
 
 if __name__ == "__main__":
