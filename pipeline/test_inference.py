@@ -1,5 +1,6 @@
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
+from contextlib import ExitStack, nullcontext
 
 from django.test import SimpleTestCase
 
@@ -7,6 +8,49 @@ from pipeline.inference import enabled, route
 
 
 class InferenceRoutingTests(SimpleTestCase):
+    def check_ml_completion(self, llm_current):
+        from pipeline.inference import run
+
+        source = SimpleNamespace(pk="source", text="synthetic", analysis={}, version="1")
+        content = SimpleNamespace(pk="result")
+        message = MagicMock(pk="message", content_id="source")
+        snapshot = {"models": [], "categories": [], "llm_rule_contract": 1,
+                    "settings": {"llm_analyzer": {"enabled": True}}}
+        job = SimpleNamespace(pk="job", token="token", kind="neural.infer",
+                              payload={"message_id": "message", "content_id": "source", "snapshot": snapshot})
+        calls = MagicMock()
+        with ExitStack() as stack:
+            stack.enter_context(patch("pipeline.inference.enabled", return_value=False))
+            stack.enter_context(patch("pipeline.inference.transaction.atomic", side_effect=nullcontext))
+            stack.enter_context(patch("pipeline.inference.locked_current"))
+            contents = stack.enter_context(patch("pipeline.inference.Content.objects"))
+            contents.get.return_value = source
+            contents.get_or_create.return_value = (content, True)
+            messages = stack.enter_context(patch("pipeline.inference.Message.objects"))
+            messages.select_for_update.return_value.get.return_value = message
+            evaluate = stack.enter_context(patch("policy_engine.service.request_evaluation"))
+            enqueue = stack.enter_context(patch("pipeline.inference.enqueue"))
+            enqueue.return_value = SimpleNamespace(pk="llm-job")
+            evaluate.return_value = SimpleNamespace(pk="policy-job")
+            current = stack.enter_context(patch("pipeline.llm_control.current_matches", return_value=llm_current))
+            stack.enter_context(patch("pipeline.inference.finish"))
+            calls.attach_mock(evaluate, "evaluate")
+            calls.attach_mock(enqueue, "enqueue")
+            run(job)
+            evaluate.assert_called_once_with("message", "inference:job")
+            current.assert_called_once_with(snapshot["settings"]["llm_analyzer"])
+            if llm_current:
+                self.assertEqual([call[0] for call in calls.mock_calls], ["evaluate", "enqueue"])
+                self.assertEqual(enqueue.call_args.args[0], "llm.infer")
+            else:
+                enqueue.assert_not_called()
+
+    def test_ml_evaluates_policies_before_optional_llm(self):
+        self.check_ml_completion(True)
+
+    def test_llm_disabled_after_ml_dispatch_does_not_enqueue(self):
+        self.check_ml_completion(False)
+
     def test_original_any_all_category_semantics_with_ml(self):
         from app.categories import evaluate_groups
 

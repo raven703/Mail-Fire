@@ -9,9 +9,9 @@ class LLMControlTests(SimpleTestCase):
     def test_incomplete_or_disabled_configuration(self):
         self.assertFalse(configured(DEFAULTS))
         options = DEFAULTS | {"enabled": True, "allow_external_content": True,
-            "base_url": "https://llm.test/v1", "model": "test", "routing": "selected"}
-        self.assertFalse(configured(options))
-        self.assertTrue(configured(options | {"categories": ["category"]}))
+            "base_url": "https://llm.test/v1", "model": "test"}
+        self.assertTrue(configured(options))
+        self.assertTrue(configured(options | {"categories": []}))
         self.assertFalse(valid_base_url("http://llm.test/v1"))
         self.assertFalse(valid_base_url("https://user:pass@llm.test/v1"))
 
@@ -19,7 +19,7 @@ class LLMControlTests(SimpleTestCase):
     @patch("pipeline.llm_control.configuration")
     def test_revocation_and_endpoint_change(self, config, gate):
         options = DEFAULTS | {"enabled": True, "allow_external_content": True,
-            "base_url": "https://llm.test/v1", "model": "test", "routing": "uncertain"}
+            "base_url": "https://llm.test/v1", "model": "test"}
         config.return_value = options
         self.assertTrue(current_matches(options))
         config.return_value = options | {"allow_external_content": False}
@@ -28,7 +28,7 @@ class LLMControlTests(SimpleTestCase):
         self.assertFalse(current_matches(options))
 
     @patch("pipeline.llm_control.finish")
-    @patch("pipeline.llm_control.analyze_configured", return_value=([], []))
+    @patch("pipeline.llm_control.score_rules", return_value=({}, []))
     @patch("pipeline.llm_control.deployment_allowed", return_value=True)
     @patch("pipeline.llm_control.configuration")
     def test_probe_uses_only_synthetic_data_even_when_analysis_disabled(self, config, gate, analyze, finish):
@@ -37,7 +37,7 @@ class LLMControlTests(SimpleTestCase):
         job = SimpleNamespace(pk="job", token="token", payload={"fingerprint": fingerprint(options)})
         run_probe(job)
         self.assertIn("Synthetic connectivity check", analyze.call_args.args[0])
-        self.assertEqual(analyze.call_args.args[1], [])
+        self.assertEqual(analyze.call_args.args[1][0]["id"], "connectivity-test")
         finish.assert_called_once_with("job", "token", {"status": "OK", "error": ""})
         analyze.reset_mock()
         config.return_value = options | {"model": "changed"}

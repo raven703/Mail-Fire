@@ -142,6 +142,11 @@ def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=N
                      excerpt=max(p.get('fragments', []), key=lambda c: c['score'], default={}).get('excerpt', ''),
                      threshold=config.get('min_confidence', .7)) for p in predictions
                 if p["matched"] and p["confidence"] >= float(config.get("min_confidence", .7))]
+    if rule.kind == "llm":
+        prediction = ml_scores.get("llm:" + rule.id)
+        if prediction and prediction["confidence"] >= float(config.get("min_confidence", .75)):
+            return [llm_finding(category, rule, prediction)]
+        return []
     if rule.kind == "horizon":
         prediction = ml_scores.get("horizon:" + rule.id)
         if (
@@ -152,6 +157,13 @@ def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=N
                      **{k:v for k,v in prediction.items() if k not in {"matched"}}}]
         return []
     return []
+
+
+def llm_finding(category, rule, prediction):
+    hit = _make_finding(category, rule, "", "custom-llm", confidence=prediction["confidence"])
+    hit.update(reason=prediction.get("reason", ""), llm_model=prediction.get("model", ""),
+               threshold=rule.config.get("min_confidence", .75))
+    return hit
 
 
 def _priority(bucket, text, references, ml_scores, available, prepared, compiled):
@@ -180,6 +192,12 @@ def _priority(bucket, text, references, ml_scores, available, prepared, compiled
             hit = dict(_make_finding(category, rule, '', 'custom-ml', confidence=score),
                        model_id=best.get('model_id'), ml_engine=best.get('engine'),
                        model_sha256=best.get('model_sha256'), fragments=best.get('fragments', []))
+        elif rule.kind == 'llm':
+            prediction = ml_scores.get('llm:' + rule.id)
+            if prediction is None:
+                continue
+            score = prediction['confidence']
+            hit = llm_finding(category, rule, prediction)
         elif rule.kind == 'horizon':
             prediction = ml_scores.get('horizon:' + rule.id)
             if not prediction:
@@ -243,7 +261,8 @@ def evaluate_groups(groups, text, *, references=(), ml_scores=None, available_en
         for rule in rules:
             if not getattr(rule, "enabled", True) or getattr(rule, "deleted_at", None):
                 continue
-            if rule.kind not in available_engines:
+            if rule.kind not in available_engines or (
+                    rule.kind == 'llm' and 'llm:' + rule.id not in ml_scores):
                 all_good = False
                 decisions[rule.id] = {'available': False, 'matched': False}
                 continue

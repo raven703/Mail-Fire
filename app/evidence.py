@@ -123,7 +123,7 @@ def evidence_count(findings):
     # because another method detected the same category. Legacy-only counting
     # stays unchanged, including multiple genuine regex occurrences.
     findings = list(findings)
-    confirmations = {'custom-horizon', 'custom-ml', 'supervised-ml'}
+    confirmations = {'custom-horizon', 'custom-ml', 'supervised-ml', 'custom-llm'}
     non_horizon = [f for f in findings if f.get('source') not in confirmations]
     covered = {(f.get('document_id', 'message'), f['category']) for f in non_horizon}
     horizon = {(f.get('document_id', 'message'), f['category']) for f in findings if f.get('source') in confirmations} - covered

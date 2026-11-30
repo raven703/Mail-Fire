@@ -24,7 +24,7 @@ def schedule(message, key):
     )
 
 
-def evaluate_documents(parts, config, ml_predictions=(), *, cached=None, references=()):
+def evaluate_documents(parts, config, ml_predictions=(), *, cached=None, references=(), llm_cached=None):
     from functools import partial
 
     from app.categories import evaluate_groups
@@ -48,6 +48,8 @@ def evaluate_documents(parts, config, ml_predictions=(), *, cached=None, referen
             predicted, failures = cached.get(identifier, {}), []
         errors.extend(dict(e, document_id=identifier) for e in failures)
         scores = {"horizon:" + key: value for key, value in predicted.items()}
+        llm_scores = (llm_cached or {}).get(identifier, {})
+        scores.update({"llm:" + key: value for key, value in llm_scores.items()})
         local_ml = [p for p in ml_predictions if p.get("document_id", "body") == identifier]
         for p in local_ml:
             scores.setdefault(p["category"], []).append(p)
@@ -55,6 +57,8 @@ def evaluate_documents(parts, config, ml_predictions=(), *, cached=None, referen
         engines = {"keywords", "regex"}
         if flags.get('horizon', False):
             engines.add('horizon')
+        if llm_scores:
+            engines.add('llm')
         if local_ml and flags.get('ml', True):
             engines.add("ml")
         # Full category ANY/ALL evaluated per source, with all applicable evidence.
@@ -126,6 +130,7 @@ def run(job):
             job.payload["configuration"],
             source.analysis.get("ml_predictions", []),
             references=source.analysis.get("findings", []),
+            llm_cached=source.analysis.get("llm_detection", {}).get("predictions", {}),
         )
     except OperationalError:
         raise
@@ -153,6 +158,7 @@ def run(job):
                 analysis.get("ml_predictions", []),
                 cached={r["document_id"]: r["predictions"] for r in checks},
                 references=analysis.get("findings", []),
+                llm_cached=analysis.get("llm_detection", {}).get("predictions", {}),
             )
         existing = analysis.get("findings", [])
         from app.evidence import unique_findings

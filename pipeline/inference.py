@@ -33,13 +33,14 @@ def route(message, key, *, after_semantic=False, after_horizon=False):
             from policy_engine.service import request_evaluation
             request_evaluation(message.pk, "before-semantic:" + key)
             return job
-    from pipeline.llm_control import active as llm_active
-    kind = "ml.infer" if enabled("ml") else "llm.infer" if llm_active() else None
+    from pipeline.llm_control import active as llm_active, has_rules
+    config = message.content.analysis.get('configuration_snapshot', {}) if getattr(message, 'content', None) else {}
+    llm_requested = has_rules(config) and llm_active()
+    kind = "ml.infer" if enabled("ml") else "llm.infer" if llm_requested else None
     if kind:
         from policy_engine.service import request_evaluation
         request_evaluation(message.pk, 'before-inference:' + key)
         model_snapshots = []
-        config = message.content.analysis.get('configuration_snapshot', {}) if getattr(message, 'content', None) else {}
         configured_rules = [r for b in config.get('groups', []) for r in b['rules'] if r['kind'] == 'ml' and r['config'].get('model_sha256')]
         selected_hashes = {r['config']['model_sha256'] for r in configured_rules}
         if enabled("ml"):
@@ -56,6 +57,8 @@ def route(message, key, *, after_semantic=False, after_horizon=False):
             "models": model_snapshots,
             "settings": {row.pk: row.value for row in Setting.objects.filter(pk__in=["llm_analyzer", "normalizer"])},
         }
+        if llm_requested:
+            snapshot["llm_rule_contract"] = 1
         if configured_rules:
             snapshot['ml_rules'] = configured_rules
             missing = selected_hashes - {m['sha256'] for m in model_snapshots}
@@ -75,16 +78,17 @@ def route(message, key, *, after_semantic=False, after_horizon=False):
 
 
 def run(job):
-    engine = "llm" if job.kind == "llm.infer" else "ml"
+    if job.kind == "llm.infer":
+        from pipeline.llm_detection import run as run_llm
+        return run_llm(job)
+    engine = "ml"
     snapshot = job.payload["snapshot"]
     source = Content.objects.get(pk=job.payload["content_id"])
     analysis = {**source.analysis}
     findings, errors, predictions = [], [], []
     errors.extend({'engine': 'ml', 'model_sha256': sha, 'error': 'configured_model_unavailable'}
                   for sha in snapshot.get('missing_models', []))
-    from pipeline.llm_control import current_matches
-    llm_snapshot = snapshot.get("settings", {}).get("llm_analyzer", {})
-    if enabled(engine) and (engine != "llm" or current_matches(llm_snapshot)):
+    if enabled(engine):
         if engine == "ml":
             from app.ml_runtime import infer_models
 
@@ -120,14 +124,6 @@ def run(job):
             # availability must not block optional local-model evidence.
             if models:
                 analysis["engine_errors"] = [e for e in analysis.get("engine_errors", []) if e.get("engine") != "category_ml"]
-        else:
-            from app.llm_analyzer import DEFAULTS, analyze_configured
-            from app.text_normalizer import DEFAULTS as NORMALIZER_DEFAULTS
-            values = snapshot["settings"]
-            options = DEFAULTS | values.get("llm_analyzer", {})
-            findings, failures = analyze_configured(source.text, analysis.get("findings", []), options,
-                NORMALIZER_DEFAULTS | values.get("normalizer", {}), {row["id"]: row["name"] for row in snapshot["categories"]})
-            errors = [{"engine": "llm", "error": failure} for failure in failures]
         analysis["skipped_checks"] = [value for value in analysis.get("skipped_checks", []) if value != engine]
     analysis["findings"] = analysis.get("findings", []) + findings
     analysis["engine_errors"] = analysis.get("engine_errors", []) + errors
@@ -152,7 +148,8 @@ def run(job):
             from pipeline.semantic_detection import documents
             cached = {r['document_id']: r.get('predictions', {}) for r in analysis.get('horizon_detection', {}).get('checks', [])}
             custom, _, _ = evaluate_documents(documents(source, message.pk), analysis['configuration_snapshot'], predictions,
-                cached=cached, references=analysis.get('findings', []))
+                cached=cached, references=analysis.get('findings', []),
+                llm_cached=analysis.get('llm_detection', {}).get('predictions', {}))
             analysis['findings'] = unique_findings([f for f in analysis['findings'] if not f.get('source','').startswith('custom-')] + custom)
         content, _ = Content.objects.get_or_create(
             normalized_sha=hashlib.sha256((str(job.pk) + "\0" + source.pk).encode()).hexdigest(),
@@ -162,10 +159,13 @@ def run(job):
         if errors:
             message.status = "PARTIAL"
         message.save(update_fields=["content", "status"])
-        if engine == "ml" and current_matches(llm_snapshot):
-            following = enqueue("llm.infer", {"message_id": message.pk, "content_id": content.pk, "snapshot": snapshot}, "llm:" + str(job.pk))
-        else:
-            from policy_engine.service import request_evaluation
+        # Publish local evidence independently of the optional LLM worker.
+        # LLM completion requests another evaluation through its existing path.
+        from policy_engine.service import request_evaluation
+        from pipeline.llm_control import current_matches
 
-            following = request_evaluation(message.pk, "inference:" + str(job.pk))
+        following = request_evaluation(message.pk, "inference:" + str(job.pk))
+        if (snapshot.get("llm_rule_contract") == 1
+                and current_matches(snapshot.get("settings", {}).get("llm_analyzer", {}))):
+            following = enqueue("llm.infer", {"message_id": message.pk, "content_id": content.pk, "snapshot": snapshot}, "llm:" + str(job.pk))
         finish(job.pk, job.token, {"content_id": content.pk, "next_job_id": str(following.pk), "engine": engine})
