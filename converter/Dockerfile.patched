@@ -1,0 +1,5 @@
+FROM converter_base
+USER root
+COPY --from=patched_packages /libxml2_*_amd64.deb /tmp/libxml2.deb
+RUN dpkg -i /tmp/libxml2.deb && rm /tmp/libxml2.deb
+USER 10001:10001

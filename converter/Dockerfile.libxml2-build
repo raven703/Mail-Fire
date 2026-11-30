@@ -1,0 +1,17 @@
+FROM debian:trixie-slim
+RUN sed 's/Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources > /tmp/debian.sources \
+    && mv /tmp/debian.sources /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends build-essential devscripts equivs ca-certificates curl patch \
+    && apt-get build-dep -y libxml2
+WORKDIR /build
+RUN apt-get source libxml2
+COPY patches/CVE-2026-6653.patch /build/upstream.patch
+RUN set -eux; cd libxml2-*/; \
+    patch --batch --fuzz=0 -p1 < /build/upstream.patch; \
+    dch --local +mice1 --distribution trixie --force-distribution \
+      'Backport upstream 463bbeeca1805b5c4828f50d0fefc4eebaf620df for CVE-2026-6653.'; \
+    dpkg-buildpackage -b -uc -us
+RUN mkdir /out && cp /build/*.deb /out/
+FROM scratch AS packages
+COPY --from=0 /out/ /
