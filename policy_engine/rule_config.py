@@ -4,6 +4,9 @@ from app.categories import safe_regex
 
 
 def validate_config(kind, config):
+    if kind == 'llm':
+        from app.llm_analyzer import validate_rule
+        return validate_rule(config)
     if kind == 'horizon':
         from app.horizon import validate
         return validate(config)

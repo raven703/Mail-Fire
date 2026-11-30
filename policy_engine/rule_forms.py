@@ -26,6 +26,8 @@ class StructuredRuleForm(forms.ModelForm):
     ml_aggregation = forms.ChoiceField(required=False, initial='max', label='Агрегация ML', choices=[('max', 'max'), ('top2_mean', 'top2_mean')])
     semantics = forms.ChoiceField(required=False, initial='context-v3', label='Семантика токенов', choices=[
         ('context-v3', 'Общий бюджет v3'), ('body-windows-b1000-v1', 'B1000: 128 токенов тела, затем тема; предел 512')])
+    llm_criterion = forms.CharField(required=False, max_length=2000, label='Критерий обнаружения LLM', widget=forms.Textarea(attrs={'rows': 4}))
+    llm_threshold = forms.FloatField(required=False, initial=.75, min_value=.01, max_value=1, label='Минимальная уверенность LLM')
     positive_hypotheses = forms.CharField(required=False, label='Horizon: положительные гипотезы (по одной на строку)', widget=forms.Textarea(attrs={'rows': 4}))
     excluding_hypotheses = forms.CharField(required=False, label='Horizon: исключающие гипотезы (по одной на строку)', widget=forms.Textarea(attrs={'rows': 3}))
     horizon_threshold = forms.FloatField(required=False, initial=.5, min_value=.01, max_value=1, label='Порог Horizon')
@@ -36,7 +38,7 @@ class StructuredRuleForm(forms.ModelForm):
         model = CategoryRule
         fields = ["title", "kind", "risk", "priority", "enabled"]
         widgets = {"kind": forms.Select(choices=[("keywords", "Ключевые слова"), ("regex", "Безопасный Regex"),
-                                                  ("reference", "Эталонные документы"), ("ml", "ML-модель"), ('horizon', 'Horizon Zero-shot')])}
+                                                  ("reference", "Эталонные документы"), ("ml", "ML-модель"), ('horizon', 'Horizon Zero-shot'), ('llm', 'Внешняя LLM')])}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -58,6 +60,8 @@ class StructuredRuleForm(forms.ModelForm):
         self.initial['ml_aggregation'] = config.get('context', {}).get('aggregation', 'max')
         for key in ("phrases", "exclude_phrases", 'positive_hypotheses', 'excluding_hypotheses'):
             self.initial[key] = "\n".join(config.get(key, []))
+        self.initial['llm_criterion'] = config.get('criterion', '')
+        self.initial['llm_threshold'] = config.get('min_confidence', .75)
         self.initial['horizon_threshold'] = config.get('threshold', .5)
         for key in ("match_type", "min_score", "window", "ordered", "pattern", "reference_ids", "min_similarity", "min_confidence", 'combine', 'aggregation'):
             if key in config:
@@ -104,6 +108,9 @@ class StructuredRuleForm(forms.ModelForm):
                     overlap=values['overlap'] if values.get('overlap') is not None else .5,
                     include_subject=values.get('include_subject', False), aggregation=values.get('ml_aggregation') or 'max',
                     semantics=values.get('semantics') or 'context-v3')
+        elif kind == 'llm':
+            config = {'criterion': values.get('llm_criterion', ''),
+                      'min_confidence': values['llm_threshold'] if values.get('llm_threshold') is not None else .75}
         elif kind == 'horizon':
             config = {key: [s.strip() for s in values.get(key, '').splitlines() if s.strip()] for key in ('positive_hypotheses', 'excluding_hypotheses')}
             config.update(threshold=values.get('horizon_threshold') if values.get('horizon_threshold') is not None else .5,
