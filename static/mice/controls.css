@@ -119,6 +119,48 @@ button:disabled, input:disabled, select:disabled, textarea:disabled {
 button:active:not(:disabled) { transform: translateY(1px); }
 button.primary:focus-visible { outline-color: var(--mf-control-focus-ring); }
 
+/* File inputs: style the actual browser picker button globally, including
+   Django FileField, multiple uploads and HTMX-rendered forms. Keep native
+   selection, filenames, keyboard access and form submission intact. */
+input[type="file"] {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--mf-control-height);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.25;
+}
+input[type="file"]::file-selector-button {
+  box-sizing: border-box;
+  min-height: var(--mf-control-height);
+  margin: 0 8px 0 0;
+  padding: 6px 12px;
+  border: 1px solid var(--mf-control-border);
+  border-radius: var(--mf-control-radius);
+  background: var(--mf-control-bg);
+  color: var(--mf-control-fg);
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+input[type="file"]:not(:disabled)::file-selector-button:hover {
+  background: var(--mf-control-hover);
+  color: var(--text);
+}
+input[type="file"]:disabled::file-selector-button { cursor: not-allowed; }
+@media (max-width: 650px) {
+  input[type="file"], input[type="file"]::file-selector-button { min-height: 38px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  input[type="file"]::file-selector-button { transition: none; }
+}
+
 /* Native checkboxes: square with 5px corners and a visible check mark.
    No fake divs: retains keyboard, forms and AT semantics. */
 input[type="checkbox"], input[type="radio"] {
