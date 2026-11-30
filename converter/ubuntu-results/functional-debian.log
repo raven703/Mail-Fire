@@ -1,0 +1,13 @@
+Warning: failed to launch javaldx - java may not function correctly
+convert /tmp/tmpzcrep3ui/fixture.fodt as a Writer document -> /tmp/tmpzcrep3ui/fixture.doc using filter : MS Word 97
+Warning: failed to launch javaldx - java may not function correctly
+convert /tmp/tmpzcrep3ui/fixture.fodt as a Writer document -> /tmp/tmpzcrep3ui/fixture.docx using filter : Office Open XML Text
+Warning: failed to launch javaldx - java may not function correctly
+convert /tmp/tmpzcrep3ui/fixture.fods as a Calc document -> /tmp/tmpzcrep3ui/fixture.xls using filter : MS Excel 97
+Warning: failed to launch javaldx - java may not function correctly
+convert /tmp/tmpzcrep3ui/fixture.fods as a Calc document -> /tmp/tmpzcrep3ui/fixture.xlsx using filter : Calc MS Excel 2007 XML
+Warning: failed to launch javaldx - java may not function correctly
+convert /tmp/tmpzcrep3ui/fixture.fodp as a Impress document -> /tmp/tmpzcrep3ui/fixture.ppt using filter : MS PowerPoint 97
+Warning: failed to launch javaldx - java may not function correctly
+convert /tmp/tmpzcrep3ui/fixture.fodp as a Impress document -> /tmp/tmpzcrep3ui/fixture.pptx using filter : Impress MS PowerPoint 2007 XML
+{"conversions": [{"format": "doc", "input_bytes": 8704, "pdf_bytes": 17311, "status": "passed"}, {"format": "docx", "input_bytes": 4965, "pdf_bytes": 17311, "status": "passed"}, {"format": "xls", "input_bytes": 5632, "pdf_bytes": 26005, "status": "passed"}, {"format": "xlsx", "input_bytes": 5504, "pdf_bytes": 26008, "status": "passed"}, {"format": "ppt", "input_bytes": 459264, "pdf_bytes": 23999, "status": "passed"}, {"format": "pptx", "input_bytes": 8085, "pdf_bytes": 17905, "status": "passed"}], "invalid_inputs_rejected": 7, "nonroot": true, "zero_capabilities": true, "no_new_privileges": true, "readonly_root": true}

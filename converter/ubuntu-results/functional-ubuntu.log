@@ -1,0 +1,7 @@
+convert /tmp/tmpwxi97wg1/fixture.fodt as a Writer document -> /tmp/tmpwxi97wg1/fixture.doc using filter : MS Word 97
+convert /tmp/tmpwxi97wg1/fixture.fodt as a Writer document -> /tmp/tmpwxi97wg1/fixture.docx using filter : Office Open XML Text
+convert /tmp/tmpwxi97wg1/fixture.fods as a Calc document -> /tmp/tmpwxi97wg1/fixture.xls using filter : MS Excel 97
+convert /tmp/tmpwxi97wg1/fixture.fods as a Calc document -> /tmp/tmpwxi97wg1/fixture.xlsx using filter : Calc MS Excel 2007 XML
+convert /tmp/tmpwxi97wg1/fixture.fodp as a Impress document -> /tmp/tmpwxi97wg1/fixture.ppt using filter : MS PowerPoint 97
+convert /tmp/tmpwxi97wg1/fixture.fodp as a Impress document -> /tmp/tmpwxi97wg1/fixture.pptx using filter : Impress MS PowerPoint 2007 XML
+{"conversions": [{"format": "doc", "input_bytes": 8704, "pdf_bytes": 17149, "status": "passed"}, {"format": "docx", "input_bytes": 4972, "pdf_bytes": 17149, "status": "passed"}, {"format": "xls", "input_bytes": 5632, "pdf_bytes": 25467, "status": "passed"}, {"format": "xlsx", "input_bytes": 5603, "pdf_bytes": 25465, "status": "passed"}, {"format": "ppt", "input_bytes": 459264, "pdf_bytes": 23835, "status": "passed"}, {"format": "pptx", "input_bytes": 8171, "pdf_bytes": 17746, "status": "passed"}], "invalid_inputs_rejected": 7, "nonroot": true, "zero_capabilities": true, "no_new_privileges": true, "readonly_root": true}
