@@ -135,7 +135,7 @@ services:
     cpus: 1
     restart: unless-stopped
   db:
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:pg17-trixie
     environment:
       POSTGRES_DB: mice
       POSTGRES_USER: mice

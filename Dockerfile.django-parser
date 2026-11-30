@@ -1,8 +1,8 @@
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+FROM ghcr.io/astral-sh/uv:python3.12-trixie-slim
 WORKDIR /app
 # Install OS packages before Python dependencies: changing uv.lock must not
 # invalidate the apt layer.
-RUN apt-get update && apt-get install -y --no-install-recommends libxcb1 libgl1 libglib2.0-0 libgomp1 fonts-dejavu-core libseccomp2 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends libxcb1 libgl1 libglib2.0-0t64 libgomp1 fonts-dejavu-core libseccomp2 && rm -rf /var/lib/apt/lists/*
 COPY requirements.parser.lock ./
 RUN uv venv /app/.venv && uv pip install --python /app/.venv/bin/python -r requirements.parser.lock
 COPY scripts/prepare_gitleaks.py /tmp/prepare_gitleaks.py
