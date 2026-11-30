@@ -18,6 +18,7 @@ class StructuredRuleTests(SimpleTestCase):
                  ({"kind": "regex", "pattern": "secret"}, "pattern"),
                  ({"kind": "reference", "reference_ids": ["ref"], "min_similarity": .8}, "reference_ids"),
                  ({"kind": "ml", "min_confidence": 0}, "min_confidence"),
+                 ({"kind": "llm", "llm_criterion": "Financial plan", "llm_threshold": .8}, "criterion"),
                  ({"kind": "keywords", "match_type": "flexible", "term_0_text": "secret", "term_0_weight": 4,
                    "term_0_required": "on", "min_score": 3, "window": 12}, "terms")]
         for values, key in cases:

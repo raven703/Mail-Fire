@@ -88,8 +88,6 @@ def run(job):
     findings, errors, predictions = [], [], []
     errors.extend({'engine': 'ml', 'model_sha256': sha, 'error': 'configured_model_unavailable'}
                   for sha in snapshot.get('missing_models', []))
-    from pipeline.llm_control import current_matches
-    llm_snapshot = snapshot.get("settings", {}).get("llm_analyzer", {})
     if enabled(engine):
         if engine == "ml":
             from app.ml_runtime import infer_models
