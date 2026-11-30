@@ -1,0 +1,98 @@
+{
+  "converter_11cf44d3c60b50f0909c.csv": {
+    "sha256": "07c3267939e4abccb13cd977a6342b00f37c59cee7eebd76680c89c97d24ee19",
+    "source_metadata": "http://172.16.48.46:5053/a.teryoshin/mice-offline-release/converter | Image ID: 3aaa23a83500b4d1776d76c9ab322bcaaca1cc8d32d68638f2109ad2e35c8dea |  CVE DB Version: 3.261102(11/02/2026 07:28:54) | OS: debian:12",
+    "raw_findings": 405,
+    "severity": {
+      "Critical": 16,
+      "High": 123,
+      "Low": 64,
+      "Medium": 202
+    },
+    "unique_package_version_id": 405
+  },
+  "db_b513c48566e4777cd337.csv": {
+    "sha256": "2a5206fbb1943d09f7af54e01960d160335116aa85377371f35dccd2b3e7796a",
+    "source_metadata": "http://172.16.48.46:5053/a.teryoshin/mice-offline-release/db | Image ID: 8bce63b3aa8181e9c040468016e7df9c82fb9400c40df9e731752bed2965d8ef |  CVE DB Version: 3.261102(11/02/2026 07:28:54) | OS: debian:12",
+    "raw_findings": 349,
+    "severity": {
+      "Critical": 36,
+      "High": 105,
+      "Low": 58,
+      "Medium": 150
+    },
+    "unique_package_version_id": 349
+  },
+  "neural_60c0ea14c2e902edc5c7.csv": {
+    "sha256": "531a4509b0bd1ae3b3e308974ca8a314dd1bd4175b1f0f7fed4061475042a4ac",
+    "source_metadata": "http://172.16.48.46:5053/a.teryoshin/mice-offline-release/neural | Image ID: 19ea422e4a988ff31ddfcc24f5ef773f41d2681e57f9998e49abc1ff36596a5d |  CVE DB Version: 3.261102(11/02/2026 07:28:54) | OS: debian:12",
+    "raw_findings": 238,
+    "severity": {
+      "Critical": 19,
+      "High": 87,
+      "Low": 22,
+      "Medium": 110
+    },
+    "unique_package_version_id": 238
+  },
+  "ocr-parser_38b2a6f411a2599c7cdd.csv": {
+    "sha256": "1c238a7c238ac1bcc148f24d17b8f1ad8116c81f091e458966ae742447590a5c",
+    "source_metadata": "http://172.16.48.46:5053/a.teryoshin/mice-offline-release/ocr-parser | Image ID: 83710040be719f730f7f924e949d99e711ddf8e27d5f9030163fe66f1631a097 |  CVE DB Version: 3.261102(11/02/2026 07:28:54) | OS: debian:12",
+    "raw_findings": 362,
+    "severity": {
+      "Critical": 30,
+      "High": 125,
+      "Low": 30,
+      "Medium": 177
+    },
+    "unique_package_version_id": 362
+  },
+  "parser_40506a95f2cfb0bd93c5.csv": {
+    "sha256": "5563ef26e7f5f0b1d791aee083d577b4487bf7e591ae465075770e7c9bb67b9e",
+    "source_metadata": "http://172.16.48.46:5053/a.teryoshin/mice-offline-release/parser | Image ID: 8c9cfe8790bc68e0123d9f2c15ea11b40137b70c6bbd09171a4eb29cd06cffe6 |  CVE DB Version: 3.261102(11/02/2026 07:28:54) | OS: debian:12",
+    "raw_findings": 362,
+    "severity": {
+      "Critical": 30,
+      "High": 125,
+      "Low": 30,
+      "Medium": 177
+    },
+    "unique_package_version_id": 362
+  },
+  "rabbitmq_a3afd4d8dcae7d2baccc.csv": {
+    "sha256": "1e55ebb759caa0d4def3fac026adb8ae280fe09d94a7ce9619ee02875874bac2",
+    "source_metadata": "http://172.16.48.46:5053/a.teryoshin/mice-offline-release/rabbitmq | Image ID: 67313e97c1342cbdd7d63954aa353e5b3f7bc77c7862a07fe1ebe9be57d11ab1 |  CVE DB Version: 3.261102(11/02/2026 07:28:54) | OS: ubuntu:24.04",
+    "raw_findings": 74,
+    "severity": {
+      "Critical": 2,
+      "High": 28,
+      "Low": 5,
+      "Medium": 39
+    },
+    "unique_package_version_id": 74
+  },
+  "runtime_3461fe6012b4afaf6bc7.csv": {
+    "sha256": "826e24d72ea7b31fff312afe71dcbc3b63f2d3ea62515b566c8153a1bbf8d7ac",
+    "source_metadata": "http://172.16.48.46:5053/a.teryoshin/mice-offline-release/runtime | Image ID: 0b167c606afc722b093a8216107319512c18fa106780ce6b463e77bb07028504 |  CVE DB Version: 3.261102(11/02/2026 07:28:54) | OS: debian:12",
+    "raw_findings": 238,
+    "severity": {
+      "Critical": 19,
+      "High": 87,
+      "Low": 22,
+      "Medium": 110
+    },
+    "unique_package_version_id": 238
+  },
+  "semantic_f641303e7de798855f7c.csv": {
+    "sha256": "4cb7882bfca7773a5a02e51b5344033155cc14592246d6839ab7e0ab8b9528f7",
+    "source_metadata": "http://172.16.48.46:5053/a.teryoshin/mice-offline-release/semantic | Image ID: 0765badaf8fe2a044bcaeed9b6fbed9d145ef7f04365abbcae926564536507a0 |  CVE DB Version: 3.261102(11/02/2026 07:28:54) | OS: debian:12",
+    "raw_findings": 238,
+    "severity": {
+      "Critical": 19,
+      "High": 87,
+      "Low": 22,
+      "Medium": 110
+    },
+    "unique_package_version_id": 238
+  }
+}

@@ -4,7 +4,8 @@ WORKDIR /app
 # invalidate the apt layer.
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends libxcb1 libgl1 libglib2.0-0t64 libgomp1 fonts-dejavu-core libseccomp2 && rm -rf /var/lib/apt/lists/*
 COPY requirements.parser.lock ./
-RUN uv venv /app/.venv && uv pip install --python /app/.venv/bin/python -r requirements.parser.lock
+RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locked \
+    uv venv /app/.venv && uv pip install --python /app/.venv/bin/python -r requirements.parser.lock
 COPY scripts/prepare_gitleaks.py /tmp/prepare_gitleaks.py
 RUN /app/.venv/bin/python /tmp/prepare_gitleaks.py && rm /tmp/prepare_gitleaks.py
 # Application changes must not trigger model downloads or tool installation.

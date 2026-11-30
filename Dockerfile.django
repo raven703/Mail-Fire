@@ -2,7 +2,8 @@ FROM ghcr.io/astral-sh/uv:python3.12-trixie-slim
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.django.lock ./
-RUN uv venv /app/.venv && uv pip install --python /app/.venv/bin/python -r requirements.django.lock
+RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locked \
+    uv venv /app/.venv && uv pip install --python /app/.venv/bin/python -r requirements.django.lock
 COPY manage.py ./
 COPY scripts ./scripts
 COPY config/rulepacks ./config/rulepacks

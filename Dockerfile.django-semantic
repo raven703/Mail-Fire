@@ -1,7 +1,8 @@
 FROM runtime_image
 USER root
 COPY requirements.semantic.lock /tmp/requirements.semantic.lock
-RUN uv pip install --python /app/.venv/bin/python -r /tmp/requirements.semantic.lock
+RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locked \
+    uv pip install --python /app/.venv/bin/python -r /tmp/requirements.semantic.lock
 COPY scripts/prepare_embeddings.py /tmp/prepare_embeddings.py
 RUN /app/.venv/bin/python /tmp/prepare_embeddings.py && chmod -R a+rX /opt/embedding-models
 USER mice
