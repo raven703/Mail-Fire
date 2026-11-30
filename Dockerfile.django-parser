@@ -1,4 +1,5 @@
 FROM ghcr.io/astral-sh/uv:python3.12-trixie-slim
+ENV UV_LINK_MODE=copy
 WORKDIR /app
 # Install OS packages before Python dependencies: changing uv.lock must not
 # invalidate the apt layer.
