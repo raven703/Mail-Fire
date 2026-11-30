@@ -1,26 +1,26 @@
 {% extends 'records/settings_base.html' %}
 {% block settings_content %}
-<section>
-  <header><div><h2>Внешний LLM-анализ</h2><p class="muted">OpenAI-compatible API. По умолчанию анализ отключён.</p></div><span class="badge">{{ state.label }}</span></header>
-  {% if notice %}<p role="alert">{{ notice }}</p>{% endif %}
-  <dl>
-    <dt>Разрешение развёртывания</dt><dd>{{ state.gate|yesno:'Разрешено,Выключено' }}</dd>
-    <dt>LLM worker</dt><dd>{% if state.worker_ready %}Поступают актуальные замеры{% else %}Нет подтверждения работы{% endif %}</dd>
-    <dt>Проверка API</dt><dd>{% if state.probe %}{% if state.probe.status == 'DONE' %}{% if state.probe.output.status == 'OK' %}Успешно{% else %}{{ state.probe.output.error|default:'Ошибка' }}{% endif %}{% elif state.probe.status == 'PENDING' or state.probe.status == 'RUNNING' %}Ожидает выполнения / выполняется{% else %}{{ state.probe.status }}{% endif %} · {{ state.probe.created_at|date:"d.m.Y H:i:s" }} UTC{% else %}Не проверено для текущей конфигурации{% endif %}</dd>
+<section class="ui-panel settings-panel">
+  <header><div><h2>Внешний LLM-анализ</h2><p class="muted">OpenAI-compatible API. По умолчанию анализ отключён.</p></div><span class="badge{% if state.configured and state.gate and state.worker_ready %} OK{% elif state.configured %} WARNING{% else %} UNKNOWN{% endif %}">{{ state.label }}</span></header>
+  {% if notice %}<p role="alert" class="settings-notice">{{ notice }}</p>{% endif %}
+  <dl class="settings-facts">
+    <div><dt>Разрешение развёртывания</dt><dd><span class="badge{% if state.gate %} OK{% else %} UNKNOWN{% endif %}">{{ state.gate|yesno:'Разрешено,Выключено' }}</span></dd></div>
+    <div><dt>LLM worker</dt><dd>{% if state.worker_ready %}<span class="badge OK">Поступают актуальные замеры</span>{% else %}<span class="badge UNKNOWN">Нет подтверждения работы</span>{% endif %}</dd></div>
+    <div><dt>Проверка API</dt><dd>{% if state.probe %}{% if state.probe.status == 'DONE' %}{% if state.probe.output.status == 'OK' %}Успешно{% else %}{{ state.probe.output.error|default:'Ошибка' }}{% endif %}{% elif state.probe.status == 'PENDING' or state.probe.status == 'RUNNING' %}Ожидает выполнения / выполняется{% else %}{{ state.probe.status }}{% endif %} · {{ state.probe.created_at|date:"d.m.Y H:i:s" }} UTC{% else %}Не проверено для текущей конфигурации{% endif %}</dd></div>
   </dl>
-  <form method="post" class="actions">
+  <form method="post" class="actions settings-actions">
     {% csrf_token %}<button type="submit" name="action" value="probe"{% if not state.gate or not state.endpoint_ready %} disabled{% endif %}>Проверить подключение</button>
     <a class="action-button" href="{% url 'llm-page' %}">Обновить статус</a>
   </form>
-  <p class="muted">Проверка выполняется штатным LLM-worker по сохранённому адресу и модели, отправляет только фиксированный синтетический текст. Успех подтверждает ответ API на момент проверки, а не качество классификации.</p>
+  <p class="muted settings-note">Проверка выполняется штатным LLM-worker по сохранённому адресу и модели, отправляет только фиксированный синтетический текст. Успех подтверждает ответ API на момент проверки, а не качество классификации.</p>
   {% if not state.gate %}<p role="status">При первом подключении администратор развёртывания должен запустить worker и разрешить MICE_LLM_INFERENCE_ENABLED. После этого настройки применяются без перезапуска.</p>{% endif %}
 </section>
-<section>
+<section class="ui-panel settings-panel">
   <h2>Настройки анализа</h2>
   <form method="post">{% csrf_token %}<input type="hidden" name="action" value="save">
-    {% include 'ui/form_fields.html' with form=form %}
-    <div class="actions"><button class="primary" type="submit">Сохранить</button></div>
+    {% include 'records/_settings_fields.html' with form=form %}
+    <div class="actions settings-actions"><button class="primary" type="submit">Сохранить</button></div>
   </form>
-  <p class="muted">Ключ MAILFIRE_LLM_API_KEY задаётся только в окружении LLM-worker. Для письма передаётся текст, не оригинал EML или бинарные файлы. Сохранение формы не отправляет письма. Отключение блокирует новые запросы; уже начатый HTTP-запрос отменить нельзя.</p>
+  <p class="muted settings-note">Ключ MAILFIRE_LLM_API_KEY задаётся только в окружении LLM-worker. Для письма передаётся текст, не оригинал EML или бинарные файлы. Сохранение формы не отправляет письма. Отключение блокирует новые запросы; уже начатый HTTP-запрос отменить нельзя.</p>
 </section>
 {% endblock %}

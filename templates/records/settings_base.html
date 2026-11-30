@@ -1,15 +1,19 @@
 {% extends 'identity/base.html' %}
 {% block body %}
-<main class="management">
+<main class="management settings-page">
   {% include 'ui/page_header.html' with title='Настройки' %}
-  <nav class="ui-filter-bar" aria-label="Настройки">
-    <a class="action-button{% if request.resolver_match.url_name == 'performance-page' %} primary{% endif %}" href="{% url 'performance-page' %}"{% if request.resolver_match.url_name == 'performance-page' %} aria-current="page"{% endif %}>Производительность</a>
-    <a class="action-button{% if request.resolver_match.url_name == 'smtp-settings-page' %} primary{% endif %}" href="{% url 'smtp-settings-page' %}"{% if request.resolver_match.url_name == 'smtp-settings-page' %} aria-current="page"{% endif %}>Приём почты</a>
-    <a class="action-button{% if request.resolver_match.url_name == 'ocr-page' %} primary{% endif %}" href="{% url 'ocr-page' %}"{% if request.resolver_match.url_name == 'ocr-page' %} aria-current="page"{% endif %}>OCR</a>
-    <a class="action-button{% if request.resolver_match.url_name == 'configuration-page' %} primary{% endif %}" href="{% url 'configuration-page' %}"{% if request.resolver_match.url_name == 'configuration-page' %} aria-current="page"{% endif %}>SIEM и уведомления</a>
-    <a class="action-button{% if request.resolver_match.url_name == 'retention-page' %} primary{% endif %}" href="{% url 'retention-page' %}"{% if request.resolver_match.url_name == 'retention-page' %} aria-current="page"{% endif %}>Хранение и очистка</a>
-    <a class="action-button{% if request.resolver_match.url_name == 'llm-page' %} primary{% endif %}" href="{% url 'llm-page' %}"{% if request.resolver_match.url_name == 'llm-page' %} aria-current="page"{% endif %}>LLM-анализ</a>
-  </nav>
-  {% block settings_content %}{% endblock %}
+  <div class="settings-layout">
+    <nav class="ui-panel settings-navigation" aria-label="Разделы настроек">
+      <a href="{% url 'performance-page' %}"{% if request.resolver_match.url_name == 'performance-page' %} aria-current="page"{% endif %}>Производительность</a>
+      <a href="{% url 'smtp-settings-page' %}"{% if request.resolver_match.url_name == 'smtp-settings-page' %} aria-current="page"{% endif %}>Приём почты</a>
+      <a href="{% url 'ocr-page' %}"{% if request.resolver_match.url_name == 'ocr-page' %} aria-current="page"{% endif %}>OCR</a>
+      <a href="{% url 'configuration-page' %}"{% if request.resolver_match.url_name == 'configuration-page' %} aria-current="page"{% endif %}>SIEM и уведомления</a>
+      <a href="{% url 'retention-page' %}"{% if request.resolver_match.url_name == 'retention-page' %} aria-current="page"{% endif %}>Хранение и очистка</a>
+      <a href="{% url 'llm-page' %}"{% if request.resolver_match.url_name == 'llm-page' %} aria-current="page"{% endif %}>LLM-анализ</a>
+    </nav>
+    <div class="settings-content">
+      {% block settings_content %}{% endblock %}
+    </div>
+  </div>
 </main>
 {% endblock %}

@@ -1,13 +1,21 @@
 {% extends 'records/settings_base.html' %}
 {% block settings_content %}
-<section>
+<section class="ui-panel settings-panel">
   <header><div><h2>Производительность</h2><p class="muted">Параллелизм и лимиты единого конвейера preload + fork.</p></div></header>
-  <form method="post">{% csrf_token %}{% include 'ui/form_fields.html' with form=form %}<div class="actions"><button class="primary" type="submit">Сохранить конфигурацию</button></div></form>
-  {% if pending %}<p class="warning">Сохранённая конфигурация отличается от окружения веб-процесса. Требуется применение администратором.</p>{% endif %}
-  <h3>Сохранённая конфигурация</h3><pre>{{ desired_env }}</pre>
-  <a class="action-button" hx-boost="false" href="?download=env" download>Скачать параметры .env</a>
-  <h3>Объявленные параметры веб-процесса</h3><pre>{{ declared_env }}</pre>
-  <p>Значения читаются при запуске. Для применения перенесите параметры в существующий .env (не заменяйте файл целиком), завершите текущие задания и пересоздайте контейнеры штатным способом. Параметры веб-процесса не подтверждают фактическое состояние удалённого parser.</p>
-  <p>Рекомендуемая конфигурация после benchmark-350: единый анализ включён, параллелизм 2/2. Лимит адресного пространства не равен RSS и не гарантирует отсутствие OOM контейнера.</p>
+  <form method="post">
+    {% csrf_token %}
+    {% include 'records/_settings_fields.html' with form=form %}
+    <div class="actions settings-actions"><button class="primary" type="submit">Сохранить конфигурацию</button></div>
+  </form>
+  <p class="muted settings-note">Рекомендуемая конфигурация после benchmark-350: единый анализ включён, параллелизм 2/2. Лимит адресного пространства не равен RSS и не гарантирует отсутствие OOM контейнера.</p>
+</section>
+<section class="ui-panel settings-panel">
+  <header><div><h2>Параметры развёртывания</h2><p class="muted">Сохранённые значения и окружение веб-процесса.</p></div><a class="action-button" hx-boost="false" href="?download=env" download>Скачать параметры .env</a></header>
+  {% if pending %}<p role="status" class="settings-notice"><span class="badge WARNING">Требуется применение</span> Сохранённая конфигурация отличается от окружения веб-процесса.</p>{% endif %}
+  <div class="settings-config-grid">
+    <div><h3>Сохранённая конфигурация</h3><pre>{{ desired_env }}</pre></div>
+    <div><h3>Объявленные параметры веб-процесса</h3><pre>{{ declared_env }}</pre></div>
+  </div>
+  <p class="muted settings-note">Значения читаются при запуске. Для применения перенесите параметры в существующий .env (не заменяйте файл целиком), завершите текущие задания и пересоздайте контейнеры штатным способом. Параметры веб-процесса не подтверждают фактическое состояние удалённого parser.</p>
 </section>
 {% endblock %}
