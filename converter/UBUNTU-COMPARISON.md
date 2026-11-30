@@ -24,6 +24,7 @@ vulnerabilities and secrets. No severity filters or ignore-unfixed flags are use
 | Metric | Ubuntu 26.04 | Debian 13 (existing Dockerfile, rebuilt) |
 | --- | ---: | ---: |
 | Docker image inspect Size (bytes) | 238697328 | 230574697 |
+| Docker image ls SIZE (local engine display) | 894 MB | 873 MB |
 | Installed dpkg packages | 248 | 273 |
 | CRITICAL | 0 | 1 |
 | HIGH | 0 | 86 |
@@ -35,7 +36,9 @@ vulnerabilities and secrets. No severity filters or ignore-unfixed flags are use
 | Invalid requests rejected | 7/7 | 7/7 |
 
 Sizes are the Docker engine's `image inspect .Size` metric, not registry transfer
-size, exported tar size or rootfs `du`. Ubuntu is 8,122,631 bytes (3.52%) larger
+size, exported tar size or rootfs `du`. The local containerd-backed engine reports
+a different aggregate in `docker image ls`; that display is recorded separately
+above (Ubuntu +21 MB, approximately +2.4%). Ubuntu is 8,122,631 bytes (3.52%) larger
 by this metric, with 25 fewer dpkg packages (9.16%). Debian's Python runtime comes
 from the official Python image and is not counted as a dpkg package; inventories
 therefore do not measure every runtime component.
