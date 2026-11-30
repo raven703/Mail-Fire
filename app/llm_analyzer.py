@@ -36,8 +36,8 @@ def valid_base_url(value):
         if not isinstance(value, str) or not value or len(value) > 2048:
             return False
         parsed = urlsplit(value)
-        return bool(parsed.scheme == "https" and parsed.hostname and not parsed.username
-                    and not parsed.password and not parsed.query and not parsed.fragment
+        return bool(parsed.scheme == "https" and parsed.hostname and parsed.username is None
+                    and parsed.password is None and not parsed.query and not parsed.fragment
                     and parsed.port != 0 and not any(ord(char) < 33 for char in value))
     except ValueError:
         return False

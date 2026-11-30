@@ -399,7 +399,7 @@ services:
     healthcheck:
       <<: *resource-check
       test: [CMD, sh, /run/mice-resource-probe.sh, store, llm]
-    profiles: [llm-inference]
+    # Idle by default: database LLM settings remain disabled until enabled.
     environment:
       <<: *runtime-env
       MICE_WORKER_GROUP: llm

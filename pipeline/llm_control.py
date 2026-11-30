@@ -44,7 +44,10 @@ def active(options=None):
 def current_matches(snapshot):
     # Queued work must not send email to an endpoint after consent is revoked,
     # settings change, or the deployment gate is switched off.
-    return active() and configuration() == DEFAULTS | snapshot
+    if not deployment_allowed():
+        return False
+    options = configuration()
+    return configured(options) and options == (DEFAULTS | snapshot)
 
 
 def fingerprint(options):
