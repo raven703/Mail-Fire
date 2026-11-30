@@ -61,7 +61,11 @@ def trainer_import(request):
         except (OSError, ValueError, KeyError, TypeError) as exc:
             context["error"] = str(exc)
             status = 400
-    template = "records/trainer_import_content.html" if request.headers.get("HX-Request") else "records/trainer_import.html"
+    # Boosted navigation expects the full #mice-content wrapper. Only an
+    # explicit POST from the import form may return the inner fragment.
+    partial_post = (request.method == "POST" and request.headers.get("HX-Request") == "true"
+                    and request.headers.get("HX-Target") == "trainer-import")
+    template = "records/trainer_import_content.html" if partial_post else "records/trainer_import.html"
     return render(request, template, context, status=status)
 
 
