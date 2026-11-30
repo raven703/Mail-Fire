@@ -122,12 +122,14 @@ label :is(input, select, textarea) { color: var(--text); }
    MICE. Scope layout and checkbox-switch presentation to Settings only. */
 .settings-layout {
   display: grid;
-  grid-template-columns: minmax(180px, 220px) minmax(0, 1fr);
-  gap: var(--ui-space-4);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-3);
   align-items: start;
 }
 .settings-navigation {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--ui-space-1);
   margin: 0;
   padding: var(--ui-space-2);
@@ -223,10 +225,6 @@ label :is(input, select, textarea) { color: var(--text); }
 .settings-operation + .settings-operation { border-top: 1px solid var(--border); margin-top: var(--ui-space-4); padding-top: var(--ui-space-4); }
 .settings-operation .settings-confirm { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-top: var(--ui-space-3); }
 .settings-confirm > label { margin: 0; }
-@media (max-width: 1050px) {
-  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: var(--ui-space-3); }
-  .settings-navigation { display: flex; flex-wrap: wrap; }
-}
 @media (max-width: 650px) {
   .settings-panel { padding: var(--ui-space-3); }
   .settings-field, .settings-config-grid, .settings-result { grid-template-columns: minmax(0, 1fr); }
