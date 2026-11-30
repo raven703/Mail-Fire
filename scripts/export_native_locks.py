@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SEEDS = {
-    "parser": "beautifulsoup4 extract-msg httpx oletools openpyxl pillow presidio-analyzer pydantic-settings pymupdf python-docx python-pptx razdel pymorphy3 yara-python",
+    "parser": "beautifulsoup4 detect-secrets extract-msg httpx oletools openpyxl pillow presidio-analyzer pydantic-settings pymupdf python-docx python-pptx razdel pymorphy3 yara-python",
     "ocr": "rapidocr paddleocr paddlepaddle",
     "training": "scikit-learn",
     "semantic": "fastembed",

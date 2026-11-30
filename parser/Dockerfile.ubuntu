@@ -39,7 +39,6 @@ RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locke
 FROM base
 WORKDIR /app
 COPY --from=dependencies /app/.venv /app/.venv
-COPY --from=seed /usr/local/bin/gitleaks /usr/local/bin/gitleaks
 COPY app ./app
 USER app
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1

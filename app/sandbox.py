@@ -18,8 +18,7 @@ from app.config import settings
 def restrict(scan=False, unified=False, analysis=False):
     cpu_limit = 1200 if settings().ocr_backend == "surya" else 90
     resource.setrlimit(resource.RLIMIT_CPU, (cpu_limit, cpu_limit))
-    # Gitleaks' WASM regex runtime reserves 4GiB virtual memory; RSS remains
-    # bounded by the parser container's 3GiB cgroup limit.
+    # Preserve existing static-scan address-space and cgroup protections.
     address_limit = (8 if scan else 3) * 1024**3
     if settings().ocr_backend == "surya":
         address_limit = 24 * 1024**3
@@ -155,7 +154,7 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
             finally:
                 os.close(lifetime_read)
             try:
-                maximum = 2 if operation == 'regex' else 35 if operation == 'gitleaks' else settings().analysis_timeout
+                maximum = 2 if operation == 'regex' else 35 if operation == 'secrets' else settings().analysis_timeout
                 process.communicate(payload, timeout=maximum if timeout is None else min(maximum, max(.001, timeout)))
             finally:
                 # Trusted owner kills the entire helper group, including escaped
@@ -188,7 +187,7 @@ def main():
     if isolated:
         from app.analysis_isolation import confine
         confine(os.getcwd())
-    restrict(scan=request.get("operation") in {"scan", "scan_configured", "extract", "gitleaks"}, unified=isolated)
+    restrict(scan=request.get("operation") in {"scan", "scan_configured", "extract", "secrets"}, unified=isolated)
     data = base64.b64decode(request["data"], validate=True)
     try:
         if request["operation"] == "probe":
@@ -230,7 +229,7 @@ def main():
                 [name, base64.b64encode(value).decode()]
                 for name, value in upload_members(data, request["name"])
             ]}
-        elif request["operation"] == "gitleaks":
+        elif request["operation"] == "secrets":
             from app.secret_scan import scan
             output = scan(data)
         elif request["operation"] in {"scan", "scan_configured"}:

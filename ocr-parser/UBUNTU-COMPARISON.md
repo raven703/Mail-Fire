@@ -1,3 +1,8 @@
+# Historical Ubuntu migration snapshot — superseded for secret scanning
+
+Current scanner, tests and vulnerability results: `../docs/DETECT-SECRETS.md`.
+The figures below describe the preserved pre-replacement images, not current candidates.
+
 # OCR-parser Ubuntu 26.04 alternative — PR #50
 
 Validated 2026-11-30 on linux/amd64, starting at 524e7e2. Changes are confined to
@@ -24,7 +29,7 @@ Only required OpenCV runtime libraries (`libgl1`, `libglib2.0-0t64`, dependencie
 are added with `--no-install-recommends`. Available upgrades are applied. The base
 inherits signed Ubuntu resolute/release, updates and security main/universe apt
 sources; no PPA/backports/proposed repositories. CPython is the official Python
-image runtime inherited from parser, not Ubuntu's distribution Python. Gitleaks
+image runtime inherited from parser, not Ubuntu's distribution Python. legacy secret scanner
 is inherited unchanged and is not rebuilt.
 
 From the repository root, with the accepted parser and local OCR seed available:
@@ -94,14 +99,14 @@ corpora were not exercised. No AppScreener run is claimed.
 
 ## Remaining findings / follow-up
 
-All 38 HIGH/CRITICAL findings are in the inherited Gitleaks 8.30.1 binary and its
+All 38 HIGH/CRITICAL findings are in the inherited legacy secret scanner 8.30.1 binary and its
 Go dependencies. Trivy lists fixed internal dependency versions, not an available
-new stable Gitleaks binary. The parser-stage upstream release check reported
-8.30.1 as latest; this migration does not rebuild or patch Gitleaks.
+new stable legacy secret scanner binary. The parser-stage upstream release check reported
+8.30.1 as latest; this migration does not rebuild or patch legacy secret scanner.
 The other 55 findings are Ubuntu OS findings with no FixedVersion in the frozen
 database. All official apt updates were applied. Every remaining
 package/version/CVE/severity/status is preserved in `remaining-findings.json`.
 
-The old `extract_native` ZIP/Gitleaks RLIMIT_AS failure is registered separately
+The old `extract_native` ZIP/legacy secret scanner RLIMIT_AS failure is registered separately
 as **GitHub issue #51**, with reproduction and acceptance criteria in
 `ZIP-NATIVE-ISSUE.md`. No isolation limit is weakened and no fix is bundled here.

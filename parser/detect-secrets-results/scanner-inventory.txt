@@ -1,0 +1,1 @@
+Only detect-secrets 1.5.0; obsolete executable absent

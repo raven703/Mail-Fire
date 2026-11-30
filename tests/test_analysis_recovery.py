@@ -64,7 +64,7 @@ def test_real_ocr_transport_unavailable():
 def test_helper_timeout_kills_group_and_reaps():
     import subprocess
     from app.sandbox import local_call
-    for operation in ('regex', 'gitleaks'):
+    for operation in ('regex', 'secrets'):
         with patch('app.sandbox.subprocess.Popen') as launch, patch('app.sandbox.os.killpg') as kill:
             process = launch.return_value
             process.pid = 123456
@@ -84,7 +84,7 @@ def test_real_helper_deadlines():
     from app.sandbox import local_call
     for operation, data, name, timeout in (
         ('regex', b'a' * 100000 + b'!', 'a{0,32}' * 12 + 'b', 2),
-        ('gitleaks', b'no secrets', '', .001),
+        ('secrets', b'no secrets', '', .001),
     ):
         started = time.monotonic()
         try:

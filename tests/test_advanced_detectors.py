@@ -16,14 +16,7 @@ def test_real_yara_script_and_clean_text():
     assert not static_scan(b"Annual financial meeting agenda", "clean.txt")["findings"]
 
 
-def test_real_gitleaks_when_installed():
-    import shutil
-
-    import pytest
-
+def test_real_detect_secrets():
     from app.secret_scan import scan
-
-    if not shutil.which("gitleaks"):
-        pytest.skip("Gitleaks binary not installed")
     assert scan(b'api_key = "synthetic-AbC123456789XYZabcdefgh987654321"')["findings"]
     assert not scan(b"No credentials in this meeting agenda")["findings"]

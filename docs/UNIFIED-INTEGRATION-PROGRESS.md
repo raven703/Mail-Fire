@@ -69,7 +69,7 @@ The earlier remaining-audit list is historical; use this follow-up for status.
   consuming attempts, subsequent retry and exactly one persisted attachment.
 - Restricted image suite passes with real HTTP parallel analysis, queue-full
   rejection, retry after launcher SIGKILL, malformed/oversized IPC rejection,
-  real Regex timeout and shortened Gitleaks deadline, PID exhaustion/recovery,
+  real Regex timeout and shortened secret scanner deadline, PID exhaustion/recovery,
   address-space allocation failure and supervisor process-group cleanup.
 - Launcher startup now waits for preflight and a two-way readiness handshake.
   The acknowledgement prevents the launcher accepting its own readiness frame.
@@ -106,7 +106,7 @@ Implemented and tested so far:
 - Main sandbox rejects kill/tkill/tgkill, queued signal interfaces, pidfd,
   ptrace/process_vm, process_madvise/process_mrelease, process-group escape
   and io_uring interfaces. No extra capabilities or weaker Docker profile.
-- Regex/Gitleaks requests use an allowlisted IPC helper gateway, so main-child
+- Regex/secret scanner requests use an allowlisted IPC helper gateway, so main-child
   timeouts no longer require signalling from its restricted process.
 - Queue migration follows local deferrals migration; no production reset.
 

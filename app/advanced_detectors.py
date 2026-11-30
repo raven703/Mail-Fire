@@ -110,5 +110,5 @@ def static_scan(data, name, *, engines=None):
     return {
         "findings": results + secrets["findings"],
         "engines": {"yara": "OK" if engines.get("static_files", True) else "DISABLED",
-                    "oletools": "OK" if engines.get("static_files", True) else "DISABLED", "gitleaks": secrets["status"]},
+                    "oletools": "OK" if engines.get("static_files", True) else "DISABLED", "detect-secrets": secrets["status"]},
     }

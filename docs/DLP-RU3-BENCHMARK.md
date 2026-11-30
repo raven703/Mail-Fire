@@ -64,7 +64,7 @@ RU3 из коммита `57a8f3840948d0b3cb8d49a2b4d55f20329ee0d1` примен�
 
 - Чистая версия RU3 без незакоммиченных OCR-изменений: 136 серверных тестов — OK.
 - 144 Django-теста: policy_engine, records, pipeline, identity — OK (включая 18 RU3-тестов).
-- pytest форматов/нормализации/детекторов: 42 passed, 1 skipped (Gitleaks не установлен в локальном test environment).
+- pytest форматов/нормализации/детекторов: 42 passed, 1 skipped (secret scanner не установлен в локальном test environment).
 - makemigrations --check --dry-run: No changes detected; migrate --check: OK. Применена pipeline.0004_queue_choices — согласование существующих choices очередей, не запуск ML/нейросетей.
 - Сборки runtime/parser успешны; Compose config, compileall и git diff --check выполнены.
 - Удалённый isolated parser smoke: INN risk=60, контекстный CODE risk=65, engine_errors=[].

@@ -1,3 +1,8 @@
+# Historical Ubuntu migration snapshot — superseded for secret scanning
+
+Current scanner, tests and vulnerability results: `../docs/DETECT-SECRETS.md`.
+The figures below describe the preserved pre-replacement images, not current candidates.
+
 # Parser: Ubuntu 26.04 alternative (PR #50)
 
 Tested 2026-11-30 on linux/amd64, starting at 2e33eb2. No production service,
@@ -54,7 +59,7 @@ candidate runtime.
 preshed stays at 3.0.13: presidio-analyzer explicitly requires `<3.0.14`.
 Major upgrades of smart-open/srsly/thinc and the heavy NumPy upgrade were deferred
 to avoid dependency churn and unnecessary downloads. Existing compatible versions
-are retained, not silently removed. Gitleaks 8.30.1 is reused: the upstream stable
+are retained, not silently removed. legacy secret scanner 8.30.1 is reused: the upstream stable
 release API still reports it as latest (snapshot saved).
 
 ## Results
@@ -83,7 +88,7 @@ absence of vulnerabilities. AppScreener was unavailable and was not run.
 
 Both images pass the same **17 HTTP/container checks**: health, TXT/HTML/DOCX/XLSX/
 PPTX/PDF native extraction, regular extraction, ZIP extraction, PDF preview,
-EML with attachment, detection, YARA/Gitleaks scanning, traversal rejection,
+EML with attachment, detection, YARA/legacy secret scanner scanning, traversal rejection,
 invalid-input rejection and isolation. Existing core/sandbox pytest tests also
 pass on the existing host venv: **13 passed** (host tests are supplementary, not
 tests of the candidate interpreter).
@@ -95,7 +100,7 @@ and absent sensitive mounts. Application source, HTTP protocol, admission limits
 resource limits, seccomp and unified-analysis architecture are unchanged.
 
 **Known pre-existing functional failure on both images:** `extract_native` of a
-ZIP containing text returns FAILED/RuntimeError because nested Gitleaks runs under
+ZIP containing text returns FAILED/RuntimeError because nested legacy secret scanner runs under
 that operation's 3 GiB address-space limit. Regular `extract` ZIP and direct `scan`
 work (8 GiB address-space limit). The regression script explicitly records this
 failure rather than reporting full functional success. No limit was relaxed to
@@ -106,9 +111,9 @@ as in the official slim donor; parser does not use GUI functionality.
 
 ## Remaining vulnerabilities / official fixes
 
-All **38 HIGH/CRITICAL findings** are in the unchanged upstream Gitleaks binary:
+All **38 HIGH/CRITICAL findings** are in the unchanged upstream legacy secret scanner binary:
 its Go standard library and embedded modules. Trivy reports fixed Go/module
-versions, but these are **not an available updated official Gitleaks executable**.
+versions, but these are **not an available updated official legacy secret scanner executable**.
 The latest stable upstream release is still 8.30.1; no private rebuild/patch is
 made. CRITICAL includes CVE-2025-68121. These findings are retained in full.
 
@@ -116,5 +121,5 @@ The remaining **54 Ubuntu OS findings** have no FixedVersion in this DB snapshot
 All available official apt updates were applied. Exact package/version/CVE/status
 rows for every remaining finding are documented in
 `ubuntu-results/remaining-findings.json`; no findings were suppressed or marked
-fixed without an official artifact. Recheck after upstream Gitleaks releases and
+fixed without an official artifact. Recheck after upstream legacy secret scanner releases and
 Ubuntu security updates become available.

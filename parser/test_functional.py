@@ -75,12 +75,8 @@ def main():
     passed.append('zip_extract')
     native_zip = request('extract_native', zip_bytes, 'sample.zip')
     known_failures = []
-    if native_zip['status'] == 'FAILED':
-        assert native_zip['details'].get('error') == 'RuntimeError', native_zip
-        known_failures.append('extract_native ZIP: Gitleaks fails under the unchanged 3 GiB RLIMIT_AS')
-    else:
-        assert marker in native_zip['text']
-        passed.append('zip_extract_native')
+    assert native_zip['status'] == 'ANALYZED' and marker in native_zip['text'], native_zip
+    passed.append('zip_extract_native')
     preview = request('preview', pdf_bytes, json.dumps({'page': 1, 'scale': 1}))
     assert preview['pages'] == 1 and base64.b64decode(preview['image']).startswith(b'\x89PNG')
     passed.append('pdf_preview')
@@ -97,8 +93,16 @@ def main():
     passed.append('detect')
     scan = request('scan', b'powershell -encodedcommand synthetic', 'sample.ps1')
     assert any(f['category'] == 'YARA' for f in scan['findings'])
-    assert scan['engines']['gitleaks'] == 'OK', scan
-    passed.append('scan_yara_gitleaks')
+    assert scan['engines']['detect-secrets'] == 'OK', scan
+    passed.append('scan_yara_detect-secrets')
+    for payload in (b'password = "Zq9!mK7rTs84"',
+                    b'api_key = "synthetic-AbC123456789XYZabcdefgh987654321"',
+                    b'token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"',
+                    b'-----BEGIN RSA PRIVATE KEY-----\nU3ludGhldGljVGVzdE9ubHk=\n-----END RSA PRIVATE KEY-----'):
+        secret_result = request('scan', payload, 'secrets.txt')
+        assert any(item['category'] == 'SECRET' and item['source'] == 'detect-secrets'
+                   for item in secret_result['findings']), secret_result
+    passed.append('password_token_api_private_key_offline')
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, 'w') as archive:
         archive.writestr('../escape.txt', marker)

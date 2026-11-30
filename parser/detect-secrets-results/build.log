@@ -1,0 +1,134 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.ubuntu
+#1 transferring dockerfile: 2.39kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/python:3.12-slim-trixie
+#2 DONE 0.1s
+
+#3 [internal] load metadata for docker.io/library/ubuntu:26.04
+#3 ...
+
+#4 [internal] load metadata for docker.io/library/mice-security-pr50-parser:original
+#4 DONE 0.1s
+
+#3 [internal] load metadata for docker.io/library/ubuntu:26.04
+#3 DONE 1.0s
+
+#5 [internal] load .dockerignore
+#5 transferring context: 139B done
+#5 DONE 0.0s
+
+#6 [internal] load build context
+#6 transferring context: 46.42kB 0.0s done
+#6 DONE 0.1s
+
+#7 [seed 1/1] FROM docker.io/library/mice-security-pr50-parser:original@sha256:8ba42a7891c816bf1e6a461bd56cdec43e0bc44750bdcf9c8828418b4bdb12ff
+#7 resolve docker.io/library/mice-security-pr50-parser:original@sha256:8ba42a7891c816bf1e6a461bd56cdec43e0bc44750bdcf9c8828418b4bdb12ff 0.1s done
+#7 DONE 0.2s
+
+#8 [python 1/1] FROM docker.io/library/python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+#8 resolve docker.io/library/python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+#8 resolve docker.io/library/python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 0.1s done
+#8 DONE 0.2s
+
+#9 [base 1/6] FROM docker.io/library/ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+#9 resolve docker.io/library/ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db 0.1s done
+#9 DONE 0.2s
+
+#10 [base 5/6] COPY --from=python /usr/local/lib/python3.12 /usr/local/lib/python3.12
+#10 CACHED
+
+#11 [dependencies 1/4] COPY --from=seed /usr/local/bin/uv /usr/local/bin/uv
+#11 CACHED
+
+#12 [base 6/6] RUN ldconfig && ln -s python3.12 /usr/local/bin/python && ln -s python3.12 /usr/local/bin/python3     && rm -rf /usr/local/lib/python3.12/site-packages/pip* /usr/local/lib/python3.12/ensurepip
+#12 CACHED
+
+#13 [base 3/6] COPY --from=python /usr/local/bin/python3.12 /usr/local/bin/python3.12
+#13 CACHED
+
+#14 [base 2/6] RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*     && printf '%s\n'        'Types: deb' 'URIs: http://archive.ubuntu.com/ubuntu/'        'Suites: resolute resolute-updates' 'Components: main universe'        'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' ''        'Types: deb' 'URIs: http://security.ubuntu.com/ubuntu/'        'Suites: resolute-security' 'Components: main universe'        'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg'        > /etc/apt/sources.list.d/ubuntu.sources     && apt-get update     && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends        ca-certificates libbz2-1.0 libexpat1 libffi8 libgdbm6t64 libgdbm-compat4t64        liblzma5 libncursesw6 libreadline8t64 libsqlite3-0 libssl3t64        libuuid1 zlib1g libseccomp2 libgomp1 fonts-dejavu-core     && rm -rf /var/lib/apt/lists/*     && useradd --uid 10001 --create-home app     && rm -f /usr/bin/pebble
+#14 CACHED
+
+#15 [base 4/6] COPY --from=python /usr/local/lib/libpython3.12.so.1.0 /usr/local/lib/
+#15 CACHED
+
+#16 [dependencies 2/4] COPY --from=seed /app/.venv /app/.venv
+#16 CACHED
+
+#17 [dependencies 3/4] COPY parser/requirements.ubuntu.lock /tmp/requirements.ubuntu.lock
+#17 DONE 0.1s
+
+#18 [dependencies 4/4] RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locked     UV_LINK_MODE=copy uv pip install --python /app/.venv/bin/python        --only-binary :all: -r /tmp/requirements.ubuntu.lock     && uv pip check --python /app/.venv/bin/python
+#18 0.853 Using Python 3.12.16 environment at: /app/.venv
+#18 1.811 Resolved 94 packages in 882ms
+#18 1.996 Prepared 1 package in 162ms
+#18 2.338 Uninstalled 19 packages in 341ms
+#18 3.395 Installed 20 packages in 1.05s
+#18 3.395  - annotated-doc==0.0.6
+#18 3.395  + annotated-doc==0.0.7
+#18 3.395  - certifi==2026.10.23
+#18 3.395  + certifi==2026.11.20
+#18 3.395  - charset-normalizer==3.5.2
+#18 3.395  + charset-normalizer==3.5.3
+#18 3.395  + detect-secrets==1.5.0
+#18 3.395  - extract-msg==0.58.2
+#18 3.395  + extract-msg==0.58.3
+#18 3.395  - filelock==4.2.12
+#18 3.395  + filelock==4.3.2
+#18 3.395  - httpx==0.28.1
+#18 3.395  + httpx==0.29.0
+#18 3.395  - lxml==6.1.3
+#18 3.395  + lxml==6.2.1
+#18 3.395  - packaging==26.3
+#18 3.395  + packaging==26.4
+#18 3.395  - phonenumbers==9.0.43
+#18 3.395  + phonenumbers==9.0.44
+#18 3.395  - pydantic==2.14.3
+#18 3.395  + pydantic==2.14.4
+#18 3.395  - pydantic-core==2.50.4
+#18 3.395  + pydantic-core==2.50.5
+#18 3.395  - pymupdf==2.1
+#18 3.395  + pymupdf==2.2
+#18 3.395  - pymupdf-layout==2.1
+#18 3.395  + pymupdf-layout==2.2
+#18 3.395  - pymupdf4llm==2.1
+#18 3.395  + pymupdf4llm==2.2
+#18 3.395  - pyyaml==6.0.3
+#18 3.395  + pyyaml==6.0.4
+#18 3.395  - regex==2026.11.18
+#18 3.395  + regex==2026.11.30
+#18 3.395  - soupsieve==4.1.1
+#18 3.395  + soupsieve==4.1.3
+#18 3.395  - typer==0.29.2
+#18 3.395  + typer==0.29.3
+#18 3.399  - xlsxwriter==3.3.1
+#18 3.399  + xlsxwriter==3.3.5
+#18 3.447 Using Python 3.12.16 environment at: /app/.venv
+#18 3.453 Checked 94 packages in 7ms
+#18 3.510 All installed packages are compatible
+#18 DONE 3.6s
+
+#19 [stage-4 1/3] WORKDIR /app
+#19 CACHED
+
+#20 [stage-4 2/3] COPY --from=dependencies /app/.venv /app/.venv
+#20 DONE 9.4s
+
+#21 [stage-4 3/3] COPY app ./app
+#21 DONE 0.2s
+
+#22 exporting to image
+#22 exporting layers
+#22 exporting layers 44.5s done
+#22 exporting manifest sha256:dc1ad3472fdbedf375a55a47ea29dd9375f52be1ee983661e255c6255e10daac 0.0s done
+#22 exporting config sha256:0eb331aae754e04fc63e9bf13d9a5a240f066a887c1f0b0909160bc4f1098bbb 0.0s done
+#22 exporting attestation manifest sha256:9e72862d42936dc0640e0700dd82a1f7cde05ba0e9682f35873d115e6727bf34 0.1s done
+#22 exporting manifest list sha256:c40383e36cfa3dcd316fe02a77a4a6cd20e68dc517f305626e39844df2f9434b
+#22 exporting manifest list sha256:c40383e36cfa3dcd316fe02a77a4a6cd20e68dc517f305626e39844df2f9434b 0.0s done
+#22 naming to docker.io/library/mice-security-pr50-parser:ubuntu26.04 done
+#22 unpacking to docker.io/library/mice-security-pr50-parser:ubuntu26.04
+#22 unpacking to docker.io/library/mice-security-pr50-parser:ubuntu26.04 12.6s done
+#22 DONE 57.5s

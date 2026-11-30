@@ -1,0 +1,1 @@
+Model hashes and all recognition outputs match preserved accepted OCR

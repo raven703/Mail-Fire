@@ -175,7 +175,7 @@ class UnifiedCatalogTests(TestCase):
                 self.assertContains(response, "Как обнаруживает")
                 self.assertContains(response, "Технические подробности")
         response = self.client.get("/categories/SECRET/")
-        self.assertContains(response, "Gitleaks")
+        self.assertContains(response, "detect-secrets")
         self.assertContains(response, "Дополнительные правила контекста")
         self.assertContains(response, 'title="Дополнительных правил контекста: 0">+0')
         self.assertContains(response, "Только чтение")

@@ -1,0 +1,182 @@
+..............F.....F.F....                                              [100%]
+=================================== FAILURES ===================================
+____________ test_real_fork_broker_parallel_requests_and_ocr_relay _____________
+
+    def test_real_fork_broker_parallel_requests_and_ocr_relay():
+        from app.analysis_broker import AnalysisBroker
+        broker = AnalysisBroker()
+        try:
+            with patch.object(broker, "ocr", return_value={"text": "recognized", "status": "ANALYZED", "details": {}}):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+>                   results = list(pool.map(broker.analyze, [mail_payload("first"), mail_payload("second", False)]))
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_unified_analysis.py:43: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/home/user/.local/share/uv/python/cpython-3.12.14-linux-x86_64-gnu/lib/python3.12/concurrent/futures/_base.py:619: in result_iterator
+    yield _result_or_cancel(fs.pop())
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/home/user/.local/share/uv/python/cpython-3.12.14-linux-x86_64-gnu/lib/python3.12/concurrent/futures/_base.py:317: in _result_or_cancel
+    return fut.result(timeout)
+           ^^^^^^^^^^^^^^^^^^^
+/home/user/.local/share/uv/python/cpython-3.12.14-linux-x86_64-gnu/lib/python3.12/concurrent/futures/_base.py:456: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+/home/user/.local/share/uv/python/cpython-3.12.14-linux-x86_64-gnu/lib/python3.12/concurrent/futures/_base.py:401: in __get_result
+    raise self._exception
+/home/user/.local/share/uv/python/cpython-3.12.14-linux-x86_64-gnu/lib/python3.12/concurrent/futures/thread.py:59: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <app.analysis_broker.AnalysisBroker object at 0x7591e52b3bc0>
+request = {'original': 'U3ViamVjdDogZmlyc3QKTUlNRS1WZXJzaW9uOiAxLjAKQ29udGVudC1UeXBlOiBtdWx0aXBhcnQvbWl4ZWQ7IGJvdW5kYXJ5PSI9PT09...tings': {'detectors': {'static_files': False, 'secrets': False}}, 'groups': [], 'references': []}, 'ocr_enabled': True}
+
+    def analyze(self, request):
+        with self.lock:
+            if self.closed:
+                raise AnalysisUnavailable("Analysis broker closed")
+            if self.process.poll() is not None:
+                self.process.wait()
+                self._start()
+                raise AnalysisUnavailable("Analysis launcher restarted; retry request")
+            launcher = self.process
+        deadline = time.monotonic() + self.timeout
+        count = 0
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(self.timeout)
+            try:
+                connection.connect(self.path)
+                send(connection, request)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise AnalysisRejected("sandbox_timeout")
+                    connection.settimeout(remaining)
+                    frame = receive(connection)
+                    if frame.get("type") == "result":
+                        return frame["result"]
+                    if frame.get("type") == "error":
+                        if frame.get("error") == "MemoryError":
+                            raise AnalysisRejected("sandbox_memory_limit")
+>                       raise AnalysisRejected("sandbox_failed")
+E                       app.analysis_broker.AnalysisRejected: sandbox_failed
+
+app/analysis_broker.py:164: AnalysisRejected
+__________________________ test_real_helper_deadlines __________________________
+
+    def test_real_helper_deadlines():
+        import subprocess
+        from app.sandbox import local_call
+        for operation, data, name, timeout in (
+            ('regex', b'a' * 100000 + b'!', 'a{0,32}' * 12 + 'b', 2),
+            ('secrets', b'no secrets', '', .001),
+        ):
+            started = time.monotonic()
+            try:
+>               local_call(operation, data, name, isolated=True, timeout=timeout)
+
+tests/test_analysis_recovery.py:91: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+operation = 'regex'
+data = b'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!'
+name = 'a{0,32}a{0,32}a{0,32}a{0,32}a{0,32}a{0,32}a{0,32}a{0,32}a{0,32}a{0,32}a{0,32}a{0,32}b'
+provider = None, force_ocr = False, isolated = True, timeout = 2
+
+    def local_call(operation, data, name="", *, provider=None, force_ocr=False, isolated=False, timeout=None):
+        if operation == 'regex':
+            from app.analysis_ipc import helper_gateway
+            if helper_gateway is not None:
+                return helper_gateway(operation, data, name)
+        payload = json.dumps(
+            {"operation": operation, "data": base64.b64encode(data).decode(), "name": name,
+             "force_ocr": force_ocr}
+        ).encode()
+        with tempfile.TemporaryDirectory(prefix="mailfire-parser-") as directory:
+            env = {
+                "PATH": os.path.dirname(sys.executable) + ":/usr/local/bin:/usr/bin:/bin",
+                "HOME": directory,
+                "TMPDIR": directory,
+                "PYTHONPATH": str(__import__("pathlib").Path(__file__).resolve().parent.parent),
+                "OPENBLAS_NUM_THREADS": "1" if isolated else "4",
+                "OMP_NUM_THREADS": "1" if isolated else "4",
+                "OCR_BACKEND": provider or settings().ocr_backend,
+                "OCR_MODEL_ROOT": settings().ocr_model_root,
+                **({'MICE_ISOLATED_HELPER': 'true'} if isolated else {}),
+            }
+            for key in ("TORCH_DEVICE", "DETECTOR_MODEL_CHECKPOINT", "RECOGNITION_MODEL_CHECKPOINT",
+                        "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "DISABLE_TQDM"):
+                if key in os.environ:
+                    env[key] = os.environ[key]
+            with tempfile.TemporaryFile() as output_file, tempfile.TemporaryFile() as error_file:
+                lifetime_read, lifetime_write = os.pipe()
+                try:
+                    process = subprocess.Popen(
+                        [sys.executable, "-m", "app.helper_guardian", str(lifetime_read)] if isolated else [sys.executable, "-m", "app.sandbox"],
+                        stdin=subprocess.PIPE,
+                        stdout=output_file,
+                        stderr=error_file,
+                        env=env,
+                        cwd=directory,
+                        close_fds=True,
+                        pass_fds=(lifetime_read,) if isolated else (),
+                        start_new_session=True,
+                    )
+                except BaseException:
+                    os.close(lifetime_write)
+                    raise
+                finally:
+                    os.close(lifetime_read)
+                try:
+                    maximum = 2 if operation == 'regex' else 35 if operation == 'secrets' else settings().analysis_timeout
+                    process.communicate(payload, timeout=maximum if timeout is None else min(maximum, max(.001, timeout)))
+                finally:
+                    # Trusted owner kills the entire helper group, including escaped
+                    # subprocess lifetime after successful root exit or timeout.
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+                    os.close(lifetime_write)
+                result = process
+                output_file.seek(0)
+                output_bytes = output_file.read(settings().parser_response_bytes + 1)
+        if result.returncode:
+            raise RuntimeError("Parser sandbox failed")
+        if len(output_bytes) > settings().parser_response_bytes:
+            raise ValueError("Parser output limit")
+        output = json.loads(output_bytes)
+        if isinstance(output, dict) and output.get("error"):
+>           raise ValueError(output["error"])
+E           ValueError: PermissionError
+
+app/sandbox.py:177: ValueError
+_________________________ test_pid_exhaustion_recovers _________________________
+
+    def test_pid_exhaustion_recovers():
+        """Only run inside a disposable container with --pids-limit 96."""
+        import errno
+        children = []
+        try:
+            for _ in range(128):
+                try:
+                    pid = os.fork()
+                except OSError as error:
+                    assert error.errno == errno.EAGAIN
+                    break
+                if pid == 0:
+                    time.sleep(30)
+                    os._exit(0)
+                children.append(pid)
+            else:
+>               raise AssertionError('Expected container PID limit')
+E               AssertionError: Expected container PID limit
+
+tests/test_analysis_recovery.py:153: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_unified_analysis.py::test_real_fork_broker_parallel_requests_and_ocr_relay
+FAILED tests/test_analysis_recovery.py::test_real_helper_deadlines - ValueErr...
+FAILED tests/test_analysis_recovery.py::test_pid_exhaustion_recovers - Assert...
+3 failed, 24 passed in 16.90s

@@ -170,7 +170,7 @@ class AnalysisBroker:
                         data = base64.b64decode(frame['data'], validate=True)
                         if len(data) > settings().max_message_bytes:
                             raise ValueError('Helper input limit')
-                        if operation not in {'regex', 'gitleaks'}:
+                        if operation not in {'regex', 'secrets'}:
                             raise ValueError('Unsupported helper operation')
                         try:
                             if operation == 'regex':
@@ -182,7 +182,7 @@ class AnalysisBroker:
                             else:
                                 # Separate restricted sandbox, not the trusted broker.
                                 from app.sandbox import local_call
-                                result = local_call('gitleaks', data, isolated=True, timeout=remaining)
+                                result = local_call('secrets', data, isolated=True, timeout=remaining)
                             send(connection, {'type': 'helper_result', 'result': result})
                         except subprocess.TimeoutExpired:
                             send(connection, {'type': 'helper_result', 'timeout': True})

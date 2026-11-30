@@ -23,7 +23,7 @@ class DetectionCoordinatorTests(SimpleTestCase):
                 return {"findings": [], "version": "rules-1", "engine_errors": [], "normalization": {}}
             if scan_error:
                 raise RuntimeError("sandbox failed")
-            return {"findings": [], "engines": {"gitleaks": "OK", "yara": "OK"}}
+            return {"findings": [], "engines": {"detect-secrets": "OK", "yara": "OK"}}
 
         with (
             patch("pipeline.detection.WorkItem.objects.get", side_effect=[upstream, extraction, parsed]),

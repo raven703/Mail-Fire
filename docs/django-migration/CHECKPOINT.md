@@ -264,7 +264,7 @@ Implemented in this continuation (not full product acceptance):
 - Native detection configuration snapshot; original detect/pii, normalization
   diagnostics, fingerprints/templates and category ANY/ALL algorithms in sandbox.
   Shared rule evaluator no longer imports SQLAlchemy except in legacy ORM helpers.
-  Static YARA/oletools/gitleaks and configurable AV connected, errors yield PARTIAL.
+  Static YARA/oletools/secret scanner and configurable AV connected, errors yield PARTIAL.
   ML/LLM always skipped; ML-dependent rules explicitly report disabled engine.
 - Native analyst list/detail/message/original download, investigation status,
   assignment/comments/audit; independent originals permission; escaped evidence.

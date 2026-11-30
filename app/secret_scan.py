@@ -1,59 +1,40 @@
-"""Gitleaks CLI adapter: bounded stdin, offline rules, no secret-bearing logs."""
+"""Offline detect-secrets Python API adapter; sandbox owns resource/deadline limits."""
 
-import json
-import os
-import shutil
-import subprocess
 import tempfile
 from pathlib import Path
+from threading import RLock
+
+_settings_lock = RLock()
 
 
 def scan(data):
     from app.analysis_ipc import helper_gateway
     if helper_gateway is not None:
-        return helper_gateway('gitleaks', data)
-    binary = shutil.which("gitleaks")
-    if not binary:
-        return {"status": "UNAVAILABLE", "findings": []}
-    with tempfile.TemporaryDirectory(prefix="mailfire-gitleaks-") as directory:
-        report = Path(directory) / "report.json"
-        result = subprocess.run(
-            [
-                binary,
-                "stdin",
-                "--no-banner",
-                "--log-level",
-                "error",
-                "--report-format",
-                "json",
-                "--report-path",
-                str(report),
-            ],
-            input=data,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            # Isolated helpers cannot signal other processes. Their trusted
-            # owner enforces the entire group's deadline instead.
-            timeout=None if os.environ.get('MICE_ISOLATED_HELPER') == 'true' else 30,
-            cwd=directory,
-            env={"PATH": os.path.dirname(binary), "HOME": directory, "TMPDIR": directory, "GOMAXPROCS": "1"},
-        )
-        if result.returncode not in (0, 1):
-            raise RuntimeError("Gitleaks scan failed")
-        rows = json.loads(report.read_text()) if report.exists() else []
+        return helper_gateway('secrets', data)
+
+    from detect_secrets import SecretsCollection
+    from detect_secrets.settings import default_settings
     from app.advanced_detectors import finding
 
-    return {
-        "status": "OK",
-        "findings": [
-            finding(
-                "SECRET",
-                "gitleaks",
-                r.get("Match", ""),
-                90,
-                r.get("Description", "Gitleaks secret rule"),
-                detector_rule=r["RuleID"],
-            )
-            for r in rows
-        ],
-    }
+    # Settings are process-global. Never load an untrusted config or baseline.
+    with _settings_lock, default_settings() as settings:
+        settings.disable_filters(
+            'detect_secrets.filters.common.is_ignored_due_to_verification_policies',
+            # Mail cannot suppress findings with an allowlist comment.
+            'detect_secrets.filters.allowlist.is_line_allowlisted',
+        )
+        with tempfile.TemporaryDirectory(prefix='mice-secrets-') as directory:
+            path = Path(directory) / 'content.txt'
+            path.write_text(data.decode('utf-8', errors='replace'), encoding='utf-8')
+            secrets = SecretsCollection()
+            secrets.scan_file(str(path))
+            rows = sorted((secret for _, secret in secrets),
+                          key=lambda secret: (secret.line_number, secret.type, secret.secret_hash))
+            return {
+                'status': 'OK',
+                'findings': [
+                    finding('SECRET', 'detect-secrets', secret.secret_value or '', 90,
+                            'Potential secret: ' + secret.type, detector_rule=secret.type)
+                    for secret in rows
+                ],
+            }
