@@ -6,17 +6,37 @@ import uuid
 from django.db import transaction
 from django.utils import timezone
 
-from app.llm_analyzer import DEFAULTS, analyze_configured, valid_base_url
+from app.llm_analyzer import DEFAULTS, score_rules, valid_base_url
 from app.text_normalizer import DEFAULTS as NORMALIZER_DEFAULTS
 from pipeline.models import WorkItem
 from pipeline.resources import service_state
 from pipeline.services import enqueue, finish
-from records.models import Metric, Setting
+from records.models import CategoryRule, Metric, Setting
 
 
 def configuration():
     row = Setting.objects.filter(pk="llm_analyzer").first()
-    return DEFAULTS | (row.value if row and isinstance(row.value, dict) else {})
+    return connection_options(row.value if row and isinstance(row.value, dict) else {})
+
+
+def connection_options(values):
+    return {key: values.get(key, default) for key, default in DEFAULTS.items()}
+
+
+def rule_specs(config):
+    return [{"id": rule["id"], "category": bucket["category"]["name"],
+             "criterion": rule["config"]["criterion"]}
+            for bucket in config.get("groups", [])
+            if bucket.get("category", {}).get("mode") in {"custom", "rules", "ml"}
+            for rule in bucket["rules"]
+            if rule["kind"] == "llm" and rule.get("enabled", True)]
+
+
+def has_rules(config):
+    return any(rule["kind"] == "llm" and rule.get("enabled", True)
+               for bucket in config.get("groups", [])
+               if bucket.get("category", {}).get("mode") in {"custom", "rules", "ml"}
+               for rule in bucket["rules"])
 
 
 def deployment_allowed():
@@ -30,15 +50,13 @@ def endpoint_ready(options):
 
 def configured(options):
     return bool(options.get("enabled") and options.get("allow_external_content")
-                and endpoint_ready(options)
-                and options.get("routing") in {"selected", "uncertain", "both"}
-                and (options.get("routing") != "selected" or options.get("categories")))
+                and endpoint_ready(options))
 
 
 def active(options=None):
     if not deployment_allowed():
         return False
-    return configured(configuration() if options is None else DEFAULTS | options)
+    return configured(configuration() if options is None else connection_options(options))
 
 
 def current_matches(snapshot):
@@ -47,7 +65,7 @@ def current_matches(snapshot):
     if not deployment_allowed():
         return False
     options = configuration()
-    return configured(options) and options == (DEFAULTS | snapshot)
+    return configured(options) and connection_options(options) == connection_options(snapshot)
 
 
 def fingerprint(options):
@@ -60,13 +78,15 @@ def readiness(options=None):
     worker = service_state(sample, timezone.now())
     probe = WorkItem.objects.filter(kind="llm.probe", payload__fingerprint=fingerprint(options)).order_by("-created_at", "-pk").first()
     gate = deployment_allowed()
+    count = CategoryRule.objects.filter(kind="llm", enabled=True, category__active=True,
+                                       category__mode__in=["custom", "rules", "ml"]).count()
     label = ("Отключён" if not options.get("enabled") else
              "Запрещён развёртыванием" if not gate else
              "Настройка не завершена" if not configured(options) else
              "Worker не подтверждён" if worker not in {"ready", "running"} else
-             "Включён")
+             "Нет активных правил LLM" if not count else "Включён")
     return {"label": label, "gate": gate, "worker": worker, "worker_ready": worker in {"ready", "running"},
-            "configured": configured(options), "probe": probe,
+            "configured": configured(options), "probe": probe, "rule_count": count,
             "endpoint_ready": endpoint_ready(options)}
 
 
@@ -93,10 +113,10 @@ def run_probe(job):
     # A probe never loads a message, attachment or existing finding. The
     # synthetic category and sentence are fixed; no real-mail consent needed.
     probe_options = options | {"enabled": True, "allow_external_content": True,
-                               "routing": "selected", "categories": ["connectivity-test"],
                                "timeout_seconds": min(30, options["timeout_seconds"])}
-    _, errors = analyze_configured("Synthetic connectivity check. No real email data.", [], probe_options,
-                                   NORMALIZER_DEFAULTS | {"enabled": False},
-                                   {"connectivity-test": "Synthetic test category"})
+    _, errors = score_rules("Synthetic connectivity check. No real email data.",
+                            [{"id": "connectivity-test", "category": "Synthetic test",
+                              "criterion": "Text contains the word synthetic"}],
+                            probe_options, NORMALIZER_DEFAULTS | {"enabled": False})
     finish(job.pk, job.token, {"status": "ERROR" if errors else "OK",
                               "error": errors[0] if errors else ""})
