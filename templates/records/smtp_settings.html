@@ -1,0 +1,23 @@
+{% extends 'records/settings_base.html' %}
+{% block settings_content %}
+<section class="card">
+  <h2>Приём почты по SMTP (BCC)</h2>
+  <p>Пассивный приём копий писем от доверенных почтовых серверов. Отдельный почтовый ящик и адрес приёма в MICE не нужны. MICE не пересылает письма.</p>
+  {% if invalid %}<p role="alert" class="error">Сохранённые настройки некорректны. Приём запрещён до исправления.</p>{% endif %}
+  <dl>
+    <dt>SMTP-приёмник</dt><dd>{% if not online %}Не запущен или нет актуального статуса{% elif collector.error %}Ошибка: {{ collector.error }}{% elif collector.listening %}{% if collector.enabled %}Работает{% else %}Приём приостановлен (451){% endif %}{% else %}Не готов{% endif %}</dd>
+    <dt>Опубликованный SMTP-порт</dt><dd>{{ published_port }} (настройка Docker: {{ published_host }})</dd>
+    <dt>STARTTLS</dt><dd>{% if online and collector.listening %}{% if collector.starttls %}Обязателен{% else %}Выключен{% endif %}{% else %}Нет данных{% endif %}</dd>
+    <dt>Принято писем (SMTP-события в БД)</dt><dd>{{ accepted }}</dd>
+    <dt>Последнее принятое письмо</dt><dd>{{ last_accepted|date:"d.m.Y H:i:s"|default:"—" }}{% if last_accepted %} UTC{% endif %}</dd>
+  </dl>
+  <p>Приёмник запускается профилем <code>smtp</code>. Порт и публикация на хосте меняются при развёртывании, не из веб-интерфейса. По умолчанию порт доступен только локально. Для подключения почтового сервера администратор сети должен опубликовать порт на нужном интерфейсе и ограничить доступ межсетевым экраном.</p>
+  <p>Настройки ниже применяются работающим приёмником автоматически. При отключении приёма отправитель получает временный отказ. Для STARTTLS заранее разместите сертификат и ключ на сервере; без них приёмник не перейдёт на незашифрованный режим.</p>
+  <form method="post">
+    {% csrf_token %}
+    {% include 'ui/form_fields.html' with form=form %}
+    <button class="ui-button ui-button-primary" type="submit">Сохранить</button>
+  </form>
+  <p>Общий лимит MICE: {{ limit_mib|floatformat:2 }} МиБ.</p>
+</section>
+{% endblock %}
