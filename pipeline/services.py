@@ -59,6 +59,10 @@ def analysis_message(job):
 
 
 def sync_terminal_analysis(job):
+    if job.kind == 'llm.infer':
+        from pipeline.llm_detection import terminal_failure
+        terminal_failure(job)
+        return
     if job.kind == 'horizon.infer':
         from pipeline.horizon_detection import terminal_failure
         terminal_failure(job)
