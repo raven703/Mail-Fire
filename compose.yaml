@@ -37,6 +37,10 @@ x-worker: &worker
     MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
     MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
     MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+    MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+    MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+    MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+    MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
     MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
     MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
     MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
@@ -204,13 +208,23 @@ services:
     <<: *worker
     healthcheck:
       <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, smtp]
+      test:
+        - CMD-SHELL
+        - >-
+          python -c "import socket; socket.create_connection(('127.0.0.1', 2525), timeout=2).close()" && state=running || state=degraded;
+          sh /run/mice-resource-probe.sh store smtp "$state";
+          test "$state" = running
     command: [python, manage.py, collect_smtp, --host, 0.0.0.0, --port, '2525']
     profiles: [smtp]
-    ports: ['127.0.0.1:12525:2525']
-    environment:
-      <<: *runtime-env
-      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+    ports: ['${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}:${MICE_SMTP_PUBLISHED_PORT:-12525}:2525']
+    volumes:
+      - resources:/mice-metrics
+      - type: bind
+        source: ${MICE_SMTP_CERT_DIRECTORY:-./config/smtp-tls}
+        target: /run/mice-smtp-tls
+        read_only: true
+        bind:
+          create_host_path: false
     mem_limit: 256m
     cpus: 0.5
   directory-import:
