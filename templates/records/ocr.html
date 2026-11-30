@@ -1,16 +1,36 @@
 {% extends 'records/settings_base.html' %}
 {% block settings_content %}
-{% if notice %}<p role="status">{{ notice }}</p>{% endif %}
-{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-<section class="card"><h2>OCR</h2>
-<form method="post">{% csrf_token %}<input type="hidden" name="action" value="save">
-{% include 'ui/form_fields.html' with form=form %}<button class="primary" type="submit">Сохранить</button></form>
-<p>RapidOCR — по умолчанию. Автоматическое переключение и объединение результатов отключены.</p>
-<div class="ui-table-scroll"><table><thead><tr><th>Провайдер</th><th>Доступность</th><th>Движок</th><th>Модель</th><th>Устройство</th></tr></thead><tbody>
-{% for item in providers %}<tr><td>{{ item.provider }}</td><td>{% if item.available %}Доступен{% else %}Недоступен{% endif %}</td><td>{{ item.version|default:'—' }}</td><td>{{ item.model|default:'—' }}</td><td>{{ item.device|default:'—' }}</td></tr>{% endfor %}
-</tbody></table></div><form method="post">{% csrf_token %}<button type="submit" name="action" value="check">Проверить доступность</button></form></section>
-<section class="card"><h2>Тестирование OCR</h2><p>Документ хранится не более 15 минут. Письма, инциденты и обучающие данные не создаются.</p>
-<form method="post" enctype="multipart/form-data" hx-boost="false">{% csrf_token %}<input type="hidden" name="action" value="test">{% include 'ui/form_fields.html' with form=test_form %}<button type="submit" class="primary">Распознать</button></form>
-{% if token %}<div class="dashboard-grid"><div><label>Страница оригинала <input id="ocr-preview-page" type="number" min="1" max="200" value="1" data-preview="{% url 'ocr-preview' %}?token={{ token|urlencode }}"></label><img id="ocr-original" src="{% url 'ocr-preview' %}?token={{ token|urlencode }}" alt="Оригинал документа" style="max-width:100%"></div><div><p>Время OCR: {{ seconds|floatformat:2 }} с · Страниц: {{ pages }} · Уверенность: {{ confidence|default_if_none:'не предоставлена' }}</p><textarea id="ocr-result" readonly rows="24" style="width:100%">{{ result.text }}</textarea><button type="button" id="ocr-copy">Скопировать</button><button type="button" id="ocr-download">Скачать TXT</button></div></div>{% endif %}
+{% if notice %}<p role="status" class="settings-notice">{{ notice }}</p>{% endif %}
+{% if error %}<p class="settings-notice error" role="alert">{{ error }}</p>{% endif %}
+<section class="ui-panel settings-panel">
+  <header><div><h2>Настройки OCR</h2><p class="muted">Выбор движка распознавания документов.</p></div></header>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="action" value="save">
+    {% include 'records/_settings_fields.html' with form=form %}
+    <div class="actions settings-actions"><button class="primary" type="submit">Сохранить</button></div>
+  </form>
+  <p class="muted settings-note">RapidOCR — по умолчанию. Автоматическое переключение и объединение результатов отключены.</p>
+</section>
+<section class="ui-panel settings-panel">
+  <header><h2>Доступность провайдеров</h2><form method="post">{% csrf_token %}<button type="submit" name="action" value="check">Проверить доступность</button></form></header>
+  <div class="ui-table-scroll" role="region" aria-label="Провайдеры OCR" tabindex="0">
+    <table class="ui-data-table"><thead><tr><th>Провайдер</th><th>Доступность</th><th>Движок</th><th>Модель</th><th>Устройство</th></tr></thead><tbody>
+    {% for item in providers %}<tr><td><strong>{{ item.provider }}</strong></td><td>{% if item.available %}<span class="badge OK">Доступен</span>{% else %}<span class="badge UNKNOWN">Недоступен</span>{% endif %}</td><td>{{ item.version|default:'—' }}</td><td>{{ item.model|default:'—' }}</td><td>{{ item.device|default:'—' }}</td></tr>{% empty %}<tr><td colspan="5" class="empty">Нет данных о провайдерах</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+</section>
+<section class="ui-panel settings-panel">
+  <header><div><h2>Тестирование OCR</h2><p class="muted">Документ хранится не более 15 минут. Письма, инциденты и обучающие данные не создаются.</p></div></header>
+  <form method="post" enctype="multipart/form-data" hx-boost="false">
+    {% csrf_token %}<input type="hidden" name="action" value="test">
+    {% include 'records/_settings_fields.html' with form=test_form %}
+    <div class="actions settings-actions"><button type="submit" class="primary">Распознать</button></div>
+  </form>
+  {% if token %}
+  <div class="settings-result">
+    <div><h3>Оригинал</h3><label>Страница оригинала <input id="ocr-preview-page" type="number" min="1" max="200" value="1" data-preview="{% url 'ocr-preview' %}?token={{ token|urlencode }}"></label><img id="ocr-original" src="{% url 'ocr-preview' %}?token={{ token|urlencode }}" alt="Оригинал документа"></div>
+    <div><h3>Распознанный текст</h3><p class="muted">Время OCR: {{ seconds|floatformat:2 }} с · Страниц: {{ pages }} · Уверенность: {{ confidence|default_if_none:'не предоставлена' }}</p><textarea id="ocr-result" aria-label="Распознанный текст" readonly rows="24">{{ result.text }}</textarea><div class="actions settings-actions"><button type="button" id="ocr-copy">Скопировать</button><button type="button" id="ocr-download">Скачать TXT</button></div></div>
+  </div>
+  {% endif %}
 </section>
 {% endblock %}

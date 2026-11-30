@@ -1,1 +1,22 @@
-{% extends 'records/settings_base.html' %}{% block settings_content %}<section><p>ML/LLM не активируются. Антивирус требует отдельного ClamAV endpoint; отсутствие сервиса не выдаётся за успешную проверку. Корпоративные внутренние SIEM endpoints разрешены: проверяйте получателей перед сохранением.</p><form method="post">{% csrf_token %}{% include 'ui/form_fields.html' %}<div class="actions"><button class="primary" type="submit">Сохранить</button></div></form></section><section><h2>Уведомления (последние 100)</h2><div class="ui-table-scroll" role="region" aria-label="Таблица данных" tabindex="0"><table class="ui-data-table"><thead><tr><th>Создано</th><th>Получатель</th><th>Статус записи</th><th>Попытки</th></tr></thead><tbody>{% for row in outbox %}<tr><td>{{ row.created_at }}</td><td>{{ row.destination }}</td><td>{{ row.status }}</td><td>{{ row.attempts }}</td></tr>{% empty %}<tr><td colspan="4">Уведомлений нет</td></tr>{% endfor %}</tbody></table></div><p>Ошибки и повторные попытки доставки отслеживаются также в очереди notifications.</p></section>{% endblock %}
+{% extends 'records/settings_base.html' %}
+{% block settings_content %}
+<section class="ui-panel settings-panel">
+  <header><div><h2>SIEM и уведомления</h2><p class="muted">Настройки анализа и получателей уведомлений.</p></div></header>
+  <form method="post">
+    {% csrf_token %}
+    {% include 'records/_settings_fields.html' with form=form %}
+    <div class="actions settings-actions"><button class="primary" type="submit">Сохранить</button></div>
+  </form>
+  <p class="muted settings-note">ML/LLM не активируются. Антивирус требует отдельного ClamAV endpoint; отсутствие сервиса не выдаётся за успешную проверку. Корпоративные внутренние SIEM endpoints разрешены: проверяйте получателей перед сохранением.</p>
+</section>
+<section class="ui-panel settings-panel">
+  <header><div><h2>Уведомления</h2><p class="muted">Последние 100 записей доставки.</p></div></header>
+  <div class="ui-table-scroll" role="region" aria-label="Уведомления" tabindex="0">
+    <table class="ui-data-table"><thead><tr><th>Создано</th><th>Получатель</th><th>Статус записи</th><th>Попытки</th></tr></thead><tbody>
+    {% for row in outbox %}<tr><td class="ui-nowrap">{{ row.created_at }}</td><td>{{ row.destination }}</td><td><span class="badge {{ row.status }}">{{ row.status }}</span></td><td>{{ row.attempts }}</td></tr>
+    {% empty %}<tr><td colspan="4" class="empty">Уведомлений нет</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+  <p class="muted settings-note">Ошибки и повторные попытки доставки отслеживаются также в очереди notifications.</p>
+</section>
+{% endblock %}

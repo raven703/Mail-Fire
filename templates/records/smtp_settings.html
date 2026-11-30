@@ -1,23 +1,30 @@
 {% extends 'records/settings_base.html' %}
 {% block settings_content %}
-<section class="card">
-  <h2>Приём почты по SMTP (BCC)</h2>
-  <p>Пассивный приём копий писем от доверенных почтовых серверов. Отдельный почтовый ящик и адрес приёма в MICE не нужны. MICE не пересылает письма.</p>
-  {% if invalid %}<p role="alert" class="error">Сохранённые настройки некорректны. Приём запрещён до исправления.</p>{% endif %}
-  <dl>
-    <dt>SMTP-приёмник</dt><dd>{% if not online %}Не запущен или нет актуального статуса{% elif collector.error %}Ошибка: {{ collector.error }}{% elif collector.listening %}{% if collector.enabled %}Работает{% else %}Приём приостановлен (451){% endif %}{% else %}Не готов{% endif %}</dd>
-    <dt>Опубликованный SMTP-порт</dt><dd>{{ published_port }} (настройка Docker: {{ published_host }})</dd>
-    <dt>STARTTLS</dt><dd>{% if online and collector.listening %}{% if collector.starttls %}Обязателен{% else %}Выключен{% endif %}{% else %}Нет данных{% endif %}</dd>
-    <dt>Принято писем (SMTP-события в БД)</dt><dd>{{ accepted }}</dd>
-    <dt>Последнее принятое письмо</dt><dd>{{ last_accepted|date:"d.m.Y H:i:s"|default:"—" }}{% if last_accepted %} UTC{% endif %}</dd>
+<section class="ui-panel settings-panel">
+  <header><div><h2>Приём почты по SMTP (BCC)</h2><p class="muted">Пассивный приём копий писем от доверенных почтовых серверов.</p></div>
+    {% if not online %}<span class="badge UNKNOWN">Нет актуального статуса</span>{% elif collector.error %}<span class="badge ERROR">Ошибка</span>{% elif collector.listening and collector.enabled %}<span class="badge OK">Работает</span>{% elif collector.listening %}<span class="badge WARNING">Приём приостановлен (451)</span>{% else %}<span class="badge WARNING">Не готов</span>{% endif %}
+  </header>
+  {% if invalid %}<p role="alert" class="settings-notice error">Сохранённые настройки некорректны. Приём запрещён до исправления.</p>{% endif %}
+  {% if online and collector.error %}<p role="alert" class="settings-notice error">{{ collector.error }}</p>{% endif %}
+  <dl class="settings-facts">
+    <div><dt>Опубликованный SMTP-порт</dt><dd><strong>{{ published_port }}</strong><small>Docker: {{ published_host }}</small></dd></div>
+    <div><dt>STARTTLS</dt><dd>{% if online and collector.listening %}{% if collector.starttls %}<span class="badge OK">Обязателен</span>{% else %}<span class="badge UNKNOWN">Выключен</span>{% endif %}{% else %}Нет данных{% endif %}</dd></div>
+    <div><dt>Принято писем (SMTP-события в БД)</dt><dd><strong>{{ accepted }}</strong></dd></div>
+    <div><dt>Последнее принятое письмо</dt><dd>{{ last_accepted|date:"d.m.Y H:i:s"|default:"—" }}{% if last_accepted %} UTC{% endif %}</dd></div>
   </dl>
-  <p>Приёмник запускается профилем <code>smtp</code>. Порт и публикация на хосте меняются при развёртывании, не из веб-интерфейса. По умолчанию порт доступен только локально. Для подключения почтового сервера администратор сети должен опубликовать порт на нужном интерфейсе и ограничить доступ межсетевым экраном.</p>
-  <p>Настройки ниже применяются работающим приёмником автоматически. При отключении приёма отправитель получает временный отказ. Для STARTTLS заранее разместите сертификат и ключ на сервере; без них приёмник не перейдёт на незашифрованный режим.</p>
+</section>
+<section class="ui-panel settings-panel">
+  <header><div><h2>Параметры приёма</h2><p class="muted">Изменения применяются автоматически работающим приёмником.</p></div></header>
   <form method="post">
     {% csrf_token %}
-    {% include 'ui/form_fields.html' with form=form %}
-    <div class="actions"><button class="primary" type="submit">Сохранить</button></div>
+    {% include 'records/_settings_fields.html' with form=form %}
+    <div class="actions settings-actions"><button class="primary" type="submit">Сохранить</button></div>
   </form>
-  <p>Общий лимит MICE: {{ limit_mib|floatformat:2 }} МиБ.</p>
+  <p class="muted settings-note">Общий лимит MICE: {{ limit_mib|floatformat:2 }} МиБ. При отключении приёма отправитель получает временный отказ.</p>
+  <details class="ui-disclosure settings-help"><summary>Подключение почтового сервера</summary>
+    <p>Отдельный почтовый ящик и адрес приёма в MICE не нужны. MICE не пересылает письма.</p>
+    <p>Приёмник запускается профилем <code>smtp</code>. Порт и публикация на хосте меняются при развёртывании, не из веб-интерфейса. По умолчанию порт доступен только локально. Для подключения почтового сервера администратор сети должен опубликовать порт на нужном интерфейсе и ограничить доступ межсетевым экраном.</p>
+    <p>Для STARTTLS заранее разместите сертификат и ключ на сервере; без них приёмник не перейдёт на незашифрованный режим.</p>
+  </details>
 </section>
 {% endblock %}

@@ -1,1 +1,44 @@
-{% extends 'records/settings_base.html' %}{% block settings_content %}<section><h2>Сроки хранения данных</h2><p>Legal hold и незавершённые задания защищают письма от очистки. По умолчанию очистка приостановлена. Источники directory import не изменяются. Blob/content сохраняются до отдельной безопасной сборки мусора.</p><form method="post">{% csrf_token %}<input type="hidden" name="action" value="save">{% include 'records/_retention_fields.html' %}<div class="actions"><button class="primary">Сохранить</button></div></form></section><section><h2>Ручная очистка</h2><p role="alert">{{ error }}</p><form method="post">{% csrf_token %}<button name="action" value="preview">Предпросмотр кандидатов</button></form><form method="post">{% csrf_token %}<label>Подтверждение удаления<input name="confirm" placeholder="DELETE_EXPIRED"></label><button class="danger" name="action" value="cleanup">Удалить истёкшие письма и журналы</button></form></section><section><h2>GC blob/content</h2><p>Консервативный GC сохраняет любые ссылки из durable jobs, включая завершённые. При других активных заданиях удаление блокируется. До 100 объектов каждого типа за запуск.</p><form method="post">{% csrf_token %}<button name="action" value="gc-preview">Предпросмотр GC</button></form><form method="post">{% csrf_token %}<input name="confirm" placeholder="DELETE_EXPIRED" required><button class="danger" name="action" value="gc-delete">Удалить неиспользуемые объекты</button></form></section><section><h2>Последние задания</h2>{% for job in jobs %}<article><p>{{ job.pk }} · {{ job.status }} · {{ job.error }}</p><p>Кандидатов: {{ job.output.candidates|length }} · Удалено: {{ job.output.deleted|length }} · Пропущено: {{ job.output.skipped }}</p>{% if job.output.expired_logs %}<dl><dt>Аудит</dt><dd>{{ job.output.expired_logs.audit_days.candidates }} кандидатов · {{ job.output.expired_logs.audit_days.deleted }} удалено</dd><dt>Диагностика</dt><dd>{{ job.output.expired_logs.logs_days.candidates }} кандидатов · {{ job.output.expired_logs.logs_days.deleted }} удалено</dd><dt>Метрики</dt><dd>{{ job.output.expired_logs.metrics_days.candidates }} кандидатов · {{ job.output.expired_logs.metrics_days.deleted }} удалено</dd></dl>{% endif %}</article>{% empty %}<p>Заданий нет</p>{% endfor %}</section>{% endblock %}
+{% extends 'records/settings_base.html' %}
+{% block settings_content %}
+{% if error %}<p class="settings-notice error" role="alert">{{ error }}</p>{% endif %}
+<section class="ui-panel settings-panel">
+  <header><div><h2>Сроки хранения данных</h2><p class="muted">Параметры автоматической очистки.</p></div></header>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="action" value="save">
+    {% include 'records/_settings_fields.html' with form=form %}
+    <div class="actions settings-actions"><button class="primary" type="submit">Сохранить</button></div>
+  </form>
+  <p class="muted settings-note">Legal hold и незавершённые задания защищают письма от очистки. По умолчанию очистка приостановлена. Источники directory import не изменяются. Blob/content сохраняются до отдельной безопасной сборки мусора.</p>
+</section>
+<section class="ui-panel settings-panel">
+  <header><h2>Ручная очистка</h2><span class="badge WARNING">Удаление данных</span></header>
+  <div class="settings-operation">
+    <h3>Очистка по срокам хранения</h3>
+    <form method="post">{% csrf_token %}<button name="action" value="preview">Предпросмотр кандидатов</button></form>
+    <form method="post" class="settings-confirm">
+      {% csrf_token %}<label>Подтверждение удаления<input name="confirm" placeholder="DELETE_EXPIRED"></label>
+      <button class="danger" name="action" value="cleanup">Удалить истёкшие письма и журналы</button>
+    </form>
+  </div>
+  <div class="settings-operation">
+    <h3>Сборка мусора (GC blob/content)</h3>
+    <p class="muted">Консервативный GC сохраняет любые ссылки из durable jobs, включая завершённые. При других активных заданиях удаление блокируется. До 100 объектов каждого типа за запуск.</p>
+    <form method="post">{% csrf_token %}<button name="action" value="gc-preview">Предпросмотр GC</button></form>
+    <form method="post" class="settings-confirm">
+      {% csrf_token %}<label>Подтверждение удаления<input name="confirm" placeholder="DELETE_EXPIRED" required></label>
+      <button class="danger" name="action" value="gc-delete">Удалить неиспользуемые объекты</button>
+    </form>
+  </div>
+</section>
+<section class="ui-panel settings-panel">
+  <header><h2>Последние задания</h2></header>
+  <div class="ui-table-scroll" role="region" aria-label="Задания очистки" tabindex="0">
+    <table class="ui-data-table"><thead><tr><th>Задание</th><th>Статус</th><th>Кандидатов</th><th>Удалено</th><th>Пропущено</th></tr></thead><tbody>
+    {% for job in jobs %}
+    <tr><td><strong>{{ job.kind }}</strong><small class="settings-secondary">{{ job.pk }}</small>{% if job.error %}<small class="settings-secondary error">{{ job.error }}</small>{% endif %}</td><td><span class="badge {{ job.status }}">{{ job.status }}</span></td><td>{{ job.output.candidates|length }}</td><td>{{ job.output.deleted|length }}</td><td>{{ job.output.skipped }}</td></tr>
+    {% if job.output.expired_logs %}<tr><td colspan="5"><dl class="settings-facts settings-facts-small"><div><dt>Аудит</dt><dd>{{ job.output.expired_logs.audit_days.candidates }} кандидатов · {{ job.output.expired_logs.audit_days.deleted }} удалено</dd></div><div><dt>Диагностика</dt><dd>{{ job.output.expired_logs.logs_days.candidates }} кандидатов · {{ job.output.expired_logs.logs_days.deleted }} удалено</dd></div><div><dt>Метрики</dt><dd>{{ job.output.expired_logs.metrics_days.candidates }} кандидатов · {{ job.output.expired_logs.metrics_days.deleted }} удалено</dd></div></dl></td></tr>{% endif %}
+    {% empty %}<tr><td colspan="5" class="empty">Заданий нет</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+</section>
+{% endblock %}

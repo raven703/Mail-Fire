@@ -116,3 +116,122 @@ label :is(input, select, textarea) { color: var(--text); }
 
 .builtin-rule-detail { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin: 10px 0; }
 .builtin-rule-pattern { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border-radius: 6px; padding: 10px; font-size: 12px; user-select: text; }
+
+
+/* Settings workspace: use the same panels, colors and controls as the rest of
+   MICE. Scope layout and checkbox-switch presentation to Settings only. */
+.settings-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-3);
+  align-items: start;
+}
+.settings-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-1);
+  margin: 0;
+  padding: var(--ui-space-2);
+}
+.settings-navigation > a {
+  display: flex;
+  align-items: center;
+  min-height: var(--mf-control-height);
+  padding: 8px 11px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.settings-navigation > a:hover { background: var(--selected); color: var(--text); }
+.settings-navigation > a[aria-current="page"] {
+  background: var(--selected);
+  color: var(--accent);
+  font-weight: 650;
+}
+.settings-content { min-width: 0; }
+.settings-content > :first-child { margin-top: 0; }
+.settings-panel { padding: var(--ui-space-4); }
+.settings-panel > header { margin: 0 0 var(--ui-space-3); align-items: flex-start; }
+.settings-panel > header h2, .settings-panel > header p { margin: 0; }
+.settings-panel > header p { margin-top: var(--ui-space-1); }
+.settings-panel h3 { margin: 0 0 var(--ui-space-2); }
+.settings-panel form { margin: 0; min-width: 0; }
+.settings-fields { max-width: 940px; }
+.settings-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 20px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.settings-field:last-child { border-bottom: 0; }
+.settings-field-label, .settings-field-control { min-width: 0; }
+.settings-field-label label { color: var(--text); font-size: 13px; font-weight: 550; margin: 5px 0 0; }
+.settings-field-label small { display: block; margin-top: 4px; line-height: 1.45; }
+.settings-field-control > :is(input:not([type="checkbox"]), select, textarea) {
+  display: block; width: 100%; max-width: 420px; box-sizing: border-box;
+}
+.settings-field-control > input[type="file"] { overflow: hidden; }
+.settings-field-number .settings-field-control > input { max-width: 144px; }
+.settings-field-control > select[multiple] { min-height: 150px; }
+.settings-field-switch { align-items: center; }
+.settings-field-switch .settings-field-label label { margin-top: 0; cursor: pointer; }
+/* Native checkbox retains name, checked/disabled, keyboard and submission. */
+.settings-field-switch input[type="checkbox"] {
+  display: inline-flex; align-items: center; justify-content: flex-start;
+  box-sizing: border-box; width: 42px; min-width: 42px; height: 24px;
+  min-height: 24px; padding: 3px; border: 0; border-radius: 999px;
+  background: var(--border); flex: 0 0 42px;
+}
+.settings-field-switch input[type="checkbox"]::after {
+  content: ""; display: block; width: 18px; height: 18px; border: 0;
+  border-radius: 50%; background: #fff; transform: none;
+  box-shadow: 0 1px 3px #0002;
+}
+.settings-field-switch input[type="checkbox"]:checked { background: var(--ui-primary); }
+.settings-field-switch input[type="checkbox"]:checked::after { transform: translateX(18px); }
+.settings-field-control .errorlist, .settings-panel .errorlist { color: var(--high); margin: 6px 0; padding-left: 18px; font-size: 12px; }
+.settings-actions { margin-top: var(--ui-space-3); align-items: center; }
+.settings-note { margin: var(--ui-space-3) 0 0; line-height: 1.55; max-width: 940px; }
+.settings-notice { padding: 10px 12px; background: var(--selected); border: 1px solid var(--border); border-radius: var(--ui-radius); margin: 0 0 12px; overflow-wrap: anywhere; }
+.settings-panel .badge { white-space: normal; }
+.settings-facts {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 10px; margin: 0; padding: 0;
+}
+.settings-facts > div {
+  padding: 12px; background: var(--bg); border: 1px solid var(--border);
+  border-radius: var(--ui-radius); min-width: 0;
+}
+.settings-facts dt { color: var(--muted); font-size: 12px; margin: 0 0 7px; }
+.settings-facts dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.settings-facts dd strong { font-size: 21px; font-weight: 650; }
+.settings-facts dd small, .settings-secondary { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
+.settings-facts-small > div { padding: 8px; }
+.settings-help { margin-top: var(--ui-space-4); }
+.settings-help p { margin: 8px 12px; line-height: 1.55; }
+.settings-config-grid, .settings-result { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-space-4); }
+.settings-config-grid > div, .settings-result > div { min-width: 0; }
+.settings-config-grid pre { margin: 0; padding: 12px; border: 1px solid var(--border); background: var(--bg); border-radius: var(--ui-radius); overflow: auto; font-size: 12px; line-height: 1.5; }
+.settings-result { margin-top: var(--ui-space-4); padding-top: var(--ui-space-4); border-top: 1px solid var(--border); }
+.settings-result img { display: block; max-width: 100%; height: auto; }
+.settings-result textarea { box-sizing: border-box; width: 100%; }
+.settings-result input[type="number"] { max-width: 144px; }
+.settings-operation + .settings-operation { border-top: 1px solid var(--border); margin-top: var(--ui-space-4); padding-top: var(--ui-space-4); }
+.settings-operation .settings-confirm { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-top: var(--ui-space-3); }
+.settings-confirm > label { margin: 0; }
+@media (max-width: 650px) {
+  .settings-panel { padding: var(--ui-space-3); }
+  .settings-field, .settings-config-grid, .settings-result { grid-template-columns: minmax(0, 1fr); }
+  .settings-field-switch { grid-template-columns: minmax(0, 1fr) auto; }
+  .settings-field-control > :is(input:not([type="checkbox"]), select, textarea) { max-width: 100%; }
+  .settings-field-number .settings-field-control > input { max-width: 144px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-field-switch input[type="checkbox"]::after { transition: none; }
+}

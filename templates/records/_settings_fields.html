@@ -1,0 +1,13 @@
+{{ form.non_field_errors }}
+{% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
+<div class="settings-fields">
+{% for field in form.visible_fields %}
+  <div class="settings-field{% if field.widget_type == 'checkbox' %} settings-field-switch{% elif field.widget_type == 'number' %} settings-field-number{% endif %}">
+    <div class="settings-field-label">
+      <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+      {% if field.help_text %}<small id="{{ field.auto_id }}_helptext" class="muted">{{ field.help_text }}</small>{% endif %}
+    </div>
+    <div class="settings-field-control">{{ field }}{{ field.errors }}</div>
+  </div>
+{% endfor %}
+</div>
