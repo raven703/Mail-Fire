@@ -1,0 +1,82 @@
+ 
+ -------------- maintenance@08e2483111a1 v5.7.0 (collider)
+--- ***** ----- 
+-- ******* ---- Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43 2026-11-30 19:14:16
+- *** --- * --- 
+- ** ---------- [config]
+- ** ---------- .> app:         mice:0x75b861b9ad80
+- ** ---------- .> transport:   amqp://runtime_test:**@runtime-test-rabbit:5672/runtime_test
+- ** ---------- .> results:     disabled://
+- *** --- * --- .> concurrency: 1 (prefork)
+-- ******* ---- .> task events: ON
+--- ***** ----- 
+ -------------- [queues]
+                .> maintenance      exchange=mice.tasks(direct) key=maintenance
+                
+
+[tasks]
+  . pipeline.execute
+  . pipeline.periodic
+  . pipeline.purge_ocr_tests
+
+[2026-11-30 19:14:16,655: INFO/MainProcess] Connected to amqp://runtime_test:**@runtime-test-rabbit:5672/runtime_test
+[2026-11-30 19:14:16,663: INFO/MainProcess] mingle: searching for neighbors
+[2026-11-30 19:14:17,698: INFO/MainProcess] mingle: all alone
+[2026-11-30 19:14:17,711: INFO/MainProcess] Global QoS is disabled. Prefetch count is now static.
+[2026-11-30 19:14:17,862: WARNING/MainProcess] Exchange mice.tasks is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,863: WARNING/MainProcess] Exchange mice.dead is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,865: WARNING/MainProcess] Exchange mice.tasks is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,866: WARNING/MainProcess] Exchange mice.dead is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,868: WARNING/MainProcess] Exchange mice.tasks is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,870: WARNING/MainProcess] Exchange mice.dead is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,872: WARNING/MainProcess] Exchange mice.tasks is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,873: WARNING/MainProcess] Exchange mice.dead is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,875: WARNING/MainProcess] Exchange mice.tasks is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,877: WARNING/MainProcess] Exchange mice.dead is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,879: WARNING/MainProcess] Exchange mice.tasks is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,881: WARNING/MainProcess] Exchange mice.dead is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,882: WARNING/MainProcess] Exchange mice.tasks is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,884: WARNING/MainProcess] Exchange mice.dead is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,886: WARNING/MainProcess] Exchange mice.tasks is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,887: WARNING/MainProcess] Exchange mice.dead is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,888: WARNING/MainProcess] Exchange mice.tasks is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,889: WARNING/MainProcess] Exchange mice.dead is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,890: WARNING/MainProcess] Exchange mice.tasks is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,891: WARNING/MainProcess] Exchange mice.dead is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,892: WARNING/MainProcess] Exchange mice.tasks is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,893: WARNING/MainProcess] Exchange mice.dead is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,894: WARNING/MainProcess] Exchange mice.tasks is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,896: WARNING/MainProcess] Exchange mice.dead is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,897: WARNING/MainProcess] Exchange mice.tasks is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,899: WARNING/MainProcess] Exchange mice.dead is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,900: WARNING/MainProcess] Exchange mice.tasks is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,902: WARNING/MainProcess] Exchange mice.dead is a direct exchange and native delayed delivery do not support direct exchanges.
+ETA tasks published to this exchange will block the worker until the ETA arrives.
+[2026-11-30 19:14:17,922: INFO/MainProcess] maintenance@08e2483111a1 ready.

@@ -1,0 +1,4 @@
+Operations to perform:
+  Apply all migrations: auth, contenttypes, identity, pipeline, policy_engine, records, sessions
+Running migrations:
+  No migrations to apply.

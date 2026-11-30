@@ -1,0 +1,1 @@
+{"postgresql": "PostgreSQL 17.12 (Debian 17.12-1.pgdg12+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit", "pgvector": true, "http_health": true, "rabbitmq_roundtrip": true, "celery_worker_ping": [{"maintenance@f39d72667c5c": {"ok": "pong"}}], "nonroot": true, "no_capabilities": true, "no_new_privileges": true}

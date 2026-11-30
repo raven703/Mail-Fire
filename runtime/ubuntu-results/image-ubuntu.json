@@ -1,0 +1,81 @@
+[
+    {
+        "Id": "sha256:5c8b7501f3f08e55d5d4fbcb9748501b6ae8c6c99406d9e21bbc67ada56895ed",
+        "RepoTags": [
+            "mice-security-pr50-runtime:ubuntu26.04"
+        ],
+        "RepoDigests": [
+            "mice-security-pr50-runtime@sha256:5c8b7501f3f08e55d5d4fbcb9748501b6ae8c6c99406d9e21bbc67ada56895ed"
+        ],
+        "Comment": "buildkit.dockerfile.v0",
+        "Created": "2026-11-30T22:11:30.380883415+03:00",
+        "Config": {
+            "User": "mice",
+            "Env": [
+                "PATH=/app/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "UV_LINK_MODE=copy",
+                "PYTHONUNBUFFERED=1",
+                "PYTHONDONTWRITEBYTECODE=1"
+            ],
+            "Cmd": [
+                "python",
+                "-m",
+                "pipeline.worker"
+            ],
+            "WorkingDir": "/app",
+            "Labels": {
+                "org.opencontainers.image.created": "2026-11-06T10:28:50.132595+00:00",
+                "org.opencontainers.image.description": "The Ubuntu container image maintained by Canonical\n\nUbuntu is a Debian-based Linux operating system that runs from the desktop to the cloud, to all your internet connected things.\nIt is the world's most popular operating system across public clouds and OpenStack clouds.\nIt is the number one platform for containers; from Docker to Kubernetes to LXD, Ubuntu can run your containers at scale.\nFast, secure and simple, Ubuntu powers millions of PCs worldwide.\n",
+                "org.opencontainers.image.title": "ubuntu",
+                "org.opencontainers.image.version": "26.04"
+            },
+            "ArgsEscaped": true
+        },
+        "Architecture": "amd64",
+        "Os": "linux",
+        "Size": 125201381,
+        "RootFS": {
+            "Type": "layers",
+            "Layers": [
+                "sha256:2a89eb4dbc78f8fe790775a4e807e1355ba2f6b145c8dd7a267a782df1605124",
+                "sha256:758b22fe15be2c330dcead0c1b50476c074e113ec507627c6430337ffc9daa5e",
+                "sha256:1744e6279bf29b2ff26b39988aa455320cd1314c8826a81a3b383ee5a7903fce",
+                "sha256:db0b56516704a237f6402f0c7f5bb8dcbe8097375a9dace0a03becddbad89137",
+                "sha256:921fcc4cfc25b5db2cfb580e8ad79b0508872b30586ff493cd39db73be819c31",
+                "sha256:fa6fe2254bb7c73f1945582efaaff868e7b43cb6713e230b96223132bfe37717",
+                "sha256:dbdbf793a7476a79f4c59d464f7cc176bac9a6a9434ae675a6a768f8f4fc8b0f",
+                "sha256:7ad1a10166a90fa2d5fb320f66ceee8a2c07e74113536b707dcb703900f85e7e",
+                "sha256:53799015e70be907f354ec11cd7ece262687d809c4d371a26ebfb488806b1572",
+                "sha256:d241b22c9fdd5662f70a60eedb5437b00dc6ff97d4f3bd983c85e0fc25abc61b",
+                "sha256:18b259925994ff41fd3641f99629fce8074bf68b2c93eef20ce69f3126cad84f",
+                "sha256:3e39d2b52900145ad1f876406adf95cad21c4fe29e64610589fb591b3c2afcda",
+                "sha256:2588b6f29940f451dd10f7af80f0ad6b9a4cd02bee8821e351f2e41f73f84dc4",
+                "sha256:01ff855226caefc2fb8cd5a168bda74c04b8b78d242d4348ddcc4daee0b07b26",
+                "sha256:b970a6edb2d1f3baa0b55f15b6ec4b9f0e6c77bf40cdee661e58f884d0985668",
+                "sha256:d769f2ec000d893749d9ed76e2f4729a2de93fa4b3fe17611edd4864bea092c4",
+                "sha256:b09d5628c2b549087fd2c0bde513c650bc7056727364d7f38303809854e6fa37",
+                "sha256:2ba5e629a7eb4638f34842de43876e91dacd9aa8382bc0303ec5457513ac778d",
+                "sha256:e525bfbabcb8f389d970dba8c78bddb1fe4f4c3f8c7103f91552e58bc6a76cce",
+                "sha256:d5a0195133e2fd6333fc136c151de04b6db49a5096243d9deb98dbbbd4c0833d",
+                "sha256:2b3bc6ff923d99eb87c8c58b8c9b7ad3a6c0fb7f8acaae5b2ce169f51a46273e",
+                "sha256:93d8efeecf81e77f61d624324071e6ccf8911c1f8e93349f44c3bf20d0386d7e"
+            ]
+        },
+        "Metadata": {
+            "LastTagTime": "2026-11-30T19:11:45.734381461Z"
+        },
+        "Descriptor": {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": "sha256:5c8b7501f3f08e55d5d4fbcb9748501b6ae8c6c99406d9e21bbc67ada56895ed",
+            "size": 856
+        },
+        "Identity": {
+            "Build": [
+                {
+                    "Ref": "pszlor8ydsbyzxajeoixspqwj",
+                    "CreatedAt": "2026-11-30T22:11:57.168578497+03:00"
+                }
+            ]
+        }
+    }
+]

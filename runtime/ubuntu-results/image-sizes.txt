@@ -1,0 +1,3 @@
+ubuntu26.04 518MB
+trixie 436MB
+original 477MB

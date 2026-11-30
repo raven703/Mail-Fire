@@ -1,0 +1,54 @@
+ARG RUNTIME_SEED=mice-security-pr50-runtime:original
+FROM ${RUNTIME_SEED} AS seed
+FROM python:3.12-slim-trixie AS python
+FROM ubuntu:26.04 AS base
+RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/* \
+    && printf '%s\n' 'Types: deb' 'URIs: http://archive.ubuntu.com/ubuntu/' \
+       'Suites: resolute resolute-updates' 'Components: main universe' \
+       'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' '' \
+       'Types: deb' 'URIs: http://security.ubuntu.com/ubuntu/' \
+       'Suites: resolute-security' 'Components: main universe' \
+       'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
+       > /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+       ca-certificates tzdata libbz2-1.0 libexpat1 libffi8 libgdbm6t64 libgdbm-compat4t64 \
+       liblzma5 libncursesw6 libreadline8t64 libsqlite3-0 libssl3t64 libuuid1 zlib1g \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -f /usr/bin/pebble \
+    && useradd --uid 10001 --create-home mice \
+    && mkdir /state && chown mice:mice /state
+COPY --from=python /usr/local/bin/python3.12 /usr/local/bin/python3.12
+COPY --from=python /usr/local/lib/libpython3.12.so.1.0 /usr/local/lib/
+COPY --from=python /usr/local/lib/python3.12 /usr/local/lib/python3.12
+COPY --from=seed /usr/local/bin/uv /usr/local/bin/uv
+RUN ldconfig && ln -s python3.12 /usr/local/bin/python && ln -s python3.12 /usr/local/bin/python3 \
+    && rm -rf /usr/local/lib/python3.12/site-packages/pip* /usr/local/lib/python3.12/ensurepip
+ENV UV_LINK_MODE=copy
+WORKDIR /app
+
+FROM base AS dependencies
+COPY --from=seed /app/.venv /app/.venv
+COPY runtime/requirements.ubuntu.lock /tmp/requirements.ubuntu.lock
+RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locked \
+    uv pip install --python /app/.venv/bin/python --only-binary :all: -r /tmp/requirements.ubuntu.lock \
+    && uv pip check --python /app/.venv/bin/python
+
+FROM base
+COPY --from=dependencies /app/.venv /app/.venv
+COPY manage.py ./
+COPY scripts ./scripts
+COPY config/rulepacks ./config/rulepacks
+COPY test-data/results-benchmark350-20261123/config.json ./test-data/results-benchmark350-20261123/config.json
+COPY mice ./mice
+COPY identity ./identity
+COPY records ./records
+COPY pipeline ./pipeline
+COPY app ./app
+COPY policy_engine ./policy_engine
+COPY templates ./templates
+COPY static ./static
+USER mice
+ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+CMD ["python", "-m", "pipeline.worker"]

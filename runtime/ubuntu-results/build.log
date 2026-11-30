@@ -1,0 +1,259 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.ubuntu
+#1 transferring dockerfile: 2.67kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/mice-security-pr50-runtime:original
+#2 DONE 0.1s
+
+#3 [internal] load metadata for docker.io/library/python:3.12-slim-trixie
+#3 DONE 0.1s
+
+#4 [internal] load metadata for docker.io/library/ubuntu:26.04
+#4 DONE 0.9s
+
+#5 [internal] load .dockerignore
+#5 transferring context: 139B done
+#5 DONE 0.0s
+
+#6 [internal] load build context
+#6 transferring context: 22.81kB 0.0s done
+#6 DONE 0.1s
+
+#7 [python 1/1] FROM docker.io/library/python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+#7 resolve docker.io/library/python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+#7 resolve docker.io/library/python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 0.1s done
+#7 CACHED
+
+#8 [base 1/8] FROM docker.io/library/ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+#8 resolve docker.io/library/ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db 0.1s done
+#8 CACHED
+
+#9 [seed 1/1] FROM docker.io/library/mice-security-pr50-runtime:original@sha256:f29e55f54fabe77ca7341c1fbb521084343f332dd27524f3fc1e3ffbf0bc844f
+#9 resolve docker.io/library/mice-security-pr50-runtime:original@sha256:f29e55f54fabe77ca7341c1fbb521084343f332dd27524f3fc1e3ffbf0bc844f 0.1s done
+#9 CACHED
+
+#10 [base 2/8] RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*     && printf '%s\n' 'Types: deb' 'URIs: http://archive.ubuntu.com/ubuntu/'        'Suites: resolute resolute-updates' 'Components: main universe'        'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' ''        'Types: deb' 'URIs: http://security.ubuntu.com/ubuntu/'        'Suites: resolute-security' 'Components: main universe'        'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg'        > /etc/apt/sources.list.d/ubuntu.sources     && apt-get update     && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends        ca-certificates tzdata libbz2-1.0 libexpat1 libffi8 libgdbm6t64 libgdbm-compat4t64        liblzma5 libncursesw6 libreadline8t64 libsqlite3-0 libssl3t64 libuuid1 zlib1g     && rm -rf /var/lib/apt/lists/*     && rm -f /usr/bin/pebble     && useradd --uid 10001 --create-home mice     && mkdir /state && chown mice:mice /state
+#10 0.877 Get:1 http://security.ubuntu.com/ubuntu resolute-security InRelease [137 kB]
+#10 0.891 Get:2 http://archive.ubuntu.com/ubuntu resolute InRelease [136 kB]
+#10 1.128 Get:3 http://archive.ubuntu.com/ubuntu resolute-updates InRelease [137 kB]
+#10 1.161 Get:4 http://security.ubuntu.com/ubuntu resolute-security/main amd64 Packages [938 kB]
+#10 1.262 Get:5 http://archive.ubuntu.com/ubuntu resolute/universe amd64 Packages [20.1 MB]
+#10 1.485 Get:6 http://security.ubuntu.com/ubuntu resolute-security/universe amd64 Packages [286 kB]
+#10 7.833 Get:7 http://archive.ubuntu.com/ubuntu resolute/main amd64 Packages [1874 kB]
+#10 8.294 Get:8 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 Packages [1143 kB]
+#10 8.576 Get:9 http://archive.ubuntu.com/ubuntu resolute-updates/universe amd64 Packages [508 kB]
+#10 9.406 Fetched 25.3 MB in 9s (2920 kB/s)
+#10 9.406 Reading package lists...
+#10 10.48 Reading package lists...
+#10 11.53 Building dependency tree...
+#10 11.73 Reading state information...
+#10 11.82 Calculating upgrade...
+#10 12.15 The following packages will be upgraded:
+#10 12.15   libc-bin libc-gconv-modules-extra libc6 perl-base
+#10 12.37 4 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+#10 12.37 Need to get 6019 kB of archives.
+#10 12.37 After this operation, 3072 B of additional disk space will be used.
+#10 12.37 Get:1 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 perl-base amd64 5.40.1-7ubuntu0.4 [1851 kB]
+#10 13.01 Get:2 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 libc-gconv-modules-extra amd64 2.43-2ubuntu2.7 [1363 kB]
+#10 13.27 Get:3 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 libc6 amd64 2.43-2ubuntu2.7 [2104 kB]
+#10 13.55 Get:4 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 libc-bin amd64 2.43-2ubuntu2.7 [701 kB]
+#10 14.97 Preconfiguring packages ...
+#10 15.05 Fetched 6019 kB in 1s (4135 kB/s)
+#10 15.09 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 7789 files and directories currently installed.)
+#10 15.10 Preparing to unpack .../perl-base_5.40.1-7ubuntu0.4_amd64.deb ...
+#10 15.13 Unpacking perl-base (5.40.1-7ubuntu0.4) over (5.40.1-7ubuntu0.3) ...
+#10 19.14 Setting up perl-base (5.40.1-7ubuntu0.4) ...
+#10 19.25 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 7789 files and directories currently installed.)
+#10 19.26 Preparing to unpack .../libc-gconv-modules-extra_2.43-2ubuntu2.7_amd64.deb ...
+#10 19.29 Unpacking libc-gconv-modules-extra:amd64 (2.43-2ubuntu2.7) over (2.43-2ubuntu2.4) ...
+#10 20.90 Setting up libc-gconv-modules-extra:amd64 (2.43-2ubuntu2.7) ...
+#10 21.00 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 7789 files and directories currently installed.)
+#10 21.01 Preparing to unpack .../libc6_2.43-2ubuntu2.7_amd64.deb ...
+#10 21.23 Unpacking libc6:amd64 (2.43-2ubuntu2.7) over (2.43-2ubuntu2.4) ...
+#10 21.63 Setting up libc6:amd64 (2.43-2ubuntu2.7) ...
+#10 22.14 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 7789 files and directories currently installed.)
+#10 22.15 Preparing to unpack .../libc-bin_2.43-2ubuntu2.7_amd64.deb ...
+#10 22.19 Unpacking libc-bin (2.43-2ubuntu2.7) over (2.43-2ubuntu2.4) ...
+#10 22.62 Setting up libc-bin (2.43-2ubuntu2.7) ...
+#10 22.87 Reading package lists...
+#10 24.07 Building dependency tree...
+#10 24.31 Reading state information...
+#10 24.39 libbz2-1.0 is already the newest version (1.0.8-6ubuntu0.1).
+#10 24.39 liblzma5 is already the newest version (5.8.3-1ubuntu0.1).
+#10 24.39 libncursesw6 is already the newest version (6.6+20251231-1).
+#10 24.39 libssl3t64 is already the newest version (3.5.5-1ubuntu3.7).
+#10 24.39 libuuid1 is already the newest version (2.41.3-3ubuntu2.2).
+#10 24.39 zlib1g is already the newest version (1:1.3.dfsg+really1.3.1-1ubuntu3.2).
+#10 24.39 Solving dependencies...
+#10 24.68 The following additional packages will be installed:
+#10 24.68   openssl readline-common
+#10 24.69 Suggested packages:
+#10 24.69   gdbm-l10n readline-doc
+#10 24.74 The following NEW packages will be installed:
+#10 24.74   ca-certificates libexpat1 libffi8 libgdbm-compat4t64 libgdbm6t64
+#10 24.74   libreadline8t64 libsqlite3-0 openssl readline-common tzdata
+#10 24.88 0 upgraded, 10 newly installed, 0 to remove and 0 not upgraded.
+#10 24.88 Need to get 2693 kB of archives.
+#10 24.88 After this operation, 7393 kB of additional disk space will be used.
+#10 24.88 Get:1 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 libexpat1 amd64 2.7.4-1ubuntu0.3 [103 kB]
+#10 25.11 Get:2 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 openssl amd64 3.5.5-1ubuntu3.7 [1243 kB]
+#10 25.45 Get:3 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 ca-certificates all 20260816ubuntu0.26.04.2 [138 kB]
+#10 25.47 Get:4 http://archive.ubuntu.com/ubuntu resolute/main amd64 libffi8 amd64 3.5.2-4 [26.3 kB]
+#10 25.50 Get:5 http://archive.ubuntu.com/ubuntu resolute/main amd64 readline-common all 8.3-4 [61.5 kB]
+#10 25.51 Get:6 http://archive.ubuntu.com/ubuntu resolute/main amd64 libreadline8t64 amd64 8.3-4 [164 kB]
+#10 25.56 Get:7 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 libsqlite3-0 amd64 3.46.1-9ubuntu0.4 [720 kB]
+#10 25.74 Get:8 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 tzdata all 2026f-0ubuntu0.26.04.1 [193 kB]
+#10 25.76 Get:9 http://archive.ubuntu.com/ubuntu resolute/main amd64 libgdbm6t64 amd64 1.26-1build1 [36.5 kB]
+#10 25.79 Get:10 http://archive.ubuntu.com/ubuntu resolute/main amd64 libgdbm-compat4t64 amd64 1.26-1build1 [6796 B]
+#10 27.67 Preconfiguring packages ...
+#10 27.93 Fetched 2693 kB in 1s (2612 kB/s)
+#10 27.98 Selecting previously unselected package libexpat1:amd64.
+#10 27.98 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 7789 files and directories currently installed.)
+#10 28.01 Preparing to unpack .../0-libexpat1_2.7.4-1ubuntu0.3_amd64.deb ...
+#10 28.03 Unpacking libexpat1:amd64 (2.7.4-1ubuntu0.3) ...
+#10 28.14 Selecting previously unselected package openssl.
+#10 28.15 Preparing to unpack .../1-openssl_3.5.5-1ubuntu3.7_amd64.deb ...
+#10 28.16 Unpacking openssl (3.5.5-1ubuntu3.7) ...
+#10 28.33 Selecting previously unselected package ca-certificates.
+#10 28.33 Preparing to unpack .../2-ca-certificates_20260816ubuntu0.26.04.2_all.deb ...
+#10 28.35 Unpacking ca-certificates (20260816ubuntu0.26.04.2) ...
+#10 28.60 Selecting previously unselected package libffi8:amd64.
+#10 28.60 Preparing to unpack .../3-libffi8_3.5.2-4_amd64.deb ...
+#10 28.63 Unpacking libffi8:amd64 (3.5.2-4) ...
+#10 28.77 Selecting previously unselected package readline-common.
+#10 28.78 Preparing to unpack .../4-readline-common_8.3-4_all.deb ...
+#10 28.79 Unpacking readline-common (8.3-4) ...
+#10 28.96 Selecting previously unselected package libreadline8t64:amd64.
+#10 28.96 Preparing to unpack .../5-libreadline8t64_8.3-4_amd64.deb ...
+#10 29.00 Adding 'diversion of /lib/x86_64-linux-gnu/libhistory.so.8 to /lib/x86_64-linux-gnu/libhistory.so.8.usr-is-merged by libreadline8t64'
+#10 29.05 Adding 'diversion of /lib/x86_64-linux-gnu/libhistory.so.8.2 to /lib/x86_64-linux-gnu/libhistory.so.8.2.usr-is-merged by libreadline8t64'
+#10 29.07 Adding 'diversion of /lib/x86_64-linux-gnu/libreadline.so.8 to /lib/x86_64-linux-gnu/libreadline.so.8.usr-is-merged by libreadline8t64'
+#10 29.12 Adding 'diversion of /lib/x86_64-linux-gnu/libreadline.so.8.2 to /lib/x86_64-linux-gnu/libreadline.so.8.2.usr-is-merged by libreadline8t64'
+#10 29.13 Unpacking libreadline8t64:amd64 (8.3-4) ...
+#10 29.32 Selecting previously unselected package libsqlite3-0:amd64.
+#10 29.33 Preparing to unpack .../6-libsqlite3-0_3.46.1-9ubuntu0.4_amd64.deb ...
+#10 29.36 Unpacking libsqlite3-0:amd64 (3.46.1-9ubuntu0.4) ...
+#10 29.51 Selecting previously unselected package tzdata.
+#10 29.51 Preparing to unpack .../7-tzdata_2026f-0ubuntu0.26.04.1_all.deb ...
+#10 29.52 Unpacking tzdata (2026f-0ubuntu0.26.04.1) ...
+#10 29.77 Selecting previously unselected package libgdbm6t64:amd64.
+#10 29.77 Preparing to unpack .../8-libgdbm6t64_1.26-1build1_amd64.deb ...
+#10 29.78 Unpacking libgdbm6t64:amd64 (1.26-1build1) ...
+#10 29.86 Selecting previously unselected package libgdbm-compat4t64:amd64.
+#10 29.87 Preparing to unpack .../9-libgdbm-compat4t64_1.26-1build1_amd64.deb ...
+#10 29.88 Unpacking libgdbm-compat4t64:amd64 (1.26-1build1) ...
+#10 29.95 Setting up libexpat1:amd64 (2.7.4-1ubuntu0.3) ...
+#10 29.98 Setting up libgdbm6t64:amd64 (1.26-1build1) ...
+#10 30.01 Setting up libgdbm-compat4t64:amd64 (1.26-1build1) ...
+#10 30.05 Setting up libsqlite3-0:amd64 (3.46.1-9ubuntu0.4) ...
+#10 30.08 Setting up tzdata (2026f-0ubuntu0.26.04.1) ...
+#10 30.37 
+#10 30.37 Current default time zone: 'Etc/UTC'
+#10 30.39 Local time is now:      Mon Nov 30 19:11:13 UTC 2026.
+#10 30.39 Universal Time is now:  Mon Nov 30 19:11:13 UTC 2026.
+#10 30.39 Run 'dpkg-reconfigure tzdata' if you wish to change it.
+#10 30.39 
+#10 30.43 Setting up libffi8:amd64 (3.5.2-4) ...
+#10 30.46 Setting up openssl (3.5.5-1ubuntu3.7) ...
+#10 30.52 Setting up readline-common (8.3-4) ...
+#10 30.57 Setting up ca-certificates (20260816ubuntu0.26.04.2) ...
+#10 31.47 Updating certificates in /etc/ssl/certs...
+#10 34.12 120 added, 0 removed; done.
+#10 34.12 Running hooks in /etc/ca-certificates/update.d...
+#10 34.13 done.
+#10 34.18 Setting up libreadline8t64:amd64 (8.3-4) ...
+#10 34.21 Processing triggers for libc-bin (2.43-2ubuntu2.7) ...
+#10 DONE 34.5s
+
+#11 [base 3/8] COPY --from=python /usr/local/bin/python3.12 /usr/local/bin/python3.12
+#11 DONE 0.1s
+
+#12 [base 4/8] COPY --from=python /usr/local/lib/libpython3.12.so.1.0 /usr/local/lib/
+#12 DONE 0.1s
+
+#13 [base 5/8] COPY --from=python /usr/local/lib/python3.12 /usr/local/lib/python3.12
+#13 DONE 0.8s
+
+#14 [base 6/8] COPY --from=seed /usr/local/bin/uv /usr/local/bin/uv
+#14 DONE 0.3s
+
+#15 [base 7/8] RUN ldconfig && ln -s python3.12 /usr/local/bin/python && ln -s python3.12 /usr/local/bin/python3     && rm -rf /usr/local/lib/python3.12/site-packages/pip* /usr/local/lib/python3.12/ensurepip
+#15 DONE 0.6s
+
+#16 [base 8/8] WORKDIR /app
+#16 DONE 0.1s
+
+#17 [dependencies 1/3] COPY --from=seed /app/.venv /app/.venv
+#17 DONE 3.5s
+
+#18 [dependencies 2/3] COPY runtime/requirements.ubuntu.lock /tmp/requirements.ubuntu.lock
+#18 DONE 0.3s
+
+#19 [dependencies 3/3] RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locked     uv pip install --python /app/.venv/bin/python --only-binary :all: -r /tmp/requirements.ubuntu.lock     && uv pip check --python /app/.venv/bin/python
+#19 0.634 Resolved 43 packages in 26ms
+#19 0.671 Uninstalled 3 packages in 34ms
+#19 0.702 Installed 3 packages in 31ms
+#19 0.702  - httpx==0.28.1
+#19 0.702  + httpx==0.29.0
+#19 0.702  - pgvector==0.4.2
+#19 0.702  + pgvector==0.5.1
+#19 0.702  - uvicorn==0.54.0
+#19 0.702  + uvicorn==0.55.0
+#19 0.717 Checked 43 packages in 1ms
+#19 0.722 All installed packages are compatible
+#19 DONE 0.8s
+
+#20 [stage-4  1/13] COPY --from=dependencies /app/.venv /app/.venv
+#20 DONE 3.3s
+
+#21 [stage-4  2/13] COPY manage.py ./
+#21 DONE 0.2s
+
+#22 [stage-4  3/13] COPY scripts ./scripts
+#22 DONE 0.1s
+
+#23 [stage-4  4/13] COPY config/rulepacks ./config/rulepacks
+#23 DONE 0.1s
+
+#24 [stage-4  5/13] COPY test-data/results-benchmark350-20261123/config.json ./test-data/results-benchmark350-20261123/config.json
+#24 DONE 0.1s
+
+#25 [stage-4  6/13] COPY mice ./mice
+#25 DONE 0.1s
+
+#26 [stage-4  7/13] COPY identity ./identity
+#26 DONE 0.1s
+
+#27 [stage-4  8/13] COPY records ./records
+#27 DONE 0.1s
+
+#28 [stage-4  9/13] COPY pipeline ./pipeline
+#28 DONE 0.2s
+
+#29 [stage-4 10/13] COPY app ./app
+#29 DONE 0.1s
+
+#30 [stage-4 11/13] COPY policy_engine ./policy_engine
+#30 DONE 0.2s
+
+#31 [stage-4 12/13] COPY templates ./templates
+#31 DONE 0.2s
+
+#32 [stage-4 13/13] COPY static ./static
+#32 DONE 0.1s
+
+#33 exporting to image
+#33 exporting layers
+#33 exporting layers 15.1s done
+#33 exporting manifest sha256:8e75e8af14342b98c52f32dbbe2c2fdfed6654d7508ca2fab9bf5f4e86f90b9c 0.0s done
+#33 exporting config sha256:bcfb8eda6ff57ddf18ab1e9c67b9fc4db67cfd8580121a21919e4315c23a860c 0.0s done
+#33 exporting attestation manifest sha256:f4cf6e9f63801470ced98bcbc731d6874b59e8764a87a8aea628c1dea6ecf4a8
+#33 exporting attestation manifest sha256:f4cf6e9f63801470ced98bcbc731d6874b59e8764a87a8aea628c1dea6ecf4a8 0.1s done
+#33 exporting manifest list sha256:5c8b7501f3f08e55d5d4fbcb9748501b6ae8c6c99406d9e21bbc67ada56895ed 0.0s done
+#33 naming to docker.io/library/mice-security-pr50-runtime:ubuntu26.04
+#33 naming to docker.io/library/mice-security-pr50-runtime:ubuntu26.04 done
+#33 unpacking to docker.io/library/mice-security-pr50-runtime:ubuntu26.04
+#33 unpacking to docker.io/library/mice-security-pr50-runtime:ubuntu26.04 11.4s done
+#33 DONE 26.9s

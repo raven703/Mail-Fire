@@ -1,0 +1,37 @@
+Operations to perform:
+  Apply all migrations: auth, contenttypes, identity, pipeline, policy_engine, records, sessions
+Running migrations:
+  Applying contenttypes.0001_initial... OK
+  Applying contenttypes.0002_remove_content_type_name... OK
+  Applying auth.0001_initial... OK
+  Applying auth.0002_alter_permission_name_max_length... OK
+  Applying auth.0003_alter_user_email_max_length... OK
+  Applying auth.0004_alter_user_username_opts... OK
+  Applying auth.0005_alter_user_last_login_null... OK
+  Applying auth.0006_require_contenttypes_0002... OK
+  Applying auth.0007_alter_validators_add_error_messages... OK
+  Applying auth.0008_alter_user_username_max_length... OK
+  Applying auth.0009_alter_user_last_name_max_length... OK
+  Applying auth.0010_alter_group_name_max_length... OK
+  Applying auth.0011_update_proxy_permissions... OK
+  Applying auth.0012_alter_user_first_name_max_length... OK
+  Applying identity.0001_initial... OK
+  Applying identity.0002_user_access_version... OK
+  Applying records.0001_initial... OK
+  Applying records.0002_inferenceartifact... OK
+  Applying records.0003_metric_service_index... OK
+  Applying records.0004_seed_system_categories... OK
+  Applying records.0005_categoryrule_deleted_at... OK
+  Applying records.0006_ocrtestdocument... OK
+  Applying pipeline.0001_initial... OK
+  Applying pipeline.0002_periodic_schedules... OK
+  Applying pipeline.0003_retention_schedule... OK
+  Applying pipeline.0004_queue_choices... OK
+  Applying pipeline.0005_workitem_deferrals... OK
+  Applying pipeline.0006_analysis_queue... OK
+  Applying pipeline.0007_analysis_terminal_messages... OK
+  Applying policy_engine.0001_initial... OK
+  Applying records.0007_incident_number... OK
+  Applying records.0008_rename_confidential_category... OK
+  Applying records.0009_category_combination... OK
+  Applying sessions.0001_initial... OK
