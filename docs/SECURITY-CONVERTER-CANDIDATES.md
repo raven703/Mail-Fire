@@ -1,5 +1,18 @@
 # Converter-only investigation — 2026-11-30
 
+## Superseded experiment — stable-only policy
+
+The Sid experiment below is historical evidence only and is rejected.
+`converter/Dockerfile.sid` has been removed. Do not build, export, or promote
+the historical Sid candidate. Only supported stable OS and component releases
+are permitted; Debian 13 remains the primary target.
+
+The stable candidate removes pip, which is unused by the standard-library
+broker (six baseline pip findings). This does not address libxml2 yet.
+A simulated GnuPG purge would remove LibreOffice Writer/Calc/Impress and
+libpoppler; it was rejected without executing removal. Evidence:
+`/home/user/mice-local-artifacts/audit-20261130/converter-purge-simulation.log`.
+
 Not a release approval. Production compose and the stable converter Dockerfile
 are unchanged. No scanner exclusions were introduced.
 
