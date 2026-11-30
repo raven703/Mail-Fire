@@ -159,10 +159,13 @@ def run(job):
         if errors:
             message.status = "PARTIAL"
         message.save(update_fields=["content", "status"])
-        if snapshot.get("llm_rule_contract") == 1:
-            following = enqueue("llm.infer", {"message_id": message.pk, "content_id": content.pk, "snapshot": snapshot}, "llm:" + str(job.pk))
-        else:
-            from policy_engine.service import request_evaluation
+        # Publish local evidence independently of the optional LLM worker.
+        # LLM completion requests another evaluation through its existing path.
+        from policy_engine.service import request_evaluation
+        from pipeline.llm_control import current_matches
 
-            following = request_evaluation(message.pk, "inference:" + str(job.pk))
+        following = request_evaluation(message.pk, "inference:" + str(job.pk))
+        if (snapshot.get("llm_rule_contract") == 1
+                and current_matches(snapshot.get("settings", {}).get("llm_analyzer", {}))):
+            following = enqueue("llm.infer", {"message_id": message.pk, "content_id": content.pk, "snapshot": snapshot}, "llm:" + str(job.pk))
         finish(job.pk, job.token, {"content_id": content.pk, "next_job_id": str(following.pk), "engine": engine})
