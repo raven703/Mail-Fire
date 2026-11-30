@@ -1,0 +1,72 @@
+[
+    {
+        "Id": "sha256:9785a10f3d3c2a309e57030ce7999ff82a87f72eff09aba6a408df469c2bc011",
+        "RepoTags": [
+            "mice-security-pr50-ocr:ubuntu26.04"
+        ],
+        "RepoDigests": [
+            "mice-security-pr50-ocr@sha256:9785a10f3d3c2a309e57030ce7999ff82a87f72eff09aba6a408df469c2bc011"
+        ],
+        "Comment": "buildkit.dockerfile.v0",
+        "Created": "2026-11-30T21:39:42.544500818+03:00",
+        "Config": {
+            "User": "app",
+            "Env": [
+                "PATH=/app/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "PYTHONUNBUFFERED=1",
+                "PYTHONDONTWRITEBYTECODE=1"
+            ],
+            "Cmd": [
+                "python",
+                "-m",
+                "app.parser_service"
+            ],
+            "WorkingDir": "/app",
+            "Labels": {
+                "org.opencontainers.image.created": "2026-11-06T10:28:50.132595+00:00",
+                "org.opencontainers.image.description": "The Ubuntu container image maintained by Canonical\n\nUbuntu is a Debian-based Linux operating system that runs from the desktop to the cloud, to all your internet connected things.\nIt is the world's most popular operating system across public clouds and OpenStack clouds.\nIt is the number one platform for containers; from Docker to Kubernetes to LXD, Ubuntu can run your containers at scale.\nFast, secure and simple, Ubuntu powers millions of PCs worldwide.\n",
+                "org.opencontainers.image.title": "ubuntu",
+                "org.opencontainers.image.version": "26.04"
+            },
+            "ArgsEscaped": true
+        },
+        "Architecture": "amd64",
+        "Os": "linux",
+        "Size": 841347412,
+        "RootFS": {
+            "Type": "layers",
+            "Layers": [
+                "sha256:2a89eb4dbc78f8fe790775a4e807e1355ba2f6b145c8dd7a267a782df1605124",
+                "sha256:758b22fe15be2c330dcead0c1b50476c074e113ec507627c6430337ffc9daa5e",
+                "sha256:865e562046724f0df5432d32fec49a0dd150e7ad60794bfcfb3cfa44e22976d3",
+                "sha256:434e54e49b16a9cec5763b682d129fde698310a5b693cae661ead5d26424b8d9",
+                "sha256:b9fd9944504d6d506a2eeb140043cdd8b808d1d4add99593b64574b7d9c752ff",
+                "sha256:11a0c787489675e50465859c48b7b5820f42715b4635a8de0c1aa1b0c1f89113",
+                "sha256:688b6854f7ae199f767405e2e3b9f55b91914b76e401afeda71d84dfa2175857",
+                "sha256:a06afb7ff59803ba5c1d40ee6164bb21036e2f35edf8dd4e3a08861826e5cec0",
+                "sha256:60cd71e3c340d695fe5c1f8ca1fd5c28db9e6b8054c58df52d231076c5ea1135",
+                "sha256:8087f8ea272c02fcf4f642c3d98bff86476146da370bf550533e28aa5f9d1233",
+                "sha256:be163c40009b21836f325a9cb5d0837896872991269b2e51ca52bb15a77f0f9f",
+                "sha256:41baedd60190962d5f2b6d398508309cb76fe16eb88904f3212d209372823e4e",
+                "sha256:cc19c2384d41332d29125a8f8567047bd474cab23c22f3b24cdf522840712533",
+                "sha256:2f77b906d7a2eed430d84e75abf18b591628db4711719680f117836f5cfab0fe"
+            ]
+        },
+        "Metadata": {
+            "LastTagTime": "2026-11-30T18:45:00.796763167Z"
+        },
+        "Descriptor": {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": "sha256:9785a10f3d3c2a309e57030ce7999ff82a87f72eff09aba6a408df469c2bc011",
+            "size": 856
+        },
+        "Identity": {
+            "Build": [
+                {
+                    "Ref": "wkqrds46qnotjcnyhdq6uudb8",
+                    "CreatedAt": "2026-11-30T21:45:00.85815726+03:00"
+                }
+            ]
+        }
+    }
+]

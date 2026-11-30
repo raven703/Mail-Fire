@@ -1,0 +1,1154 @@
+[
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-76642",
+    "PkgName": "bsdutils",
+    "InstalledVersion": "1:2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78408",
+    "PkgName": "bsdutils",
+    "InstalledVersion": "1:2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78410",
+    "PkgName": "bsdutils",
+    "InstalledVersion": "1:2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-102473",
+    "PkgName": "dash",
+    "InstalledVersion": "0.5.12-12ubuntu3",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-102474",
+    "PkgName": "dash",
+    "InstalledVersion": "0.5.12-12ubuntu3",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-105712",
+    "PkgName": "gpgv",
+    "InstalledVersion": "2.4.8-4ubuntu3.1",
+    "FixedVersion": "",
+    "Severity": "LOW",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-76642",
+    "PkgName": "libblkid1",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78408",
+    "PkgName": "libblkid1",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78410",
+    "PkgName": "libblkid1",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2025-66382",
+    "PkgName": "libexpat1",
+    "InstalledVersion": "2.7.4-1ubuntu0.3",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-86469",
+    "PkgName": "libglib2.0-0t64",
+    "InstalledVersion": "2.88.0-1ubuntu0.1",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-76642",
+    "PkgName": "libmount1",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78408",
+    "PkgName": "libmount1",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78410",
+    "PkgName": "libmount1",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-76642",
+    "PkgName": "libsmartcols1",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78408",
+    "PkgName": "libsmartcols1",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78410",
+    "PkgName": "libsmartcols1",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-119371",
+    "PkgName": "libsqlite3-0",
+    "InstalledVersion": "3.46.1-9ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-119372",
+    "PkgName": "libsqlite3-0",
+    "InstalledVersion": "3.46.1-9ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-119373",
+    "PkgName": "libsqlite3-0",
+    "InstalledVersion": "3.46.1-9ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-119374",
+    "PkgName": "libsqlite3-0",
+    "InstalledVersion": "3.46.1-9ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-119375",
+    "PkgName": "libsqlite3-0",
+    "InstalledVersion": "3.46.1-9ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-119376",
+    "PkgName": "libsqlite3-0",
+    "InstalledVersion": "3.46.1-9ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-119377",
+    "PkgName": "libsqlite3-0",
+    "InstalledVersion": "3.46.1-9ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-119378",
+    "PkgName": "libsqlite3-0",
+    "InstalledVersion": "3.46.1-9ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-119379",
+    "PkgName": "libsqlite3-0",
+    "InstalledVersion": "3.46.1-9ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-119591",
+    "PkgName": "libsqlite3-0",
+    "InstalledVersion": "3.46.1-9ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-107493",
+    "PkgName": "libssl3t64",
+    "InstalledVersion": "3.5.5-1ubuntu3.7",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-121876",
+    "PkgName": "libsystemd0",
+    "InstalledVersion": "259.9-0ubuntu0.1",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-40228",
+    "PkgName": "libsystemd0",
+    "InstalledVersion": "259.9-0ubuntu0.1",
+    "FixedVersion": "",
+    "Severity": "LOW",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-121876",
+    "PkgName": "libudev1",
+    "InstalledVersion": "259.9-0ubuntu0.1",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-40228",
+    "PkgName": "libudev1",
+    "InstalledVersion": "259.9-0ubuntu0.1",
+    "FixedVersion": "",
+    "Severity": "LOW",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-76642",
+    "PkgName": "libuuid1",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78408",
+    "PkgName": "libuuid1",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78410",
+    "PkgName": "libuuid1",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-76642",
+    "PkgName": "login",
+    "InstalledVersion": "1:4.16.0-2+really2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78408",
+    "PkgName": "login",
+    "InstalledVersion": "1:4.16.0-2+really2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78410",
+    "PkgName": "login",
+    "InstalledVersion": "1:4.16.0-2+really2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2024-56433",
+    "PkgName": "login.defs",
+    "InstalledVersion": "1:4.17.4-2ubuntu3",
+    "FixedVersion": "",
+    "Severity": "LOW",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-76642",
+    "PkgName": "mount",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78408",
+    "PkgName": "mount",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78410",
+    "PkgName": "mount",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-107493",
+    "PkgName": "openssl",
+    "InstalledVersion": "3.5.5-1ubuntu3.7",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-107493",
+    "PkgName": "openssl-provider-legacy",
+    "InstalledVersion": "3.5.5-1ubuntu3.7",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2024-56433",
+    "PkgName": "passwd",
+    "InstalledVersion": "1:4.17.4-2ubuntu3",
+    "FixedVersion": "",
+    "Severity": "LOW",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-48959",
+    "PkgName": "perl-base",
+    "InstalledVersion": "5.40.1-7ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-48962",
+    "PkgName": "perl-base",
+    "InstalledVersion": "5.40.1-7ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-9538",
+    "PkgName": "perl-base",
+    "InstalledVersion": "5.40.1-7ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-35370",
+    "PkgName": "rust-coreutils",
+    "InstalledVersion": "0.10.0-1ubuntu2~26.04.1",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-35371",
+    "PkgName": "rust-coreutils",
+    "InstalledVersion": "0.10.0-1ubuntu2~26.04.1",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-18477",
+    "PkgName": "tar",
+    "InstalledVersion": "1.35+dfsg-4ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-18508",
+    "PkgName": "tar",
+    "InstalledVersion": "1.35+dfsg-4ubuntu0.4",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-76642",
+    "PkgName": "util-linux",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78408",
+    "PkgName": "util-linux",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "mice-security-pr50-ocr:ubuntu26.04 (ubuntu 26.04)",
+    "VulnerabilityID": "CVE-2026-78410",
+    "PkgName": "util-linux",
+    "InstalledVersion": "2.41.3-3ubuntu2.2",
+    "FixedVersion": "",
+    "Severity": "MEDIUM",
+    "Status": "affected"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-63209",
+    "PkgName": "github.com/klauspost/compress",
+    "InstalledVersion": "v1.17.11",
+    "FixedVersion": "1.18.7",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2025-11579",
+    "PkgName": "github.com/nwaples/rardecode/v2",
+    "InstalledVersion": "v2.1.0",
+    "FixedVersion": "2.2.0",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2025-58058",
+    "PkgName": "github.com/ulikunitz/xz",
+    "InstalledVersion": "v0.5.12",
+    "FixedVersion": "0.5.15",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2025-47913",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.43.0",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39828",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.52.0",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39829",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.52.0",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39830",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.52.0",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39831",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.52.0",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39832",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.52.0",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39835",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.52.0",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-42508",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.52.0",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-46597",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.52.0",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-56854",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.55.0",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2025-47914",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.45.0",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2025-58181",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.45.0",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39827",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.52.0",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39833",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.52.0",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39834",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.52.0",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-46598",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.52.0",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-56855",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.56.0",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-78662",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.56.0",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "GO-2026-5932",
+    "PkgName": "golang.org/x/crypto",
+    "InstalledVersion": "v0.35.0",
+    "FixedVersion": "0.58.1-0.20261009181718-2f1f834330b2",
+    "Severity": "UNKNOWN",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39824",
+    "PkgName": "golang.org/x/sys",
+    "InstalledVersion": "v0.30.0",
+    "FixedVersion": "0.44.0",
+    "Severity": "UNKNOWN",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-56851",
+    "PkgName": "golang.org/x/text",
+    "InstalledVersion": "v0.22.0",
+    "FixedVersion": "0.41.0",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-56852",
+    "PkgName": "golang.org/x/text",
+    "InstalledVersion": "v0.22.0",
+    "FixedVersion": "0.39.0",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2025-68121",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.24.13, 1.25.7, 1.26.0-rc.3",
+    "Severity": "CRITICAL",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2025-61726",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.24.12, 1.25.6",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-111943",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.10, 1.27.3",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-25679",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.8, 1.26.1",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-27145",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.11, 1.26.4",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-32280",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.9, 1.26.2",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-32281",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.9, 1.26.2",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-32283",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.9, 1.26.2",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-33811",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.10, 1.26.3",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-33814",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.10, 1.26.3",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-33818",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39820",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.10, 1.26.3",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39821",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39822",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.12, 1.26.5, 1.27.0-rc.2",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39836",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.10, 1.26.3",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-42499",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.10, 1.26.3",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-42504",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.11, 1.26.4",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-56853",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-56858",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-56859",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-56860",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-56862",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-78667",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.9, 1.27.2",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-78669",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.9, 1.27.2",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-97031",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.9, 1.27.2",
+    "Severity": "HIGH",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2025-61728",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.24.12, 1.25.6",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2025-61730",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.24.12, 1.25.6",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-27142",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.8, 1.26.1",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-32282",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.9, 1.26.2",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-32288",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.9, 1.26.2",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-32289",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.9, 1.26.2",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39823",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.10, 1.26.3",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39825",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.10, 1.26.3",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-39826",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.10, 1.26.3",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-42505",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.12, 1.26.5, 1.27.0-rc.2",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-42507",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.11, 1.26.4",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-56866",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.9, 1.27.2",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-78659",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.9, 1.27.2",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-78660",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.9, 1.27.2",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-78663",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.9, 1.27.2",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-94439",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.9, 1.27.2",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-94440",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.9, 1.27.2",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-94448",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.9, 1.27.2",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-97030",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.9, 1.27.2",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-97032",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.9, 1.27.2",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-97054",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.11, 1.27.4",
+    "Severity": "MEDIUM",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-27139",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.25.8, 1.26.1",
+    "Severity": "LOW",
+    "Status": "fixed"
+  },
+  {
+    "target": "usr/local/bin/gitleaks",
+    "VulnerabilityID": "CVE-2026-56857",
+    "PkgName": "stdlib",
+    "InstalledVersion": "v1.24.11",
+    "FixedVersion": "1.26.9, 1.27.2",
+    "Severity": "LOW",
+    "Status": "fixed"
+  }
+]

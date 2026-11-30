@@ -1,0 +1,24 @@
+ARG OCR_SEED=mice-security-pr50-ocr:original
+ARG PARSER_BASE=mice-security-pr50-parser:ubuntu26.04
+FROM ${OCR_SEED} AS seed
+FROM ${PARSER_BASE} AS parser
+
+# Merge locally installed OCR wheels/models with the accepted parser updates.
+# No dependency resolution, downloads or model preparation is needed.
+FROM parser AS dependencies
+USER root
+COPY --from=seed /app/.venv /app/.venv
+COPY --from=parser /app/.venv/lib/python3.12/site-packages /tmp/parser-packages
+RUN python -c 'from pathlib import Path; import shutil; root=Path("/app/.venv/lib/python3.12/site-packages"); names={p.name.split("-")[0] for p in Path("/tmp/parser-packages").glob("*.dist-info")}; [shutil.rmtree(p) for p in root.glob("*.dist-info") if p.name.split("-")[0] in names]; shutil.rmtree("/tmp/parser-packages")'
+COPY --from=parser /app/.venv /app/.venv
+
+FROM parser
+USER root
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+       libgl1 libglib2.0-0t64 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=dependencies /app/.venv /app/.venv
+COPY --from=seed /opt/ocr-models /opt/ocr-models
+USER app
