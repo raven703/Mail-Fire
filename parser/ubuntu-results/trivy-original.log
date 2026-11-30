@@ -1,0 +1,10 @@
+2026-11-30T21:19:31+03:00	INFO	[vuln] Vulnerability scanning is enabled
+2026-11-30T21:19:31+03:00	INFO	[secret] Secret scanning is enabled
+2026-11-30T21:19:31+03:00	INFO	[secret] If your scanning is slow, please try '--scanners vuln' to disable secret scanning
+2026-11-30T21:19:31+03:00	INFO	[secret] Please see https://trivy.dev/docs/v0.76/guide/scanner/secret#recommendation for faster secret detection
+2026-11-30T21:19:31+03:00	INFO	Detected OS	family="debian" version="12.13"
+2026-11-30T21:19:31+03:00	INFO	[debian] Detecting vulnerabilities...	os_version="12" pkg_num=149
+2026-11-30T21:19:31+03:00	INFO	Number of language-specific files	num=2
+2026-11-30T21:19:31+03:00	INFO	[gobinary] Detecting vulnerabilities...
+2026-11-30T21:19:31+03:00	INFO	[python-pkg] Detecting vulnerabilities...
+2026-11-30T21:19:31+03:00	WARN	Using severities from other vendors for some vulnerabilities. Read https://trivy.dev/docs/v0.76/guide/scanner/vulnerability#severity-selection for details.

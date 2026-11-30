@@ -1,0 +1,34 @@
+{
+  "original": {
+    "image_id": "sha256:8ba42a7891c816bf1e6a461bd56cdec43e0bc44750bdcf9c8828418b4bdb12ff",
+    "inspect_size_bytes": 383967224,
+    "dpkg_packages": 149,
+    "python_packages": 93,
+    "python": "3.12.12 (main, Feb  3 2026, 03:12:00) [GCC 12.2.0]",
+    "severity": {
+      "CRITICAL": 12,
+      "HIGH": 190,
+      "MEDIUM": 261,
+      "LOW": 190,
+      "UNKNOWN": 34
+    },
+    "findings": 687,
+    "secrets": 0
+  },
+  "ubuntu": {
+    "image_id": "sha256:22ad88590bfc8244928f422b34bbdb325fd1aa4947ddf20288289cdf071dd6c8",
+    "inspect_size_bytes": 291957318,
+    "dpkg_packages": 99,
+    "python_packages": 93,
+    "python": "3.12.16 (main, Nov 24 2026, 05:00:06) [GCC 14.2.0]",
+    "severity": {
+      "CRITICAL": 1,
+      "HIGH": 37,
+      "MEDIUM": 80,
+      "LOW": 7,
+      "UNKNOWN": 2
+    },
+    "findings": 127,
+    "secrets": 0
+  }
+}

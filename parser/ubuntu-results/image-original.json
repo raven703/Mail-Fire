@@ -1,0 +1,90 @@
+[
+    {
+        "Id": "sha256:8ba42a7891c816bf1e6a461bd56cdec43e0bc44750bdcf9c8828418b4bdb12ff",
+        "RepoTags": [
+            "mice-parser:latest",
+            "mice-security-pr50-parser:original"
+        ],
+        "RepoDigests": [
+            "mice-parser@sha256:8ba42a7891c816bf1e6a461bd56cdec43e0bc44750bdcf9c8828418b4bdb12ff",
+            "mice-security-pr50-parser@sha256:8ba42a7891c816bf1e6a461bd56cdec43e0bc44750bdcf9c8828418b4bdb12ff"
+        ],
+        "Comment": "buildkit.dockerfile.v0",
+        "Created": "2026-11-29T13:04:32.899956538+03:00",
+        "Config": {
+            "User": "app",
+            "Env": [
+                "PATH=/app/.venv/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "LANG=C.UTF-8",
+                "GPG_KEY=7169605F62C751356D054A26A821E680E5FA6305",
+                "PYTHON_VERSION=3.12.12",
+                "PYTHON_SHA256=fb85a13414b028c49ba18bbd523c2d055a30b56b18b92ce454ea2c51edc656c4",
+                "UV_TOOL_BIN_DIR=/usr/local/bin",
+                "PYTHONUNBUFFERED=1",
+                "PYTHONDONTWRITEBYTECODE=1"
+            ],
+            "Cmd": [
+                "python",
+                "-m",
+                "app.parser_service"
+            ],
+            "WorkingDir": "/app",
+            "Labels": {
+                "com.docker.compose.project": "mice",
+                "com.docker.compose.service": "parser",
+                "com.docker.compose.version": "5.3.0",
+                "org.opencontainers.image.created": "2026-02-04T21:30:09.000Z",
+                "org.opencontainers.image.description": "An extremely fast Python package and project manager, written in Rust.",
+                "org.opencontainers.image.licenses": "Apache-2.0",
+                "org.opencontainers.image.revision": "ea4560831e503c6ce34d18739476a71ac6e9a9de",
+                "org.opencontainers.image.source": "https://github.com/astral-sh/uv",
+                "org.opencontainers.image.title": "uv",
+                "org.opencontainers.image.url": "https://github.com/astral-sh/uv",
+                "org.opencontainers.image.version": "0.9.30-python3.12-bookworm-slim"
+            },
+            "ArgsEscaped": true
+        },
+        "Architecture": "amd64",
+        "Os": "linux",
+        "Size": 383967224,
+        "RootFS": {
+            "Type": "layers",
+            "Layers": [
+                "sha256:e48af84b2108a5d73effd9e16685b42ac33e7994e606398c46690918f5f3604a",
+                "sha256:cdfd07207704c799fdfa5892d341ba1a48177570b31a33e19949f40b22aad9ca",
+                "sha256:9577d71b6ddeb617e7decdd148c0c3965efcd5a3c3bc6c919d9b51dcd23b8f0c",
+                "sha256:17851d4465edd6748b4c2a5f1197f3d45cb1a6fc35f93147e5d305fe8951d7c4",
+                "sha256:2de40d7b9ac631fae39106af6bf64f32a759623d346be4edc001b96d17fc2ca7",
+                "sha256:84f183bc7aa7675da42a1898f974e5dbb1ca99ca2ca6c1e25b9ace2264f6c3ca",
+                "sha256:e91a6e3fc2eee803a17763731c256d3d7a281d36fb28c9a82b893024e8a7a604",
+                "sha256:7110599a3bc805373eab7af47bff25ee55650d06567272e91abf949c01fbd88a",
+                "sha256:443b391502c069579b83e89b912759e34683003478d48ffd20f2e8ecb4804b5c",
+                "sha256:32a33663b12a3e3615224c30c0a14f885dc31fb6c0034004e3df1679c152167d",
+                "sha256:241fcbd389bddebc8c907e6bed28f08228ac165ec2541a25a2a3ce2bc7fbe91c",
+                "sha256:c54fa48700ddb5596724c19c2d07035d0abcb3f6c6d7cdd22c5208c6d4cf8755",
+                "sha256:a86162b56e6b04c0a94cf150c4e6d9782ec53bd22495042af75dafc649ed2939"
+            ]
+        },
+        "Metadata": {
+            "LastTagTime": "2026-11-30T18:00:56.701027965Z"
+        },
+        "Descriptor": {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": "sha256:8ba42a7891c816bf1e6a461bd56cdec43e0bc44750bdcf9c8828418b4bdb12ff",
+            "size": 856
+        },
+        "Identity": {
+            "Pull": [
+                {
+                    "Repository": "docker.io/library/mice-security-pr50-parser"
+                }
+            ],
+            "Build": [
+                {
+                    "Ref": "zpmtqf03wkxjyfqwrprnzrzoa",
+                    "CreatedAt": "2026-11-29T13:04:38.753207571+03:00"
+                }
+            ]
+        }
+    }
+]

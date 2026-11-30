@@ -1,0 +1,2192 @@
+{
+  "/tmp/mice-pr50-ubuntu/parser/ubuntu-results/trivy-original.json": {
+    "artifact": "mice-security-pr50-parser:original",
+    "image_id": "sha256:8ba42a7891c816bf1e6a461bd56cdec43e0bc44750bdcf9c8828418b4bdb12ff",
+    "severity": {
+      "CRITICAL": 12,
+      "HIGH": 190,
+      "MEDIUM": 261,
+      "LOW": 190,
+      "UNKNOWN": 34
+    },
+    "raw_findings": 687,
+    "unique_package_version_id": 687,
+    "critical_high": [
+      {
+        "VulnerabilityID": "CVE-2026-109518",
+        "PkgName": "apt",
+        "InstalledVersion": "2.6.1",
+        "FixedVersion": "2.6.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-109518"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53613",
+        "PkgName": "bsdutils",
+        "InstalledVersion": "1:2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53613"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53615",
+        "PkgName": "bsdutils",
+        "InstalledVersion": "1:2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53615"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-78410",
+        "PkgName": "bsdutils",
+        "InstalledVersion": "1:2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-78410"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-41992",
+        "PkgName": "gzip",
+        "InstalledVersion": "1.12-1",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-41992"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-54369",
+        "PkgName": "libacl1",
+        "InstalledVersion": "2.3.1-3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-54369"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-109518",
+        "PkgName": "libapt-pkg6.0",
+        "InstalledVersion": "2.6.1",
+        "FixedVersion": "2.6.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-109518"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53613",
+        "PkgName": "libblkid1",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53613"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53615",
+        "PkgName": "libblkid1",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53615"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-78410",
+        "PkgName": "libblkid1",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-78410"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-4878",
+        "PkgName": "libcap2",
+        "InstalledVersion": "1:2.66-4+deb12u2+b2",
+        "FixedVersion": "1:2.66-4+deb12u3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-4878"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-113351",
+        "PkgName": "libexpat1",
+        "InstalledVersion": "2.5.0-1+deb12u5",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-113351"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-115506",
+        "PkgName": "libexpat1",
+        "InstalledVersion": "2.5.0-1+deb12u5",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-115506"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-117610",
+        "PkgName": "libexpat1",
+        "InstalledVersion": "2.5.0-1+deb12u5",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-117610"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-118370",
+        "PkgName": "libexpat1",
+        "InstalledVersion": "2.5.0-1+deb12u5",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-118370"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-58016",
+        "PkgName": "libglib2.0-0",
+        "InstalledVersion": "2.74.6-2+deb12u9",
+        "FixedVersion": "",
+        "Severity": "CRITICAL",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-58016"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-58010",
+        "PkgName": "libglib2.0-0",
+        "InstalledVersion": "2.74.6-2+deb12u9",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-58010"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-58011",
+        "PkgName": "libglib2.0-0",
+        "InstalledVersion": "2.74.6-2+deb12u9",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-58011"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-58012",
+        "PkgName": "libglib2.0-0",
+        "InstalledVersion": "2.74.6-2+deb12u9",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-58012"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-58013",
+        "PkgName": "libglib2.0-0",
+        "InstalledVersion": "2.74.6-2+deb12u9",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-58013"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-58014",
+        "PkgName": "libglib2.0-0",
+        "InstalledVersion": "2.74.6-2+deb12u9",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-58014"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-58015",
+        "PkgName": "libglib2.0-0",
+        "InstalledVersion": "2.74.6-2+deb12u9",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-58015"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-33845",
+        "PkgName": "libgnutls30",
+        "InstalledVersion": "3.7.9-2+deb12u5",
+        "FixedVersion": "3.7.9-2+deb12u7",
+        "Severity": "CRITICAL",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-33845"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-42010",
+        "PkgName": "libgnutls30",
+        "InstalledVersion": "3.7.9-2+deb12u5",
+        "FixedVersion": "3.7.9-2+deb12u7",
+        "Severity": "CRITICAL",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-42010"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-33846",
+        "PkgName": "libgnutls30",
+        "InstalledVersion": "3.7.9-2+deb12u5",
+        "FixedVersion": "3.7.9-2+deb12u7",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-33846"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-3833",
+        "PkgName": "libgnutls30",
+        "InstalledVersion": "3.7.9-2+deb12u5",
+        "FixedVersion": "3.7.9-2+deb12u7",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-3833"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-42009",
+        "PkgName": "libgnutls30",
+        "InstalledVersion": "3.7.9-2+deb12u5",
+        "FixedVersion": "3.7.9-2+deb12u7",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-42009"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-107364",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-107364"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112315",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112315"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112316",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112316"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112317",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112317"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112318",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112318"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112319",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112319"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112320",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112320"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112321",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112321"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112322",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112322"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112323",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112323"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-118380",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-118380"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-119079",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-119079"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-40355",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "1.20.1-2+deb12u5",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-40355"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-40356",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "1.20.1-2+deb12u5",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-40356"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-71199",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-71199"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-71200",
+        "PkgName": "libgssapi-krb5-2",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-71200"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-107364",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-107364"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112315",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112315"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112316",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112316"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112317",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112317"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112318",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112318"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112319",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112319"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112320",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112320"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112321",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112321"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112322",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112322"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112323",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112323"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-118380",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-118380"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-119079",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-119079"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-40355",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "1.20.1-2+deb12u5",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-40355"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-40356",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "1.20.1-2+deb12u5",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-40356"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-71199",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-71199"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-71200",
+        "PkgName": "libk5crypto3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-71200"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-107364",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-107364"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112315",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112315"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112316",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112316"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112317",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112317"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112318",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112318"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112319",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112319"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112320",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112320"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112321",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112321"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112322",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112322"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112323",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112323"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-118380",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-118380"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-119079",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-119079"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-40355",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "1.20.1-2+deb12u5",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-40355"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-40356",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "1.20.1-2+deb12u5",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-40356"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-71199",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-71199"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-71200",
+        "PkgName": "libkrb5-3",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-71200"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-107364",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-107364"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112315",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112315"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112316",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112316"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112317",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112317"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112318",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112318"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112319",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112319"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112320",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112320"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112321",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112321"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112322",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112322"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-112323",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-112323"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-118380",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-118380"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-119079",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-119079"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-40355",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "1.20.1-2+deb12u5",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-40355"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-40356",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "1.20.1-2+deb12u5",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-40356"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-71199",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-71199"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-71200",
+        "PkgName": "libkrb5support0",
+        "InstalledVersion": "1.20.1-2+deb12u4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-71200"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53613",
+        "PkgName": "libmount1",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53613"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53615",
+        "PkgName": "libmount1",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53615"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-78410",
+        "PkgName": "libmount1",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-78410"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-69720",
+        "PkgName": "libncursesw6",
+        "InstalledVersion": "6.4-4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-69720"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-6020",
+        "PkgName": "libpam-modules",
+        "InstalledVersion": "1.5.2-6+deb12u2",
+        "FixedVersion": "1.5.2-6+deb12u3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-6020"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-6020",
+        "PkgName": "libpam-modules-bin",
+        "InstalledVersion": "1.5.2-6+deb12u2",
+        "FixedVersion": "1.5.2-6+deb12u3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-6020"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-6020",
+        "PkgName": "libpam-runtime",
+        "InstalledVersion": "1.5.2-6+deb12u2",
+        "FixedVersion": "1.5.2-6+deb12u3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-6020"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-6020",
+        "PkgName": "libpam0g",
+        "InstalledVersion": "1.5.2-6+deb12u2",
+        "FixedVersion": "1.5.2-6+deb12u3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-6020"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-103111",
+        "PkgName": "libpcre2-8-0",
+        "InstalledVersion": "10.42-1",
+        "FixedVersion": "10.42-1+deb12u2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-103111"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-86145",
+        "PkgName": "libpcre2-8-0",
+        "InstalledVersion": "10.42-1",
+        "FixedVersion": "10.42-1+deb12u1",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-86145"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-89157",
+        "PkgName": "libpcre2-8-0",
+        "InstalledVersion": "10.42-1",
+        "FixedVersion": "10.42-1+deb12u1",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-89157"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-89161",
+        "PkgName": "libpcre2-8-0",
+        "InstalledVersion": "10.42-1",
+        "FixedVersion": "10.42-1+deb12u1",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-89161"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53613",
+        "PkgName": "libsmartcols1",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53613"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53615",
+        "PkgName": "libsmartcols1",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53615"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-78410",
+        "PkgName": "libsmartcols1",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-78410"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-7458",
+        "PkgName": "libsqlite3-0",
+        "InstalledVersion": "3.40.1-2+deb12u2",
+        "FixedVersion": "",
+        "Severity": "CRITICAL",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-7458"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-11822",
+        "PkgName": "libsqlite3-0",
+        "InstalledVersion": "3.40.1-2+deb12u2",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-11822"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-11824",
+        "PkgName": "libsqlite3-0",
+        "InstalledVersion": "3.40.1-2+deb12u2",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-11824"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-119373",
+        "PkgName": "libsqlite3-0",
+        "InstalledVersion": "3.40.1-2+deb12u2",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-119373"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-119374",
+        "PkgName": "libsqlite3-0",
+        "InstalledVersion": "3.40.1-2+deb12u2",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-119374"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-119379",
+        "PkgName": "libsqlite3-0",
+        "InstalledVersion": "3.40.1-2+deb12u2",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-119379"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-31789",
+        "PkgName": "libssl3",
+        "InstalledVersion": "3.0.18-1~deb12u2",
+        "FixedVersion": "3.0.19-1~deb12u2",
+        "Severity": "CRITICAL",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-31789"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-28387",
+        "PkgName": "libssl3",
+        "InstalledVersion": "3.0.18-1~deb12u2",
+        "FixedVersion": "3.0.19-1~deb12u2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-28387"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-28388",
+        "PkgName": "libssl3",
+        "InstalledVersion": "3.0.18-1~deb12u2",
+        "FixedVersion": "3.0.19-1~deb12u2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-28388"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-28389",
+        "PkgName": "libssl3",
+        "InstalledVersion": "3.0.18-1~deb12u2",
+        "FixedVersion": "3.0.19-1~deb12u2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-28389"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-28390",
+        "PkgName": "libssl3",
+        "InstalledVersion": "3.0.18-1~deb12u2",
+        "FixedVersion": "3.0.19-1~deb12u2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-28390"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-45447",
+        "PkgName": "libssl3",
+        "InstalledVersion": "3.0.18-1~deb12u2",
+        "FixedVersion": "3.0.20-1~deb12u2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-45447"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-84782",
+        "PkgName": "libssl3",
+        "InstalledVersion": "3.0.18-1~deb12u2",
+        "FixedVersion": "3.0.22-1~deb12u2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-84782"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-16742",
+        "PkgName": "libsystemd0",
+        "InstalledVersion": "252.39-1~deb12u1",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-16742"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-69720",
+        "PkgName": "libtinfo6",
+        "InstalledVersion": "6.4-4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-69720"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-16742",
+        "PkgName": "libudev1",
+        "InstalledVersion": "252.39-1~deb12u1",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-16742"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53613",
+        "PkgName": "libuuid1",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53613"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53615",
+        "PkgName": "libuuid1",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53615"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-78410",
+        "PkgName": "libuuid1",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-78410"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-88806",
+        "PkgName": "libx11-6",
+        "InstalledVersion": "2:1.8.4-2+deb12u2",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-88806"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-88806",
+        "PkgName": "libx11-data",
+        "InstalledVersion": "2:1.8.4-2+deb12u2",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-88806"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-88806",
+        "PkgName": "libx11-xcb1",
+        "InstalledVersion": "2:1.8.4-2+deb12u2",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-88806"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-6653",
+        "PkgName": "libxml2",
+        "InstalledVersion": "2.9.14+dfsg-1.3~deb12u6",
+        "FixedVersion": "",
+        "Severity": "CRITICAL",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-6653"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-74860",
+        "PkgName": "libxml2",
+        "InstalledVersion": "2.9.14+dfsg-1.3~deb12u6",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-74860"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-86138",
+        "PkgName": "libxml2",
+        "InstalledVersion": "2.9.14+dfsg-1.3~deb12u6",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-86138"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-86140",
+        "PkgName": "libxml2",
+        "InstalledVersion": "2.9.14+dfsg-1.3~deb12u6",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-86140"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-86142",
+        "PkgName": "libxml2",
+        "InstalledVersion": "2.9.14+dfsg-1.3~deb12u6",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-86142"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-86143",
+        "PkgName": "libxml2",
+        "InstalledVersion": "2.9.14+dfsg-1.3~deb12u6",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-86143"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-86144",
+        "PkgName": "libxml2",
+        "InstalledVersion": "2.9.14+dfsg-1.3~deb12u6",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-86144"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-124851",
+        "PkgName": "libzstd1",
+        "InstalledVersion": "1.5.4+dfsg2-5",
+        "FixedVersion": "1.5.4+dfsg2-5+deb12u1",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-124851"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53613",
+        "PkgName": "mount",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53613"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53615",
+        "PkgName": "mount",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53615"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-78410",
+        "PkgName": "mount",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-78410"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-69720",
+        "PkgName": "ncurses-base",
+        "InstalledVersion": "6.4-4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-69720"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-69720",
+        "PkgName": "ncurses-bin",
+        "InstalledVersion": "6.4-4",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-69720"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-31789",
+        "PkgName": "openssl",
+        "InstalledVersion": "3.0.18-1~deb12u2",
+        "FixedVersion": "3.0.19-1~deb12u2",
+        "Severity": "CRITICAL",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-31789"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-28387",
+        "PkgName": "openssl",
+        "InstalledVersion": "3.0.18-1~deb12u2",
+        "FixedVersion": "3.0.19-1~deb12u2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-28387"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-28388",
+        "PkgName": "openssl",
+        "InstalledVersion": "3.0.18-1~deb12u2",
+        "FixedVersion": "3.0.19-1~deb12u2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-28388"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-28389",
+        "PkgName": "openssl",
+        "InstalledVersion": "3.0.18-1~deb12u2",
+        "FixedVersion": "3.0.19-1~deb12u2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-28389"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-28390",
+        "PkgName": "openssl",
+        "InstalledVersion": "3.0.18-1~deb12u2",
+        "FixedVersion": "3.0.19-1~deb12u2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-28390"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-45447",
+        "PkgName": "openssl",
+        "InstalledVersion": "3.0.18-1~deb12u2",
+        "FixedVersion": "3.0.20-1~deb12u2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-45447"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-84782",
+        "PkgName": "openssl",
+        "InstalledVersion": "3.0.18-1~deb12u2",
+        "FixedVersion": "3.0.22-1~deb12u2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-84782"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-13221",
+        "PkgName": "perl-base",
+        "InstalledVersion": "5.36.0-7+deb12u3",
+        "FixedVersion": "5.36.0-7+deb12u4",
+        "Severity": "CRITICAL",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-13221"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-42496",
+        "PkgName": "perl-base",
+        "InstalledVersion": "5.36.0-7+deb12u3",
+        "FixedVersion": "5.36.0-7+deb12u4",
+        "Severity": "CRITICAL",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-42496"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-8376",
+        "PkgName": "perl-base",
+        "InstalledVersion": "5.36.0-7+deb12u3",
+        "FixedVersion": "5.36.0-7+deb12u4",
+        "Severity": "CRITICAL",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-8376"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-42497",
+        "PkgName": "perl-base",
+        "InstalledVersion": "5.36.0-7+deb12u3",
+        "FixedVersion": "5.36.0-7+deb12u4",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-42497"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-48962",
+        "PkgName": "perl-base",
+        "InstalledVersion": "5.36.0-7+deb12u3",
+        "FixedVersion": "5.36.0-7+deb12u4",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-48962"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-57432",
+        "PkgName": "perl-base",
+        "InstalledVersion": "5.36.0-7+deb12u3",
+        "FixedVersion": "5.36.0-7+deb12u4",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-57432"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-57433",
+        "PkgName": "perl-base",
+        "InstalledVersion": "5.36.0-7+deb12u3",
+        "FixedVersion": "5.36.0-7+deb12u4",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-57433"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-9538",
+        "PkgName": "perl-base",
+        "InstalledVersion": "5.36.0-7+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "fix_deferred",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-9538"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53613",
+        "PkgName": "util-linux",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53613"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53615",
+        "PkgName": "util-linux",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53615"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-78410",
+        "PkgName": "util-linux",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-78410"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53613",
+        "PkgName": "util-linux-extra",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53613"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-53615",
+        "PkgName": "util-linux-extra",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-53615"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-78410",
+        "PkgName": "util-linux-extra",
+        "InstalledVersion": "2.38.1-5+deb12u3",
+        "FixedVersion": "",
+        "Severity": "HIGH",
+        "Status": "affected",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-78410"
+      },
+      {
+        "VulnerabilityID": "CVE-2023-45853",
+        "PkgName": "zlib1g",
+        "InstalledVersion": "1:1.2.13.dfsg-1",
+        "FixedVersion": "",
+        "Severity": "CRITICAL",
+        "Status": "will_not_fix",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2023-45853"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-85091",
+        "PkgName": "zlib1g",
+        "InstalledVersion": "1:1.2.13.dfsg-1",
+        "FixedVersion": "1:1.2.13.dfsg-1+deb12u1",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-85091"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-63209",
+        "PkgName": "github.com/klauspost/compress",
+        "InstalledVersion": "v1.17.11",
+        "FixedVersion": "1.18.7",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-63209"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-47913",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.43.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-47913"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39828",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39828"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39829",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39829"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39830",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39830"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39831",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39831"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39832",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39832"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39835",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39835"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-42508",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-42508"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-46597",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-46597"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56854",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.55.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56854"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56851",
+        "PkgName": "golang.org/x/text",
+        "InstalledVersion": "v0.22.0",
+        "FixedVersion": "0.41.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56851"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56852",
+        "PkgName": "golang.org/x/text",
+        "InstalledVersion": "v0.22.0",
+        "FixedVersion": "0.39.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56852"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-68121",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.24.13, 1.25.7, 1.26.0-rc.3",
+        "Severity": "CRITICAL",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-68121"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-61726",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.24.12, 1.25.6",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-61726"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-111943",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.26.10, 1.27.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-111943"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-25679",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.8, 1.26.1",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-25679"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-27145",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.11, 1.26.4",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-27145"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-32280",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.9, 1.26.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-32280"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-32281",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.9, 1.26.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-32281"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-32283",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.9, 1.26.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-32283"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-33811",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.10, 1.26.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-33811"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-33814",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.10, 1.26.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-33814"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-33818",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-33818"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39820",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.10, 1.26.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39820"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39821",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39821"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39822",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.12, 1.26.5, 1.27.0-rc.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39822"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39836",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.10, 1.26.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39836"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-42499",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.10, 1.26.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-42499"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-42504",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.11, 1.26.4",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-42504"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56853",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56853"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56858",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56858"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56859",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56859"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56860",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56860"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56862",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56862"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-78667",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.26.9, 1.27.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-78667"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-78669",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.26.9, 1.27.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-78669"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-97031",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.26.9, 1.27.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-97031"
+      }
+    ]
+  },
+  "/tmp/mice-pr50-ubuntu/parser/ubuntu-results/trivy-ubuntu.json": {
+    "artifact": "mice-security-pr50-parser:ubuntu26.04",
+    "image_id": "sha256:22ad88590bfc8244928f422b34bbdb325fd1aa4947ddf20288289cdf071dd6c8",
+    "severity": {
+      "CRITICAL": 1,
+      "HIGH": 37,
+      "MEDIUM": 80,
+      "LOW": 7,
+      "UNKNOWN": 2
+    },
+    "raw_findings": 127,
+    "unique_package_version_id": 127,
+    "critical_high": [
+      {
+        "VulnerabilityID": "CVE-2026-63209",
+        "PkgName": "github.com/klauspost/compress",
+        "InstalledVersion": "v1.17.11",
+        "FixedVersion": "1.18.7",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-63209"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-47913",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.43.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-47913"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39828",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39828"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39829",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39829"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39830",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39830"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39831",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39831"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39832",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39832"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39835",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39835"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-42508",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-42508"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-46597",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.52.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-46597"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56854",
+        "PkgName": "golang.org/x/crypto",
+        "InstalledVersion": "v0.35.0",
+        "FixedVersion": "0.55.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56854"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56851",
+        "PkgName": "golang.org/x/text",
+        "InstalledVersion": "v0.22.0",
+        "FixedVersion": "0.41.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56851"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56852",
+        "PkgName": "golang.org/x/text",
+        "InstalledVersion": "v0.22.0",
+        "FixedVersion": "0.39.0",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56852"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-68121",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.24.13, 1.25.7, 1.26.0-rc.3",
+        "Severity": "CRITICAL",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-68121"
+      },
+      {
+        "VulnerabilityID": "CVE-2025-61726",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.24.12, 1.25.6",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-61726"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-111943",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.26.10, 1.27.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-111943"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-25679",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.8, 1.26.1",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-25679"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-27145",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.11, 1.26.4",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-27145"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-32280",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.9, 1.26.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-32280"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-32281",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.9, 1.26.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-32281"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-32283",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.9, 1.26.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-32283"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-33811",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.10, 1.26.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-33811"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-33814",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.10, 1.26.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-33814"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-33818",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-33818"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39820",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.10, 1.26.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39820"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39821",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39821"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39822",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.12, 1.26.5, 1.27.0-rc.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39822"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-39836",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.10, 1.26.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39836"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-42499",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.10, 1.26.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-42499"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-42504",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.11, 1.26.4",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-42504"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56853",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56853"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56858",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56858"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56859",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56859"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56860",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56860"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-56862",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.25.13, 1.26.6, 1.27.0-rc.3",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-56862"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-78667",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.26.9, 1.27.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-78667"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-78669",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.26.9, 1.27.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-78669"
+      },
+      {
+        "VulnerabilityID": "CVE-2026-97031",
+        "PkgName": "stdlib",
+        "InstalledVersion": "v1.24.11",
+        "FixedVersion": "1.26.9, 1.27.2",
+        "Severity": "HIGH",
+        "Status": "fixed",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-97031"
+      }
+    ]
+  }
+}
