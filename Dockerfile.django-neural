@@ -1,7 +1,9 @@
-FROM training_image
-USER root
+FROM ghcr.io/astral-sh/uv:python3.12-trixie-slim AS neural_dependencies
+ENV UV_LINK_MODE=copy
+COPY --from=training_image /app/.venv /app/.venv
 COPY requirements.neural.lock /tmp/requirements.neural.lock
 RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locked \
     uv pip install --python /app/.venv/bin/python -r /tmp/requirements.neural.lock
-USER mice
+FROM training_image
+COPY --from=neural_dependencies /app/.venv /app/.venv
 ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 WANDB_DISABLED=true

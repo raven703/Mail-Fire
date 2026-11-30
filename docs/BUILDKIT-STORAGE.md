@@ -42,8 +42,11 @@ Build heavy images sequentially, never with global `--no-cache`. Check free
 space before and after each build. Python dependency locks precede application
 COPY instructions in runtime/parser. Training/neural currently inherit the
 application runtime, so application changes can still invalidate descendant
-installation layers; the cache mount reduces downloads but does not eliminate
-this invalidation. A dependency-only build stage remains required to fix that.
+installation layers in the original Dockerfiles. Training/neural/OCR now use
+dependency-only stages that copy only `/app/.venv` from their parent context,
+not its application files. Final stages inherit the application image and copy
+the completed environment. Validate cache hits on a source-only change before
+claiming this behavior is verified in production builds.
 
 Model downloads in OCR/semantic preparation must be replaced by verified local
 artifact inputs before rebuilding those targets under the no-download policy.
