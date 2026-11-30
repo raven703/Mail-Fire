@@ -1,0 +1,23 @@
+ARG SEMANTIC_SEED=mice-security-pr50-semantic:original
+ARG RUNTIME_BASE=mice-security-pr50-runtime:ubuntu26.04
+FROM ${SEMANTIC_SEED} AS seed
+FROM ${RUNTIME_BASE} AS runtime
+FROM runtime AS dependencies
+USER root
+COPY --from=seed /app/.venv /app/.venv
+COPY --from=runtime /app/.venv/lib/python3.12/site-packages /tmp/runtime-packages
+RUN python -c 'from pathlib import Path; import shutil; root=Path("/app/.venv/lib/python3.12/site-packages"); names={p.name.split("-")[0] for p in Path("/tmp/runtime-packages").glob("*.dist-info")}; [shutil.rmtree(p) for p in root.glob("*.dist-info") if p.name.split("-")[0] in names]; shutil.rmtree("/tmp/runtime-packages")'
+COPY --from=runtime /app/.venv /app/.venv
+COPY semantic/requirements.ubuntu.lock /tmp/requirements.ubuntu.lock
+RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locked \
+    uv pip install --python /app/.venv/bin/python --only-binary :all: --no-deps -r /tmp/requirements.ubuntu.lock \
+    && uv pip check --python /app/.venv/bin/python
+FROM runtime
+USER root
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=dependencies /app/.venv /app/.venv
+COPY --from=seed /opt/embedding-models /opt/embedding-models
+USER mice
+ENV EMBEDDING_CACHE_DIR=/opt/embedding-models EMBEDDING_OFFLINE=true HF_HUB_OFFLINE=1

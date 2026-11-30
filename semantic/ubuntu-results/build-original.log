@@ -1,0 +1,69 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.seed
+#1 transferring dockerfile: 603B 0.0s done
+#1 DONE 0.1s
+
+#2 [internal] load metadata for docker.io/library/mice-security-pr50-runtime:original
+#2 DONE 0.1s
+
+#3 [context semantic_packages] load .dockerignore
+#3 transferring semantic_packages: 2B done
+#3 DONE 0.0s
+
+#4 [context embedding_models] load .dockerignore
+#4 transferring embedding_models: 2B done
+#4 DONE 0.0s
+
+#5 [internal] load .dockerignore
+#5 transferring context: 139B done
+#5 DONE 0.0s
+
+#6 [context embedding_models] load from client
+#6 DONE 0.0s
+
+#7 [context semantic_packages] load from client
+#7 DONE 0.0s
+
+#8 [stage-0 1/5] FROM docker.io/library/mice-security-pr50-runtime:original@sha256:f29e55f54fabe77ca7341c1fbb521084343f332dd27524f3fc1e3ffbf0bc844f
+#8 resolve docker.io/library/mice-security-pr50-runtime:original@sha256:f29e55f54fabe77ca7341c1fbb521084343f332dd27524f3fc1e3ffbf0bc844f 0.1s done
+#8 DONE 0.1s
+
+#8 [stage-0 1/5] FROM docker.io/library/mice-security-pr50-runtime:original@sha256:f29e55f54fabe77ca7341c1fbb521084343f332dd27524f3fc1e3ffbf0bc844f
+#8 CACHED
+
+#7 [context semantic_packages] load from client
+#7 ...
+
+#6 [context embedding_models] load from client
+#6 transferring embedding_models: 3.50kB 0.0s done
+#6 DONE 0.1s
+
+#7 [context semantic_packages] load from client
+#7 transferring semantic_packages: 141.68kB 0.5s done
+#7 DONE 0.6s
+
+#9 [stage-0 2/5] RUN rm -rf /app/.venv/lib/python3.12/site-packages/numpy-*.dist-info /app/.venv/lib/python3.12/site-packages/certifi-*.dist-info
+#9 DONE 1.0s
+
+#10 [stage-0 3/5] COPY --from=semantic_packages / /app/.venv/lib/python3.12/site-packages/
+#10 DONE 2.8s
+
+#11 [stage-0 4/5] COPY --from=embedding_models / /opt/embedding-models/
+#11 DONE 1.0s
+
+#12 [stage-0 5/5] RUN chmod -R a+rX /opt/embedding-models
+#12 DONE 0.8s
+
+#13 exporting to image
+#13 exporting layers
+#13 exporting layers 17.7s done
+#13 exporting manifest sha256:f1edfd09911477f888ba71f06d0c52385230d3604f5a2065731f6c9d3fb27af8 0.0s done
+#13 exporting config sha256:08cbc319534781c6209bd0d994641c0c63cf4bffc9617971e4aa1b69e2c6eaa3 0.0s done
+#13 exporting attestation manifest sha256:347c49990a01c970bebbf5cbc754f97256919184057b5f3c68e3f2d7d3dabc79
+#13 exporting attestation manifest sha256:347c49990a01c970bebbf5cbc754f97256919184057b5f3c68e3f2d7d3dabc79 0.1s done
+#13 exporting manifest list sha256:ef1661754bbefb297aea22acf1ebcb106f9d7912740dffdab9df5a72a8e0e76c 0.0s done
+#13 naming to docker.io/library/mice-security-pr50-semantic:original done
+#13 unpacking to docker.io/library/mice-security-pr50-semantic:original
+#13 unpacking to docker.io/library/mice-security-pr50-semantic:original 6.7s done
+#13 DONE 24.8s

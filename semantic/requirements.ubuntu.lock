@@ -1,0 +1,5 @@
+# Stable lightweight updates; preserve FastEmbed, ONNX Runtime and models.
+charset-normalizer==3.5.3
+filelock==4.3.2
+packaging==26.4
+pyyaml==6.0.4

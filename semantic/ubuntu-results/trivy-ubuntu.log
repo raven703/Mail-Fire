@@ -1,0 +1,6 @@
+2026-11-30T23:48:31+03:00	INFO	[vuln] Vulnerability scanning is enabled
+2026-11-30T23:49:01+03:00	INFO	[python] Licenses acquired from one or more METADATA files may be subject to additional terms. Use `--debug` flag to see all affected packages.
+2026-11-30T23:49:03+03:00	INFO	Detected OS	family="ubuntu" version="26.04"
+2026-11-30T23:49:03+03:00	INFO	[ubuntu] Detecting vulnerabilities...	os_version="26.04" pkg_num=98
+2026-11-30T23:49:03+03:00	INFO	Number of language-specific files	num=1
+2026-11-30T23:49:03+03:00	INFO	[python-pkg] Detecting vulnerabilities...

@@ -1,0 +1,101 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.ubuntu
+#1 transferring dockerfile: 1.50kB done
+#1 DONE 0.1s
+
+#2 [internal] load metadata for docker.io/library/mice-security-pr50-neural:original
+#2 ...
+
+#3 [internal] load metadata for docker.io/library/mice-security-pr50-runtime:ubuntu26.04
+#3 DONE 0.2s
+
+#2 [internal] load metadata for docker.io/library/mice-security-pr50-neural:original
+#2 DONE 0.2s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 139B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [runtime 1/1] FROM docker.io/library/mice-security-pr50-runtime:ubuntu26.04@sha256:5c8b7501f3f08e55d5d4fbcb9748501b6ae8c6c99406d9e21bbc67ada56895ed
+#6 resolve docker.io/library/mice-security-pr50-runtime:ubuntu26.04@sha256:5c8b7501f3f08e55d5d4fbcb9748501b6ae8c6c99406d9e21bbc67ada56895ed
+#6 resolve docker.io/library/mice-security-pr50-runtime:ubuntu26.04@sha256:5c8b7501f3f08e55d5d4fbcb9748501b6ae8c6c99406d9e21bbc67ada56895ed 0.1s done
+#6 DONE 0.1s
+
+#7 [seed 1/1] FROM docker.io/library/mice-security-pr50-neural:original@sha256:ee75614ed5de2bcaae04315c882e5ffb147e5e26fc807626d8f23a16897b6114
+#7 resolve docker.io/library/mice-security-pr50-neural:original@sha256:ee75614ed5de2bcaae04315c882e5ffb147e5e26fc807626d8f23a16897b6114
+#7 resolve docker.io/library/mice-security-pr50-neural:original@sha256:ee75614ed5de2bcaae04315c882e5ffb147e5e26fc807626d8f23a16897b6114 0.1s done
+#7 DONE 0.2s
+
+#5 [internal] load build context
+#5 transferring context: 371B done
+#5 DONE 0.0s
+
+#8 [dependencies 1/6] COPY --from=seed /app/.venv /app/.venv
+#8 CACHED
+
+#9 [dependencies 2/6] COPY --from=runtime /app/.venv/lib/python3.12/site-packages /tmp/runtime-packages
+#9 CACHED
+
+#10 [dependencies 3/6] RUN python -c 'from pathlib import Path; import shutil; root=Path("/app/.venv/lib/python3.12/site-packages"); names={p.name.split("-")[0] for p in Path("/tmp/runtime-packages").glob("*.dist-info")}; [shutil.rmtree(p) for p in root.glob("*.dist-info") if p.name.split("-")[0] in names]; shutil.rmtree("/tmp/runtime-packages")'
+#10 CACHED
+
+#11 [dependencies 4/6] COPY --from=runtime /app/.venv /app/.venv
+#11 CACHED
+
+#12 [dependencies 5/6] COPY neural/requirements.ubuntu.lock /tmp/requirements.ubuntu.lock
+#12 DONE 0.2s
+
+#13 [dependencies 6/6] RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locked     uv pip install --python /app/.venv/bin/python --only-binary :all: --no-deps -r /tmp/requirements.ubuntu.lock     && uv pip check --python /app/.venv/bin/python
+#13 0.884 Resolved 11 packages in 137ms
+#13 1.050 Uninstalled 11 packages in 153ms
+#13 1.200 Installed 11 packages in 146ms
+#13 1.200  - annotated-doc==0.0.6
+#13 1.200  + annotated-doc==0.0.7
+#13 1.200  - charset-normalizer==3.5.2
+#13 1.200  + charset-normalizer==3.5.3
+#13 1.200  - cloudpickle==3.1.2
+#13 1.200  + cloudpickle==3.1.3
+#13 1.200  - filelock==4.2.12
+#13 1.200  + filelock==4.3.2
+#13 1.200  - narwhals==2.29.0
+#13 1.200  + narwhals==2.30.0
+#13 1.200  - packaging==26.3
+#13 1.200  + packaging==26.4
+#13 1.200  - pydantic==2.14.3
+#13 1.200  + pydantic==2.14.4
+#13 1.200  - pydantic-core==2.50.4
+#13 1.200  + pydantic-core==2.50.5
+#13 1.200  - pyyaml==6.0.3
+#13 1.200  + pyyaml==6.0.4
+#13 1.200  - regex==2026.11.18
+#13 1.200  + regex==2026.11.30
+#13 1.200  - typer==0.29.2
+#13 1.200  + typer==0.29.3
+#13 1.221 Checked 118 packages in 4ms
+#13 1.309 All installed packages are compatible
+#13 DONE 1.5s
+
+#14 [stage-3 1/2] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libgomp1     && rm -rf /var/lib/apt/lists/*
+#14 CACHED
+
+#15 [stage-3 2/2] COPY --from=dependencies /app/.venv /app/.venv
+#15 DONE 73.4s
+
+#16 exporting to image
+#16 exporting layers
+#16 exporting layers 494.7s done
+#16 exporting manifest sha256:cdb09e51d57f3ec8a674cf633e454cfef45a8feba9907225a53e06f32a39c183 0.1s done
+#16 exporting config sha256:877b1602a74b0b620afe785cf820f326445dab516a51a0c39a8fe63f506947ba 0.1s done
+#16 exporting attestation manifest sha256:e9f96d8688eea7bfa71f537f916c4d4e0e138e7c1a6292fceb0e07690a6909d2
+#16 exporting attestation manifest sha256:e9f96d8688eea7bfa71f537f916c4d4e0e138e7c1a6292fceb0e07690a6909d2 0.2s done
+#16 exporting manifest list sha256:6c012ac59c22d3574c42f914e3c69219ae5d447317dfc7cb5c1ecc2d722a5c17
+#16 exporting manifest list sha256:6c012ac59c22d3574c42f914e3c69219ae5d447317dfc7cb5c1ecc2d722a5c17 0.1s done
+#16 naming to docker.io/library/mice-security-pr50-neural:ubuntu26.04
+#16 naming to docker.io/library/mice-security-pr50-neural:ubuntu26.04 0.0s done
+#16 unpacking to docker.io/library/mice-security-pr50-neural:ubuntu26.04
+#16 unpacking to docker.io/library/mice-security-pr50-neural:ubuntu26.04 121.8s done
+#16 DONE 617.2s

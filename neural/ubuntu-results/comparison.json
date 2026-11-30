@@ -1,0 +1,74 @@
+{
+  "neural": {
+    "original": {
+      "severity": {
+        "CRITICAL": 9,
+        "HIGH": 134,
+        "MEDIUM": 208,
+        "LOW": 150,
+        "UNKNOWN": 22
+      },
+      "total": 523,
+      "image_id": "sha256:ee75614ed5de2bcaae04315c882e5ffb147e5e26fc807626d8f23a16897b6114",
+      "inspect_size_bytes": 3292729824,
+      "system_packages": 105,
+      "python_packages": 118,
+      "python": "3.12.12 (main, Feb  3 2026, 03:12:00) [GCC 12.2.0]",
+      "secret_scanning": "not performed (vulnerability-only comparison)",
+      "without_fixed_version": 375
+    },
+    "ubuntu": {
+      "severity": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "MEDIUM": 49,
+        "LOW": 5,
+        "UNKNOWN": 0
+      },
+      "total": 54,
+      "image_id": "sha256:6c012ac59c22d3574c42f914e3c69219ae5d447317dfc7cb5c1ecc2d722a5c17",
+      "inspect_size_bytes": 3286914503,
+      "system_packages": 98,
+      "python_packages": 118,
+      "python": "3.12.16 (main, Nov 24 2026, 05:00:06) [GCC 14.2.0]",
+      "secret_scanning": "not performed (vulnerability-only comparison)",
+      "without_fixed_version": 54
+    }
+  },
+  "semantic": {
+    "original": {
+      "severity": {
+        "CRITICAL": 9,
+        "HIGH": 134,
+        "MEDIUM": 208,
+        "LOW": 150,
+        "UNKNOWN": 22
+      },
+      "total": 523,
+      "image_id": "sha256:ef1661754bbefb297aea22acf1ebcb106f9d7912740dffdab9df5a72a8e0e76c",
+      "inspect_size_bytes": 394323532,
+      "system_packages": 105,
+      "python_packages": 62,
+      "python": "3.12.12 (main, Feb  3 2026, 03:12:00) [GCC 12.2.0]",
+      "secret_scanning": "not performed (vulnerability-only comparison)",
+      "without_fixed_version": 375
+    },
+    "ubuntu": {
+      "severity": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "MEDIUM": 49,
+        "LOW": 5,
+        "UNKNOWN": 0
+      },
+      "total": 54,
+      "image_id": "sha256:914e5feedfe6cc529475ccb536f353153243f27bae23b5085c169c362687a99a",
+      "inspect_size_bytes": 401914645,
+      "system_packages": 98,
+      "python_packages": 62,
+      "python": "3.12.16 (main, Nov 24 2026, 05:00:06) [GCC 14.2.0]",
+      "secret_scanning": "not performed (vulnerability-only comparison)",
+      "without_fixed_version": 54
+    }
+  }
+}

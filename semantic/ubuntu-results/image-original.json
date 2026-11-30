@@ -1,0 +1,100 @@
+[
+    {
+        "Id": "sha256:ef1661754bbefb297aea22acf1ebcb106f9d7912740dffdab9df5a72a8e0e76c",
+        "RepoTags": [
+            "mice-security-pr50-semantic:original"
+        ],
+        "RepoDigests": [
+            "mice-security-pr50-semantic@sha256:ef1661754bbefb297aea22acf1ebcb106f9d7912740dffdab9df5a72a8e0e76c"
+        ],
+        "Comment": "buildkit.dockerfile.v0",
+        "Created": "2026-11-30T23:45:23.38950792+03:00",
+        "Config": {
+            "User": "mice",
+            "Env": [
+                "PATH=/app/.venv/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "LANG=C.UTF-8",
+                "GPG_KEY=7169605F62C751356D054A26A821E680E5FA6305",
+                "PYTHON_VERSION=3.12.12",
+                "PYTHON_SHA256=fb85a13414b028c49ba18bbd523c2d055a30b56b18b92ce454ea2c51edc656c4",
+                "UV_TOOL_BIN_DIR=/usr/local/bin",
+                "PYTHONUNBUFFERED=1",
+                "PYTHONDONTWRITEBYTECODE=1",
+                "EMBEDDING_CACHE_DIR=/opt/embedding-models",
+                "EMBEDDING_OFFLINE=true",
+                "HF_HUB_OFFLINE=1"
+            ],
+            "Cmd": [
+                "python",
+                "-m",
+                "pipeline.worker"
+            ],
+            "WorkingDir": "/app",
+            "Labels": {
+                "org.opencontainers.image.created": "2026-02-04T21:30:09.000Z",
+                "org.opencontainers.image.description": "An extremely fast Python package and project manager, written in Rust.",
+                "org.opencontainers.image.licenses": "Apache-2.0",
+                "org.opencontainers.image.revision": "ea4560831e503c6ce34d18739476a71ac6e9a9de",
+                "org.opencontainers.image.source": "https://github.com/astral-sh/uv",
+                "org.opencontainers.image.title": "uv",
+                "org.opencontainers.image.url": "https://github.com/astral-sh/uv",
+                "org.opencontainers.image.version": "0.9.30-python3.12-bookworm-slim"
+            },
+            "ArgsEscaped": true
+        },
+        "Architecture": "amd64",
+        "Os": "linux",
+        "Size": 394323532,
+        "RootFS": {
+            "Type": "layers",
+            "Layers": [
+                "sha256:e48af84b2108a5d73effd9e16685b42ac33e7994e606398c46690918f5f3604a",
+                "sha256:cdfd07207704c799fdfa5892d341ba1a48177570b31a33e19949f40b22aad9ca",
+                "sha256:9577d71b6ddeb617e7decdd148c0c3965efcd5a3c3bc6c919d9b51dcd23b8f0c",
+                "sha256:17851d4465edd6748b4c2a5f1197f3d45cb1a6fc35f93147e5d305fe8951d7c4",
+                "sha256:2de40d7b9ac631fae39106af6bf64f32a759623d346be4edc001b96d17fc2ca7",
+                "sha256:84f183bc7aa7675da42a1898f974e5dbb1ca99ca2ca6c1e25b9ace2264f6c3ca",
+                "sha256:3cdfc6a8e38ef7279081fe002726d2eca713a4278b9e4f2e0c665d5fe5316c2c",
+                "sha256:75b6c50ec3f9eda78cda863724ec05fae9c4472357fb438ecd088878049dc7bb",
+                "sha256:d758242c81b11f88d28c87cbc50ba3242900ce4e9e2503ccd82a5d490be9af8f",
+                "sha256:65207f78abc2407da6ea442b2e119ea9e3b2a03e3980751b7e00296dd4e6f06c",
+                "sha256:086512bc3a76c29866a5330201665bbb23626b81966e41e39726f21b314b1fd0",
+                "sha256:fb4459f13ed0c92cde05f442654cec6cb2efb6492565d794fc00c5c1c7351784",
+                "sha256:44fcc9e2b0d579b211581a395ca1df3c4f046fd169922bd65a3f3dda78efd1ea",
+                "sha256:7237fb998c0baa7837c7724bc339837a58bbee264af10869496c5893e30ee1ed",
+                "sha256:dd32171e0acae5f22a7b27431d30d5dfa15c304fa1b20e87eb85f91667a44a0b",
+                "sha256:d4767cd8ea5426561211ca21125c0371b09e2d1ee2971f35b427b8f5468ebddc",
+                "sha256:4c5432d66204d1e9a5561fe2f9430de82feef69f68be3f1042c7a37b928724db",
+                "sha256:b3823cb82e61bdd11078edb118413b210482af0c2d6c7e99508b7c6515a2a11c",
+                "sha256:7ff1ac69a87de6df374e36325659be41c2e431d5af7693f2872aafc47c4ded95",
+                "sha256:43471feff324097397399591901403c836ced13454d52ef8c3cd9ac5b4bbb9ae",
+                "sha256:be4a54764211ee147bbee13bd60fb8c30d9826514cc80349c4c3fd4cc81c791e",
+                "sha256:25945dd910532ec280e21070a560357f9ddc37832f38b7fd399fedcf248b1857",
+                "sha256:0bed8592f38909c13733eb1bad7f71be7d2830b90a5944c700020f2e13925a19",
+                "sha256:778d253952d6424360a63aa5dc9c3aa675a41b21d56577d58df92fe4fbf15a5a",
+                "sha256:5a261c7b4c39d11714f88edb2c30d5165efe84dde774ab751a0a1fef6a7ea0df"
+            ]
+        },
+        "Metadata": {
+            "LastTagTime": "2026-11-30T20:45:41.366982662Z"
+        },
+        "Descriptor": {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": "sha256:ef1661754bbefb297aea22acf1ebcb106f9d7912740dffdab9df5a72a8e0e76c",
+            "size": 856
+        },
+        "Identity": {
+            "Pull": [
+                {
+                    "Repository": "docker.io/library/mice-security-pr50-semantic"
+                }
+            ],
+            "Build": [
+                {
+                    "Ref": "oemaep95c32snikefbe2pnvom",
+                    "CreatedAt": "2026-11-30T23:45:48.154695706+03:00"
+                }
+            ]
+        }
+    }
+]

@@ -1,0 +1,119 @@
+[
+    {
+        "Id": "sha256:ee75614ed5de2bcaae04315c882e5ffb147e5e26fc807626d8f23a16897b6114",
+        "RepoTags": [
+            "mice-neural:latest",
+            "mice-security-pr50-neural:original"
+        ],
+        "RepoDigests": [
+            "mice-neural@sha256:ee75614ed5de2bcaae04315c882e5ffb147e5e26fc807626d8f23a16897b6114",
+            "mice-security-pr50-neural@sha256:ee75614ed5de2bcaae04315c882e5ffb147e5e26fc807626d8f23a16897b6114"
+        ],
+        "Comment": "buildkit.dockerfile.v0",
+        "Created": "2026-11-30T14:03:19.706564267+03:00",
+        "Config": {
+            "User": "mice",
+            "Env": [
+                "PATH=/app/.venv/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "LANG=C.UTF-8",
+                "GPG_KEY=7169605F62C751356D054A26A821E680E5FA6305",
+                "PYTHON_VERSION=3.12.12",
+                "PYTHON_SHA256=fb85a13414b028c49ba18bbd523c2d055a30b56b18b92ce454ea2c51edc656c4",
+                "UV_TOOL_BIN_DIR=/usr/local/bin",
+                "PYTHONUNBUFFERED=1",
+                "PYTHONDONTWRITEBYTECODE=1",
+                "HF_HUB_OFFLINE=1",
+                "TRANSFORMERS_OFFLINE=1",
+                "HF_DATASETS_OFFLINE=1",
+                "WANDB_DISABLED=true"
+            ],
+            "Cmd": [
+                "python",
+                "-m",
+                "pipeline.worker"
+            ],
+            "WorkingDir": "/app",
+            "Labels": {
+                "com.docker.compose.project": "mice",
+                "com.docker.compose.service": "neural",
+                "com.docker.compose.version": "5.3.0",
+                "org.opencontainers.image.created": "2026-02-04T21:30:09.000Z",
+                "org.opencontainers.image.description": "An extremely fast Python package and project manager, written in Rust.",
+                "org.opencontainers.image.licenses": "Apache-2.0",
+                "org.opencontainers.image.revision": "ea4560831e503c6ce34d18739476a71ac6e9a9de",
+                "org.opencontainers.image.source": "https://github.com/astral-sh/uv",
+                "org.opencontainers.image.title": "uv",
+                "org.opencontainers.image.url": "https://github.com/astral-sh/uv",
+                "org.opencontainers.image.version": "0.9.30-python3.12-bookworm-slim"
+            },
+            "ArgsEscaped": true
+        },
+        "Architecture": "amd64",
+        "Os": "linux",
+        "Size": 3292729824,
+        "RootFS": {
+            "Type": "layers",
+            "Layers": [
+                "sha256:e48af84b2108a5d73effd9e16685b42ac33e7994e606398c46690918f5f3604a",
+                "sha256:cdfd07207704c799fdfa5892d341ba1a48177570b31a33e19949f40b22aad9ca",
+                "sha256:9577d71b6ddeb617e7decdd148c0c3965efcd5a3c3bc6c919d9b51dcd23b8f0c",
+                "sha256:17851d4465edd6748b4c2a5f1197f3d45cb1a6fc35f93147e5d305fe8951d7c4",
+                "sha256:2de40d7b9ac631fae39106af6bf64f32a759623d346be4edc001b96d17fc2ca7",
+                "sha256:84f183bc7aa7675da42a1898f974e5dbb1ca99ca2ca6c1e25b9ace2264f6c3ca",
+                "sha256:3cdfc6a8e38ef7279081fe002726d2eca713a4278b9e4f2e0c665d5fe5316c2c",
+                "sha256:75b6c50ec3f9eda78cda863724ec05fae9c4472357fb438ecd088878049dc7bb",
+                "sha256:d758242c81b11f88d28c87cbc50ba3242900ce4e9e2503ccd82a5d490be9af8f",
+                "sha256:9ca46a4842254aa04a1bedb7a6db07c5e46f48d634086fc79c9d16a5a3f7b627",
+                "sha256:09c4937332d96919a17b672655ce5c6f3305c2037cdc7951b02d227b157156b0",
+                "sha256:85d3bfd3509db2a4c0e4c91436d6c3df14963f5da2f4142068d2f068bc714ec5",
+                "sha256:4dc9ec47bcac57a8808832019e2bca00f464b2379cf272d9e248de5fba00ba35",
+                "sha256:cf5c622377e5b71b7de83f8c385720bd27e997205790a1fff9b32366a47632e2",
+                "sha256:568abc1e58c5238a55cfe805c9901df7ee82ad78ed795a6721b934a60674d359",
+                "sha256:f4db0d081f9c3ea5e138e3ea7154c5e71b1d6e92ffad3beffbd850ef92892d7d",
+                "sha256:6eac98ac0f63739a48da7f991d85718bf3c1acf0e474bd2e2fe63245809b8861",
+                "sha256:036aa893c52518fc931217dc091227373e5ec16407d79bffb1546bd280f0d1e8",
+                "sha256:fe699d5dc862f28904c2277308e5293f406fe0070903c41bddb70a685e69f3fd",
+                "sha256:d78c2dd084ee0f06596b555811f039b7317e80120f15d473f364be8d89ab12b7",
+                "sha256:0bdfa33a27c02a9884691e1ec25c621788b2d9b640719bd0bc8c6b9a266e11be",
+                "sha256:7b6dee3adf32ef5c1b052775a76fb17f82c3ed813dd635abbb8ecf91001e5e17",
+                "sha256:f5f04837d2aadb636711a9f603156bd94aae829a057b5456007729ddda51220a",
+                "sha256:30c90a3a84d3250f5e7a8e48bf9383b98a9142a12162a8a5c502d38398f0d90c",
+                "sha256:ddefefd154eb81e25a7ebd54762ca1a05e748d9fabad3bdd4eb32681281bd100",
+                "sha256:721fc1bfdcfd278308c53d778612f02095a2a34b392bbee5895c41b243ffc638",
+                "sha256:684562e935e872da2e63ef9aab6a54ab478ea755abed439aac5c647ad9e2abf9",
+                "sha256:000cc216c9caf5f4edf26e674e58af88142ab97028f542dbd6d4bfc884ea46cf",
+                "sha256:b32318536fa6a34cbb2e9de8487a27a36f877003c96fecc82ea14933fc9e222e",
+                "sha256:7878188c5125873e3626f5d9f51249c0af542ebf065950e19edd78df254f6aff",
+                "sha256:8fe95050bb1f840a2ae1093232ddf735a4f16e5ffc291c3db08c1bc81faccb19",
+                "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+                "sha256:73bb44236663fdf3a3a2c910be54a7b4735f3f4e509cfd603ecb8bae2a8f0589",
+                "sha256:cb9459c6b61a7950ce21f64c1b6ea203bc9c63f655fd53d2bc60e09e1205a075",
+                "sha256:666834a96bf2727df37b6f27b41b8fb01c232210ef41efdb79d497d2153c738e",
+                "sha256:d7dfe56763e95e536e2935b3871f95c8272047aac9e4d6ecc5ac1854215dc1d4",
+                "sha256:28cd030f8ccf64f81c9fc6e6c25392627a67cb655114820f00056495dce57045",
+                "sha256:4d67c37eedfd64b801135239686f0fecd1438a336ea5832663e565d10abce8c4"
+            ]
+        },
+        "Metadata": {
+            "LastTagTime": "2026-11-30T19:52:41.635233013Z"
+        },
+        "Descriptor": {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": "sha256:ee75614ed5de2bcaae04315c882e5ffb147e5e26fc807626d8f23a16897b6114",
+            "size": 856
+        },
+        "Identity": {
+            "Pull": [
+                {
+                    "Repository": "docker.io/library/mice-security-pr50-neural"
+                }
+            ],
+            "Build": [
+                {
+                    "Ref": "i20ool3f50vfrxwz1599sshs9",
+                    "CreatedAt": "2026-11-30T14:03:21.146204853+03:00"
+                }
+            ]
+        }
+    }
+]

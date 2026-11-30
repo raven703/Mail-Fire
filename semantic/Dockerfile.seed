@@ -1,0 +1,10 @@
+# Materialize the exact local semantic closure, without dependency/model downloads.
+ARG RUNTIME_BASE=mice-security-pr50-runtime:original
+FROM ${RUNTIME_BASE}
+USER root
+RUN rm -rf /app/.venv/lib/python3.12/site-packages/numpy-*.dist-info /app/.venv/lib/python3.12/site-packages/certifi-*.dist-info
+COPY --from=semantic_packages / /app/.venv/lib/python3.12/site-packages/
+COPY --from=embedding_models / /opt/embedding-models/
+RUN chmod -R a+rX /opt/embedding-models
+USER mice
+ENV EMBEDDING_CACHE_DIR=/opt/embedding-models EMBEDDING_OFFLINE=true HF_HUB_OFFLINE=1
