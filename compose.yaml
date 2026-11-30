@@ -212,8 +212,8 @@ services:
         - CMD-SHELL
         - >-
           python -c "import socket; socket.create_connection(('127.0.0.1', 2525), timeout=2).close()" && state=running || state=degraded;
-          sh /run/mice-resource-probe.sh store smtp "$state";
-          test "$state" = running
+          sh /run/mice-resource-probe.sh store smtp "$$state";
+          test "$$state" = running
     command: [python, manage.py, collect_smtp, --host, 0.0.0.0, --port, '2525']
     profiles: [smtp]
     ports: ['${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}:${MICE_SMTP_PUBLISHED_PORT:-12525}:2525']
@@ -399,7 +399,7 @@ services:
     healthcheck:
       <<: *resource-check
       test: [CMD, sh, /run/mice-resource-probe.sh, store, llm]
-    profiles: [llm-inference]
+    # Idle by default: database LLM settings remain disabled until enabled.
     environment:
       <<: *runtime-env
       MICE_WORKER_GROUP: llm

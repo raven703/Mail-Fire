@@ -62,6 +62,8 @@ def detectors(request):
         return denied
     admin = request.user.has_perm("identity.administer")
     selected = request.POST.get("detector") if request.method == "POST" else request.GET.get("edit")
+    if selected == "llm" and request.method == "GET":
+        return redirect("llm-page")
     if selected and selected not in DETECTORS:
         return HttpResponseBadRequest("Неизвестный детектор")
     stored = dict(Setting.objects.filter(pk__in=["detectors", "normalizer", "semantic_detection"]).values_list("pk", "value"))
@@ -73,6 +75,13 @@ def detectors(request):
     horizon = horizon_status(flags)
     rows = {}
     for key, (title, engine, categories) in DETECTORS.items():
+        if key == "llm":
+            from pipeline.llm_control import configuration, readiness
+            state = readiness(configuration())
+            rows[key] = {"id": key, "name": title, "engine": engine, "categories": categories,
+                         "enabled": state["configured"] and state["gate"], "available": state["gate"],
+                         "status_label": state["label"]}
+            continue
         if key == "ml":
             rows[key] = {"id": key, "name": title, "engine": engine, "categories": categories, **ml_status()}
             continue
@@ -98,7 +107,7 @@ def detectors(request):
         denied = admin_access(request)
         if denied is not None:
             return denied
-        if not selected or selected == "ml":
+        if not selected or selected in {"ml", "llm"}:
             return HttpResponseBadRequest("Изменение недоступно")
         if form.is_valid():
             values = form.cleaned_data

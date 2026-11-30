@@ -33,7 +33,8 @@ def route(message, key, *, after_semantic=False, after_horizon=False):
             from policy_engine.service import request_evaluation
             request_evaluation(message.pk, "before-semantic:" + key)
             return job
-    kind = "ml.infer" if enabled("ml") else "llm.infer" if enabled("llm") else None
+    from pipeline.llm_control import active as llm_active
+    kind = "ml.infer" if enabled("ml") else "llm.infer" if llm_active() else None
     if kind:
         from policy_engine.service import request_evaluation
         request_evaluation(message.pk, 'before-inference:' + key)
@@ -81,7 +82,9 @@ def run(job):
     findings, errors, predictions = [], [], []
     errors.extend({'engine': 'ml', 'model_sha256': sha, 'error': 'configured_model_unavailable'}
                   for sha in snapshot.get('missing_models', []))
-    if enabled(engine):
+    from pipeline.llm_control import current_matches
+    llm_snapshot = snapshot.get("settings", {}).get("llm_analyzer", {})
+    if enabled(engine) and (engine != "llm" or current_matches(llm_snapshot)):
         if engine == "ml":
             from app.ml_runtime import infer_models
 
@@ -159,7 +162,7 @@ def run(job):
         if errors:
             message.status = "PARTIAL"
         message.save(update_fields=["content", "status"])
-        if engine == "ml" and enabled("llm"):
+        if engine == "ml" and current_matches(llm_snapshot):
             following = enqueue("llm.infer", {"message_id": message.pk, "content_id": content.pk, "snapshot": snapshot}, "llm:" + str(job.pk))
         else:
             from policy_engine.service import request_evaluation

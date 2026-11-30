@@ -127,6 +127,11 @@ def infer_optional(job):
     run(job)
 
 
+def probe_llm(job):
+    from pipeline.llm_control import run_probe
+    run_probe(job)
+
+
 def infer_horizon(job):
     from pipeline.horizon_detection import run
 
@@ -151,6 +156,7 @@ handlers = {
     "neural.infer": ("neural", infer_optional),
     "ml.infer": ("ml", infer_optional),
     "llm.infer": ("llm", infer_optional),
+    "llm.probe": ("llm", probe_llm),
     "maintenance.gc": ("maintenance", collect_garbage),
     "semantic.reindex": ("semantic", reindex_semantic),
     "semantic.detect": ("semantic", detect_semantic),

@@ -16,7 +16,7 @@
   <form method="post">
     {% csrf_token %}
     {% include 'ui/form_fields.html' with form=form %}
-    <button class="ui-button ui-button-primary" type="submit">Сохранить</button>
+    <div class="actions"><button class="primary" type="submit">Сохранить</button></div>
   </form>
   <p>Общий лимит MICE: {{ limit_mib|floatformat:2 }} МиБ.</p>
 </section>

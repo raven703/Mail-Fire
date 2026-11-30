@@ -7,9 +7,9 @@
     <div class="policy-row">
       <span class="policy-icon" aria-hidden="true">◇</span>
       <div class="policy-info"><strong>{{ row.name }}</strong><p>{{ row.engine }}</p>{% if row.categories %}<small>{{ row.categories|join:', ' }}</small>{% endif %}</div>
-      <span class="badge{% if row.enabled and row.id != 'ml' and row.id != 'semantic' and row.id != 'horizon' %} OK{% endif %}">{% if row.id == 'ml' %}{{ row.status_label }} (конфигурация){% elif row.id == 'semantic' or row.id == 'horizon' %}{{ row.readiness.label }}{% elif not row.available %}Недоступен{% elif row.enabled %}Включён{% else %}Отключён{% endif %}</span>
-      <a class="action-button" href="?edit={{ row.id }}" aria-label="Настройки {{ row.name }}">⋯</a>
-      {% if admin and row.id != 'ml' %}
+      <span class="badge{% if row.enabled and row.id != 'ml' and row.id != 'llm' and row.id != 'semantic' and row.id != 'horizon' %} OK{% endif %}">{% if row.id == 'llm' %}{{ row.status_label }}{% elif row.id == 'ml' %}{{ row.status_label }} (конфигурация){% elif row.id == 'semantic' or row.id == 'horizon' %}{{ row.readiness.label }}{% elif not row.available %}Недоступен{% elif row.enabled %}Включён{% else %}Отключён{% endif %}</span>
+      {% if row.id == 'llm' %}{% if admin %}<a class="action-button" href="{% url 'llm-page' %}">Настройки</a>{% endif %}{% else %}<a class="action-button" href="?edit={{ row.id }}" aria-label="Настройки {{ row.name }}">⋯</a>{% endif %}
+      {% if admin and row.id != 'ml' and row.id != 'llm' %}
       <form method="post">{% csrf_token %}<input type="hidden" name="detector" value="{{ row.id }}"><input type="hidden" name="action" value="toggle">{% if not row.enabled %}<input type="hidden" name="enabled" value="1">{% endif %}
         <button class="toggle{% if row.enabled %} on{% endif %}" role="switch" aria-checked="{{ row.enabled|yesno:'true,false' }}" aria-label="Включить {{ row.name }}"{% if not row.available %} disabled{% endif %}></button>
       </form>

@@ -2,7 +2,7 @@
 {% block settings_content %}
 <section>
   <header><div><h2>Производительность</h2><p class="muted">Параллелизм и лимиты единого конвейера preload + fork.</p></div></header>
-  <form method="post">{% csrf_token %}{{ form.as_p }}<button class="primary">Сохранить конфигурацию</button></form>
+  <form method="post">{% csrf_token %}{% include 'ui/form_fields.html' with form=form %}<div class="actions"><button class="primary" type="submit">Сохранить конфигурацию</button></div></form>
   {% if pending %}<p class="warning">Сохранённая конфигурация отличается от окружения веб-процесса. Требуется применение администратором.</p>{% endif %}
   <h3>Сохранённая конфигурация</h3><pre>{{ desired_env }}</pre>
   <a class="action-button" hx-boost="false" href="?download=env" download>Скачать параметры .env</a>

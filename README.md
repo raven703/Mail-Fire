@@ -25,9 +25,11 @@ docker compose exec -T web python manage.py initialize_mice
 HTTP и MICE_COOKIE_SECURE=false допустимы только локально. Для удалённого
 доступа необходимы TLS и MICE_COOKIE_SECURE=true.
 
-Основной pipeline запускается по умолчанию. ML/LLM inference выключены.
-SMTP, импорт каталога, обучение и semantic включаются только явными profiles.
+Основной pipeline и LLM worker запускаются по умолчанию. ML inference и
+передача писем внешней LLM выключены по умолчанию; LLM worker ожидает настройки
+администратора. SMTP, импорт каталога, обучение и semantic включаются только явными profiles.
 Настройка SMTP BCC: [Приём почты](docs/SMTP-INTAKE.md).
+Внешний LLM: [подключение и управление](docs/LLM-CONTROL.md).
 Модели data/models и тестовые наборы необходимо сохранять отдельно от БД.
 Не применять глобальный Docker prune.
 

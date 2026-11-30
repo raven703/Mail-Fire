@@ -31,6 +31,18 @@ DEFAULTS = {
 
 
 
+def valid_base_url(value):
+    try:
+        if not isinstance(value, str) or not value or len(value) > 2048:
+            return False
+        parsed = urlsplit(value)
+        return bool(parsed.scheme == "https" and parsed.hostname and parsed.username is None
+                    and parsed.password is None and not parsed.query and not parsed.fragment
+                    and parsed.port != 0 and not any(ord(char) < 33 for char in value))
+    except ValueError:
+        return False
+
+
 def analyze_configured(text, findings, options, norm_options, names):
     if not options.get("enabled", False):
         return [], []
@@ -48,9 +60,8 @@ def analyze_configured(text, findings, options, norm_options, names):
     if not wanted or not text.strip():
         return [], []
     base_url = options["base_url"].rstrip("/")
-    parsed_url = urlsplit(base_url)
     # Never silently send unmasked messages to an unapproved destination.
-    if not options.get("allow_external_content") or parsed_url.scheme != "https" or not parsed_url.hostname:
+    if not options.get("allow_external_content") or not valid_base_url(base_url):
         return [], ["llm_external_transfer_not_authorized"]
     if not options["model"]:
         return [], ["llm_model_not_configured"]
@@ -116,6 +127,8 @@ def analyze_configured(text, findings, options, norm_options, names):
                 "status": "ANALYZED",
             })
         return output, []
+    except httpx.HTTPStatusError as exc:
+        return [], ["llm_http_" + str(exc.response.status_code)]
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
         # Never include content, URL, API key or raw model output in errors.
         return [], ["llm_" + type(exc).__name__]
