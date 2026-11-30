@@ -28,6 +28,7 @@ HTTP и MICE_COOKIE_SECURE=false допустимы только локальн�
 Основной pipeline запускается по умолчанию. ML/LLM inference выключены.
 SMTP, импорт каталога, обучение и semantic включаются только явными profiles.
 Настройка SMTP BCC: [Приём почты](docs/SMTP-INTAKE.md).
+Внешний LLM: [подключение и управление](docs/LLM-CONTROL.md).
 Модели data/models и тестовые наборы необходимо сохранять отдельно от БД.
 Не применять глобальный Docker prune.
 
