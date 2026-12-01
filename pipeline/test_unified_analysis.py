@@ -42,7 +42,7 @@ class UnifiedPipelineTests(TestCase):
     def test_live_ocr_configuration_is_sent_to_remote(self):
         import json
         from records.models import Setting
-        Setting.objects.create(pk='ocr', value={'enabled': True, 'provider': 'paddleocr'})
+        Setting.objects.create(pk='ocr', value={'enabled': True, 'provider': 'tesseract'})
         _, job = self.make_job()
         config = {'settings': {'detectors': {'antivirus': False}}, 'groups': [], 'references': []}
         with patch('pipeline.analysis.configuration', return_value=config), patch(
@@ -51,7 +51,7 @@ class UnifiedPipelineTests(TestCase):
             analyze(job)
         request = json.loads(remote.call_args.args[1])
         self.assertTrue(request['ocr_enabled'])
-        self.assertEqual(request['ocr_provider'], 'paddleocr')
+        self.assertEqual(request['ocr_provider'], 'tesseract')
 
     def make_job(self):
         record = accept(b"Subject: test\r\n\r\nbody", "upload", "unified-test", "test.eml")

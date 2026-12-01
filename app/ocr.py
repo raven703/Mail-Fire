@@ -32,20 +32,6 @@ def engine():
                 "EngineConfig.onnxruntime.inter_op_num_threads": 1,
             }
         )
-    if backend == "paddleocr":
-        from paddleocr import PaddleOCR
-
-        return PaddleOCR(
-            lang="ru",
-            use_gpu=False,
-            use_angle_cls=False,
-            show_log=False,
-            enable_mkldnn=False,
-            cpu_threads=1,
-            det_model_dir=settings().ocr_model_root + "/paddle/det",
-            rec_model_dir=settings().ocr_model_root + "/paddle/rec",
-            cls_model_dir=settings().ocr_model_root + "/paddle/cls",
-        )
     raise RuntimeError("OCR backend disabled or unavailable")
 
 
@@ -74,28 +60,32 @@ def recognize(data, page=1):
                    "confidence": block.confidence, "box": block.polygon, "page": page}
                   for block in sorted(result.blocks, key=lambda block: block.reading_order)
                   if not block.skipped]
-    else:
+    elif settings().ocr_backend == "tesseract":
+        import csv
         import io
+        import subprocess
 
-        import numpy as np
-        from PIL import Image
-
-        results = engine().ocr(np.array(Image.open(io.BytesIO(data)).convert("RGB")), cls=False)
+        result = subprocess.run(
+            ["tesseract", "stdin", "stdout", "-l", "rus+eng", "tsv"],
+            input=data, capture_output=True, timeout=80, check=True,
+        )
         blocks = []
-        for result in results:
-            for box, (text, score) in result or []:
-                blocks.append(
-                    {
-                        "text": str(text),
-                        "confidence": float(score),
-                        "box": np.asarray(box).tolist(),
-                        "page": page,
-                    }
-                )
+        for row in csv.DictReader(io.StringIO(result.stdout.decode("utf-8")), delimiter="\t", quoting=csv.QUOTE_NONE):
+            if not row["text"].strip() or float(row["conf"]) < 0:
+                continue
+            x, y, w, h = (int(row[key]) for key in ("left", "top", "width", "height"))
+            blocks.append({"text": row["text"], "confidence": min(1., max(0., float(row["conf"]) / 100)),
+                           "box": [[x, y], [x+w, y], [x+w, y+h], [x, y+h]], "page": page})
+    else:
+        raise RuntimeError("OCR backend disabled or unavailable")
     backend = settings().ocr_backend
-    return "\n".join(b["text"] for b in blocks), {
-        "backend": backend, "engine": backend, "version": version("surya-ocr" if backend == "surya" else backend),
+    if backend == "tesseract":
+        engine_version = subprocess.check_output(["tesseract", "--version"], timeout=5, text=True).splitlines()[0].split()[1]
+    else:
+        engine_version = version("surya-ocr" if backend == "surya" else backend)
+    return (" " if backend == "tesseract" else "\n").join(b["text"] for b in blocks), {
+        "backend": backend, "engine": backend, "version": engine_version,
         "model": {"surya": "surya-ocr-2.5",
-                  "rapidocr": "cyrillic_PP-OCRv5_rec_mobile", "paddleocr": "ru_PP-OCRv3"}[backend],
+                  "rapidocr": "cyrillic_PP-OCRv5_rec_mobile", "tesseract": "rus+eng"}[backend],
         "page": page, "seconds": perf_counter() - started, "blocks": blocks,
     }

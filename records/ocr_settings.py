@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
@@ -18,7 +19,7 @@ from pipeline.parser_client import call
 from records.models import Audit, Setting
 from records.operations import admin_access
 
-PROVIDERS = (("rapidocr", "RapidOCR"), ("paddleocr", "PaddleOCR"), ("surya", "Surya (экспериментальный)"))
+PROVIDERS = (("rapidocr", "RapidOCR"), ("tesseract", "Tesseract (русский + английский)"), ("surya", "Surya 0.24.0"))
 TTL = 900
 MAX_BYTES = 10 * 1024**2
 
@@ -26,6 +27,9 @@ MAX_BYTES = 10 * 1024**2
 def configuration():
     row = Setting.objects.filter(pk="ocr").first()
     values = {"enabled": settings.MICE_OCR_ENABLED, "provider": "rapidocr"} | (row.value if row else {})
+    if values["provider"] == "paddleocr":
+        values["provider"] = "rapidocr"
+        Setting.objects.filter(pk="ocr", value=row.value).update(value=values)
     if values["provider"] not in dict(PROVIDERS) or not isinstance(values["enabled"], bool):
         raise ValueError("Invalid OCR configuration")
     return values
@@ -75,6 +79,8 @@ def page(request):
     test = TestForm(request.POST if action == "test" else None, request.FILES or None,
                     auto_id="test_%s", initial={"provider": configuration()["provider"], "token": request.GET.get("token", "")})
     context = {"form": form, "test_form": test}
+    if action == "test" and not test.is_valid():
+        context["error"] = "Проверьте параметры теста."
     if action == "save" and form.is_valid():
         with transaction.atomic():
             Setting.objects.update_or_create(pk="ocr", defaults={"value": form.cleaned_data})
@@ -94,6 +100,7 @@ def page(request):
                 data = upload.read(MAX_BYTES + 1)
                 if len(data) > MAX_BYTES:
                     raise ValueError("size")
+                logging.getLogger(__name__).info("OCR test stage=preview provider=%s", test.cleaned_data["provider"])
                 # Isolated rasterization validates the format before storage.
                 call("preview", data, json.dumps({"page": 1}))
                 suffix = ".pdf" if data.startswith(b"%PDF-") else ".png"
@@ -103,6 +110,7 @@ def page(request):
             else:
                 document = document_for(request, token)
             context["token"] = token
+            logging.getLogger(__name__).info("OCR test stage=inference provider=%s", test.cleaned_data["provider"])
             result = call("extract", bytes(document.data), document.name, ocr=True,
                           provider=test.cleaned_data["provider"], force_ocr=test.cleaned_data["force_ocr"])
             pages = result.get("details", {}).get("ocr", [])
@@ -114,7 +122,10 @@ def page(request):
                 context["error"] = "Распознавание завершилось ошибкой. Другой провайдер не использовался."
             test.data = test.data.copy()
             test.data["token"] = token
-        except Exception:
+        except Exception as exc:
+            # Never log document bytes, tokens, names or exception messages.
+            logging.getLogger(__name__).warning("OCR test failed provider=%s error_type=%s",
+                                               test.cleaned_data["provider"], type(exc).__name__)
             context["error"] = "Не удалось обработать документ: проверьте формат, размер и доступность выбранного OCR. Автозамена отключена."
     with ThreadPoolExecutor(max_workers=3) as pool:
         context["providers"] = list(pool.map(availability, dict(PROVIDERS)))

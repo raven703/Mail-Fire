@@ -1,3 +1,11 @@
-# Accepted Ubuntu 26.04 image; reuse locally without package/model downloads.
-# Build recipes and audit evidence remain in component directories and docs.
-FROM mice-security-pr50-ocr:ubuntu26.04@sha256:7f572143d4955e9c8bdad63eb2b065f7457c899dd5287370040f989e0b53deca
+FROM mice-security-pr50-ocr:ubuntu26.04@sha256:7f572143d4955e9c8bdad63eb2b065f7457c899dd5287370040f989e0b53deca AS retained
+USER root
+COPY requirements.parser.lock requirements.ocr.lock /tmp/
+COPY scripts/prune_ocr_dependencies.py /tmp/prune_ocr_dependencies.py
+RUN python /tmp/prune_ocr_dependencies.py && rm -rf /app/.venv/lib/python3.12/site-packages/paddle /app/.venv/lib/python3.12/site-packages/paddleocr
+FROM mice-security-pr50-parser:ubuntu26.04@sha256:c40383e36cfa3dcd316fe02a77a4a6cd20e68dc517f305626e39844df2f9434b
+USER root
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng libgl1 libglib2.0-0t64 && rm -rf /var/lib/apt/lists/*
+COPY --from=retained /app/.venv /app/.venv
+COPY app /app/app
+USER app

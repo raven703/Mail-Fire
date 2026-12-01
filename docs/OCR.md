@@ -10,13 +10,24 @@ including on retry. There is no fallback, voting, or mixing of engines.
 Disabling OCR affects new OCR jobs, not already running ones.
 A failed/offline provider produces an explicit failure/partial result; other engines are never called.
 
-## Surya (experimental; no LLM)
+## Supported engines (Ubuntu 26.04)
 
-Surya **0.14.7**, torch **2.7.1**, transformers **4.53.3**; full transitive pins are
-in `surya/requirements.lock`. This is the dedicated detection/recognition OCR API,
-not the Surya 2.5 VLM/llama.cpp API used in the previous experiment.
-Model releases: detection **2025_05_07**, recognition **2025_05_16**.
-`surya/models.lock.json` pins SHA-256 for every shipped model asset.
+RapidOCR remains the default; its adapter, ONNX weights and numerical dependencies
+are retained unchanged. Tesseract 5.5.0 is installed from signed Ubuntu resolute
+packages with rus and eng data, in the existing OCR parser image. PaddleOCR and
+PaddlePaddle are removed; saved Paddle selections are normalized to RapidOCR.
+
+Surya 0.24.0 uses the existing local GGUF/projector and official llama.cpp binary.
+The worker runs nonroot, network none, all capabilities dropped. Only loopback
+inside its isolated namespace is available to llama-server; external requests
+reach it through the bounded HTTP-to-Unix gateway. No network isolation change.
+
+The manual test posts through /settings/ocr/ and the normal isolated /parse API.
+Surya budgets: helper 620 s, gateway/client 650 s, frontend OCR route 680 s.
+OCR failures log provider/stage/exception class, never document bytes or tokens.
+Use scripts/native_offline.py to export current working image tags; it records
+actual image IDs and checksums, including updated OCR/runtime/nginx/Surya images.
+No preparation script or model download is needed for an incremental local build.
 
 ### Licensing — review before commercial deployment or redistribution
 
@@ -31,64 +42,24 @@ provide corresponding source as required when distributing the image. The source
 README is preserved in `surya/UPSTREAM-README.md`; consult legal counsel for your usage.
 Upstream reference: https://github.com/datalab-to/surya/tree/v0.14.7
 
-### Build and start (online preparation)
+### Incremental build and offline export
 
-```sh
-python3 scripts/prepare_surya.py
-docker compose --profile ocr-surya build ocr-surya
-docker compose --profile ocr-surya up -d ocr-surya
-```
+Use the existing local accepted seeds, without pulling or resolving Python packages:
 
-No runtime download: all model paths are local; offline flags enabled; inference
-subprocess denies socket syscalls. Container is unprivileged/read-only, without DB
-credentials, on the existing internal OCR network. CPU is default. RAM cap 6 GiB,
-2 CPU, one document at a time; adjust `MICE_SURYA_MEMORY`/`MICE_SURYA_CPUS` if needed.
-Limits: manual upload 10 MiB, 200 pages, 25M raster pixels, isolated subprocess,
-180 seconds Surya / 120 seconds other parsers (CPU limits are separate).
-CPU and GPU dependency locks are separate (`requirements.cpu.lock` and
-`requirements.gpu.lock`). The default image uses CPU-only torch. GPU requires NVIDIA Container Toolkit and compatible host driver:
+    docker compose --profile ocr-surya build ocr-parser web frontend ocr-surya
+    python3 scripts/native_offline.py --help
 
-```sh
-docker compose -f compose.yaml -f compose.surya-gpu.yaml --profile ocr-surya up -d --build ocr-surya
-```
+Export selects the current working tags and writes exact image IDs/checksums.
+Surya model files are embedded in its image; do not rerun model preparation.
 
-### Offline export/import
+### Diagnosis limitation
 
-```sh
-sh scripts/export_surya.sh /absolute/path/ocr-export
-# Transfer directory on approved removable media.
-cd /absolute/path/ocr-export
-sha256sum -c SHA256SUMS
-gunzip -c mice-ocr-surya-0.14.7.tar.gz | docker load
-# Optional model/source extraction into the checkout:
-tar -xzf surya-models.tar.gz -C /absolute/path/Mail-Fire
-cd /absolute/path/Mail-Fire
-docker compose --profile ocr-surya up -d --no-build --pull never ocr-surya
-```
-
-Models are inside the exported image and additionally archived separately. Export
-is not complete until the script succeeds; don't treat build context as a release.
-
-## Settings and manual testing
-
-Administrator-only `/settings/ocr/`: enable/disable, choose provider, check service
-and local model availability, inspect package/model version and configured device.
-Health checks are lightweight readiness checks, not an inference test; use manual
-recognition to verify actual runtime/GPU readiness. Switching requires no restart.
-
-Manual tests use the same `parser_client → parser_service → sandbox → extraction →
-ocr.recognize` interface as mail. PNG/JPEG/TIFF/BMP/WebP/PDF; original is rasterized
-in the existing sandbox, never embedded as active PDF/HTML. Multipage TIFF is supported.
-Force PDF OCR ignores the text layer only for that request. Upload once, select a
-different provider and recognize again without re-upload. Page selector displays
-other original pages; text can be copied/downloaded locally. Confidence is the mean
-of available block scores, not a calibrated cross-engine quality metric.
-
-Temporary bytes are in a dedicated table, not mail/blob/training tables. Signed
-15-minute tokens are owner-bound; expired reads are denied. Celery maintenance
-purges expired rows every minute (requires beat/maintenance); requests also purge.
-Parser temporary directories are removed after each call. No document contents or
-filenames are written to parser logs. DB backups/WAL can retain deleted bytes under
-normal database retention; apply your existing backup policy. Responses are no-store.
-
-Run tests: `docker compose run --rm --no-deps web python manage.py test records pipeline identity policy_engine`.
+On 2026-12-01 both the pre-change Surya API and pre-change manual view recognized
+Russian text. The reported historical failure was not reproduced. The old view
+swallowed all errors; historical logs cannot establish its precise root cause.
+Confirmed defects corrected here: the helper used a 120-second default although
+inference permits 600 seconds; frontend read timeout was 210 seconds while the
+client/gateway allow 650 seconds. These explain long-request failures, but are
+not asserted to be the cause of the user's previous short/idle request.
+The final manual test (Django HTTP middleware included) returned HTTP 200,
+recognized Russian text and no error in 49.08 seconds. No isolation weakening.

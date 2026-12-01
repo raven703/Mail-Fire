@@ -102,6 +102,9 @@ services:
   ocr-surya:
     profiles: [ocr-surya]
     image: mice-security-pr50-surya:0.24.0-loopback
+    build:
+      context: .
+      dockerfile: surya/Dockerfile.update
     command: [python, -m, app.parser_service]
     user: '10001:10001'
     network_mode: none

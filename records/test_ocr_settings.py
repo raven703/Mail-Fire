@@ -24,9 +24,14 @@ class OCRSettingsTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(configuration(), {'enabled': True, 'provider': 'surya'})
         self.assertEqual(Setting.objects.get(pk='ocr').value['provider'], 'surya')
-        self.client.post('/settings/ocr/', {'action': 'save', 'provider': 'paddleocr'})
+        self.client.post('/settings/ocr/', {'action': 'save', 'provider': 'tesseract'})
         self.assertFalse(configuration()['enabled'])
         self.assertEqual(self.client.get('/settings/ocr/').status_code, 200)
+
+    def test_removed_paddle_setting_is_persistently_migrated(self):
+        Setting.objects.create(pk='ocr', value={'enabled': True, 'provider': 'paddleocr'})
+        self.assertEqual(configuration(), {'enabled': True, 'provider': 'rapidocr'})
+        self.assertEqual(Setting.objects.get(pk='ocr').value['provider'], 'rapidocr')
 
     @patch('records.ocr_settings.availability', return_value={'provider': 'surya', 'available': False})
     def test_invalid_provider_not_saved(self, available):

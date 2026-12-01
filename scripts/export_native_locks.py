@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SEEDS = {
     "parser": "beautifulsoup4 detect-secrets extract-msg httpx oletools openpyxl pillow presidio-analyzer pydantic-settings pymupdf python-docx python-pptx razdel pymorphy3 yara-python",
-    "ocr": "rapidocr paddleocr paddlepaddle",
+    "ocr": "rapidocr",
     "training": "scikit-learn",
     "semantic": "fastembed",
     "neural": "torch transformers setfit datasets accelerate sentence-transformers pydantic-settings",

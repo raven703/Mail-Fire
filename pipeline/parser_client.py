@@ -23,7 +23,9 @@ def call(operation, data, name="", *, ocr=False, provider=None, force_ocr=False)
             if not values["enabled"]:
                 raise RuntimeError("OCR disabled")
             provider = values["provider"]
-        if provider not in {"rapidocr", "paddleocr", "surya"}:
+        if provider == "paddleocr":
+            provider = "rapidocr"  # Persisted pre-removal job snapshots.
+        if provider not in {"rapidocr", "tesseract", "surya"}:
             raise ValueError("Unknown OCR provider")
         if provider == "surya":
             url = settings.MICE_SURYA_URL
