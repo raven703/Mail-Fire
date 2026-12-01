@@ -1,2 +1,9 @@
 FROM mice-security-pr50-surya:0.24.0-loopback@sha256:62c986063c1c08af99fa78e1c19f8672f6407c9175543a2b36545c55eef6f981
 COPY app /app/app
+
+USER root
+COPY surya/requirements.document.lock /tmp/requirements.document.lock
+COPY --from=surya_packages / /app/.venv/lib/python3.12/site-packages/
+RUN python -c "import pymupdf, PIL.Image, bs4; from importlib.metadata import version; assert version('pymupdf') == '2.1'; d=pymupdf.open(); d.new_page(); assert d[0].get_pixmap().width > 0"
+RUN uv pip check --python /app/.venv/bin/python
+USER mice

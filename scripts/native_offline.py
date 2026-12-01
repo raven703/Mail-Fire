@@ -30,6 +30,10 @@ def export(destination, neural_models=None):
     names = [f"mice-security-pr50-{name}:ubuntu26.04" for name in IMAGES]
     names += ["mice-security-pr50-surya:0.24.0-loopback", "rabbitmq:4.4.1-management"]
     manifest = {"schema_version": 1, "images": [], "files": {}}
+    # Keep document dependency pins beside the image archive for offline audits.
+    dependency_lock = "surya-requirements.document.lock"
+    shutil.copyfile(ROOT / "surya/requirements.document.lock", destination / dependency_lock)
+    manifest["files"][dependency_lock] = digest(destination / dependency_lock)
     for index, name in enumerate(names):
         identity = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", name], text=True).strip()
         filename = f"image-{index:02d}.tar"
