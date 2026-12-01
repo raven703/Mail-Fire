@@ -1,23 +1,3 @@
-FROM ghcr.io/astral-sh/uv:python3.12-trixie-slim
-ENV UV_LINK_MODE=copy
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
-WORKDIR /app
-COPY requirements.django.lock ./
-RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locked \
-    uv venv /app/.venv && uv pip install --python /app/.venv/bin/python -r requirements.django.lock
-COPY manage.py ./
-COPY scripts ./scripts
-COPY config/rulepacks ./config/rulepacks
-COPY test-data/results-benchmark350-20261123/config.json ./test-data/results-benchmark350-20261123/config.json
-COPY mice ./mice
-COPY identity ./identity
-COPY records ./records
-COPY pipeline ./pipeline
-COPY app ./app
-COPY policy_engine ./policy_engine
-COPY templates ./templates
-COPY static ./static
-RUN useradd --uid 10001 --create-home mice && mkdir /state && chown mice:mice /state
-USER mice
-ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
-CMD ["python", "-m", "pipeline.worker"]
+# Accepted Ubuntu 26.04 image; reuse locally without package/model downloads.
+# Build recipes and audit evidence remain in component directories and docs.
+FROM mice-security-pr50-runtime:ubuntu26.04@sha256:5c8b7501f3f08e55d5d4fbcb9748501b6ae8c6c99406d9e21bbc67ada56895ed

@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGES = ["runtime", "parser", "ocr", "converter", "web", "training", "semantic"]
+IMAGES = ["runtime", "parser", "ocr", "converter", "nginx", "training", "semantic", "neural", "postgres"]
 
 
 def digest(path):
@@ -27,10 +27,8 @@ def digest(path):
 
 def export(destination, neural_models=None):
     destination.mkdir(parents=True, exist_ok=False)
-    names = [f"mice-{name}:latest" for name in IMAGES]
-    if neural_models:
-        names.append("mice-neural:latest")
-    names += ["pgvector/pgvector:pg17", "rabbitmq:4.2-management"]
+    names = [f"mice-security-pr50-{name}:ubuntu26.04" for name in IMAGES]
+    names += ["mice-security-pr50-surya:0.24.0-loopback", "rabbitmq:4.4.1-management"]
     manifest = {"schema_version": 1, "images": [], "files": {}}
     for index, name in enumerate(names):
         identity = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", name], text=True).strip()
@@ -38,6 +36,11 @@ def export(destination, neural_models=None):
         subprocess.run(["docker", "image", "save", "--output", str(destination / filename), name], check=True)
         manifest["images"].append({"name": name, "id": identity, "file": filename})
         manifest["files"][filename] = digest(destination / filename)
+    for directory in ("static",):
+        shutil.copytree(ROOT / directory, destination / directory)
+        for path in sorted((destination / directory).rglob("*")):
+            if path.is_file():
+                manifest["files"][str(path.relative_to(destination))] = digest(path)
     filename = "compose.yaml"
     compose = (ROOT / filename).read_text()
     probe = "native_resource_probe.sh"
@@ -65,7 +68,7 @@ def verify(source, load=False, restore_models=None):
     if manifest.get("schema_version") != 1:
         raise ValueError("Unsupported offline manifest")
     for filename, expected in manifest["files"].items():
-        if Path(filename).name != filename or (source / filename).is_symlink():
+        if not filename or Path(filename).is_absolute() or ".." in Path(filename).parts or (source / filename).is_symlink() or not (source / filename).resolve().is_relative_to(source.resolve()):
             raise ValueError("Unsafe bundle filename")
         if digest(source / filename) != expected:
             raise ValueError("Checksum mismatch: " + filename)

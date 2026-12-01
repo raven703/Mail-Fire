@@ -1,9 +1,3 @@
-FROM runtime_image
-USER root
-COPY requirements.semantic.lock /tmp/requirements.semantic.lock
-RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locked \
-    uv pip install --python /app/.venv/bin/python -r /tmp/requirements.semantic.lock
-COPY scripts/prepare_embeddings.py /tmp/prepare_embeddings.py
-RUN /app/.venv/bin/python /tmp/prepare_embeddings.py && chmod -R a+rX /opt/embedding-models
-USER mice
-ENV EMBEDDING_CACHE_DIR=/opt/embedding-models EMBEDDING_OFFLINE=true HF_HUB_OFFLINE=1
+# Accepted Ubuntu 26.04 image; reuse locally without package/model downloads.
+# Build recipes and audit evidence remain in component directories and docs.
+FROM mice-security-pr50-semantic:ubuntu26.04@sha256:914e5feedfe6cc529475ccb536f353153243f27bae23b5085c169c362687a99a

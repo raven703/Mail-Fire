@@ -1,16 +1,3 @@
-FROM ghcr.io/astral-sh/uv:python3.12-trixie-slim
-ENV UV_LINK_MODE=copy
-WORKDIR /app
-# Install OS packages before Python dependencies: changing uv.lock must not
-# invalidate the apt layer.
-RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends libxcb1 libgl1 libglib2.0-0t64 libgomp1 fonts-dejavu-core libseccomp2 && rm -rf /var/lib/apt/lists/*
-COPY requirements.parser.lock ./
-RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locked \
-    uv venv /app/.venv && uv pip install --python /app/.venv/bin/python -r requirements.parser.lock
-# Application changes must not trigger model downloads or tool installation.
-COPY app ./app
-RUN useradd --uid 10001 --create-home app
-USER app
-ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
-ENV PYTHONDONTWRITEBYTECODE=1
-CMD ["python", "-m", "app.parser_service"]
+# Accepted Ubuntu 26.04 image; reuse locally without package/model downloads.
+# Build recipes and audit evidence remain in component directories and docs.
+FROM mice-security-pr50-parser:ubuntu26.04@sha256:c40383e36cfa3dcd316fe02a77a4a6cd20e68dc517f305626e39844df2f9434b

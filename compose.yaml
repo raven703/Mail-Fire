@@ -9,7 +9,7 @@ x-resource-check: &resource-check
   timeout: 5s
   retries: 3
 x-worker: &worker
-  image: mice-runtime:latest
+  image: mice-security-pr50-runtime:ubuntu26.04
   build:
     context: .
     dockerfile: Dockerfile.django
@@ -59,7 +59,7 @@ x-worker: &worker
       condition: service_healthy
 services:
   parser: &parser
-    image: mice-parser:latest
+    image: mice-security-pr50-parser:ubuntu26.04
     build:
       context: .
       dockerfile: Dockerfile.django-parser
@@ -92,39 +92,71 @@ services:
       retries: 12
   ocr-parser:
     <<: *parser
-    image: mice-ocr:latest
+    image: mice-security-pr50-ocr:ubuntu26.04
     build:
       context: .
       dockerfile: Dockerfile.django-ocr
-      additional_contexts:
-        parser_image: service:parser
     environment:
       OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
     networks: [ocr-parsing]
   ocr-surya:
-    <<: *parser
     profiles: [ocr-surya]
-    image: mice-ocr-surya:0.14.7
-    build:
-      context: .
-      dockerfile: surya/Dockerfile
+    image: mice-security-pr50-surya:0.24.0-loopback
+    command: [python, -m, app.parser_service]
+    user: '10001:10001'
+    network_mode: none
     environment:
       OCR_BACKEND: surya
-      TORCH_DEVICE: ${MICE_SURYA_DEVICE:-cpu}
-      ANALYSIS_TIMEOUT: 600
-      HF_HUB_OFFLINE: '1'
-      TRANSFORMERS_OFFLINE: '1'
-      DISABLE_TQDM: 'true'
-      DETECTOR_MODEL_CHECKPOINT: /opt/surya-models/detector
-      RECOGNITION_MODEL_CHECKPOINT: /opt/surya-models/recognizer
-    networks: [ocr-parsing]
+      MICE_SURYA_LOOPBACK_ONLY: '1'
+      MICE_PARSER_UNIX_SOCKET: /run/surya/parser.sock
+    volumes: [surya-ipc:/run/surya]
+    read_only: true
+    tmpfs: ['/tmp:size=1g,noexec,nosuid']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 256
     mem_limit: ${MICE_SURYA_MEMORY:-6g}
     cpus: ${MICE_SURYA_CPUS:-2}
-    pids_limit: 192
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, python, -c, "from app.surya_gateway import Connection; c=Connection('localhost',timeout=3); c.request('GET','/health?provider=surya'); assert c.getresponse().status == 200"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  ocr-surya-gateway:
+    profiles: [ocr-surya]
+    image: mice-security-pr50-surya:0.24.0-loopback
+    user: '10001:10001'
+    command: [python, -m, app.surya_gateway]
+    volumes: [surya-ipc:/run/surya:ro]
+    networks:
+      ocr-parsing:
+        aliases: [ocr-surya]
+    read_only: true
+    tmpfs: ['/tmp:size=64m,noexec,nosuid']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 1
+    restart: unless-stopped
+    depends_on:
+      ocr-surya:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health?provider=surya',timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
   converter:
-    image: mice-converter:latest
+    image: mice-security-pr50-converter:ubuntu26.04
     build: ./converter
     configs: *resource-config
+    healthcheck:
+      test: [CMD, python3, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health',timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
     networks: [conversion]
     read_only: true
     tmpfs: ['/tmp:size=512m,noexec,nosuid']
@@ -135,13 +167,16 @@ services:
     cpus: 1
     restart: unless-stopped
   db:
-    image: pgvector/pgvector:pg17-trixie
+    image: mice-security-pr50-postgres:ubuntu26.04
+    build:
+      context: .
+      dockerfile: infrastructure/postgres/Dockerfile
     environment:
       POSTGRES_DB: mice
       POSTGRES_USER: mice
       POSTGRES_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
     ports: ["127.0.0.1:15433:5432"]
-    volumes: [postgres:/var/lib/postgresql/data, resources:/mice-metrics]
+    volumes: [postgres:/var/lib/postgresql/data, resources:/mice-metrics, postgres-locales:/usr/lib/locale]
     configs: *resource-config
     healthcheck:
       test:
@@ -154,7 +189,8 @@ services:
       timeout: 3s
       retries: 20
   rabbitmq:
-    image: rabbitmq:4.2-management
+    image: rabbitmq:4.4.1-management
+    hostname: ${MICE_RABBIT_HOSTNAME:-mice-rabbitmq}
     environment:
       RABBITMQ_DEFAULT_USER: mice
       RABBITMQ_DEFAULT_PASS: ${MICE_RABBIT_PASSWORD:?set dedicated broker password}
@@ -176,7 +212,7 @@ services:
     mem_limit: ${MICE_RABBIT_MEMORY:-1g}
     cpus: ${MICE_RABBIT_CPUS:-1}
   migrate:
-    image: mice-runtime:latest
+    image: mice-security-pr50-runtime:ubuntu26.04
     build:
       context: .
       dockerfile: Dockerfile.django
@@ -271,16 +307,18 @@ services:
       retries: 6
   frontend:
     configs: *resource-config
-    volumes: *resource-volume
+    volumes:
+      - resources:/mice-metrics
+      - ./static:/srv/static:ro
     healthcheck:
       <<: *resource-check
       test:
         - CMD-SHELL
         - >-
-          wget -q -O /dev/null http://127.0.0.1:8080/static/mice/style.css && state=ready || state=degraded;
+          nginx -t && bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /static/mice/style.css HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3; head -n 1 <&3 | grep -q " 200 "' && state=ready || state=degraded;
           sh /run/mice-resource-probe.sh store frontend "$$state";
           test "$$state" = ready
-    image: mice-web:latest
+    image: mice-security-pr50-nginx:ubuntu26.04
     build:
       context: .
       dockerfile: Dockerfile.django-web
@@ -379,12 +417,10 @@ services:
     healthcheck:
       <<: *resource-check
       test: [CMD, sh, /run/mice-resource-probe.sh, store, ml]
-    image: mice-training:latest
+    image: mice-security-pr50-training:ubuntu26.04
     build:
       context: .
       dockerfile: Dockerfile.django-training
-      additional_contexts:
-        runtime_image: service:migrate
     profiles: [ml-inference]
     environment:
       <<: *runtime-env
@@ -440,13 +476,11 @@ services:
     healthcheck:
       <<: *resource-check
       test: [CMD, sh, /run/mice-resource-probe.sh, store, training]
-    image: mice-training:latest
+    image: mice-security-pr50-training:ubuntu26.04
     build:
       context: .
       dockerfile: Dockerfile.django-training
-      additional_contexts:
-        runtime_image: service:migrate
-    profiles: [training, neural-inference, neural-training]
+    profiles: [training, neural-training]
     environment:
       <<: *runtime-env
       MICE_WORKER_GROUP: training
@@ -460,12 +494,10 @@ services:
     healthcheck:
       <<: *resource-check
       test: [CMD, sh, /run/mice-resource-probe.sh, store, semantic]
-    image: mice-semantic:latest
+    image: mice-security-pr50-semantic:ubuntu26.04
     build:
       context: .
       dockerfile: Dockerfile.django-semantic
-      additional_contexts:
-        runtime_image: service:migrate
     profiles: [semantic]
     environment:
       <<: *runtime-env
@@ -478,12 +510,10 @@ services:
     healthcheck:
       <<: *resource-check
       test: [CMD, sh, /run/mice-resource-probe.sh, store, neural-training]
-    image: mice-neural:latest
+    image: mice-security-pr50-neural:ubuntu26.04
     build:
       context: .
       dockerfile: Dockerfile.django-neural
-      additional_contexts:
-        training_image: service:training
     profiles: [neural-training]
     environment:
       <<: *runtime-env
@@ -503,12 +533,10 @@ services:
     healthcheck:
       <<: *resource-check
       test: [CMD, sh, /run/mice-resource-probe.sh, store, neural]
-    image: mice-neural:latest
+    image: mice-security-pr50-neural:ubuntu26.04
     build:
       context: .
       dockerfile: Dockerfile.django-neural
-      additional_contexts:
-        training_image: service:training
     profiles: [neural-inference]
     environment:
       <<: *runtime-env
@@ -532,6 +560,9 @@ services:
     cpus: ${MICE_NEURAL_CPUS:-4}
   maintenance:
     <<: *worker
+    healthcheck:
+      <<: *resource-check
+      test: [CMD-SHELL, "kill -0 1 && sh /run/mice-resource-probe.sh print >/dev/null"]
     networks: [default, parsing, ocr-parsing, conversion]
     volumes: [resources:/mice-metrics:ro]
     environment:
@@ -547,6 +578,8 @@ configs:
   resource-probe:
     file: ./scripts/native_resource_probe.sh
 volumes:
+  surya-ipc:
+  postgres-locales:
   resources:
   postgres:
   rabbitmq:

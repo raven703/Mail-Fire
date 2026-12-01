@@ -7,6 +7,15 @@ TAG=mice-detection-20261129-rc2
 BASE="https://github.com/raven703/Mail-Fire/releases/download/$TAG"
 ROOT="${MICE_RC2_DIRECTORY:-$PWD/mice-rc2}"
 ENV_FILE="${MICE_ENV_FILE:-$PWD/.env}"
+# Current installation path reuses all accepted local images. The historical
+# RC2 release downloader below is available only through explicit opt-in.
+if [[ "${MICE_INSTALL_LEGACY_RC2:-false}" != true ]]; then
+    SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    docker compose --env-file "$ENV_FILE" -f "$SOURCE/compose.yaml" config --quiet
+    docker compose --env-file "$ENV_FILE" -f "$SOURCE/compose.yaml" config --images | sort -u |
+        while IFS= read -r image; do docker image inspect "$image" >/dev/null; done
+    exec docker compose --env-file "$ENV_FILE" -f "$SOURCE/compose.yaml" up --no-build --pull never -d --wait --wait-timeout 300
+fi
 test -f "$ENV_FILE" || { echo 'Set MICE_ENV_FILE to the existing deployment secrets file' >&2; exit 1; }
 ENV_FILE="$(realpath "$ENV_FILE")"
 mkdir -p "$ROOT"
@@ -72,11 +81,11 @@ else
     fi
     echo 'Fresh install: no preexisting database' > "$BACKUP/FRESH-INSTALL"
 fi
-"${DC[@]}" build
+"${DC[@]}" config --images | sort -u | while IFS= read -r image; do docker image inspect "$image" >/dev/null; done
 # Quiesce native writers before applying a managed upgrade; never delete volumes.
 "${DC[@]}" stop web publisher beat ingestion analysis extraction ocr detection policy notifications maintenance neural
-"${DC[@]}" up -d --wait db rabbitmq
-"${DC[@]}" run --rm migrate python manage.py migrate --noinput
+"${DC[@]}" up --no-build --pull never -d --wait db rabbitmq
+"${DC[@]}" run --pull never --no-build --rm migrate python manage.py migrate --noinput
 # One-off management containers run as the host UID to read/write private
 # handoff files. Their inherited neural healthcheck must not write the shared
 # sticky-directory sample owned by the long-running mice user.
@@ -90,8 +99,8 @@ MANAGEMENT_DC=("${DC[@]}" -f "$ROOT/rc2.management.compose.yaml")
 "${MANAGEMENT_DC[@]}" config --quiet
 # The normal neural service is stopped above. Remove only its stale sample
 # (e.g. left by a previous installer), never change directory permissions.
-"${MANAGEMENT_DC[@]}" run --rm --no-deps --user 0 neural rm -f /mice-metrics/samples/neural
-RUN=("${MANAGEMENT_DC[@]}" run --rm --no-deps --user "$(id -u):$(id -g)" -v "$ROOT/assets:/handoff:ro" -v "$BACKUP:/backup" neural python manage.py)
+"${MANAGEMENT_DC[@]}" run --pull never --no-build --rm --no-deps --user 0 neural rm -f /mice-metrics/samples/neural
+RUN=("${MANAGEMENT_DC[@]}" run --pull never --no-build --rm --no-deps --user "$(id -u):$(id -g)" -v "$ROOT/assets:/handoff:ro" -v "$BACKUP:/backup" neural python manage.py)
 "${RUN[@]}" detection_settings export /backup/detection-before.json
 "${RUN[@]}" detection_settings import /handoff/detection-settings.json --stage-categories --commit
 "${RUN[@]}" import_trainer_model /handoff/models.zip --trust-local-artifact --idempotent --commit
@@ -99,13 +108,13 @@ RUN=("${MANAGEMENT_DC[@]}" run --rm --no-deps --user "$(id -u):$(id -g)" -v "$RO
 "${RUN[@]}" initialize_mice
 "${RUN[@]}" verify_detection_rc2 /handoff/detection-settings.json
 SERVICES=(parser ocr-parser converter db rabbitmq publisher web frontend beat ingestion analysis extraction ocr detection policy notifications maintenance neural)
-"${DC[@]}" up -d --wait --wait-timeout 300 "${SERVICES[@]}"
+"${DC[@]}" up --no-build --pull never -d --wait --wait-timeout 300 "${SERVICES[@]}"
 "${RUN[@]}" verify_detection_rc2 /handoff/detection-settings.json --smoke
 # Persist exact flags and Compose invocation for restarts without sourcing secrets.
 printf '#!/usr/bin/env bash\nset -euo pipefail\nexport MICE_ML_INFERENCE_ENABLED=true MICE_HORIZON_INFERENCE_ENABLED=false MICE_LLM_INFERENCE_ENABLED=false MICE_SEMANTIC_INFERENCE_ENABLED=false\n' > "$ROOT/start.sh"
 printf 'export MICE_NEURAL_MODELS_DIR=%q\n' "$MICE_NEURAL_MODELS_DIR" >> "$ROOT/start.sh"
 printf '%q ' "${DC[@]}" >> "$ROOT/start.sh"
-printf 'up -d --wait ' >> "$ROOT/start.sh"
+printf 'up --no-build --pull never -d --wait ' >> "$ROOT/start.sh"
 printf '%q ' "${SERVICES[@]}" >> "$ROOT/start.sh"
 printf '\n' >> "$ROOT/start.sh"
 chmod 0700 "$ROOT/start.sh"
