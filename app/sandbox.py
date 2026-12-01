@@ -16,6 +16,20 @@ from app.config import settings
 
 
 def restrict(scan=False, unified=False, analysis=False):
+    loopback_only = (settings().ocr_backend == "surya"
+                     and os.environ.get("MICE_SURYA_LOOPBACK_ONLY") == "1")
+    if loopback_only:
+        # Fail closed unless the container has an isolated loopback-only netns.
+        # Seccomp cannot inspect sockaddr pointers; never merely allow connect
+        # on an ordinary service network and call it loopback isolation.
+        from pathlib import Path
+        interfaces = {p.name for p in Path("/sys/class/net").iterdir()}
+        if interfaces != {"lo"} or os.getuid() == 0:
+            raise RuntimeError("Surya loopback requires nonroot Docker network none")
+        status = Path("/proc/self/status").read_text()
+        capabilities = next(line.split()[1] for line in status.splitlines() if line.startswith("CapEff:"))
+        if int(capabilities, 16):
+            raise RuntimeError("Surya loopback requires all capabilities dropped")
     cpu_limit = 1200 if settings().ocr_backend == "surya" else 90
     resource.setrlimit(resource.RLIMIT_CPU, (cpu_limit, cpu_limit))
     # Preserve existing static-scan address-space and cgroup protections.
@@ -61,6 +75,9 @@ def restrict(scan=False, unified=False, analysis=False):
             "process_vm_readv",
             "process_vm_writev",
         )
+        if loopback_only:
+            blocked = tuple(name for name in blocked if name not in {
+                "socket", "socketpair", "connect", "bind", "listen", "accept", "accept4"})
         if unified:
             blocked += ("setsid", "setpgid", "pidfd_open", "pidfd_getfd", "pidfd_send_signal",
                         "io_uring_setup", "io_uring_enter", "io_uring_register",
@@ -131,7 +148,7 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
             **({'MICE_ISOLATED_HELPER': 'true'} if isolated else {}),
         }
         if env["OCR_BACKEND"] == "surya":
-            # Fixed trusted path: upstream's socket-free fallback locates llama-cli.
+            # Fixed trusted path for upstream backend executables.
             env["PATH"] += ":/opt/llama"
         for key in ("TORCH_DEVICE", "DETECTOR_MODEL_CHECKPOINT", "RECOGNITION_MODEL_CHECKPOINT",
                     "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "DISABLE_TQDM",
@@ -141,6 +158,8 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
                     "LLAMA_CPP_NO_MMPROJ_OFFLOAD"):
             if key in os.environ:
                 env[key] = os.environ[key]
+        if env["OCR_BACKEND"] == "surya" and os.environ.get("MICE_SURYA_LOOPBACK_ONLY") == "1":
+            env["MICE_SURYA_LOOPBACK_ONLY"] = "1"
         with tempfile.TemporaryFile() as output_file, tempfile.TemporaryFile() as error_file:
             lifetime_read, lifetime_write = os.pipe()
             try:

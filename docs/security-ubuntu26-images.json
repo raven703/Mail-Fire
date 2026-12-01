@@ -1,0 +1,211 @@
+[
+  {
+    "image": "mice-security-pr50-runtime:ubuntu26.04",
+    "id": "sha256:5c8b7501f3f08e55d5d4fbcb9748501b6ae8c6c99406d9e21bbc67ada56895ed",
+    "os": {
+      "PRETTY_NAME": "\"Ubuntu 26.04.1 LTS\"",
+      "NAME": "\"Ubuntu\"",
+      "VERSION_ID": "\"26.04\"",
+      "VERSION": "\"26.04.1 LTS (Resolute Raccoon)\"",
+      "VERSION_CODENAME": "resolute",
+      "ID": "ubuntu",
+      "ID_LIKE": "debian",
+      "HOME_URL": "\"https://www.ubuntu.com/\"",
+      "SUPPORT_URL": "\"https://help.ubuntu.com/\"",
+      "BUG_REPORT_URL": "\"https://bugs.launchpad.net/ubuntu/\"",
+      "PRIVACY_POLICY_URL": "\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"",
+      "UBUNTU_CODENAME": "resolute",
+      "LOGO": "ubuntu-logo"
+    }
+  },
+  {
+    "image": "mice-security-pr50-parser:ubuntu26.04",
+    "id": "sha256:c40383e36cfa3dcd316fe02a77a4a6cd20e68dc517f305626e39844df2f9434b",
+    "os": {
+      "PRETTY_NAME": "\"Ubuntu 26.04.1 LTS\"",
+      "NAME": "\"Ubuntu\"",
+      "VERSION_ID": "\"26.04\"",
+      "VERSION": "\"26.04.1 LTS (Resolute Raccoon)\"",
+      "VERSION_CODENAME": "resolute",
+      "ID": "ubuntu",
+      "ID_LIKE": "debian",
+      "HOME_URL": "\"https://www.ubuntu.com/\"",
+      "SUPPORT_URL": "\"https://help.ubuntu.com/\"",
+      "BUG_REPORT_URL": "\"https://bugs.launchpad.net/ubuntu/\"",
+      "PRIVACY_POLICY_URL": "\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"",
+      "UBUNTU_CODENAME": "resolute",
+      "LOGO": "ubuntu-logo"
+    }
+  },
+  {
+    "image": "mice-security-pr50-ocr:ubuntu26.04",
+    "id": "sha256:7f572143d4955e9c8bdad63eb2b065f7457c899dd5287370040f989e0b53deca",
+    "os": {
+      "PRETTY_NAME": "\"Ubuntu 26.04.1 LTS\"",
+      "NAME": "\"Ubuntu\"",
+      "VERSION_ID": "\"26.04\"",
+      "VERSION": "\"26.04.1 LTS (Resolute Raccoon)\"",
+      "VERSION_CODENAME": "resolute",
+      "ID": "ubuntu",
+      "ID_LIKE": "debian",
+      "HOME_URL": "\"https://www.ubuntu.com/\"",
+      "SUPPORT_URL": "\"https://help.ubuntu.com/\"",
+      "BUG_REPORT_URL": "\"https://bugs.launchpad.net/ubuntu/\"",
+      "PRIVACY_POLICY_URL": "\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"",
+      "UBUNTU_CODENAME": "resolute",
+      "LOGO": "ubuntu-logo"
+    }
+  },
+  {
+    "image": "mice-security-pr50-neural:ubuntu26.04",
+    "id": "sha256:6c012ac59c22d3574c42f914e3c69219ae5d447317dfc7cb5c1ecc2d722a5c17",
+    "os": {
+      "PRETTY_NAME": "\"Ubuntu 26.04.1 LTS\"",
+      "NAME": "\"Ubuntu\"",
+      "VERSION_ID": "\"26.04\"",
+      "VERSION": "\"26.04.1 LTS (Resolute Raccoon)\"",
+      "VERSION_CODENAME": "resolute",
+      "ID": "ubuntu",
+      "ID_LIKE": "debian",
+      "HOME_URL": "\"https://www.ubuntu.com/\"",
+      "SUPPORT_URL": "\"https://help.ubuntu.com/\"",
+      "BUG_REPORT_URL": "\"https://bugs.launchpad.net/ubuntu/\"",
+      "PRIVACY_POLICY_URL": "\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"",
+      "UBUNTU_CODENAME": "resolute",
+      "LOGO": "ubuntu-logo"
+    }
+  },
+  {
+    "image": "mice-security-pr50-semantic:ubuntu26.04",
+    "id": "sha256:914e5feedfe6cc529475ccb536f353153243f27bae23b5085c169c362687a99a",
+    "os": {
+      "PRETTY_NAME": "\"Ubuntu 26.04.1 LTS\"",
+      "NAME": "\"Ubuntu\"",
+      "VERSION_ID": "\"26.04\"",
+      "VERSION": "\"26.04.1 LTS (Resolute Raccoon)\"",
+      "VERSION_CODENAME": "resolute",
+      "ID": "ubuntu",
+      "ID_LIKE": "debian",
+      "HOME_URL": "\"https://www.ubuntu.com/\"",
+      "SUPPORT_URL": "\"https://help.ubuntu.com/\"",
+      "BUG_REPORT_URL": "\"https://bugs.launchpad.net/ubuntu/\"",
+      "PRIVACY_POLICY_URL": "\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"",
+      "UBUNTU_CODENAME": "resolute",
+      "LOGO": "ubuntu-logo"
+    }
+  },
+  {
+    "image": "mice-security-pr50-converter:ubuntu26.04",
+    "id": "sha256:770c956f6a2df16ae965cabf30079cc42842c605393a77fcf2a85192f8e3ab29",
+    "os": {
+      "PRETTY_NAME": "\"Ubuntu 26.04.1 LTS\"",
+      "NAME": "\"Ubuntu\"",
+      "VERSION_ID": "\"26.04\"",
+      "VERSION": "\"26.04.1 LTS (Resolute Raccoon)\"",
+      "VERSION_CODENAME": "resolute",
+      "ID": "ubuntu",
+      "ID_LIKE": "debian",
+      "HOME_URL": "\"https://www.ubuntu.com/\"",
+      "SUPPORT_URL": "\"https://help.ubuntu.com/\"",
+      "BUG_REPORT_URL": "\"https://bugs.launchpad.net/ubuntu/\"",
+      "PRIVACY_POLICY_URL": "\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"",
+      "UBUNTU_CODENAME": "resolute",
+      "LOGO": "ubuntu-logo"
+    }
+  },
+  {
+    "image": "mice-security-pr50-training:ubuntu26.04",
+    "id": "sha256:920890439866efdce5b0e953d027ee7918c8d805af144043f38b1d1aeabc01f6",
+    "os": {
+      "PRETTY_NAME": "\"Ubuntu 26.04.1 LTS\"",
+      "NAME": "\"Ubuntu\"",
+      "VERSION_ID": "\"26.04\"",
+      "VERSION": "\"26.04.1 LTS (Resolute Raccoon)\"",
+      "VERSION_CODENAME": "resolute",
+      "ID": "ubuntu",
+      "ID_LIKE": "debian",
+      "HOME_URL": "\"https://www.ubuntu.com/\"",
+      "SUPPORT_URL": "\"https://help.ubuntu.com/\"",
+      "BUG_REPORT_URL": "\"https://bugs.launchpad.net/ubuntu/\"",
+      "PRIVACY_POLICY_URL": "\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"",
+      "UBUNTU_CODENAME": "resolute",
+      "LOGO": "ubuntu-logo"
+    }
+  },
+  {
+    "image": "mice-security-pr50-postgres:ubuntu26.04",
+    "id": "sha256:0bf12b9ddffb6303f70f0f55acfc5d89420d39259862b74e7e13dd9c689d22e4",
+    "os": {
+      "PRETTY_NAME": "\"Ubuntu 26.04.1 LTS\"",
+      "NAME": "\"Ubuntu\"",
+      "VERSION_ID": "\"26.04\"",
+      "VERSION": "\"26.04.1 LTS (Resolute Raccoon)\"",
+      "VERSION_CODENAME": "resolute",
+      "ID": "ubuntu",
+      "ID_LIKE": "debian",
+      "HOME_URL": "\"https://www.ubuntu.com/\"",
+      "SUPPORT_URL": "\"https://help.ubuntu.com/\"",
+      "BUG_REPORT_URL": "\"https://bugs.launchpad.net/ubuntu/\"",
+      "PRIVACY_POLICY_URL": "\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"",
+      "UBUNTU_CODENAME": "resolute",
+      "LOGO": "ubuntu-logo"
+    }
+  },
+  {
+    "image": "mice-security-pr50-nginx:ubuntu26.04",
+    "id": "sha256:ba24ca08f77402faa900bd2374bbc9e52e825eca07ffb6e0eadfa71bf6e128ff",
+    "os": {
+      "PRETTY_NAME": "\"Ubuntu 26.04.1 LTS\"",
+      "NAME": "\"Ubuntu\"",
+      "VERSION_ID": "\"26.04\"",
+      "VERSION": "\"26.04.1 LTS (Resolute Raccoon)\"",
+      "VERSION_CODENAME": "resolute",
+      "ID": "ubuntu",
+      "ID_LIKE": "debian",
+      "HOME_URL": "\"https://www.ubuntu.com/\"",
+      "SUPPORT_URL": "\"https://help.ubuntu.com/\"",
+      "BUG_REPORT_URL": "\"https://bugs.launchpad.net/ubuntu/\"",
+      "PRIVACY_POLICY_URL": "\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"",
+      "UBUNTU_CODENAME": "resolute",
+      "LOGO": "ubuntu-logo"
+    }
+  },
+  {
+    "image": "mice-security-pr50-surya:0.24.0-loopback",
+    "id": "sha256:62c986063c1c08af99fa78e1c19f8672f6407c9175543a2b36545c55eef6f981",
+    "os": {
+      "PRETTY_NAME": "\"Ubuntu 26.04.1 LTS\"",
+      "NAME": "\"Ubuntu\"",
+      "VERSION_ID": "\"26.04\"",
+      "VERSION": "\"26.04.1 LTS (Resolute Raccoon)\"",
+      "VERSION_CODENAME": "resolute",
+      "ID": "ubuntu",
+      "ID_LIKE": "debian",
+      "HOME_URL": "\"https://www.ubuntu.com/\"",
+      "SUPPORT_URL": "\"https://help.ubuntu.com/\"",
+      "BUG_REPORT_URL": "\"https://bugs.launchpad.net/ubuntu/\"",
+      "PRIVACY_POLICY_URL": "\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"",
+      "UBUNTU_CODENAME": "resolute",
+      "LOGO": "ubuntu-logo"
+    }
+  },
+  {
+    "image": "rabbitmq:4.4.1-management",
+    "id": "sha256:1c70aa901955dff9c3c86975cf77a9498a6e3448336a2e049dde888b44f9b977",
+    "os": {
+      "PRETTY_NAME": "\"Ubuntu 26.04.1 LTS\"",
+      "NAME": "\"Ubuntu\"",
+      "VERSION_ID": "\"26.04\"",
+      "VERSION": "\"26.04.1 LTS (Resolute Raccoon)\"",
+      "VERSION_CODENAME": "resolute",
+      "ID": "ubuntu",
+      "ID_LIKE": "debian",
+      "HOME_URL": "\"https://www.ubuntu.com/\"",
+      "SUPPORT_URL": "\"https://help.ubuntu.com/\"",
+      "BUG_REPORT_URL": "\"https://bugs.launchpad.net/ubuntu/\"",
+      "PRIVACY_POLICY_URL": "\"https://www.ubuntu.com/legal/terms-and-policies/privacy-policy\"",
+      "UBUNTU_CODENAME": "resolute",
+      "LOGO": "ubuntu-logo"
+    }
+  }
+]

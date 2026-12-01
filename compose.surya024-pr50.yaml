@@ -1,0 +1,43 @@
+# Optional isolated CPU candidate. Never apply to the working stack for testing.
+services:
+  ocr-surya:
+    image: mice-security-pr50-surya:0.24.0-loopback
+    build:
+      context: .
+      dockerfile: surya/Dockerfile
+      additional_contexts:
+        surya_backend: /home/user/mice-local-artifacts/surya024/backend/llama-b12774
+        surya_models: /home/user/mice-local-artifacts/surya024/models
+    networks: !reset []
+    network_mode: none
+    user: '10001:10001'
+    environment:
+      MICE_SURYA_LOOPBACK_ONLY: '1'
+      MICE_PARSER_UNIX_SOCKET: /run/surya/parser.sock
+    volumes:
+      - surya-ipc:/run/surya
+    tmpfs: ['/tmp:size=1g,noexec,nosuid']
+    healthcheck:
+      test: [CMD, python, -c, "from app.surya_gateway import Connection; c=Connection('localhost',timeout=3); c.request('GET','/health?provider=surya'); assert c.getresponse().status == 200"]
+  ocr-surya-gateway:
+    profiles: [ocr-surya]
+    image: mice-security-pr50-surya:0.24.0-loopback
+    user: '10001:10001'
+    command: [python, -m, app.surya_gateway]
+    environment:
+      MICE_PARSER_UNIX_SOCKET: /run/surya/parser.sock
+    volumes:
+      - surya-ipc:/run/surya:ro
+    networks:
+      ocr-parsing:
+        aliases: [ocr-surya]
+    read_only: true
+    tmpfs: ['/tmp:size=64m,noexec,nosuid']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 1
+    restart: unless-stopped
+volumes:
+  surya-ipc:

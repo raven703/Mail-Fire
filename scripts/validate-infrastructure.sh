@@ -10,9 +10,9 @@ web=mice-pr50-infra-nginx
 cleanup() { docker rm -fv "$pg" "$rmq" "$web" >/dev/null 2>&1 || true; }
 trap cleanup EXIT INT TERM
 docker run -d --name "$pg" --network none --memory 1g --cpus 1 \
-    --tmpfs /var/lib/postgresql/data:rw,size=512m \
+    --tmpfs /var/lib/postgresql/data:rw,uid=997,gid=997,size=512m \
     -e POSTGRES_PASSWORD=temporary-pr50-test-only -e POSTGRES_USER=mice -e POSTGRES_DB=mice \
-    pgvector/pgvector:0.8.7-pg17-trixie > "$out/infra-pg-container.txt"
+    mice-security-pr50-postgres:ubuntu26.04 > "$out/infra-pg-container.txt"
 i=0
 until docker exec "$pg" pg_isready -U mice -d mice >/dev/null 2>&1; do
     i=$((i+1)); test "$i" -lt 90; sleep 2
@@ -40,9 +40,13 @@ docker run -d --name "$web" --network none --read-only --cap-drop ALL \
     --user 101:101 --entrypoint nginx \
     -v "$root/config/nginx.official.conf:/etc/nginx/nginx.conf:ro" \
     -v "$root/config/nginx.django.conf:/etc/nginx/conf.d/default.conf:ro" \
-    nginx:1.30.8-alpine -g 'daemon off;' > "$out/infra-nginx-container.txt"
+    mice-security-pr50-nginx:ubuntu26.04 -g 'daemon off;' > "$out/infra-nginx-container.txt"
 docker exec "$web" nginx -t > "$out/infra-nginx-functional.log" 2>&1
-docker exec "$web" sh -c 'id; test "$(id -u)" != 0; wget -S -O /dev/null http://127.0.0.1:8080/ 2>&1 || true' >> "$out/infra-nginx-functional.log" 2>&1
+docker exec "$web" sh -c 'id; test "$(id -u)" != 0' >> "$out/infra-nginx-functional.log" 2>&1
+docker run --rm --network "container:$web" --read-only --cap-drop ALL \
+    --security-opt no-new-privileges:true --entrypoint python \
+    mice-security-pr50-runtime:ubuntu26.04 -c \
+    "import http.client; c=http.client.HTTPConnection('127.0.0.1',8080,timeout=10); c.request('GET','/'); r=c.getresponse(); print(r.status,r.reason); assert r.status==502" >> "$out/infra-nginx-functional.log" 2>&1
 # 502 is expected: the disposable test deliberately has no application backend.
 grep -q '502 Bad Gateway' "$out/infra-nginx-functional.log"
 echo PASS > "$out/infra-functional.result"

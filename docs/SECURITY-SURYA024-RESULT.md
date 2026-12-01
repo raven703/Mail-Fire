@@ -1,5 +1,9 @@
 # Surya 0.24.0 candidate: built, security scanned, OCR BLOCKED
 
+Historical no-sockets result. The subsequent explicitly authorized loopback-only
+integration passed real OCR; see SECURITY-UBUNTU26-PR50.md for current evidence
+and remaining rollout gates.
+
 2026-12-01, PR 50. This is not a successful production replacement.
 
 The Ubuntu 26.04 candidate `mice-security-pr50-surya:0.24.0-ubuntu26.04`

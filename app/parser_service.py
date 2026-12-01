@@ -222,4 +222,22 @@ if __name__ == "__main__":
         import atexit
         broker = AnalysisBroker()
         atexit.register(broker.close)
-    Server(("0.0.0.0", 8090), Handler).serve_forever()
+    unix_socket = os.environ.get("MICE_PARSER_UNIX_SOCKET")
+    if unix_socket:
+        import socket
+        from pathlib import Path
+
+        class UnixServer(Server):
+            address_family = socket.AF_UNIX
+
+            def server_bind(self):
+                # HTTPServer.server_bind assumes an INET host/port tuple.
+                self.socket.bind(self.server_address)
+                self.server_name, self.server_port = "localhost", 0
+
+        Path(unix_socket).unlink(missing_ok=True)
+        server = UnixServer(unix_socket, Handler)
+        os.chmod(unix_socket, 0o660)
+        server.serve_forever()
+    else:
+        Server(("0.0.0.0", 8090), Handler).serve_forever()

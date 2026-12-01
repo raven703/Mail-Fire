@@ -2,12 +2,17 @@
 # Read docs/SECURITY-INFRASTRUCTURE-PR50.md before enabling.
 services:
   db:
-    image: pgvector/pgvector:0.8.7-pg17-trixie@sha256:89947206f52eac3a9df9b663df7e76987cbdc623be6576b3a524953d568700d7
+    image: mice-security-pr50-postgres:ubuntu26.04
+    build:
+      context: .
+      dockerfile: infrastructure/postgres/Dockerfile
   rabbitmq:
     image: rabbitmq:4.4.1-management@sha256:1c70aa901955dff9c3c86975cf77a9498a6e3448336a2e049dde888b44f9b977
   frontend:
-    image: nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
-    build: !reset null
+    image: mice-security-pr50-nginx:ubuntu26.04
+    build:
+      context: .
+      dockerfile: infrastructure/nginx/Dockerfile
     user: '101:101'
     entrypoint: [nginx]
     command: ['-g', 'daemon off;']

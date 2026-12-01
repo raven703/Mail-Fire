@@ -30,5 +30,6 @@ ENV PATH=/opt/llama:/app/.venv/bin:/usr/local/bin:/usr/bin:/bin \
 RUN cd /opt/surya-models && sha256sum -c SHA256SUMS \
     && python /app/verify_models.py \
     && llama-server --version && python -c 'from surya import RecognitionPredictor, SuryaInferenceManager'
+RUN install -d -o 10001 -g 10001 -m 0770 /run/surya
 USER mice
 CMD ["python", "-m", "app.parser_service"]

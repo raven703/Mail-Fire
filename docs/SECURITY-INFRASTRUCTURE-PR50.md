@@ -1,5 +1,8 @@
 # Infrastructure official-image remediation — PR 50
 
+Historical evaluation: selected candidates are superseded by
+SECURITY-UBUNTU26-PR50.md and the Ubuntu-only optional override.
+
 Completed candidate evaluation 2026-12-01 from 357d235. Surya and its image are
 preserved unchanged. No production service/volume or accepted image was updated.
 
