@@ -1,0 +1,18 @@
+[
+  {
+    "name": "mice-security-pr50-runtime:ubuntu26.04",
+    "id": "sha256:aaf6879309f87133ea94b8be0a5d3eae40746d9350eeb6106258975bbf5d8dbd"
+  },
+  {
+    "name": "mice-security-pr50-ocr:ubuntu26.04",
+    "id": "sha256:2e019e438ae8da7f079a6365923742ab5485f206720630d93afb9b897563cb0a"
+  },
+  {
+    "name": "mice-security-pr50-nginx:ubuntu26.04",
+    "id": "sha256:e0e64e5c895b8a5155a7a69536395720259330274dfed03040a64cc672511452"
+  },
+  {
+    "name": "mice-security-pr50-surya:0.24.0-loopback",
+    "id": "sha256:649a8fe15e247b7cbfc283ec43d6f5a140ef9f4cd829cb2ccdd88bf762ef7793"
+  }
+]
