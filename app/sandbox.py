@@ -130,8 +130,15 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
             "OCR_MODEL_ROOT": settings().ocr_model_root,
             **({'MICE_ISOLATED_HELPER': 'true'} if isolated else {}),
         }
+        if env["OCR_BACKEND"] == "surya":
+            # Fixed trusted path: upstream's socket-free fallback locates llama-cli.
+            env["PATH"] += ":/opt/llama"
         for key in ("TORCH_DEVICE", "DETECTOR_MODEL_CHECKPOINT", "RECOGNITION_MODEL_CHECKPOINT",
-                    "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "DISABLE_TQDM"):
+                    "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "DISABLE_TQDM",
+                    "SURYA_INFERENCE_BACKEND", "SURYA_GGUF_LOCAL_MODEL_PATH",
+                    "SURYA_GGUF_LOCAL_MMPROJ_PATH", "SURYA_INFERENCE_TIMEOUT_SECONDS",
+                    "SURYA_INFERENCE_PARALLEL", "LLAMA_CPP_BINARY", "LLAMA_CPP_NGL",
+                    "LLAMA_CPP_NO_MMPROJ_OFFLOAD"):
             if key in os.environ:
                 env[key] = os.environ[key]
         with tempfile.TemporaryFile() as output_file, tempfile.TemporaryFile() as error_file:

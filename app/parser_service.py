@@ -58,11 +58,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             import os
             from pathlib import Path
-            model = {"surya": "detection-2025_05_07/recognition-2025_05_16",
+            model = {"surya": "surya-ocr-2.5",
                      "rapidocr": "cyrillic_PP-OCRv5_rec_mobile", "paddleocr": "ru_PP-OCRv3"}[provider]
             if provider == "surya":
-                ready = all(Path(os.environ.get(key, "/missing"), "model.safetensors").is_file()
-                            for key in ("DETECTOR_MODEL_CHECKPOINT", "RECOGNITION_MODEL_CHECKPOINT"))
+                ready = all(Path(os.environ.get(key, "/missing")).is_file()
+                            for key in ("SURYA_GGUF_LOCAL_MODEL_PATH", "SURYA_GGUF_LOCAL_MMPROJ_PATH"))
             elif provider == "paddleocr":
                 ready = Path(settings().ocr_model_root, "paddle/rec").is_dir()
             else:

@@ -1,0 +1,8 @@
+{
+  "repository": "datalab-to/surya-ocr-2.5-gguf",
+  "revision": "eb78671ae9af9bdddfac2e25507c55337b6098e2",
+  "files": {
+    "surya-2.5.gguf": {"bytes": 1180178976, "sha256": "45fa3e587cf5a475f06e949fbe40e67b759dbcee1830e7effbcb172445d4b6bf"},
+    "surya-2.5-mmproj.gguf": {"bytes": 207345920, "sha256": "f245dbf784cf73683a273a37fefae0d0d7983b083a5d2fecf9309476f861f659"}
+  }
+}

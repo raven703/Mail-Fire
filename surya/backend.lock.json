@@ -1,0 +1,10 @@
+{
+  "project": "ggml-org/llama.cpp",
+  "stable_release": "v1.1.0",
+  "commit": "171527522610996f5f0acf12334e185156ca8f44",
+  "upstream_release_asset_tag": "b12774",
+  "note": "The stable v1.1.0 release explicitly links b12774 assets; both tags resolve to the exact same commit.",
+  "cpu_asset": "llama-b12774-bin-ubuntu-x64.tar.gz",
+  "cpu_asset_bytes": 23454685,
+  "cpu_asset_sha256": "ab5837cca2317cfb7ecb5f85b550934e7355cd9df74cdde6e106581457034dbb"
+}

@@ -11,9 +11,8 @@ from app.config import settings
 def engine():
     backend = settings().ocr_backend
     if backend == "surya":
-        from surya.detection import DetectionPredictor
-        from surya.recognition import RecognitionPredictor
-        return RecognitionPredictor(), DetectionPredictor()
+        from surya import RecognitionPredictor, SuryaInferenceManager
+        return RecognitionPredictor(SuryaInferenceManager())
     if backend == "rapidocr":
         from pathlib import Path
 
@@ -63,11 +62,18 @@ def recognize(data, page=1):
     elif settings().ocr_backend == "surya":
         import io
         from PIL import Image
-        predictor, detector = engine()
+        from bs4 import BeautifulSoup
+
         with Image.open(io.BytesIO(data)) as image:
-            result = predictor([image.convert("RGB")], det_predictor=detector, math_mode=False)[0]
-        blocks = [{"text": line.text, "confidence": line.confidence,
-                   "box": line.polygon, "page": page} for line in result.text_lines]
+            result = engine()([image.convert("RGB")])[0]
+        if any(block.error for block in result.blocks):
+            raise RuntimeError("Surya failed to recognize a document block")
+        if not result.blocks:
+            raise RuntimeError("Surya returned no document blocks; recognition is unverified")
+        blocks = [{"text": BeautifulSoup(block.html, "html.parser").get_text(separator="\n", strip=True),
+                   "confidence": block.confidence, "box": block.polygon, "page": page}
+                  for block in sorted(result.blocks, key=lambda block: block.reading_order)
+                  if not block.skipped]
     else:
         import io
 
@@ -89,7 +95,7 @@ def recognize(data, page=1):
     backend = settings().ocr_backend
     return "\n".join(b["text"] for b in blocks), {
         "backend": backend, "engine": backend, "version": version("surya-ocr" if backend == "surya" else backend),
-        "model": {"surya": "detection-2025_05_07/recognition-2025_05_16",
+        "model": {"surya": "surya-ocr-2.5",
                   "rapidocr": "cyrillic_PP-OCRv5_rec_mobile", "paddleocr": "ru_PP-OCRv3"}[backend],
         "page": page, "seconds": perf_counter() - started, "blocks": blocks,
     }
