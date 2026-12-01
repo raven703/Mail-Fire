@@ -1,3 +1,4 @@
 # Accepted Ubuntu 26.04 image; reuse locally without package/model downloads.
 # Build recipes and audit evidence remain in component directories and docs.
 FROM mice-security-pr50-nginx:ubuntu26.04@sha256:ba24ca08f77402faa900bd2374bbc9e52e825eca07ffb6e0eadfa71bf6e128ff
+COPY config/nginx.django.conf /etc/nginx/conf.d/default.conf

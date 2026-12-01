@@ -1,3 +1,7 @@
 # Accepted Ubuntu 26.04 image; reuse locally without package/model downloads.
 # Build recipes and audit evidence remain in component directories and docs.
 FROM mice-security-pr50-runtime:ubuntu26.04@sha256:5c8b7501f3f08e55d5d4fbcb9748501b6ae8c6c99406d9e21bbc67ada56895ed
+COPY records/ocr_settings.py /app/records/ocr_settings.py
+COPY pipeline/parser_client.py /app/pipeline/parser_client.py
+COPY app/ocr_evidence.py /app/app/ocr_evidence.py
+COPY templates/records/ocr.html /app/templates/records/ocr.html

@@ -5,7 +5,7 @@ LABELS = {
     "not_required": "Не требуется", "skipped": "Пропущен",
     "error": "Ошибка", "pending": "Ожидает", "unknown": "Нет данных",
 }
-ENGINES = {"rapidocr": "RapidOCR", "paddleocr": "PaddleOCR", "surya": "Surya"}
+ENGINES = {"rapidocr": "RapidOCR", "tesseract": "Tesseract", "surya": "Surya"}
 
 
 def pages(details):

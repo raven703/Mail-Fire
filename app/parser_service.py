@@ -52,23 +52,23 @@ class Handler(BaseHTTPRequestHandler):
             from importlib.metadata import version
             from app.config import settings
             provider = self.path.partition("=")[2]
-            allowed = {"surya"} if settings().ocr_backend == "surya" else {"rapidocr", "paddleocr"}
+            allowed = {"surya"} if settings().ocr_backend == "surya" else {"rapidocr", "tesseract"}
             if provider not in allowed:
                 self.send_error(503)
                 return
             import os
             from pathlib import Path
             model = {"surya": "surya-ocr-2.5",
-                     "rapidocr": "cyrillic_PP-OCRv5_rec_mobile", "paddleocr": "ru_PP-OCRv3"}[provider]
+                     "rapidocr": "cyrillic_PP-OCRv5_rec_mobile", "tesseract": "rus+eng"}[provider]
             if provider == "surya":
                 ready = all(Path(os.environ.get(key, "/missing")).is_file()
                             for key in ("SURYA_GGUF_LOCAL_MODEL_PATH", "SURYA_GGUF_LOCAL_MMPROJ_PATH"))
-            elif provider == "paddleocr":
-                ready = Path(settings().ocr_model_root, "paddle/rec").is_dir()
+            elif provider == "tesseract":
+                ready = __import__("shutil").which("tesseract") is not None and all(Path("/usr/share/tesseract-ocr/5/tessdata", lang + ".traineddata").is_file() for lang in ("rus", "eng"))
             else:
                 import rapidocr
                 ready = Path(rapidocr.__file__).parent.joinpath("models/cyrillic_PP-OCRv5_rec_mobile.onnx").is_file()
-            payload = json.dumps({"version": version("surya-ocr" if provider == "surya" else provider),
+            payload = json.dumps({"version": subprocess.check_output(["tesseract", "--version"], timeout=3, text=True).splitlines()[0].split()[1] if provider == "tesseract" else version("surya-ocr" if provider == "surya" else provider),
                                   "model": model, "device": os.environ.get("TORCH_DEVICE", "cpu") if provider == "surya" else "cpu"}).encode()
             self.send_response(200 if ready else 503)
             self.send_header("Content-Type", "application/json")
@@ -176,7 +176,7 @@ class Handler(BaseHTTPRequestHandler):
             provider = request.get("provider")
             if provider is not None:
                 from app.config import settings
-                allowed = {"surya"} if settings().ocr_backend == "surya" else {"rapidocr", "paddleocr"}
+                allowed = {"surya"} if settings().ocr_backend == "surya" else {"rapidocr", "tesseract"}
                 if provider not in allowed:
                     raise ValueError("Unsupported provider")
             result = local_call(request["operation"], data, request.get("name", "")[:1024],

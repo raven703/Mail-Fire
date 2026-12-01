@@ -180,7 +180,7 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
             finally:
                 os.close(lifetime_read)
             try:
-                maximum = 2 if operation == 'regex' else 35 if operation == 'secrets' else settings().analysis_timeout
+                maximum = 2 if operation == 'regex' else 35 if operation == 'secrets' else 620 if env["OCR_BACKEND"] == "surya" else settings().analysis_timeout
                 process.communicate(payload, timeout=maximum if timeout is None else min(maximum, max(.001, timeout)))
             finally:
                 # Trusted owner kills the entire helper group, including escaped
@@ -195,6 +195,7 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
             output_file.seek(0)
             output_bytes = output_file.read(settings().parser_response_bytes + 1)
     if result.returncode:
+        __import__("logging").getLogger(__name__).warning("Parser helper failed backend=%s operation=%s exit=%d", env["OCR_BACKEND"], operation, result.returncode)
         raise RuntimeError("Parser sandbox failed")
     if len(output_bytes) > settings().parser_response_bytes:
         raise ValueError("Parser output limit")

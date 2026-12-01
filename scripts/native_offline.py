@@ -1,4 +1,4 @@
-"""Export/import experimental images with checksums; never starts containers.
+"""Export/import current working images with checksums; never starts containers.
 
 Run on a trusted build host after building all desired optional profiles.
 """

@@ -26,6 +26,7 @@
     {% include 'records/_settings_fields.html' with form=test_form %}
     <div class="actions settings-actions"><button type="submit" class="primary">Распознать</button></div>
   </form>
+  <p class="muted">Surya выполняется на CPU; первый запуск загружает локальную модель. Дождитесь результата. Для повторного теста используйте тот же временный документ.</p>
   {% if token %}
   <div class="settings-result">
     <div><h3>Оригинал</h3><label>Страница оригинала <input id="ocr-preview-page" type="number" min="1" max="200" value="1" data-preview="{% url 'ocr-preview' %}?token={{ token|urlencode }}"></label><img id="ocr-original" src="{% url 'ocr-preview' %}?token={{ token|urlencode }}" alt="Оригинал документа"></div>

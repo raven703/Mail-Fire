@@ -1,0 +1,2 @@
+FROM mice-security-pr50-surya:0.24.0-loopback@sha256:62c986063c1c08af99fa78e1c19f8672f6407c9175543a2b36545c55eef6f981
+COPY app /app/app

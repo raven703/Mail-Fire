@@ -96,7 +96,7 @@ class AnalysisBroker:
         self.directory.cleanup()
 
     def ocr(self, frame, timeout, provider="rapidocr"):
-        if provider not in {"rapidocr", "paddleocr", "surya"}:
+        if provider not in {"rapidocr", "tesseract", "surya"}:
             raise ValueError("Unsupported OCR provider")
         data = base64.b64decode(frame["data"], validate=True)
         if len(data) > settings().max_message_bytes:
