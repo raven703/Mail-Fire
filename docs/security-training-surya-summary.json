@@ -1,0 +1,393 @@
+{
+  "training": {
+    "original": {
+      "severity": {
+        "CRITICAL": 9,
+        "HIGH": 134,
+        "MEDIUM": 208,
+        "LOW": 150,
+        "UNKNOWN": 22
+      },
+      "image_id": "sha256:9053fbf502eb256bade1e3e121ac36f1fb840e7318e84d8138be498b2fa5b172"
+    },
+    "ubuntu": {
+      "severity": {
+        "CRITICAL": 0,
+        "HIGH": 0,
+        "MEDIUM": 49,
+        "LOW": 5,
+        "UNKNOWN": 0
+      },
+      "image_id": "sha256:920890439866efdce5b0e953d027ee7918c8d805af144043f38b1d1aeabc01f6",
+      "critical_high": []
+    }
+  },
+  "surya": {
+    "original": {
+      "severity": {
+        "CRITICAL": 13,
+        "HIGH": 173,
+        "MEDIUM": 232,
+        "LOW": 154,
+        "UNKNOWN": 22
+      },
+      "image_id": "sha256:bad5869c464c819d1cdca7984ea059cb484a1690106204a1bb39a77b843f0b7d"
+    },
+    "ubuntu": {
+      "severity": {
+        "CRITICAL": 4,
+        "HIGH": 39,
+        "MEDIUM": 69,
+        "LOW": 7,
+        "UNKNOWN": 0
+      },
+      "image_id": "sha256:b5859540a99136ab712947f52d6dabd8a8295fbec5cdb329129226ed7bd88f4c",
+      "critical_high": [
+        {
+          "VulnerabilityID": "CVE-2026-112393",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "CRITICAL",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112398",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "CRITICAL",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112403",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "CRITICAL",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112900",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "CRITICAL",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112390",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112392",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112397",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112399",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112400",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112402",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112404",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112406",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112892",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112893",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112894",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112895",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112896",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112897",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-112902",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-128067",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-25990",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "12.1.1",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-40192",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "12.2.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-42311",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "12.2.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-54058",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "12.3.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-54059",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "12.3.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-54060",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "12.3.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-55379",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "12.3.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-55380",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "12.3.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-59197",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "12.3.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-59199",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "12.3.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-59200",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "12.3.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-59204",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "12.3.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-59205",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "12.3.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-96637",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-96640",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-96642",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-96644",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-96778",
+          "PkgName": "pillow",
+          "InstalledVersion": "10.4.0",
+          "FixedVersion": "13.0.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-24747",
+          "PkgName": "torch",
+          "InstalledVersion": "2.7.1+cpu",
+          "FixedVersion": "2.10.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-4372",
+          "PkgName": "transformers",
+          "InstalledVersion": "4.53.3",
+          "FixedVersion": "5.3.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-5241",
+          "PkgName": "transformers",
+          "InstalledVersion": "4.53.3",
+          "FixedVersion": "5.5.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-80047",
+          "PkgName": "transformers",
+          "InstalledVersion": "4.53.3",
+          "FixedVersion": "",
+          "Severity": "HIGH",
+          "Status": "affected"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-9856",
+          "PkgName": "transformers",
+          "InstalledVersion": "4.53.3",
+          "FixedVersion": "5.10.0",
+          "Severity": "HIGH",
+          "Status": "fixed"
+        }
+      ]
+    }
+  }
+}

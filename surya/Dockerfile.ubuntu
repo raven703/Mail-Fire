@@ -1,0 +1,31 @@
+ARG SURYA_SEED=mice-ocr-surya@sha256:bad5869c464c819d1cdca7984ea059cb484a1690106204a1bb39a77b843f0b7d
+ARG RUNTIME_BASE=mice-security-pr50-runtime@sha256:5c8b7501f3f08e55d5d4fbcb9748501b6ae8c6c99406d9e21bbc67ada56895ed
+FROM ${SURYA_SEED} AS seed
+FROM ${RUNTIME_BASE} AS runtime
+FROM runtime AS dependencies
+USER root
+# Preserve the complete compatible Surya closure, not the Runtime numpy stack.
+RUN rm -rf /app/.venv
+COPY --from=seed /app/.venv /app/.venv
+COPY surya/requirements.ubuntu.lock /tmp/requirements.ubuntu.lock
+RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locked \
+    uv pip install --python /app/.venv/bin/python --only-binary :all: --no-deps -r /tmp/requirements.ubuntu.lock \
+    && uv pip check --python /app/.venv/bin/python
+FROM runtime
+USER root
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libgomp1 libglib2.0-0t64 fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+# Keep the OCR service independent of the Django application's Python closure.
+RUN rm -rf /app/.venv
+COPY --from=dependencies /app/.venv /app/.venv
+COPY --from=seed /app/app /app/app
+COPY --from=seed /app/verify_models.py /app/verify_models.py
+COPY --from=seed /opt/surya-models /opt/surya-models
+RUN python /app/verify_models.py
+USER mice
+ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 \
+    OCR_BACKEND=surya TORCH_DEVICE=cpu DISABLE_TQDM=true \
+    DETECTOR_MODEL_CHECKPOINT=/opt/surya-models/detector \
+    RECOGNITION_MODEL_CHECKPOINT=/opt/surya-models/recognizer
+CMD ["python", "-m", "app.parser_service"]
