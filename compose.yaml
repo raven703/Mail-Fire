@@ -105,6 +105,8 @@ services:
     build:
       context: .
       dockerfile: surya/Dockerfile.update
+      additional_contexts:
+        surya_packages: ${MICE_SURYA_PACKAGE_CACHE:-/home/user/mice-surya-pdf-results/document-packages}
     command: [python, -m, app.parser_service]
     user: '10001:10001'
     network_mode: none

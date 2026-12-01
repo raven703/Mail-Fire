@@ -3,8 +3,10 @@ FROM ${RUNTIME_BASE} AS dependencies
 USER root
 RUN rm -rf /app/.venv && uv venv --python /usr/local/bin/python /app/.venv
 COPY surya/requirements.lock /tmp/requirements.lock
+COPY surya/requirements.document.lock /tmp/requirements.document.lock
 RUN --mount=type=cache,id=mice-uv-python312,target=/root/.cache/uv,sharing=locked \
     uv pip install --python /app/.venv/bin/python --only-binary :all: --require-hashes -r /tmp/requirements.lock \
+    && uv pip install --python /app/.venv/bin/python -r /tmp/requirements.document.lock \
     && uv pip check --python /app/.venv/bin/python
 
 FROM ${RUNTIME_BASE}
