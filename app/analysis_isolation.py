@@ -1,6 +1,6 @@
 """Filesystem confinement for concurrently running mail sandboxes (Linux Landlock).
 
-Fail closed when the host or container policy does not support ABI 3.
+Fail closed by default; only a proven unavailable kernel/ABI permits explicit fallback.
 No sibling request directory, broker socket path, or arbitrary /proc access.
 """
 import ctypes
@@ -8,6 +8,7 @@ import errno
 import os
 import platform
 import stat
+import warnings
 
 # Linux generic syscall numbers on the supported container architectures.
 CREATE, ADD, RESTRICT = 444, 445, 446
@@ -29,6 +30,16 @@ class PathRule(ctypes.Structure):
 
 
 def confine(directory):
+    mode = os.environ.get("MICE_LANDLOCK_ALLOW_FALLBACK", "false").strip().lower()
+    if mode not in {"true", "false"}:
+        raise ValueError("MICE_LANDLOCK_ALLOW_FALLBACK must be true or false")
+
+    def unavailable(reason):
+        if mode != "true":
+            raise RuntimeError("Landlock unavailable: " + reason)
+        warnings.warn("MICE Landlock unavailable; reduced isolation: " + reason,
+                      RuntimeWarning, stacklevel=2)
+        return False
     if platform.machine() not in {"x86_64", "aarch64"}:
         raise RuntimeError("Unsupported Landlock architecture")
     lib = ctypes.CDLL(None, use_errno=True)
@@ -40,9 +51,16 @@ def confine(directory):
             raise OSError(ctypes.get_errno(), "Landlock syscall failed")
         return result
 
-    abi = syscall(CREATE, ctypes.c_void_p(), ctypes.c_size_t(0), ctypes.c_uint(1))
+    try:
+        abi = syscall(CREATE, ctypes.c_void_p(), ctypes.c_size_t(0), ctypes.c_uint(1))
+    except OSError as exc:
+        # Only the version probe may establish unavailability. Policy errors,
+        # malformed rules and failures after a successful probe fail closed.
+        if exc.errno in {errno.ENOSYS, errno.EOPNOTSUPP}:
+            return unavailable(errno.errorcode[exc.errno])
+        raise
     if abi < 3:
-        raise RuntimeError("Landlock ABI 3 required")
+        return unavailable("ABI %d; ABI 3 required" % abi)
     attr = Ruleset(HANDLED)
     ruleset = syscall(CREATE, ctypes.byref(attr), ctypes.c_size_t(ctypes.sizeof(attr)), ctypes.c_uint(0))
     try:
@@ -75,3 +93,4 @@ def confine(directory):
         syscall(RESTRICT, ctypes.c_int(ruleset), ctypes.c_uint(0))
     finally:
         os.close(ruleset)
+    return True
