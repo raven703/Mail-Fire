@@ -233,3 +233,31 @@ class UnifiedCatalogTests(TestCase):
         self.assertFalse(CategoryRule.objects.filter(pk=rule.pk).exists())
         self.assertTrue(CategoryRule.all_objects.get(pk=rule.pk).deleted_at)
         self.assertEqual(Category.objects.values().get(pk="RU_SNILS"), before)
+
+    def test_priority_choices_and_effective_rule_activity(self):
+        from types import SimpleNamespace
+        from policy_engine.category_pages import priority_rules_valid
+
+        category = Category.objects.create(pk="CUSTOM_priority_test", name="Priority test",
+                                           mode="custom", group_name="Test")
+        first = CategoryRule.objects.create(category=category, kind="keywords", title="First", enabled=True)
+        second = CategoryRule.objects.create(category=category, kind="keywords", title="Second", enabled=False)
+        self.assertIn(first.pk, dict(CategoryForm(instance=category).fields["leader"].choices))
+        self.assertNotIn(second.pk, dict(CategoryForm(instance=category).fields["leader"].choices))
+        data = {"name": category.name, "group_name": category.group_name, "mode": "custom",
+                "match_mode": "priority", "active": "on", "leader": first.pk,
+                "supporter": second.pk, "upper": "0.85", "lower": "0.60",
+                "support_threshold": "0.70"}
+        form = CategoryForm(data, instance=category)
+        self.assertTrue(form.is_valid(), form.errors)
+        def rules(second_enabled, deleted=False):
+            return SimpleNamespace(forms=[
+                SimpleNamespace(instance=first, cleaned_data={"enabled": True}),
+                SimpleNamespace(instance=second, cleaned_data={"enabled": second_enabled, "DELETE": deleted}),
+            ])
+        self.assertTrue(priority_rules_valid(form, rules(True)))
+        self.assertFalse(priority_rules_valid(form, rules(False)))
+        self.assertFalse(priority_rules_valid(form, rules(True, True)))
+        response = self.client.get(f"/categories/{category.pk}/?edit=1")
+        self.assertContains(response, 'data-toggle-rule', count=3)  # includes the new-rule template
+        self.assertContains(response, 'data-active-rule-count')

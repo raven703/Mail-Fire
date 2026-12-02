@@ -1,6 +1,8 @@
+from django.contrib import messages
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
+from uuid import UUID
 from django.views.decorators.http import require_GET, require_POST
 
 from pipeline.models import WorkItem
@@ -84,3 +86,41 @@ def control(request, job_id, action):
         response["Location"] += "?tab=jobs"
         return response
     return JsonResponse({"id": str(job.pk), "status": job.status})
+
+
+@require_POST
+def retry_dead(request):
+    error = denied(request, admin=True)
+    if error is not None:
+        return error
+    scope = request.POST.get("scope")
+    jobs = WorkItem.objects.filter(status=WorkItem.Status.DEAD)
+    if scope == "selected":
+        try:
+            ids = {UUID(value) for value in request.POST.getlist("job_ids")}
+        except ValueError:
+            return JsonResponse({"detail": "Некорректный ID задания"}, status=400)
+        if not ids or len(ids) > 100:
+            return JsonResponse({"detail": "Выберите от 1 до 100 заданий"}, status=400)
+        jobs = jobs.filter(pk__in=ids)
+    elif scope == "all":
+        if request.POST.get("confirm") != "yes":
+            return JsonResponse({"detail": "Требуется подтверждение"}, status=400)
+    else:
+        return JsonResponse({"detail": "Неизвестный режим"}, status=400)
+    ids = list(jobs.order_by("created_at", "pk").values_list("pk", flat=True))
+    restored = skipped = 0
+    for job_id in ids:
+        try:
+            with transaction.atomic():
+                job = WorkItem.objects.select_for_update().get(pk=job_id)
+                if job.status != WorkItem.Status.DEAD:
+                    skipped += 1
+                    continue
+                retry(job_id)
+                Audit.objects.create(actor=request.user.pk, action="job_retry", target=str(job_id))
+            restored += 1
+        except (ValueError, WorkItem.DoesNotExist):
+            skipped += 1
+    messages.info(request, f"Возвращено в очередь: {restored}; пропущено: {skipped}")
+    return redirect("/operations/?tab=jobs&status=DEAD")

@@ -82,6 +82,7 @@ urlpatterns = [
     ),
     path("operations/", pipeline_views.operations, name="operations"),
     path("api/monitor/queues", pipeline_views.monitor_api, name="queue-monitor"),
+    path("api/jobs/retry-dead", pipeline_views.retry_dead, name="jobs-retry-dead"),
     path("api/jobs/<uuid:job_id>/<str:action>", pipeline_views.control, name="job-control"),
     path("api/health", health, name="health"),
     path("", pages.login_page, name="login-page"),
