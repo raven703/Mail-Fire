@@ -66,6 +66,7 @@ services:
     command: [python, -m, app.parser_service]
     environment:
       OCR_BACKEND: disabled
+      MICE_LANDLOCK_ENABLED: ${MICE_LANDLOCK_ENABLED:-true}
       MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
       MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
       MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
@@ -98,6 +99,7 @@ services:
       dockerfile: Dockerfile.django-ocr
     environment:
       OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_LANDLOCK_ENABLED: ${MICE_LANDLOCK_ENABLED:-true}
     networks: [ocr-parsing]
   ocr-surya:
     profiles: [ocr-surya]
@@ -112,6 +114,7 @@ services:
     network_mode: none
     environment:
       OCR_BACKEND: surya
+      MICE_LANDLOCK_ENABLED: ${MICE_LANDLOCK_ENABLED:-true}
       MICE_SURYA_LOOPBACK_ONLY: '1'
       MICE_PARSER_UNIX_SOCKET: /run/surya/parser.sock
     volumes: [surya-ipc:/run/surya]
