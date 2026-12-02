@@ -191,8 +191,8 @@ services:
         - CMD-SHELL
         - >-
           pg_isready -U mice -d mice && state=ready || state=degraded;
-          sh /run/mice-resource-probe.sh store db "$state" /var/lib/postgresql/data &&
-          test "$state" = ready
+          sh /run/mice-resource-probe.sh store db "$$state" /var/lib/postgresql/data &&
+          test "$$state" = ready
       interval: 2s
       timeout: 3s
       retries: 20
