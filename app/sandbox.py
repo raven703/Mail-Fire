@@ -137,6 +137,7 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
     ).encode()
     with tempfile.TemporaryDirectory(prefix="mailfire-parser-") as directory:
         env = {
+            "MICE_LANDLOCK_ENABLED": os.environ.get("MICE_LANDLOCK_ENABLED", "true"),
             "PATH": os.path.dirname(sys.executable) + ":/usr/local/bin:/usr/bin:/bin",
             "HOME": directory,
             "TMPDIR": directory,
