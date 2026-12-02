@@ -17,3 +17,34 @@ def test_real_sandbox_mail_and_extraction():
     assert len(parsed["recipients"]) == 100
     assert isinstance(parsed["attachments"][0][2], bytes)
     assert call("extract", b"synthetic", "test.txt")["text"] == "synthetic"
+
+
+def test_landlock_explicit_compatibility_opt_out(monkeypatch, tmp_path):
+    import pytest
+    from app import analysis_isolation
+
+    monkeypatch.setenv("MICE_LANDLOCK_ENABLED", "false")
+    def unexpected(*args, **kwargs):
+        pytest.fail("Landlock syscall attempted in explicit compatibility mode")
+    monkeypatch.setattr(analysis_isolation.ctypes, "CDLL", unexpected)
+    with pytest.warns(RuntimeWarning, match="Landlock explicitly disabled"):
+        analysis_isolation.confine(str(tmp_path))
+
+
+def test_landlock_default_remains_fail_closed(monkeypatch, tmp_path):
+    import pytest
+    from app import analysis_isolation
+
+    monkeypatch.delenv("MICE_LANDLOCK_ENABLED", raising=False)
+    monkeypatch.setattr(analysis_isolation.platform, "machine", lambda: "unsupported")
+    with pytest.raises(RuntimeError, match="Unsupported Landlock architecture"):
+        analysis_isolation.confine(str(tmp_path))
+
+
+def test_landlock_invalid_setting_fails_closed(monkeypatch, tmp_path):
+    import pytest
+    from app import analysis_isolation
+
+    monkeypatch.setenv("MICE_LANDLOCK_ENABLED", "typo")
+    with pytest.raises(ValueError, match="must be true or false"):
+        analysis_isolation.confine(str(tmp_path))
