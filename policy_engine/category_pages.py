@@ -23,8 +23,8 @@ from records.models import Audit, Category, CategoryRule
 
 class CategoryForm(forms.ModelForm):
     confirm_distinct = forms.BooleanField(required=False, label="Это другая категория, несмотря на похожее название")
-    leader = forms.ChoiceField(required=False, label='Ведущий детектор')
-    supporter = forms.ChoiceField(required=False, label='Подтверждающий детектор')
+    leader = forms.ChoiceField(required=False, label='Ведущее правило')
+    supporter = forms.ChoiceField(required=False, label='Подтверждающее правило')
     upper = forms.FloatField(required=False, min_value=0, max_value=1, label='Верхний порог самостоятельного обнаружения')
     lower = forms.FloatField(required=False, min_value=0, max_value=1, label='Нижний порог ведущего')
     support_threshold = forms.FloatField(required=False, min_value=0, max_value=1, label='Порог подтверждения')
@@ -46,7 +46,13 @@ class CategoryForm(forms.ModelForm):
         if kwargs.get("instance") is None:
             kwargs["instance"] = Category(mode="custom", group_name="Конфиденциальные данные")
         super().__init__(*args, **kwargs)
-        rows = list(CategoryRule.objects.filter(category_id=self.instance.pk, enabled=True).values_list('pk', 'title')) if self.instance.pk else []
+        # During POST the same formset can enable a previously disabled rule.
+        # Only existing rules from this category may be selected; effective
+        # enabled/deleted state is validated against the submitted formset.
+        rows = CategoryRule.objects.filter(category_id=self.instance.pk)
+        if not self.is_bound or self.data.get(self.add_prefix("mode")) not in {"custom", "rules"}:
+            rows = rows.filter(enabled=True)
+        rows = list(rows.values_list('pk', 'title')) if self.instance.pk else []
         for key in ('leader', 'supporter'):
             self.fields[key].choices = [('', '— Выберите правило —')] + rows
         for key, value in (self.instance.combination or {}).items():
@@ -61,7 +67,7 @@ class CategoryForm(forms.ModelForm):
         fields = ["name", "group_name", "description", "mode", "match_mode", "active"]
         widgets = {
             "mode": forms.Select(choices=[("custom", "Правила"), ("ml", "ML (выключен)")]),
-            "match_mode": forms.Select(choices=[("any", "Любой детектор — OR"), ("all", "Все выбранные детекторы — AND"), ('priority', 'Приоритетное обнаружение')]),
+            "match_mode": forms.Select(choices=[("any", "Любое правило — OR"), ("all", "Все включённые правила — AND"), ('priority', 'Приоритетное обнаружение')]),
         }
 
     def clean_mode(self):
@@ -112,6 +118,18 @@ CategoryRules = modelformset_factory(
 def category_rules(data, category=None, *, prefix="rules"):
     rows = CategoryRule.objects.filter(category=category) if category and category.pk else CategoryRule.objects.none()
     return CategoryRules(data, queryset=rows.order_by("priority", "pk"), prefix=prefix)
+
+
+def priority_rules_valid(form, rules):
+    if form.cleaned_data.get("match_mode") != "priority" or rules is None:
+        return True
+    selected = {f.instance.pk for f in rules.forms
+                if f.cleaned_data.get("enabled") and not f.cleaned_data.get("DELETE")}
+    required = {form.cleaned_data["leader"], form.cleaned_data["supporter"]}
+    if not required <= selected:
+        form.add_error(None, "Ведущее и подтверждающее правила должны остаться включёнными.")
+        return False
+    return True
 
 
 @transaction.atomic
@@ -208,25 +226,25 @@ def categories(request, category_id=None, rule_id=None):
                     elif current.mode in {"builtin", "label"}:
                         return HttpResponseForbidden("Категория изменилась")
                     item = form.save(commit=False)
-                    item.category = current
-                    item.created_at = timezone.now()
-                    item.save()
-                    Audit.objects.create(actor=request.user.pk, action="rule_update", target=item.pk)
-                return redirect(filtered_url("category-detail", category_id=category.pk))
+                    if (current.match_mode == "priority" and
+                            item.pk in {current.combination.get("leader"), current.combination.get("supporter")}
+                            and not item.enabled):
+                        form.add_error("enabled", "Сначала измените ведущее или подтверждающее правило в настройках категории.")
+                    else:
+                        item.category = current
+                        item.created_at = timezone.now()
+                        item.save()
+                        Audit.objects.create(actor=request.user.pk, action="rule_update", target=item.pk)
+                if not form.errors:
+                    return redirect(filtered_url("category-detail", category_id=category.pk))
         else:
             form = CategoryForm(data, instance=category)
             rules_form = category_rules(data, category)
             if data is not None and form.is_valid():
                 needs_rules = form.cleaned_data["mode"] in {"custom", "rules"}
-                if not needs_rules or rules_form.is_valid():
-                    if form.cleaned_data['match_mode'] == 'priority' and needs_rules:
-                        selected = {f.instance.pk for f in rules_form.forms if f.cleaned_data.get('enabled') and not f.cleaned_data.get('DELETE')}
-                        required = {form.cleaned_data['leader'], form.cleaned_data['supporter']}
-                        if not required <= selected:
-                            form.add_error(None, 'Ведущий и подтверждающий детекторы должны остаться включёнными.')
-                    if not form.errors:
-                        row = save_category(request.user, form, rules_form if needs_rules else None)
-                        return redirect(filtered_url("category-detail", category_id=row.pk))
+                if (not needs_rules or rules_form.is_valid()) and priority_rules_valid(form, rules_form if needs_rules else None):
+                    row = save_category(request.user, form, rules_form if needs_rules else None)
+                    return redirect(filtered_url("category-detail", category_id=row.pk))
     rows = Category.objects.order_by("group_name", "name")
     rows = rows.exclude(pk__in=LEGACY_ALIASES).exclude(mode="label")
     if kind == "system":
@@ -260,7 +278,7 @@ def category_picker_add(request):
         needs_rules = form.cleaned_data["mode"] in {"custom", "rules"}
         if not form.cleaned_data["active"]:
             form.add_error("active", "Для выбора в разметке категория должна быть активной")
-        elif not needs_rules or rules.is_valid():
+        elif (not needs_rules or rules.is_valid()) and priority_rules_valid(form, rules if needs_rules else None):
             row = save_category(request.user, form, rules if needs_rules else None)
             response = HttpResponse(status=204)
             response["HX-Trigger"] = json.dumps({"mice:category-created": {"id": row.pk, "name": row.name,

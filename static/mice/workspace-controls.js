@@ -176,6 +176,10 @@
       group.dataset.ready = 'true';
       const total = group.querySelector('[name$="-TOTAL_FORMS"]');
       const button = group.querySelector('[data-add-rule]');
+      const scope = group.closest('[data-category-tabs], .category-create');
+      const priority = scope && scope.querySelector('[data-priority-fields]');
+      const matchMode = scope && scope.querySelector('select[name$="match_mode"]');
+      const activeCount = group.querySelector('[data-active-rule-count]');
       group.querySelectorAll('.category-rule-form').forEach(details => {
         const deleted = details.querySelector('[name$="-DELETE"]');
         if (!deleted || !deleted.checked) return;
@@ -186,13 +190,19 @@
         details.querySelector('[data-edit-rule]').hidden = true;
       });
       group.addEventListener('click', event => {
-        const action = event.target.closest('[data-delete-rule], [data-undo-rule], [data-edit-rule]');
+        const action = event.target.closest('[data-delete-rule], [data-undo-rule], [data-edit-rule], [data-toggle-rule]');
         if (!action) return;
         event.preventDefault(); event.stopPropagation();
         const details = action.closest('.category-rule-form');
         const panel = details.closest('[role="tabpanel"]');
         const top = panel ? panel.scrollTop : 0;
-        if (action.hasAttribute('data-edit-rule')) {
+        if (action.hasAttribute('data-toggle-rule')) {
+          const enabled = details.querySelector('[name$="-enabled"]');
+          if (enabled && !enabled.disabled) {
+            enabled.checked = !enabled.checked;
+            enabled.dispatchEvent(new Event('change', {bubbles: true}));
+          }
+        } else if (action.hasAttribute('data-edit-rule')) {
           details.open = !details.open;
         } else {
           const checkbox = details.querySelector('[name$="-DELETE"]');
@@ -217,13 +227,32 @@
       });
       const refresh = () => {
         const forms = [...group.querySelectorAll('.category-rule-form')];
-        let count = 0;
+        let count = 0, active = 0;
+        const eligible = [];
         forms.forEach(details => {
           const editor = details.querySelector('[data-structured-rule]');
           const value = suffix => editor.querySelector('[name$="' + suffix + '"]').value;
           const title = value('title');
           const deleted = editor.querySelector('[name$="-DELETE"]');
-          if (title.trim() && !(deleted && deleted.checked)) count++;
+          const enabled = editor.querySelector('[name$="-enabled"]');
+          const live = !(deleted && deleted.checked);
+          const isActive = Boolean(live && enabled && enabled.checked);
+          const toggle = details.querySelector('[data-toggle-rule]');
+          if (toggle) {
+            toggle.hidden = !live;
+            toggle.setAttribute('aria-checked', String(isActive));
+            toggle.setAttribute('aria-label', (isActive ? 'Выключить ' : 'Включить ') + (title || 'правило'));
+            toggle.title = isActive ? 'Правило включено' : 'Правило выключено';
+          }
+          details.toggleAttribute('data-inactive-rule', live && !isActive);
+          if (title.trim() && live) {
+            count++;
+            if (isActive) {
+              active++;
+              const id = editor.querySelector('input[name$="-id"]');
+              if (id && id.value) eligible.push([id.value, title]);
+            }
+          }
           details.querySelector('[data-rule-title]').textContent = title || 'Новое правило';
           const kinds = {keywords: 'Ключевые слова', regex: 'Регулярное выражение', reference: 'Эталонные документы', ml: 'Модель машинного обучения', horizon: 'Horizon Zero-shot', llm: 'Внешняя LLM'};
           const terms = [...editor.querySelectorAll('[data-term-row] input[name$="_text"]')].filter(input => input.value.trim()).length;
@@ -234,10 +263,36 @@
         const tabs = group.closest('[data-category-tabs]');
         const badge = tabs && tabs.querySelector('[data-rule-count]');
         if (badge) badge.textContent = '(' + count + ')';
+        if (activeCount) activeCount.textContent = 'Активных: ' + active + ' из ' + count;
+        if (priority && matchMode) {
+          const show = matchMode.value === 'priority';
+          priority.hidden = !show;
+          priority.querySelectorAll('input, select').forEach(field => { field.disabled = !show; });
+          let conflict = false;
+          const selectors = priority.querySelectorAll('select');
+          selectors.forEach(select => {
+            const previous = select.value;
+            select.replaceChildren(new Option('— Выберите правило —', ''));
+            eligible.forEach(([id, title]) => select.add(new Option(title, id)));
+            if (eligible.some(([id]) => id === previous)) select.value = previous;
+            else if (previous && show) conflict = true;
+            select.required = show;
+          });
+          const warning = priority.querySelector('[data-priority-warning]');
+          if (warning) {
+            const missing = [...selectors].some(select => !select.value);
+            warning.hidden = !show || (!conflict && !missing && eligible.length >= 2);
+            warning.textContent = eligible.length < 2
+              ? 'Для приоритетного обнаружения нужны два включённых сохранённых правила.'
+              : 'Выберите два разных включённых правила. Отключённые или удалённые правила недоступны.';
+          }
+        }
         button.disabled = Number(total.value) >= Number(group.dataset.ruleLimit || 30);
       };
       group.addEventListener('input', refresh);
       group.addEventListener('change', refresh);
+      if (matchMode) matchMode.addEventListener('change', refresh);
+      if (priority) priority.addEventListener('change', refresh);
       group.addEventListener('toggle', event => {
         if (!event.target.matches('.category-rule-form') || !event.target.open) return;
         if (event.target.hasAttribute('data-deleted')) event.target.open = false;

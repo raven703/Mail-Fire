@@ -235,3 +235,19 @@ label :is(input, select, textarea) { color: var(--text); }
 @media (prefers-reduced-motion: reduce) {
   .settings-field-switch input[type="checkbox"]::after { transition: none; }
 }
+
+/* Category rule activity: the existing form checkbox remains authoritative. */
+[data-priority-fields] { display: contents; }
+[data-priority-fields][hidden], .rule-enabled-switch[hidden] { display: none; }
+.category-rule-form[data-inactive-rule] > summary [data-rule-title],
+.category-rule-form[data-inactive-rule] > summary [data-rule-meta] { opacity: .6; }
+.rule-enabled-switch {
+  flex: 0 0 36px; width: 36px; min-width: 36px; height: 20px; min-height: 20px;
+  padding: 2px; border: 0; border-radius: 999px; background: #858b96;
+  display: inline-flex; align-items: center; justify-content: flex-start;
+}
+.rule-enabled-switch[aria-checked="true"] { background: var(--ui-primary, var(--accent)); }
+.rule-enabled-switch > span {
+  width: 16px; height: 16px; flex: 0 0 16px; background: white; border-radius: 50%;
+}
+.rule-enabled-switch[aria-checked="true"] > span { transform: translateX(16px); }

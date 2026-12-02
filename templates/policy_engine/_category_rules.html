@@ -1,5 +1,6 @@
 <div data-rule-formset data-rule-limit="30">
   {{ rules_form.management_form }}{{ rules_form.non_form_errors }}
+  <p class="muted" data-active-rule-count aria-live="polite"></p>
   {% for rule in rules_form %}
     <details class="ui-disclosure category-rule-form"{% if rule.errors %} open{% endif %}>
       <summary>{% include 'policy_engine/_rule_summary.html' %}</summary>

@@ -8,7 +8,7 @@ from django.views.decorators.http import require_http_methods
 
 from pipeline.services import enqueue
 from policy_engine.catalog_service import PolicyError, mutate, public
-from policy_engine.category_pages import CategoryForm, category_rules, save_category
+from policy_engine.category_pages import CategoryForm, category_rules, priority_rules_valid, save_category
 from records.category_picker import CategoryPicker
 from records.models import Audit, Category, Incident, MailEvent, Policy
 
@@ -95,7 +95,7 @@ def catalog(request):
                     nested_rules = category_rules(bound, nested_category, prefix="nested_rules")
                     if bound is not None and nested_form.is_valid():
                         needs_rules = nested_form.cleaned_data["mode"] in {"custom", "rules"}
-                        if not needs_rules or nested_rules.is_valid():
+                        if (not needs_rules or nested_rules.is_valid()) and priority_rules_valid(nested_form, nested_rules if needs_rules else None):
                             row = save_category(request.user, nested_form, nested_rules if needs_rules else None)
                             if creating:
                                 body["categories"].append(row.pk)

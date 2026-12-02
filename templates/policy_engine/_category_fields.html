@@ -2,12 +2,15 @@
 <div class="ui-form-grid">
   {% include 'ui/field.html' with field=form.name label='Название категории' field_class='ui-span-full' %}
   {% include 'ui/field.html' with field=form.group_name label='Группа' %}
-  {% include 'ui/field.html' with field=form.match_mode label='Объединение детекторов' %}
+  {% include 'ui/field.html' with field=form.match_mode label='Объединение результатов обнаружения' %}
+  <div data-priority-fields{% if form.match_mode.value != 'priority' %} hidden{% endif %}>
   {% include 'ui/field.html' with field=form.leader %}
   {% include 'ui/field.html' with field=form.supporter %}
   {% include 'ui/field.html' with field=form.upper %}
   {% include 'ui/field.html' with field=form.lower %}
   {% include 'ui/field.html' with field=form.support_threshold %}
+  <p class="muted ui-span-full" data-priority-warning role="status" hidden></p>
+  </div>
   {% include 'ui/field.html' with field=form.description label='Описание' field_class='ui-span-full ui-field-description' %}
   {% include 'ui/field.html' with field=form.mode label='Режим обнаружения' %}
   {% if form.confirm_distinct %}<label>{{ form.confirm_distinct }} {{ form.confirm_distinct.label }}{{ form.confirm_distinct.errors }}</label>{% endif %}
