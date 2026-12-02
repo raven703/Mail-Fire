@@ -48,3 +48,13 @@ def test_landlock_invalid_setting_fails_closed(monkeypatch, tmp_path):
     monkeypatch.setenv("MICE_LANDLOCK_ENABLED", "typo")
     with pytest.raises(ValueError, match="must be true or false"):
         analysis_isolation.confine(str(tmp_path))
+
+
+def test_compatibility_helper_preserves_json_and_network_denial(monkeypatch):
+    from app.sandbox import local_call
+
+    monkeypatch.setenv("MICE_LANDLOCK_ENABLED", "false")
+    monkeypatch.setenv("DATABASE_URL", "must-not-escape")
+    result = local_call("probe", b"", isolated=True)
+    assert result["network_denied"] is True
+    assert result["database_secret"] is None
