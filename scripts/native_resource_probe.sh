@@ -40,7 +40,7 @@ case "$mode" in
         case "$service" in ''|*[!a-z0-9-]*) exit 1 ;; esac
         # PostgreSQL's root healthcheck creates the sticky sample directory.
         # The reader mounts it read-only. Sandbox containers have no mount.
-        if [ "$service" = db ] && [ ! -d "$metrics_dir" ]; then
+        if [ "$service" = db ]; then
             mkdir -p "$metrics_dir" && chmod 1777 "$metrics_dir" || exit 1
         fi
         tmp=$(mktemp "$metrics_dir/.$service.XXXXXX") || exit 1

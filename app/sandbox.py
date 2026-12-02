@@ -137,7 +137,7 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
     ).encode()
     with tempfile.TemporaryDirectory(prefix="mailfire-parser-") as directory:
         env = {
-            "MICE_LANDLOCK_ENABLED": os.environ.get("MICE_LANDLOCK_ENABLED", "true"),
+            "MICE_LANDLOCK_ALLOW_FALLBACK": os.environ.get("MICE_LANDLOCK_ALLOW_FALLBACK", "false"),
             "PATH": os.path.dirname(sys.executable) + ":/usr/local/bin:/usr/bin:/bin",
             "HOME": directory,
             "TMPDIR": directory,
@@ -210,11 +210,22 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
 
 
 def main():
+    # Keep stdout exclusively for the JSON protocol, including native library
+    # diagnostics emitted to file descriptor 1 during processing.
+    sys.stdout.flush()
+    protocol_fd = os.dup(1)
+    with os.fdopen(protocol_fd, "w", encoding="utf-8") as protocol:
+        os.dup2(2, 1)
+        _main(protocol)
+
+
+def _main(protocol):
     request = json.loads(sys.stdin.buffer.read(70 * 1024**2))
     isolated = os.environ.get('MICE_ISOLATED_HELPER') == 'true'
+    landlock_active = None
     if isolated:
         from app.analysis_isolation import confine
-        confine(os.getcwd())
+        landlock_active = confine(os.getcwd())
     restrict(scan=request.get("operation") in {"scan", "scan_configured", "extract", "secrets"}, unified=isolated)
     data = base64.b64decode(request["data"], validate=True)
     try:
@@ -231,6 +242,7 @@ def main():
                     sensitive[path] = Path(path).exists()
                 output = {
                     "network_denied": True,
+                    "landlock_active": landlock_active,
                     "database_secret": os.getenv("DATABASE_URL"),
                     "sensitive_paths": sensitive,
                     "uid": os.getuid(),
@@ -307,7 +319,7 @@ def main():
     encoded = json.dumps(output)
     if len(encoded.encode()) > settings().parser_response_bytes:
         raise ValueError("Parser response limit")
-    sys.stdout.write(encoded)
+    protocol.write(encoded)
 
 
 if __name__ == "__main__":

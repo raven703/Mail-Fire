@@ -87,10 +87,15 @@ def preflight():
                 tempfile.tempdir = directory
                 from app.analysis_isolation import confine
                 from app.sandbox import restrict
-                confine(directory)
+                active = confine(directory)
                 restrict(scan=True, unified=True, analysis=True)
+                os.write(2, b"Landlock preflight: active\n" if active else
+                         b"Landlock preflight: unavailable; reduced isolation\n")
                 os._exit(0)
-            except BaseException:
+            except BaseException as exc:
+                # Do not log request content or arbitrary exception messages.
+                os.write(2, ("Sandbox isolation preflight failed: %s errno=%s\n" %
+                             (type(exc).__name__, getattr(exc, "errno", None))).encode())
                 os._exit(1)
         _, status = os.waitpid(pid, 0)
         if os.waitstatus_to_exitcode(status) != 0:
