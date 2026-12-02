@@ -1,6 +1,7 @@
 """Filesystem confinement for concurrently running mail sandboxes (Linux Landlock).
 
-Fail closed when the host or container policy does not support ABI 3.
+Fail closed by default when the host or container policy does not support ABI 3.
+Explicit administrator opt-out is intended only for compatibility deployments.
 No sibling request directory, broker socket path, or arbitrary /proc access.
 """
 import ctypes
@@ -8,6 +9,7 @@ import errno
 import os
 import platform
 import stat
+import warnings
 
 # Linux generic syscall numbers on the supported container architectures.
 CREATE, ADD, RESTRICT = 444, 445, 446
@@ -29,6 +31,12 @@ class PathRule(ctypes.Structure):
 
 
 def confine(directory):
+    mode = os.environ.get("MICE_LANDLOCK_ENABLED", "true").strip().lower()
+    if mode == "false":
+        warnings.warn("MICE Landlock explicitly disabled: per-request filesystem isolation is unavailable", RuntimeWarning, stacklevel=2)
+        return
+    if mode != "true":
+        raise ValueError("MICE_LANDLOCK_ENABLED must be true or false")
     if platform.machine() not in {"x86_64", "aarch64"}:
         raise RuntimeError("Unsupported Landlock architecture")
     lib = ctypes.CDLL(None, use_errno=True)
