@@ -8,6 +8,7 @@
   <nav class="tabs" aria-label="Разделы диагностики">
     {% for key, title in tabs %}<a href="?tab={{ key }}"{% if key == tab %} aria-current="page"{% endif %}>{{ title }}</a>{% endfor %}
   </nav>
+  {% if messages %}{% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}{% endif %}
   <div id="monitor-live"{% if tab == 'queues' %} hx-get="?tab=queues" hx-trigger="every 30s" hx-target="this" hx-select="#monitor-live" hx-swap="outerHTML"{% endif %}>
     {% if monitor.parser_degradation.total %}
     <section aria-label="Деградация parser">
