@@ -1,0 +1,23 @@
+# Only application files are refreshed; dependencies/models stay in the local seed.
+# Build with --network=none --pull=false and a locally inspected BASE_IMAGE ID.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+ARG SOURCE_REVISION
+LABEL org.opencontainers.image.revision=${SOURCE_REVISION}
+USER root
+# Remove obsolete source files too, without touching .venv or model directories.
+RUN rm -rf /app/app /app/mice /app/identity /app/records /app/pipeline \
+    /app/policy_engine /app/templates /app/static /app/config /app/scripts
+COPY app /app/app
+COPY mice /app/mice
+COPY identity /app/identity
+COPY records /app/records
+COPY pipeline /app/pipeline
+COPY policy_engine /app/policy_engine
+COPY templates /app/templates
+COPY static /app/static
+COPY config /app/config
+COPY scripts /app/scripts
+COPY manage.py pyproject.toml requirements.*.lock /app/
+ARG RUNTIME_USER=10001:10001
+USER ${RUNTIME_USER}
