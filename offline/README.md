@@ -32,8 +32,19 @@ Its native worker uses the existing MICE FastEmbed/pgvector architecture. A new
 Semantic image is built without network from local wheels only when necessary.
 No PyTorch/CUDA/OCR reinstall or unrelated image rebuild occurs. Horizon is cached
 by content, packaged once as a read-only bind mount at /opt/horizon; Semantic's
-fastembed HF cache is embedded once under /opt/embedding-models. No training base
-models are required by the self-contained RuBERT/SetFit inference artifacts.
+fastembed HF cache is embedded once under /opt/embedding-models. RuBERT and
+SetFit base checkpoints are mandatory for a complete deployment, including
+when inference artifacts contain their own weights. The builder checks real
+mounts and local data/models, offline-models, models and optional-models
+directories, even when the working mount is empty. Explicit local overrides:
+MICE_OFFLINE_RUBERT_DIR, MICE_OFFLINE_SETFIT_DIR, MICE_OFFLINE_HORIZON_DIR.
+A complete shared RuBERT/SentenceTransformer checkpoint is packaged once and
+mounted read-only at both /opt/neural-models/rubert and /opt/neural-models/setfit.
+The manifest records checksums and portable directories. No download is performed;
+missing weights/tokenizer/pooling metadata fail the build. Only allowlisted model
+files are copied, not training datasets or cache contents.
+The historical horizon-pr39-assets/checkpoint location is also discovered;
+existing Horizon revision/hash checks still apply.
 
 Every image has a separate release tag and full ID in manifest.json. Configuration
 export uses PostgreSQL REPEATABLE READ READ ONLY. Only categories/rules/policies,
