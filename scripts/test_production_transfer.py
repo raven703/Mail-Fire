@@ -47,6 +47,35 @@ class ProductionTransferTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'MICE_RABBIT_PASSWORD'):
             bundle.validate_production_secrets(config)
 
+    def test_production_dns_name_keeps_local_healthchecks(self):
+        self.assertEqual(bundle.production_allowed_hosts('MICE.Example.Internal.'),
+                         'localhost,127.0.0.1,mice.example.internal')
+        for invalid in ('*', '.example.internal', 'https://mice.example.internal',
+                        'mice.example.internal:8080', 'a/b', 'a..b'):
+            with self.assertRaises(ValueError):
+                bundle.production_allowed_hosts(invalid)
+
+    def test_dns_prompt_and_explicit_argument(self):
+        args = argparse.Namespace(domain=None, set=[])
+        with patch.object(bundle.sys.stdin, 'isatty', return_value=True), \
+             patch('builtins.input', return_value='mice.example.internal'):
+            bundle.configure_production_domain(args)
+        self.assertEqual(args.set, ['DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,mice.example.internal'])
+        args = argparse.Namespace(domain='mice.prod.internal', set=[])
+        with patch('builtins.input', side_effect=AssertionError('unexpected prompt')):
+            bundle.configure_production_domain(args)
+        self.assertEqual(args.set, ['DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,mice.prod.internal'])
+
+    def test_dns_noninteractive_and_explicit_override(self):
+        args = argparse.Namespace(domain=None, set=[])
+        with patch.object(bundle.sys.stdin, 'isatty', return_value=False), \
+             patch('builtins.input', side_effect=AssertionError('unexpected prompt')):
+            bundle.configure_production_domain(args)
+        self.assertEqual(args.set, [])
+        args = argparse.Namespace(domain=None, set=['DJANGO_ALLOWED_HOSTS=localhost,custom.internal'])
+        bundle.configure_production_domain(args)
+        self.assertEqual(args.set, ['DJANGO_ALLOWED_HOSTS=localhost,custom.internal'])
+
     def test_running_image_id_must_match_local_tag(self):
         config = {'services': {'web': {'image': 'mice-runtime:current'}}}
         container = {'Config': {'Labels': {'com.docker.compose.service': 'web'}},
