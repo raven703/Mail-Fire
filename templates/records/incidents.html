@@ -1,7 +1,8 @@
 {% extends 'identity/base.html' %}
 {% block body %}
 <main>
-  <header class="ui-page-header"><h1>Инциденты</h1>{% include 'records/_global_period.html' %}</header>
+  <header class="ui-page-header"><h1>Инциденты</h1>{% if not my_work %}{% include 'records/_global_period.html' %}{% else %}<span class="muted">Все даты</span>{% endif %}</header>
+  {% if perms.identity.investigate %}<nav class="tabs" aria-label="Инциденты в работе"><a href="{% url 'incidents-page' %}"{% if not my_work %} aria-current="page"{% endif %}>Все инциденты</a><a href="{% url 'incidents-page' %}?scope=mine"{% if my_work %} aria-current="page"{% endif %}>Мои в работе</a></nav>{% endif %}
   <section>
     {% include 'ui/filter_bar.html' with layout='ui-filter-grid' fields_template='records/_incident_filter_fields.html' %}
     <div class="incident-table">
