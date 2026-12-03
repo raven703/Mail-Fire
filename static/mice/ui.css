@@ -51,11 +51,17 @@ label :is(input, select, textarea) { color: var(--text); }
 .ui-data-table td { overflow-wrap: anywhere; }
 .ui-data-table tbody tr:hover { background: var(--selected); }
 .ui-data-table .ui-nowrap { white-space: nowrap; }
-.ui-data-table--incidents { table-layout: fixed; min-width: 900px; }
-.ui-data-table--incidents th:first-child { width: 23%; }
+.ui-data-table--incidents { table-layout: auto; min-width: 1050px; }
+.ui-data-table--incidents .incident-title-column { width: 22%; }
+.ui-data-table--incidents .incident-address-column { width: 18%; }
+.ui-data-table--incidents .incident-category-column { width: 18%; }
 .ui-data-table--incidents th:last-child { width: 135px; }
 .ui-data-table--incidents :is(th:nth-last-child(2), th:nth-last-child(3)) { width: 105px; }
-.ui-data-table--incidents :is(.incident-subject, .table-secondary, .category-tag) { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.ui-data-table--incidents td,
+.ui-data-table--incidents :is(.incident-subject, .table-secondary, .category-tag) { max-width: 100%; white-space: normal; overflow-wrap: normal; word-break: normal; }
+.ui-data-table--incidents .sender-copy { min-width: 120px; }
+.ui-data-table--incidents .sender-copy :is(strong, .table-secondary) { white-space: nowrap; }
+.ui-data-table--incidents .incident-assignee { white-space: nowrap; }
 .pagination { display: flex; align-items: center; justify-content: end; flex-wrap: wrap; gap: var(--ui-space-2); padding: var(--ui-space-3) 0 0; font-size: 12px; }
 .pagination-summary { margin-right: auto; color: var(--muted); }
 .badge { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 4px 8px; font-size: 11px; font-weight: 550; white-space: nowrap; background: var(--selected); }
@@ -300,10 +306,14 @@ label :is(input, select, textarea) { color: var(--text); }
   .priority-rules, .priority-thresholds { grid-template-columns: minmax(0, 1fr); }
 }
 
-.ui-data-table--incidents .incident-claim-column { width: 112px; }
-.incident-claim-cell { white-space: nowrap; }
-.incident-claim-cell input { vertical-align: middle; margin-right: 4px; }
-.incident-claim-cell .incident-claim-button { font-size: 11px; padding: 3px 6px; min-height: 26px; }
+.ui-data-table--incidents .incident-select-column { width: 36px; }
+.ui-data-table--incidents .incident-select-cell { width: 36px; text-align: center; }
+.incident-select-cell input { vertical-align: middle; margin: 0; }
+.incident-heading { min-width: 0; width: 100%; }
+.incident-detail-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.incident-detail-toolbar form { margin: 0; padding: 0; border: 0; background: transparent; }
+.incident-detail-toolbar :is(button, .action-button) { min-height: 34px; padding: 6px 10px; font-size: 12px; white-space: nowrap; }
+.incident-detail-toolbar .detail-back { flex: 0 0 34px; }
 
 /* Return to the exact previous analyst workspace view. */
 .detail-back { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 32px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); text-decoration: none; }

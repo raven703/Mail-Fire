@@ -30,6 +30,50 @@ class PR58HTTPTests(TestCase):
         self.row = make_incident(1)
         login(self.client, self.actor)
 
+    def test_incident_list_selection_and_assignee_layout(self):
+        response = self.client.get('/incidents/')
+        html = response.content.decode()
+        body = html.split('<tbody>')[1].split('</tbody>')[0]
+        cells = body.split('<td')[1:]
+        self.assertIn('name="incident_ids"', cells[0])
+        self.assertIn('incident-subject', cells[1])
+        self.assertNotIn('Не назначен', cells[1])
+        self.assertIn('incident-assignee', cells[-2])
+        self.assertIn('Не назначен', cells[-2])
+        self.assertContains(response, 'Взять выбранные в работу')
+        self.assertContains(response, 'clickable unread-row')
+        self.assertContains(response, 'data-open-row')
+        self.assertNotContains(response, 'single_incident')
+        self.assertNotContains(response, 'incident-claim-column')
+        self.assertNotContains(response, '>В работу</th>')
+        self.client.post('/incidents/claim/', {'incident_ids': [self.row.pk]})
+        response = self.client.get('/incidents/')
+        body = response.content.decode().split('<tbody>')[1].split('</tbody>')[0]
+        self.assertNotIn('name="incident_ids"', body)
+        status = body.split('incident-assignee')[1]
+        self.assertIn(self.actor.username, status)
+        self.assertFalse(ReadReceipt.objects.exists())
+
+    def test_incident_actions_only_in_header_toolbar(self):
+        response = self.client.get(f'/incidents/{self.row.pk}/')
+        html = response.content.decode()
+        header = html.split('class="incident-heading"')[1].split('</header>')[0]
+        self.assertIn('incident-detail-toolbar', header)
+        self.assertIn('data-workspace-back', header)
+        for label in ('Взять в работу', 'Назначить аналитика', 'Изменить решение'):
+            self.assertIn(label, header)
+            self.assertEqual(html.count(label), 1)
+        self.assertNotContains(response, 'incident-actions-panel')
+        self.assertEqual(self.client.post(f'/incidents/{self.row.pk}/', {'action': 'claim'}).status_code, 302)
+        response = self.client.get(f'/incidents/{self.row.pk}/')
+        self.assertNotContains(response, 'Взять в работу')
+        observer = User.objects.create_user('layout-observer', role='observer')
+        login(self.client, observer)
+        response = self.client.get(f'/incidents/{self.row.pk}/')
+        self.assertContains(response, 'data-workspace-back')
+        self.assertNotContains(response, '?edit=assignee')
+        self.assertNotContains(response, '?edit=decision')
+
     def test_bulk_claim_count_filters_and_receipts(self):
         closed, occupied = make_incident(2), make_incident(3)
         closed.status = 'CLOSED'
