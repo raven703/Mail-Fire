@@ -51,11 +51,17 @@ label :is(input, select, textarea) { color: var(--text); }
 .ui-data-table td { overflow-wrap: anywhere; }
 .ui-data-table tbody tr:hover { background: var(--selected); }
 .ui-data-table .ui-nowrap { white-space: nowrap; }
-.ui-data-table--incidents { table-layout: fixed; min-width: 900px; }
-.ui-data-table--incidents th:first-child { width: 23%; }
-.ui-data-table--incidents th:last-child { width: 135px; }
-.ui-data-table--incidents :is(th:nth-last-child(2), th:nth-last-child(3)) { width: 105px; }
-.ui-data-table--incidents :is(.incident-subject, .table-secondary, .category-tag) { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.ui-data-table--incidents { table-layout: auto; min-width: 1050px; }
+.ui-data-table--incidents .incident-title-column { width: 22%; }
+.ui-data-table--incidents .incident-address-column { width: 18%; }
+.ui-data-table--incidents .incident-category-column { width: 18%; }
+.ui-data-table--incidents .incident-date-column { width: 135px; }
+.ui-data-table--incidents :is(th:last-child, th:nth-last-child(2)) { width: 105px; }
+.ui-data-table--incidents td,
+.ui-data-table--incidents :is(.incident-subject, .table-secondary, .category-tag) { max-width: 100%; white-space: normal; overflow-wrap: normal; word-break: normal; }
+.ui-data-table--incidents .sender-copy { min-width: 120px; }
+.ui-data-table--incidents .sender-copy :is(strong, .table-secondary) { white-space: nowrap; }
+.ui-data-table--incidents .incident-assignee { white-space: nowrap; }
 .pagination { display: flex; align-items: center; justify-content: end; flex-wrap: wrap; gap: var(--ui-space-2); padding: var(--ui-space-3) 0 0; font-size: 12px; }
 .pagination-summary { margin-right: auto; color: var(--muted); }
 .badge { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 4px 8px; font-size: 11px; font-weight: 550; white-space: nowrap; background: var(--selected); }
@@ -237,7 +243,7 @@ label :is(input, select, textarea) { color: var(--text); }
 }
 
 /* Category rule activity: the existing form checkbox remains authoritative. */
-[data-priority-fields] { display: contents; }
+[data-priority-fields] { display: block; }
 [data-priority-fields][hidden], .rule-enabled-switch[hidden] { display: none; }
 .category-rule-form[data-inactive-rule] > summary [data-rule-title],
 .category-rule-form[data-inactive-rule] > summary [data-rule-meta] { opacity: .6; }
@@ -251,6 +257,23 @@ label :is(input, select, textarea) { color: var(--text); }
   width: 16px; height: 16px; flex: 0 0 16px; background: white; border-radius: 50%;
 }
 .rule-enabled-switch[aria-checked="true"] > span { transform: translateX(16px); }
+.rule-enabled-switch:hover:not(:disabled), .rule-enabled-switch:focus-visible { background: #747b87; opacity: 1; }
+.rule-enabled-switch[aria-checked="true"]:hover:not(:disabled),
+.rule-enabled-switch[aria-checked="true"]:focus-visible { background: var(--ui-primary, var(--accent)); opacity: 1; }
+.unread-row > td:first-child { box-shadow: inset 4px 0 0 var(--ui-primary, var(--accent)); }
+.rule-editor-dialog .editor-dialog-header { padding: 10px 18px; }
+.rule-editor-dialog .editor-dialog-header h2 { margin: 0; font-size: 17px; }
+.category-active { display: flex; align-items: center; gap: 7px; margin: 6px 0 0; font-size: 13px; }
+.rule-editor-dialog .editor-dialog-body > [data-category-tabs] > .tabs { padding: 8px 18px 0; }
+.rule-editor-dialog .editor-dialog-body > [data-category-tabs] > [role="tabpanel"] { padding: 10px 18px; }
+.rule-editor-dialog .ui-form-grid { gap: 8px 12px; }
+.rule-editor-dialog .ui-field { gap: 4px; }
+.rule-editor-dialog .category-rule-form { margin-bottom: 5px; }
+.rule-editor-dialog .category-rule-form > summary { min-height: 34px; padding: 5px 9px; gap: 8px; }
+.rule-editor-dialog .category-rule-form .category-rule { padding: 8px 0; gap: 6px; }
+.category-help-dialog { width: min(580px, calc(100vw - 24px)); }
+.category-help-dialog .editor-dialog-body { font-size: 14px; line-height: 1.5; }
+.category-help-dialog p { margin: 0 0 12px; }
 
 
 /* Analyst workspace: native header sorting and compact priority settings. */
@@ -283,13 +306,21 @@ label :is(input, select, textarea) { color: var(--text); }
   .priority-rules, .priority-thresholds { grid-template-columns: minmax(0, 1fr); }
 }
 
-.ui-data-table--incidents .incident-claim-column { width: 112px; }
-.incident-claim-cell { white-space: nowrap; }
-.incident-claim-cell input { vertical-align: middle; margin-right: 4px; }
-.incident-claim-cell .incident-claim-button { font-size: 11px; padding: 3px 6px; min-height: 26px; }
+.ui-data-table--incidents .incident-select-column { width: 36px; }
+.ui-data-table--incidents .incident-select-cell { width: 36px; text-align: center; }
+.incident-select-cell input { vertical-align: middle; margin: 0; }
+.detail-heading { min-width: 0; width: 100%; }
+.detail-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.detail-toolbar form { margin: 0; padding: 0; border: 0; background: transparent; }
+.detail-toolbar :is(button, .action-button) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 6px 10px; font-size: 12px; white-space: nowrap; }
+.detail-toolbar .detail-back { flex: 0 0 34px; }
 
 /* Return to the exact previous analyst workspace view. */
 .detail-back { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 32px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); text-decoration: none; }
 .detail-back:hover { background: var(--selected); color: var(--accent); }
 .detail-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .detail-back svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+.detail-toolbar { margin: 0; padding: 0; }
+.detail-toolbar .detail-back { height: 34px; }
+.detail-toolbar .toolbar-icon { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }

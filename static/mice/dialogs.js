@@ -1,4 +1,12 @@
 (() => {
+  document.addEventListener('click', event => {
+    if (event.target.closest('[data-category-help]')) {
+      document.querySelector('[data-category-help-dialog]').showModal();
+    }
+    if (event.target.closest('[data-help-close]')) {
+      event.target.closest('dialog').close();
+    }
+  });
   function initialize() {
     document.querySelectorAll('dialog[data-editor]').forEach(dialog => {
       if (dialog.open) return;

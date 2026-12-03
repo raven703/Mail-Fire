@@ -2,6 +2,7 @@
 
 import uuid
 
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 from pgvector.django import VectorField
@@ -9,6 +10,24 @@ from pgvector.django import VectorField
 
 def record_id():
     return str(uuid.uuid4())
+
+
+class ReadReceipt(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    message = models.ForeignKey("Message", on_delete=models.CASCADE, null=True)
+    incident = models.ForeignKey("Incident", on_delete=models.CASCADE, null=True)
+    read_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "message"], name="read_receipt_user_message"),
+            models.UniqueConstraint(fields=["user", "incident"], name="read_receipt_user_incident"),
+            models.CheckConstraint(
+                condition=(models.Q(message__isnull=False, incident__isnull=True)
+                           | models.Q(message__isnull=True, incident__isnull=False)),
+                name="read_receipt_one_target",
+            ),
+        ]
 
 
 class SemanticChunk(models.Model):

@@ -5,7 +5,7 @@ from uuid import uuid4
 from django import forms
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import CharField, Q
+from django.db.models import CharField, Exists, OuterRef, Q
 from django.db.models.functions import Cast
 from django.http import FileResponse, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
@@ -14,7 +14,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from identity.models import User
 from policy_engine.service import EvidenceUnavailable, request_evaluation
-from records.models import Attachment, Audit, Category, Comment, Incident, MailEvent, Message, Policy
+from records.models import Attachment, Audit, Category, Comment, Incident, MailEvent, Message, Policy, ReadReceipt
 from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period, date_sort
 
 OPEN_STATUSES = ("NEW", "ASSIGNED", "REVIEW", "REOPENED")
@@ -162,6 +162,8 @@ def incidents(request):
     sort = {"date": "created_at", "risk": "risk"}.get(request.GET.get("sort"), "created_at")
     if request.GET.get("sort") == "sender" and request.user.has_perm("identity.view_originals"):
         sort = "message__sender"
+    rows = rows.annotate(is_read=Exists(ReadReceipt.objects.filter(
+        user=request.user, incident_id=OuterRef("pk"))))
     rows = rows.order_by(("" if request.GET.get("order") == "asc" else "-") + sort, "pk")
     page = Paginator(rows, 50).get_page(request.GET.get("page"))
     can_edit = request.user.has_perm("identity.investigate")
@@ -227,6 +229,8 @@ def incident_detail(request, incident_id):
     if error is not None:
         return error
     row = get_object_or_404(Incident.objects.select_related("message", "assignee_ref", "policy", "event"), pk=incident_id)
+    if request.method == "GET":
+        ReadReceipt.objects.get_or_create(user=request.user, incident=row)
     from records.category_picker import LabelForm
     from records.incident_training import save_incident_example
 
@@ -294,6 +298,8 @@ def message_detail(request, message_id):
     if error is not None:
         return error
     row = get_object_or_404(Message.objects.select_related("content"), pk=message_id)
+    if request.method == "GET":
+        ReadReceipt.objects.get_or_create(user=request.user, message=row)
     error_text = None
     if request.method == "POST":
         try:

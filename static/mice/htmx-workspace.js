@@ -1,6 +1,7 @@
 /* Progressive enhancement: native links/forms remain the no-JS fallback. */
 (() => {
   htmx.config.historyCacheSize = 0;
+  htmx.config.refreshOnHistoryMiss = true;
   htmx.config.allowEval = false;
   htmx.config.allowScriptTags = false;
   // The workspace starts below a sticky toolbar. Scrolling the swap target

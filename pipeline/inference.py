@@ -36,14 +36,16 @@ def route(message, key, *, after_semantic=False, after_horizon=False):
     from pipeline.llm_control import active as llm_active, has_rules
     config = message.content.analysis.get('configuration_snapshot', {}) if getattr(message, 'content', None) else {}
     llm_requested = has_rules(config) and llm_active()
-    kind = "ml.infer" if enabled("ml") else "llm.infer" if llm_requested else None
+    ml_requested = enabled("ml") and config.get("settings", {}).get("detectors", {}).get("ml", True)
+    kind = "ml.infer" if ml_requested else "llm.infer" if llm_requested else None
     if kind:
         from policy_engine.service import request_evaluation
         request_evaluation(message.pk, 'before-inference:' + key)
         model_snapshots = []
-        configured_rules = [r for b in config.get('groups', []) for r in b['rules'] if r['kind'] == 'ml' and r['config'].get('model_sha256')]
+        configured_rules = [r for b in config.get('groups', []) for r in b['rules']
+                            if ml_requested and r['kind'] == 'ml' and r['config'].get('model_sha256')]
         selected_hashes = {r['config']['model_sha256'] for r in configured_rules}
-        if enabled("ml"):
+        if ml_requested:
             candidates = MLModel.objects.all() if selected_hashes else MLModel.objects.filter(active=True)
             for row in candidates.order_by("pk"):
                 data = bytes(row.artifact)

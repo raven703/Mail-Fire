@@ -39,7 +39,7 @@ FORBIDDEN = (
     'records.trainingexample', 'records.mldataset', 'records.ocrtestdocument',
     'records.inferenceartifact', 'records.loginsession', 'pipeline.workitem',
     'pipeline.dispatch', 'pipeline.attempt', 'policy_engine.analysisrevision',
-    'policy_engine.evaluation',
+    'policy_engine.evaluation', 'records.readreceipt',
 )
 
 

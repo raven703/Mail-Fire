@@ -1,4 +1,5 @@
 from unittest import TestCase
+from django.template.loader import render_to_string
 
 from policy_engine.evidence_presentation import (
     combination_display, exact_excerpt_parts, highlighted_body, prediction_display,
@@ -6,6 +7,17 @@ from policy_engine.evidence_presentation import (
 
 
 class EvidencePresentationTests(TestCase):
+    def test_literal_and_context_are_escaped_in_rendered_evidence(self):
+        finding = {'source': 'custom-regex', 'excerpt': '<script>alert(1)</script>',
+                   'original_excerpt': '<script>', 'document_id': 'body'}
+        html = render_to_string('records/_evidence.html', {'findings': [finding]})
+        self.assertIn('&lt;script&gt;', html)
+        self.assertNotIn('<script>', html)
+        self.assertIn('<mark class="evidence-highlight">', html)
+        finding['source'] = 'custom-ml'
+        html = render_to_string('records/_evidence.html', {'findings': [finding]})
+        self.assertNotIn('<mark', html)
+
     def test_priority_uses_historical_names_and_explains_thresholds(self):
         finding = {"combination": {
             "mode": "priority",

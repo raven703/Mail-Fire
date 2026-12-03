@@ -8,6 +8,18 @@ from pipeline.inference import enabled, route
 
 
 class InferenceRoutingTests(SimpleTestCase):
+    def test_database_disabled_ml_does_not_dispatch_with_deployment_enabled(self):
+        message = SimpleNamespace(pk="message", content_id="content", content=SimpleNamespace(
+            analysis={"configuration_snapshot": {"settings": {"detectors": {"ml": False}}}}))
+        with (patch.dict("os.environ", {"MICE_ML_INFERENCE_ENABLED": "true"}, clear=True),
+              patch("pipeline.inference.enqueue") as enqueue,
+              patch("pipeline.inference.MLModel.objects") as models,
+              patch("policy_engine.service.request_evaluation") as evaluate):
+            route(message, "disabled")
+        enqueue.assert_not_called()
+        models.assert_not_called()
+        evaluate.assert_called_once_with("message", "disabled")
+
     def check_ml_completion(self, llm_current):
         from pipeline.inference import run
 

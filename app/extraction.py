@@ -38,7 +38,9 @@ def extract(data, name, depth=0, budget=None, *, use_ocr=True, force_ocr=False):
                     pages.append(text)
                 return (
                     "\n".join(pages),
-                    "PARTIAL" if any(len(t.strip()) < 20 for t in pages) else "ANALYZED",
+                    "PARTIAL" if any(len(t.strip()) < 20 and index + 1 not in
+                                     {p["page"] for p in ocr_pages}
+                                     for index, t in enumerate(pages)) else "ANALYZED",
                     {
                         "ocr_required": any(len(t.strip()) < 20 for t in pages),
                         "pages": len(pages),
@@ -65,7 +67,7 @@ def extract(data, name, depth=0, budget=None, *, use_ocr=True, force_ocr=False):
                     texts.append(text)
                     pages.append(details)
             text = "\n".join(texts)
-            return text, "ANALYZED" if text.strip() else "PARTIAL", {"pages": len(pages), "ocr": pages}
+            return text, "ANALYZED", {"pages": len(pages), "ocr": pages}
         if suffix == ".docx":
             from docx import Document
 

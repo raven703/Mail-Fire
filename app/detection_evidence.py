@@ -90,10 +90,10 @@ def analyze(payload):
             for hit in hits:
                 hit["document_id"] = document["id"]
             findings.extend(hits)
-    unavailable = not payload.get("ml_available") and any(rule.kind == "ml" for bucket in groups for rule in bucket["rules"])
     return {
         "findings": unique_findings(f for f in findings if f["category"] not in disabled),
         "version": VERSION, "normalization": normalization,
-        "engine_errors": [{"engine": "category_ml", "error": "disabled"}] if unavailable else [],
+        # ML is deferred to its own worker, not failed by this deterministic stage.
+        "engine_errors": [],
         "skipped_checks": ["ml", "llm"],
     }
