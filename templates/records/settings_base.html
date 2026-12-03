@@ -1,7 +1,7 @@
-{% extends 'identity/base.html' %}
+{% extends 'identity/base.html' %}{% load versioned_static %}
 {% block body %}
 <main class="management settings-page">
-  {% include 'ui/page_header.html' with title='Настройки' %}
+  {% build_revision as revision %}<header class="ui-page-header"><div class="settings-build-heading"><h1>Настройки</h1><span class="muted build-revision" title="{{ revision }}">{% if revision %}Сборка #{{ revision|slice:':12' }}{% else %}Сборка не указана{% endif %}</span></div></header>
   <div class="settings-layout">
     <nav class="ui-panel settings-navigation" aria-label="Разделы настроек">
       <a href="{% url 'performance-page' %}"{% if request.resolver_match.url_name == 'performance-page' %} aria-current="page"{% endif %}>Производительность</a>
