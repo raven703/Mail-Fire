@@ -1,69 +1,17 @@
 name: mice
-x-resource-config: &resource-config
-  - source: resource-probe
-    target: /run/mice-resource-probe.sh
-x-resource-volume: &resource-volume
-  - resources:/mice-metrics
-x-resource-check: &resource-check
+x-resource-volume: &id006
+- resources:/mice-metrics
+x-resource-check:
   interval: 30s
   timeout: 5s
   retries: 3
-x-worker: &worker
-  image: mice-security-pr50-runtime:ubuntu26.04
-  build:
-    context: .
-    dockerfile: Dockerfile.django
-  environment: &runtime-env
-    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
-    MICE_DB_NAME: mice
-    MICE_DB_USER: mice
-    MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
-    MICE_DB_HOST: db
-    MICE_DB_PORT: 5432
-    ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
-    MICE_PARSER_URL: http://parser:8090
-    MICE_OCR_PARSER_URL: http://ocr-parser:8090
-    MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
-    MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
-    MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
-    MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
-    MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
-    MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
-    MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
-    MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
-    MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
-    MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
-    MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
-    MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
-    MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
-    MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
-    MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
-    MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
-    MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
-    MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
-    MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
-    MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
-    MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
-  command: [python, -m, pipeline.worker]
-  configs: *resource-config
-  volumes: *resource-volume
-  read_only: true
-  tmpfs: ["/tmp:size=64m,noexec,nosuid"]
-  cap_drop: [ALL]
-  security_opt: [no-new-privileges:true]
-  restart: unless-stopped
-  depends_on:
-    migrate:
-      condition: service_completed_successfully
-    rabbitmq:
-      condition: service_healthy
 services:
-  parser: &parser
-    image: mice-security-pr50-parser:ubuntu26.04
-    build:
-      context: .
-      dockerfile: Dockerfile.django-parser
-    command: [python, -m, app.parser_service]
+  parser:
+    image: mice-parser:${MICE_IMAGE_REVISION:?set built Git revision}
+    command: &id001
+    - python
+    - -m
+    - app.parser_service
     environment:
       OCR_BACKEND: disabled
       MICE_LANDLOCK_ALLOW_FALLBACK: ${MICE_LANDLOCK_ALLOW_FALLBACK:-false}
@@ -75,75 +23,112 @@ services:
       MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
       MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
       MAX_EXPANDED_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
-    configs: *resource-config
-    networks: [parsing, ocr-parsing]
+    networks:
+    - parsing
+    - ocr-parsing
     read_only: true
-    tmpfs: ['/tmp:size=256m,noexec,nosuid']
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    tmpfs: &id002
+    - /tmp:size=256m,noexec,nosuid
+    cap_drop: &id003
+    - ALL
+    security_opt: &id004
+    - no-new-privileges:true
     pids_limit: 96
     init: true
     mem_limit: 3g
     cpus: 2
     restart: unless-stopped
-    healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8090/health')"]
+    healthcheck: &id005
+      test:
+      - CMD
+      - python
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://localhost:8090/health')
       interval: 5s
       timeout: 3s
       retries: 12
+    pull_policy: never
   ocr-parser:
-    <<: *parser
-    image: mice-security-pr50-ocr:ubuntu26.04
-    build:
-      context: .
-      dockerfile: Dockerfile.django-ocr
+    image: mice-ocr:${MICE_IMAGE_REVISION:?set built Git revision}
+    command: *id001
     environment:
       OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
       MICE_LANDLOCK_ALLOW_FALLBACK: ${MICE_LANDLOCK_ALLOW_FALLBACK:-false}
-    networks: [ocr-parsing]
+    networks:
+    - ocr-parsing
+    read_only: true
+    tmpfs: *id002
+    cap_drop: *id003
+    security_opt: *id004
+    pids_limit: 96
+    init: true
+    mem_limit: 3g
+    cpus: 2
+    restart: unless-stopped
+    healthcheck: *id005
+    pull_policy: never
   ocr-surya:
-    profiles: [ocr-surya]
-    image: mice-security-pr50-surya:0.24.0-loopback
-    build:
-      context: .
-      dockerfile: surya/Dockerfile.update
-      additional_contexts:
-        surya_packages: ${MICE_SURYA_PACKAGE_CACHE:-/home/user/mice-surya-pdf-results/document-packages}
-    command: [python, -m, app.parser_service]
-    user: '10001:10001'
+    profiles:
+    - ocr-surya
+    image: mice-surya:${MICE_IMAGE_REVISION:?set built Git revision}
+    command:
+    - python
+    - -m
+    - app.parser_service
+    user: 10001:10001
     network_mode: none
     environment:
       OCR_BACKEND: surya
       MICE_LANDLOCK_ALLOW_FALLBACK: ${MICE_LANDLOCK_ALLOW_FALLBACK:-false}
       MICE_SURYA_LOOPBACK_ONLY: '1'
       MICE_PARSER_UNIX_SOCKET: /run/surya/parser.sock
-    volumes: [surya-ipc:/run/surya]
+    volumes:
+    - surya-ipc:/run/surya
     read_only: true
-    tmpfs: ['/tmp:size=1g,noexec,nosuid']
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    tmpfs:
+    - /tmp:size=1g,noexec,nosuid
+    cap_drop:
+    - ALL
+    security_opt:
+    - no-new-privileges:true
     pids_limit: 256
     mem_limit: ${MICE_SURYA_MEMORY:-6g}
     cpus: ${MICE_SURYA_CPUS:-2}
     restart: unless-stopped
     healthcheck:
-      test: [CMD, python, -c, "from app.surya_gateway import Connection; c=Connection('localhost',timeout=3); c.request('GET','/health?provider=surya'); assert c.getresponse().status == 200"]
+      test:
+      - CMD
+      - python
+      - -c
+      - from app.surya_gateway import Connection; c=Connection('localhost',timeout=3);
+        c.request('GET','/health?provider=surya'); assert c.getresponse().status ==
+        200
       interval: 10s
       timeout: 5s
       retries: 12
+    pull_policy: never
   ocr-surya-gateway:
-    profiles: [ocr-surya]
-    image: mice-security-pr50-surya:0.24.0-loopback
-    user: '10001:10001'
-    command: [python, -m, app.surya_gateway]
-    volumes: [surya-ipc:/run/surya:ro]
+    profiles:
+    - ocr-surya
+    image: mice-surya:${MICE_IMAGE_REVISION:?set built Git revision}
+    user: 10001:10001
+    command:
+    - python
+    - -m
+    - app.surya_gateway
+    volumes:
+    - surya-ipc:/run/surya:ro
     networks:
       ocr-parsing:
-        aliases: [ocr-surya]
+        aliases:
+        - ocr-surya
     read_only: true
-    tmpfs: ['/tmp:size=64m,noexec,nosuid']
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    tmpfs:
+    - /tmp:size=64m,noexec,nosuid
+    cap_drop:
+    - ALL
+    security_opt:
+    - no-new-privileges:true
     pids_limit: 64
     mem_limit: 512m
     cpus: 1
@@ -152,148 +137,278 @@ services:
       ocr-surya:
         condition: service_healthy
     healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health?provider=surya',timeout=3)"]
+      test:
+      - CMD
+      - python
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health?provider=surya',timeout=3)
       interval: 10s
       timeout: 5s
       retries: 12
+    pull_policy: never
   converter:
-    image: mice-security-pr50-converter:ubuntu26.04
-    build: ./converter
-    configs: *resource-config
+    image: mice-converter:${MICE_IMAGE_REVISION:?set built Git revision}
     healthcheck:
-      test: [CMD, python3, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health',timeout=3)"]
+      test:
+      - CMD
+      - python3
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health',timeout=3)
       interval: 10s
       timeout: 5s
       retries: 12
-    networks: [conversion]
+    networks:
+    - conversion
     read_only: true
-    tmpfs: ['/tmp:size=512m,noexec,nosuid']
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    tmpfs:
+    - /tmp:size=512m,noexec,nosuid
+    cap_drop:
+    - ALL
+    security_opt:
+    - no-new-privileges:true
     pids_limit: 128
     mem_limit: 1g
     cpus: 1
     restart: unless-stopped
+    pull_policy: never
   db:
-    image: mice-security-pr50-postgres:ubuntu26.04
-    build:
-      context: .
-      dockerfile: infrastructure/postgres/Dockerfile
+    image: mice-postgres:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
       POSTGRES_DB: mice
       POSTGRES_USER: mice
       POSTGRES_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
-    ports: ["127.0.0.1:15433:5432"]
-    volumes: [postgres:/var/lib/postgresql/data, resources:/mice-metrics, postgres-locales:/usr/lib/locale]
-    configs: *resource-config
+    ports:
+    - 127.0.0.1:15433:5432
+    volumes:
+    - postgres:/var/lib/postgresql/data
+    - resources:/mice-metrics
+    - postgres-locales:/usr/lib/locale
     healthcheck:
       test:
-        - CMD-SHELL
-        - >-
-          pg_isready -U mice -d mice && state=ready || state=degraded;
-          sh /run/mice-resource-probe.sh store db "$$state" /var/lib/postgresql/data &&
-          test "$$state" = ready
+      - CMD-SHELL
+      - pg_isready -U mice -d mice && state=ready || state=degraded; sh /run/mice-resource-probe.sh
+        store db "$$state" /var/lib/postgresql/data && test "$$state" = ready
       interval: 2s
       timeout: 3s
       retries: 20
+    pull_policy: never
   rabbitmq:
-    image: rabbitmq:4.4.1-management
+    image: mice-rabbitmq:${MICE_IMAGE_REVISION:?set built Git revision}
     hostname: ${MICE_RABBIT_HOSTNAME:-mice-rabbitmq}
     environment:
       RABBITMQ_DEFAULT_USER: mice
       RABBITMQ_DEFAULT_PASS: ${MICE_RABBIT_PASSWORD:?set dedicated broker password}
       RABBITMQ_DEFAULT_VHOST: mice
-    ports: ["127.0.0.1:15673:15672", "127.0.0.1:15674:5672"]
-    volumes: [rabbitmq:/var/lib/rabbitmq, resources:/mice-metrics]
-    configs: *resource-config
+    ports:
+    - 127.0.0.1:15673:15672
+    - 127.0.0.1:15674:5672
+    volumes:
+    - rabbitmq:/var/lib/rabbitmq
+    - resources:/mice-metrics
     healthcheck:
       test:
-        - CMD-SHELL
-        - >-
-          rabbitmq-diagnostics -q ping && state=ready || state=degraded;
-          sh /run/mice-resource-probe.sh store rabbitmq "$$state" /var/lib/rabbitmq 2>/dev/null;
-          test "$$state" = ready
+      - CMD-SHELL
+      - rabbitmq-diagnostics -q ping && state=ready || state=degraded; sh /run/mice-resource-probe.sh
+        store rabbitmq "$$state" /var/lib/rabbitmq 2>/dev/null; test "$$state" = ready
       interval: 5s
       timeout: 5s
       retries: 30
     restart: unless-stopped
     mem_limit: ${MICE_RABBIT_MEMORY:-1g}
     cpus: ${MICE_RABBIT_CPUS:-1}
+    pull_policy: never
   migrate:
-    image: mice-security-pr50-runtime:ubuntu26.04
-    build:
-      context: .
-      dockerfile: Dockerfile.django
-    environment: *runtime-env
-    configs: *resource-config
-    volumes: *resource-volume
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
+    environment: &id007
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
+    volumes: *id006
     command:
-      - sh
-      - -c
-      - >-
-        sh /run/mice-resource-probe.sh store migrate running;
-        python manage.py migrate --noinput;
-        result=$$?;
-        test "$$result" = 0 && state=completed || state=degraded;
-        sh /run/mice-resource-probe.sh store migrate "$$state";
-        exit "$$result"
+    - sh
+    - -c
+    - sh /run/mice-resource-probe.sh store migrate running; python manage.py migrate
+      --noinput; result=$$?; test "$$result" = 0 && state=completed || state=degraded;
+      sh /run/mice-resource-probe.sh store migrate "$$state"; exit "$$result"
     depends_on:
       db:
         condition: service_healthy
+    pull_policy: never
   publisher:
-    <<: *worker
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
+    environment: *id007
+    command:
+    - python
+    - manage.py
+    - publish_outbox
+    volumes: *id006
+    read_only: true
+    tmpfs: &id008
+    - /tmp:size=64m,noexec,nosuid
+    cap_drop: &id009
+    - ALL
+    security_opt: &id010
+    - no-new-privileges:true
+    restart: unless-stopped
+    depends_on: &id011
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
     healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, publisher]
-    command: [python, manage.py, publish_outbox]
-    mem_limit: 256m
-    cpus: 0.5
-  smtp:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
+      interval: 30s
+      timeout: 5s
+      retries: 3
       test:
-        - CMD-SHELL
-        - >-
-          python -c "import socket; socket.create_connection(('127.0.0.1', 2525), timeout=2).close()" && state=running || state=degraded;
-          sh /run/mice-resource-probe.sh store smtp "$$state";
-          test "$$state" = running
-    command: [python, manage.py, collect_smtp, --host, 0.0.0.0, --port, '2525']
-    profiles: [smtp]
-    ports: ['${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}:${MICE_SMTP_PUBLISHED_PORT:-12525}:2525']
-    volumes:
-      - resources:/mice-metrics
-      - type: bind
-        source: ${MICE_SMTP_CERT_DIRECTORY:-./config/smtp-tls}
-        target: /run/mice-smtp-tls
-        read_only: true
-        bind:
-          create_host_path: false
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - publisher
     mem_limit: 256m
     cpus: 0.5
-  directory-import:
-    <<: *worker
+    pull_policy: never
+  smtp:
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
+    environment: *id007
+    command:
+    - python
+    - manage.py
+    - collect_smtp
+    - --host
+    - 0.0.0.0
+    - --port
+    - '2525'
+    volumes:
+    - resources:/mice-metrics
+    - type: bind
+      source: ${MICE_SMTP_CERT_DIRECTORY:-./config/smtp-tls}
+      target: /run/mice-smtp-tls
+      read_only: true
+      bind:
+        create_host_path: false
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
     healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, directory-import]
-    profiles: [directory-import]
-    command: [python, manage.py, import_mail, /imports, --namespace, '${MICE_IMPORT_NAMESPACE:-directory}', --watch]
-    volumes:
-      - resources:/mice-metrics
-      - type: bind
-        source: ${MICE_IMPORT_DIRECTORY:-./data/import/inbox}
-        target: /imports
-        read_only: true
-        bind:
-          create_host_path: false
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD-SHELL
+      - python -c "import socket; socket.create_connection(('127.0.0.1', 2525), timeout=2).close()"
+        && state=running || state=degraded; sh /run/mice-resource-probe.sh store smtp
+        "$$state"; test "$$state" = running
+    profiles:
+    - smtp
+    ports:
+    - ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}:${MICE_SMTP_PUBLISHED_PORT:-12525}:2525
     mem_limit: 256m
     cpus: 0.5
+    pull_policy: never
+  directory-import:
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
+    environment: *id007
+    command:
+    - python
+    - manage.py
+    - import_mail
+    - /imports
+    - --namespace
+    - ${MICE_IMPORT_NAMESPACE:-directory}
+    - --watch
+    volumes:
+    - resources:/mice-metrics
+    - type: bind
+      source: ${MICE_IMPORT_DIRECTORY:-./data/import/inbox}
+      target: /imports
+      read_only: true
+      bind:
+        create_host_path: false
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - directory-import
+    profiles:
+    - directory-import
+    mem_limit: 256m
+    cpus: 0.5
+    pull_policy: never
   web:
-    <<: *worker
-    networks: [default, parsing, ocr-parsing, conversion]
-    command: [uvicorn, mice.asgi:application, --host, 0.0.0.0, --port, '8000', --workers, '2', --no-proxy-headers]
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
       MICE_COOKIE_SECURE: ${MICE_COOKIE_SECURE:-true}
       MICE_CONVERTER_URL: http://converter:8091
@@ -301,297 +416,978 @@ services:
       MICE_RABBIT_API_URL: http://rabbitmq:15672
       MICE_RABBIT_USER: mice
       MICE_RABBIT_PASSWORD: ${MICE_RABBIT_PASSWORD:?set dedicated broker password}
+    command:
+    - uvicorn
+    - mice.asgi:application
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8000'
+    - --workers
+    - '2'
+    - --no-proxy-headers
+    volumes: *id006
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    networks:
+    - default
+    - parsing
+    - ocr-parsing
+    - conversion
     mem_limit: ${MICE_WEB_MEMORY:-512m}
     cpus: ${MICE_WEB_CPUS:-1}
     healthcheck:
       test:
-        - CMD-SHELL
-        - >-
-          python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')" && state=ready || state=degraded;
-          sh /run/mice-resource-probe.sh store web "$$state" / 2>/dev/null;
-          test "$$state" = ready
+      - CMD-SHELL
+      - python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"
+        && state=ready || state=degraded; sh /run/mice-resource-probe.sh store web
+        "$$state" / 2>/dev/null; test "$$state" = ready
       interval: 10s
       timeout: 5s
       retries: 6
+    pull_policy: never
   frontend:
-    configs: *resource-config
     volumes:
-      - resources:/mice-metrics
-      - ./static:/srv/static:ro
+    - resources:/mice-metrics
     healthcheck:
-      <<: *resource-check
+      interval: 30s
+      timeout: 5s
+      retries: 3
       test:
-        - CMD-SHELL
-        - >-
-          nginx -t && bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /static/mice/style.css HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3; head -n 1 <&3 | grep -q " 200 "' && state=ready || state=degraded;
-          sh /run/mice-resource-probe.sh store frontend "$$state";
-          test "$$state" = ready
-    image: mice-security-pr50-nginx:ubuntu26.04
-    build:
-      context: .
-      dockerfile: Dockerfile.django-web
-    ports: ['127.0.0.1:8080:8080']
+      - CMD-SHELL
+      - 'nginx -t && bash -c ''exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /static/mice/style.css
+        HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3; head -n 1 <&3 | grep -q " 200 "''
+        && state=ready || state=degraded; sh /run/mice-resource-probe.sh store frontend
+        "$$state"; test "$$state" = ready'
+    image: mice-nginx:${MICE_IMAGE_REVISION:?set built Git revision}
+    ports:
+    - 127.0.0.1:8080:8080
     read_only: true
-    tmpfs: ["/tmp:size=32m,noexec,nosuid"]
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    tmpfs:
+    - /tmp:size=32m,noexec,nosuid
+    cap_drop:
+    - ALL
+    security_opt:
+    - no-new-privileges:true
     depends_on:
       web:
         condition: service_healthy
     restart: unless-stopped
     mem_limit: 128m
     cpus: 0.5
+    pull_policy: never
   beat:
-    <<: *worker
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
+    environment: *id007
+    command:
+    - celery
+    - -A
+    - mice.celery:app
+    - beat
+    - --loglevel=INFO
+    - --schedule=/state/beat
+    volumes:
+    - beat:/state
+    - resources:/mice-metrics
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
     healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, beat]
-    command: [celery, -A, mice.celery:app, beat, --loglevel=INFO, --schedule=/state/beat]
-    volumes: [beat:/state, resources:/mice-metrics]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - beat
     mem_limit: 256m
     cpus: 0.5
+    pull_policy: never
   ingestion:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, ingestion]
-    networks: [default, parsing]
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
       MICE_WORKER_GROUP: ingestion
       MICE_INGESTION_CONCURRENCY: ${MICE_INGESTION_CONCURRENCY:-1}
       MICE_INGESTION_PREFETCH: ${MICE_INGESTION_PREFETCH:-1}
       MICE_INGESTION_TIMEOUT: ${MICE_INGESTION_TIMEOUT:-300}
+    command: &id012
+    - python
+    - -m
+    - pipeline.worker
+    volumes: *id006
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - ingestion
+    networks:
+    - default
+    - parsing
     mem_limit: ${MICE_INGESTION_MEMORY:-512m}
     cpus: ${MICE_INGESTION_CPUS:-1}
+    pull_policy: never
   analysis:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, analysis]
-    networks: [default, parsing]
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
-      MICE_WORKER_GROUP: analysis
-      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
-      MICE_ANALYSIS_PREFETCH: 1
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
       MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
+      MICE_WORKER_GROUP: analysis
+      MICE_ANALYSIS_PREFETCH: 1
+    command: *id012
+    volumes: *id006
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - analysis
+    networks:
+    - default
+    - parsing
     mem_limit: ${MICE_ANALYSIS_MEMORY:-1g}
     cpus: ${MICE_ANALYSIS_CPUS:-1}
+    pull_policy: never
   extraction:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, extraction]
-    networks: [default, parsing]
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
       MICE_WORKER_GROUP: extraction
       MICE_EXTRACTION_CONCURRENCY: ${MICE_EXTRACTION_CONCURRENCY:-1}
       MICE_EXTRACTION_PREFETCH: ${MICE_EXTRACTION_PREFETCH:-1}
       MICE_EXTRACTION_TIMEOUT: ${MICE_EXTRACTION_TIMEOUT:-300}
+    command: *id012
+    volumes: *id006
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - extraction
+    networks:
+    - default
+    - parsing
     mem_limit: ${MICE_EXTRACTION_MEMORY:-1g}
     cpus: ${MICE_EXTRACTION_CPUS:-1}
+    pull_policy: never
   ocr:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, ocr]
-    networks: [default, ocr-parsing]
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
       MICE_WORKER_GROUP: ocr
       MICE_OCR_CONCURRENCY: ${MICE_OCR_CONCURRENCY:-1}
       MICE_OCR_PREFETCH: ${MICE_OCR_PREFETCH:-1}
       MICE_OCR_TIMEOUT: ${MICE_OCR_TIMEOUT:-300}
+    command: *id012
+    volumes: *id006
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - ocr
+    networks:
+    - default
+    - ocr-parsing
     mem_limit: ${MICE_OCR_MEMORY:-3g}
     cpus: ${MICE_OCR_CPUS:-2}
+    pull_policy: never
   detection:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, detection]
-    networks: [default, parsing]
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
       MICE_WORKER_GROUP: detection
       MICE_DETECTION_CONCURRENCY: ${MICE_DETECTION_CONCURRENCY:-1}
       MICE_DETECTION_PREFETCH: ${MICE_DETECTION_PREFETCH:-1}
       MICE_DETECTION_TIMEOUT: ${MICE_DETECTION_TIMEOUT:-300}
+    command: *id012
+    volumes: *id006
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - detection
+    networks:
+    - default
+    - parsing
     mem_limit: ${MICE_DETECTION_MEMORY:-1g}
     cpus: ${MICE_DETECTION_CPUS:-1}
+    pull_policy: never
   ml:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, ml]
-    image: mice-security-pr50-training:ubuntu26.04
-    build:
-      context: .
-      dockerfile: Dockerfile.django-training
-    profiles: [ml-inference]
+    image: mice-training:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
       MICE_WORKER_GROUP: ml
       MICE_ML_CONCURRENCY: ${MICE_ML_CONCURRENCY:-1}
       MICE_ML_PREFETCH: ${MICE_ML_PREFETCH:-1}
       MICE_ML_TIMEOUT: ${MICE_ML_TIMEOUT:-300}
+    command: *id012
+    volumes: *id006
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - ml
+    profiles:
+    - ml-inference
     mem_limit: ${MICE_ML_MEMORY:-2g}
     cpus: ${MICE_ML_CPUS:-1}
+    pull_policy: never
   llm:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, llm]
-    # Idle by default: database LLM settings remain disabled until enabled.
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
       MICE_WORKER_GROUP: llm
       MAILFIRE_LLM_API_KEY: ${MAILFIRE_LLM_API_KEY:-}
       MICE_LLM_CONCURRENCY: ${MICE_LLM_CONCURRENCY:-1}
       MICE_LLM_PREFETCH: ${MICE_LLM_PREFETCH:-1}
       MICE_LLM_TIMEOUT: ${MICE_LLM_TIMEOUT:-300}
+    command: *id012
+    volumes: *id006
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - llm
     mem_limit: ${MICE_LLM_MEMORY:-512m}
     cpus: ${MICE_LLM_CPUS:-1}
+    pull_policy: never
   policy:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, policy]
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
       MICE_WORKER_GROUP: policy
       MICE_POLICY_CONCURRENCY: ${MICE_POLICY_CONCURRENCY:-1}
       MICE_POLICY_PREFETCH: ${MICE_POLICY_PREFETCH:-1}
       MICE_POLICY_TIMEOUT: ${MICE_POLICY_TIMEOUT:-300}
+    command: *id012
+    volumes: *id006
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - policy
     mem_limit: ${MICE_POLICY_MEMORY:-512m}
     cpus: ${MICE_POLICY_CPUS:-1}
+    pull_policy: never
   notifications:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, notifications]
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
       MICE_WORKER_GROUP: notifications
       MICE_NOTIFICATIONS_CONCURRENCY: ${MICE_NOTIFICATIONS_CONCURRENCY:-1}
       MICE_NOTIFICATIONS_PREFETCH: ${MICE_NOTIFICATIONS_PREFETCH:-1}
       MICE_NOTIFICATIONS_TIMEOUT: ${MICE_NOTIFICATIONS_TIMEOUT:-300}
+    command: *id012
+    volumes: *id006
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - notifications
     mem_limit: ${MICE_NOTIFICATIONS_MEMORY:-512m}
     cpus: ${MICE_NOTIFICATIONS_CPUS:-1}
+    pull_policy: never
   training:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, training]
-    image: mice-security-pr50-training:ubuntu26.04
-    build:
-      context: .
-      dockerfile: Dockerfile.django-training
-    profiles: [training, neural-training]
+    image: mice-training:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
       MICE_WORKER_GROUP: training
       MICE_TRAINING_CONCURRENCY: ${MICE_TRAINING_CONCURRENCY:-1}
       MICE_TRAINING_PREFETCH: ${MICE_TRAINING_PREFETCH:-1}
       MICE_TRAINING_TIMEOUT: ${MICE_TRAINING_TIMEOUT:-7200}
+    command: *id012
+    volumes: *id006
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - training
+    profiles:
+    - training
+    - neural-training
     mem_limit: ${MICE_TRAINING_MEMORY:-4g}
     cpus: ${MICE_TRAINING_CPUS:-1}
+    pull_policy: never
   semantic:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, semantic]
-    image: mice-security-pr50-semantic:ubuntu26.04
-    build:
-      context: .
-      dockerfile: Dockerfile.django-semantic
-    profiles: [semantic]
+    image: mice-semantic:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
       MICE_WORKER_GROUP: semantic
       MICE_SEMANTIC_TIMEOUT: 3600
+    command: *id012
+    volumes: *id006
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - semantic
+    profiles:
+    - semantic
     mem_limit: ${MICE_SEMANTIC_MEMORY:-2g}
     cpus: ${MICE_SEMANTIC_CPUS:-2}
+    pull_policy: never
   neural-training:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, neural-training]
-    image: mice-security-pr50-neural:ubuntu26.04
-    build:
-      context: .
-      dockerfile: Dockerfile.django-neural
-    profiles: [neural-training]
+    image: mice-neural:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
       MICE_WORKER_GROUP: neural_training
       MICE_TRAINING_TIMEOUT: 7200
       MICE_NEURAL_TRAINING_TIMEOUT: 7200
       ML_RUBERT_BASE_PATH: /opt/neural-models/rubert
       ML_SETFIT_BASE_PATH: /opt/neural-models/setfit
+    command: *id012
     volumes:
-      - resources:/mice-metrics
-      - ${MICE_NEURAL_MODELS_DIR:-./offline-models}:/opt/neural-models:ro
-    tmpfs: ['/tmp:size=4g,noexec,nosuid']
+    - resources:/mice-metrics
+    - ${MICE_NEURAL_MODELS_DIR:-./offline-models}:/opt/neural-models:ro
+    read_only: true
+    tmpfs:
+    - /tmp:size=4g,noexec,nosuid
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - neural-training
+    profiles:
+    - neural-training
     mem_limit: ${MICE_NEURAL_MEMORY:-8g}
     cpus: ${MICE_NEURAL_CPUS:-4}
+    pull_policy: never
   neural:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
-      test: [CMD, sh, /run/mice-resource-probe.sh, store, neural]
-    image: mice-security-pr50-neural:ubuntu26.04
-    build:
-      context: .
-      dockerfile: Dockerfile.django-neural
-    profiles: [neural-inference]
+    image: mice-neural:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
       MICE_WORKER_GROUP: neural
       MICE_HORIZON_MODEL_PATH: /opt/horizon
       HF_HUB_OFFLINE: '1'
       TRANSFORMERS_OFFLINE: '1'
       ML_RUBERT_BASE_PATH: /opt/neural-models/rubert
       ML_SETFIT_BASE_PATH: /opt/neural-models/setfit
+    command: *id012
     volumes:
-      - resources:/mice-metrics
-      - ${MICE_NEURAL_MODELS_DIR:-./offline-models}:/opt/neural-models:ro
-      - type: bind
-        source: ${MICE_HORIZON_MODEL_DIR:-./offline-models/horizon}
-        target: /opt/horizon
-        read_only: true
-        bind:
-          create_host_path: false
-    tmpfs: ['/tmp:size=4g,noexec,nosuid']
+    - resources:/mice-metrics
+    - ${MICE_NEURAL_MODELS_DIR:-./offline-models}:/opt/neural-models:ro
+    - type: bind
+      source: ${MICE_HORIZON_MODEL_DIR:-./offline-models/horizon}
+      target: /opt/horizon
+      read_only: true
+      bind:
+        create_host_path: false
+    read_only: true
+    tmpfs:
+    - /tmp:size=4g,noexec,nosuid
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD
+      - sh
+      - /run/mice-resource-probe.sh
+      - store
+      - neural
+    profiles:
+    - neural-inference
     mem_limit: ${MICE_NEURAL_MEMORY:-8g}
     cpus: ${MICE_NEURAL_CPUS:-4}
+    pull_policy: never
   maintenance:
-    <<: *worker
-    healthcheck:
-      <<: *resource-check
-      test: [CMD-SHELL, "kill -0 1 && sh /run/mice-resource-probe.sh print >/dev/null"]
-    networks: [default, parsing, ocr-parsing, conversion]
-    volumes: [resources:/mice-metrics:ro]
+    image: mice-runtime:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
-      <<: *runtime-env
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
+      MICE_DB_NAME: mice
+      MICE_DB_USER: mice
+      MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
+      MICE_DB_HOST: db
+      MICE_DB_PORT: 5432
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_PARSER_URL: http://parser:8090
+      MICE_OCR_PARSER_URL: http://ocr-parser:8090
+      MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
+      MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
+      MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
+      MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
+      MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
+      MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
+      MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}
+      MICE_SEMANTIC_INFERENCE_ENABLED: ${MICE_SEMANTIC_INFERENCE_ENABLED:-false}
+      MICE_HORIZON_INFERENCE_ENABLED: ${MICE_HORIZON_INFERENCE_ENABLED:-false}
+      MICE_SEMANTIC_THRESHOLD: ${MICE_SEMANTIC_THRESHOLD:-0.85}
+      MICE_ML_INFERENCE_ENABLED: ${MICE_ML_INFERENCE_ENABLED:-false}
+      MICE_LLM_INFERENCE_ENABLED: ${MICE_LLM_INFERENCE_ENABLED:-false}
+      MICE_SMTP_NETWORKS: ${MICE_SMTP_NETWORKS:-127.0.0.0/8,::1/128}
+      MICE_SMTP_PUBLISHED_HOST: ${MICE_SMTP_PUBLISHED_HOST:-127.0.0.1}
+      MICE_SMTP_PUBLISHED_PORT: ${MICE_SMTP_PUBLISHED_PORT:-12525}
+      MICE_MAX_MESSAGE_BYTES: ${MICE_MAX_MESSAGE_BYTES:-52428800}
+      MICE_IMPORT_MAX_OBJECTS: ${MICE_IMPORT_MAX_OBJECTS:-200}
+      MICE_IMPORT_MAX_BYTES: ${MICE_IMPORT_MAX_BYTES:-104857600}
+      MICE_BROKER_URL: amqp://mice:${MICE_RABBIT_PASSWORD:?set URL-safe broker password}@rabbitmq:5672/mice
       MICE_WORKER_GROUP: maintenance
       MICE_CONVERTER_URL: http://converter:8091
       MICE_MAINTENANCE_CONCURRENCY: ${MICE_MAINTENANCE_CONCURRENCY:-1}
       MICE_MAINTENANCE_PREFETCH: ${MICE_MAINTENANCE_PREFETCH:-1}
       MICE_MAINTENANCE_TIMEOUT: ${MICE_MAINTENANCE_TIMEOUT:-300}
+    command: *id012
+    volumes:
+    - resources:/mice-metrics:ro
+    read_only: true
+    tmpfs: *id008
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    healthcheck:
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      test:
+      - CMD-SHELL
+      - kill -0 1 && sh /run/mice-resource-probe.sh print >/dev/null
+    networks:
+    - default
+    - parsing
+    - ocr-parsing
+    - conversion
     mem_limit: ${MICE_MAINTENANCE_MEMORY:-512m}
     cpus: ${MICE_MAINTENANCE_CPUS:-1}
-configs:
-  resource-probe:
-    file: ./scripts/native_resource_probe.sh
+    pull_policy: never
 volumes:
   surya-ipc:
+    external: true
+    name: mice_surya-ipc
   postgres-locales:
+    external: true
+    name: mice_postgres-locales
   resources:
+    external: true
+    name: mice_resources
   postgres:
+    external: true
+    name: mice_postgres
   rabbitmq:
+    external: true
+    name: mice_rabbitmq
   beat:
+    external: true
+    name: mice_beat
 networks:
   parsing:
     internal: true

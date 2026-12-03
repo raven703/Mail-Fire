@@ -3,3 +3,4 @@ FROM ${BASE_IMAGE}
 ARG SOURCE_REVISION
 LABEL org.opencontainers.image.revision=${SOURCE_REVISION}
 COPY converter/server.py converter/validation.py /service/
+COPY scripts/native_resource_probe.sh /run/mice-resource-probe.sh

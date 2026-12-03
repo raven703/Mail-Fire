@@ -1,0 +1,168 @@
+"""Run inside an existing MICE image, not installed into the application.
+
+Export uses one read-only repeatable-read transaction. Only explicitly selected
+configuration objects and reference-document blobs can leave the database.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+
+sys.path.insert(0, '/app')
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'mice.settings')
+import django
+django.setup()
+
+from django.apps import apps
+from django.core import serializers
+from django.core.management import call_command
+from django.core.management.color import no_style
+from django.db import connection, transaction
+from django.utils import timezone
+from records import models as m
+from records.detection_settings import apply_settings, export_settings, parse
+
+SETTINGS = {
+    'normalizer', 'detectors', 'integrations', 'semantic_detection',
+    'horizon_detection', 'ocr', 'retention', 'smtp_intake', 'llm_analyzer',
+    'performance_deployment', 'dlp_rulepack', 'dlp_ru4_managed',
+}
+EPHEMERAL_SETTINGS = {'smtp_intake_status', 'dlp_ru2_history'}
+ORDER = ('records.blob', 'records.reference', 'records.category',
+         'records.mlmodel', 'records.categoryrule', 'records.policy',
+         'records.setting', 'records.semanticchunk', 'pipeline.periodicschedule')
+FORBIDDEN = (
+    'records.message', 'records.attachment', 'records.content', 'records.incident',
+    'records.comment', 'records.audit', 'records.diagnostic', 'records.metric',
+    'records.job', 'records.outbox', 'records.importrecord', 'records.mailevent',
+    'records.trainingexample', 'records.mldataset', 'records.ocrtestdocument',
+    'records.inferenceartifact', 'records.loginsession', 'pipeline.workitem',
+    'pipeline.dispatch', 'pipeline.attempt', 'policy_engine.analysisrevision',
+    'policy_engine.evaluation',
+)
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
+
+
+def export(directory):
+    directory.mkdir(exist_ok=True)
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        keys = set(m.Setting.objects.values_list('pk', flat=True))
+        unknown = {k for k in keys - SETTINGS - EPHEMERAL_SETTINGS if not k.startswith('ui:')}
+        if unknown:
+            raise ValueError('Classify new settings before export: ' + ', '.join(sorted(unknown)))
+        native = export_settings()
+        parse(json.dumps(native))
+        write_json(directory / 'detection-settings.json', native)
+        references = m.Reference.objects.values_list('pk', flat=True)
+        selections = {
+            'records.blob': m.Blob.objects.filter(pk__in=m.Reference.objects.values('blob_sha_ref_id')),
+            'records.reference': m.Reference.objects.all(),
+            'records.category': m.Category.objects.all(),
+            'records.mlmodel': m.MLModel.objects.all(),
+            'records.categoryrule': m.CategoryRule.objects.all(),
+            'records.policy': m.Policy.objects.all(),
+            'records.setting': m.Setting.objects.filter(pk__in=SETTINGS),
+            'records.semanticchunk': m.SemanticChunk.objects.filter(source_type='reference', source_id__in=references),
+            'pipeline.periodicschedule': apps.get_model('pipeline.PeriodicSchedule').objects.all(),
+        }
+        counts = {}
+        for label in ORDER:
+            model = apps.get_model(label)
+            def rows():
+                for row in selections[label].order_by('pk').iterator(chunk_size=1):
+                    if label == 'records.mlmodel':
+                        row.dataset_id = None  # Training corpora are deliberately not transferred.
+                        actual = hashlib.sha256(bytes(row.artifact)).hexdigest()
+                        if row.metrics.get('artifact_sha256', actual) != actual:
+                            raise ValueError('Model checksum mismatch: ' + str(row.pk))
+                    if label == 'pipeline.periodicschedule':
+                        row.next_due = timezone.now()  # No inherited scheduler backlog.
+                    if label == 'records.blob':
+                        if hashlib.sha256(bytes(row.data)).hexdigest() != row.pk:
+                            raise ValueError('Reference blob checksum mismatch')
+                    yield row
+            path = directory / (label + '.json')
+            with path.open('w') as stream:
+                serializers.serialize('json', rows(), stream=stream)
+            counts[label] = selections[label].count()
+        write_json(directory / 'counts.json', counts)
+    print('Configuration snapshot exported (no operational tables).')
+
+
+def load_rows(directory, label):
+    # Django's native serializer handles BinaryField, vector and date values.
+    with (directory / (label + '.json')).open() as stream:
+        for obj in serializers.deserialize('json', stream):
+            if obj.object._meta.label_lower != label:
+                raise ValueError('Unexpected fixture model')
+            if label == 'records.setting' and obj.object.pk not in SETTINGS:
+                raise ValueError('Unexpected setting')
+            if label == 'records.semanticchunk' and obj.object.source_type != 'reference':
+                raise ValueError('Non-reference semantic index')
+            if label == 'records.mlmodel' and obj.object.dataset_id is not None:
+                raise ValueError('Training dataset reference forbidden')
+            obj.save()
+
+
+def restore(directory):
+    with transaction.atomic():
+        for label in FORBIDDEN:
+            if apps.get_model(label).objects.exists():
+                raise ValueError('Destination is not clean: ' + label)
+        from identity.models import User
+        if User.objects.exists():
+            raise ValueError('Destination already has users')
+        # Remove migration-seeded catalog defaults, not operational data.
+        m.CategoryRule.all_objects.all().delete()
+        m.Policy.objects.all().delete()
+        m.MLModel.objects.all().delete()
+        m.Category.objects.all().delete()
+        m.Setting.objects.all().delete()
+        for label in ORDER:
+            load_rows(directory, label)
+        native = parse((directory / 'detection-settings.json').read_bytes())
+        # Use the native importer for validation and application of supported config.
+        apply_settings(native, 'deployment-install', overwrite=True)
+        # Native importer intentionally skips builtin flags and model publication;
+        # restore exact snapshot state, IDs, policy versions and category references.
+        for label in ('records.category', 'records.mlmodel', 'records.categoryrule',
+                      'records.policy', 'records.setting'):
+            load_rows(directory, label)
+        reset_models = [apps.get_model(label) for label in ORDER]
+        with connection.cursor() as cursor:
+            for sql in connection.ops.sequence_reset_sql(no_style(), reset_models):
+                cursor.execute(sql)
+            connection.check_constraints()
+        # Create the production administrator without invoking optional default
+        # rulepack installation on an intentionally empty exported catalog.
+        from identity.models import User
+        password = os.environ.get('ADMIN_PASSWORD', '')
+        if len(password) < 16:
+            raise ValueError('Production ADMIN_PASSWORD must have at least 16 characters')
+        User.objects.create_superuser(os.environ.get('ADMIN_USERNAME', 'admin'), password, originals=True)
+        expected = json.loads((directory / 'counts.json').read_text())
+        for label, count in expected.items():
+            actual = apps.get_model(label).objects.count()
+            if label == 'records.setting':
+                actual = m.Setting.objects.filter(pk__in=SETTINGS).count()
+                # initialize_mice may add a missing default, without replacing values.
+                if actual >= count:
+                    continue
+            if actual != count:
+                raise ValueError('Restored row count mismatch: ' + label)
+        for label in FORBIDDEN:
+            # Only a NEW installation audit entry is produced by the native importer.
+            if label != 'records.audit' and apps.get_model(label).objects.exists():
+                raise ValueError('Unexpected operational data: ' + label)
+    print('Configuration, references and model publication restored; operational DB is clean.')
+
+
+if __name__ == '__main__':
+    action, location = sys.argv[1:]
+    {'export': export, 'restore': restore}[action](Path(location))

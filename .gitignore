@@ -12,6 +12,8 @@ dist/
 *.egg-info/
 # Trusted pretrained ML weights are staged locally and must never be committed.
 data/models/
+data/base-models/
+data/trained-models/
 test-data/mailfire-synthetic-250-corrected.zip:Zone.Identifier
 test-data/mailfire-synthetic-250-corrected/mailfire-synthetic-250/manifest.csv
 test-data/mailfire-synthetic-250-corrected/mailfire-synthetic-250/README.md

@@ -7,4 +7,5 @@ RUN rm -rf /srv/static
 COPY static /srv/static
 COPY config/nginx.official.conf /etc/nginx/nginx.conf
 COPY config/nginx.django.conf /etc/nginx/conf.d/default.conf
+COPY scripts/native_resource_probe.sh /run/mice-resource-probe.sh
 USER 101:101
