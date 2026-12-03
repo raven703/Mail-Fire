@@ -282,3 +282,8 @@ label :is(input, select, textarea) { color: var(--text); }
 @media (max-width: 650px) {
   .priority-rules, .priority-thresholds { grid-template-columns: minmax(0, 1fr); }
 }
+
+.ui-data-table--incidents .incident-claim-column { width: 112px; }
+.incident-claim-cell { white-space: nowrap; }
+.incident-claim-cell input { vertical-align: middle; margin-right: 4px; }
+.incident-claim-cell .incident-claim-button { font-size: 11px; padding: 3px 6px; min-height: 26px; }
