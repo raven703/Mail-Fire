@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import build_bundle as builder
 import prepare_clean_context as clean
+import local_detectors as models
 
 
 class BuilderTests(unittest.TestCase):
@@ -86,6 +87,45 @@ class BuilderTests(unittest.TestCase):
             (source / "weights.bin").symlink_to("/etc/passwd")
             with self.assertRaisesRegex(RuntimeError, "Unsafe model"):
                 builder.copy_models(source, target)
+
+    def test_base_discovery_empty_mount_shared_checkpoint(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "Mice"
+            base = source / "data/models/rubert"
+            base.mkdir(parents=True)
+            (base / "1_Pooling").mkdir()
+            (base / "config.json").write_text('{"model_type":"bert"}')
+            (base / "tokenizer_config.json").write_text('{}')
+            (base / "tokenizer.json").write_text('{}')
+            (base / "modules.json").write_text('[{"type":"sentence_transformers.models.Pooling","path":"1_Pooling"}]')
+            (base / "1_Pooling/config.json").write_text('{}')
+            (base / "model.safetensors").write_bytes(b"fixture weights")
+            (base / "training.json").write_text('{"private":"not exported"}')
+            empty = root / "empty"
+            empty.mkdir()
+            containers = {"neural": {"Mounts": [{"Type":"bind","Source":str(empty),
+                                                  "Destination":"/opt/neural-models"}]}}
+            with patch.dict(models.os.environ, {}, clear=True):
+                found = models.neural_bases(source, containers)
+            stage = root / "stage"
+            mounts = models.stage_neural_bases(found, stage)
+            self.assertEqual(len(mounts), 2)
+            self.assertEqual(mounts[0]["Source"], mounts[1]["Source"])
+            self.assertEqual({m["Destination"] for m in mounts},
+                             {"/opt/neural-models/rubert", "/opt/neural-models/setfit"})
+            self.assertFalse(list(stage.rglob("training.json")))
+            self.assertEqual(len(list(stage.rglob("model.safetensors"))), 1)
+            (base / "modules.json").unlink()
+            with patch.dict(models.os.environ, {}, clear=True):
+                with self.assertRaisesRegex(RuntimeError, "setfit"):
+                    models.neural_bases(source, containers)
+
+    def test_base_model_explicit_missing_override_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(models.os.environ, {"MICE_OFFLINE_RUBERT_DIR": folder}, clear=True):
+                with self.assertRaisesRegex(RuntimeError, "rubert"):
+                    models.neural_bases(Path(folder), {})
 
     def image_archive(self, path, filename):
         layer = io.BytesIO()
