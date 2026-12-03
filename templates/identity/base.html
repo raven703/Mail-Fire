@@ -51,7 +51,7 @@
     <svg class="mice-light" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></svg>
     <svg class="mice-dark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
   </button>
-  <a class="icon-control" href="{% url 'incidents-page' %}?status=open" aria-label="Инциденты, требующие проверки"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-3 7-3 9h18c0-2-3-3-3-9M10 21h4"/></svg></a>
+  {% if perms.identity.investigate %}<a class="icon-control my-work-bell" href="{% url 'incidents-page' %}?scope=mine" aria-label="Мои инциденты в работе" title="Мои инциденты в работе">{% else %}<a class="icon-control" href="{% url 'incidents-page' %}?status=open" aria-label="Инциденты, требующие проверки">{% endif %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-3 7-3 9h18c0-2-3-3-3-9M10 21h4"/></svg>{% if perms.identity.investigate %}<span id="my-work-count" class="my-work-count" hx-get="{% url 'my-work-count' %}" hx-trigger="load, every 30s, mice-work-changed from:body" hx-swap="innerHTML" hx-target="this" hx-select="unset" hx-sync="this:replace" aria-live="polite"></span>{% endif %}</a>
   <details class="user-menu"><summary class="user-avatar" aria-label="Меню пользователя" title="{{ request.user.username }}">{{ request.user.username|slice:':2'|upper }}</summary>
     <div class="user-menu-panel">
       <label>Тема<select id="theme-preference" data-url="{% url 'preferences' %}"><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label>
