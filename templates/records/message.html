@@ -2,7 +2,7 @@
 {% block body %}
 <main>
   <section class="detail">
-    <header><div><h1>{% if perms.identity.view_originals %}{{ message.subject|default:'Без темы' }}{% else %}Письмо {{ message.pk }}{% endif %}</h1><p class="muted">Копия получена · {{ message.created_at|date:'d.m.Y H:i' }}</p></div><a class="action-button" href="{% url 'messages-page' %}">← К списку</a></header>
+    <header><div><h1>{% if perms.identity.view_originals %}{{ message.subject|default:'Без темы' }}{% else %}Письмо {{ message.pk }}{% endif %}</h1><p class="muted">Копия получена · {{ message.created_at|date:'d.m.Y H:i' }}</p>{% url 'messages-page' as back_fallback %}{% include 'ui/workspace_back.html' with fallback=back_fallback only %}</div><a class="action-button" href="{% url 'messages-page' %}">← К списку</a></header>
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <div class="message-meta-line">
       {% if perms.identity.view_originals %}<span>Отправитель <b>{{ message.sender|default:'—' }}</b></span><span>Получателей <b>{{ message.recipients|length }}</b></span><span>Вложений <b>{{ attachments|length }}</b></span>{% endif %}
