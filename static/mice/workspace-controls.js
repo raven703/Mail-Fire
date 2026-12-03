@@ -269,7 +269,11 @@
         if (priority && matchMode) {
           const show = matchMode.value === 'priority';
           priority.hidden = !show;
-          priority.querySelectorAll('input, select').forEach(field => { field.disabled = !show; });
+          priority.querySelectorAll('input, select').forEach(field => {
+            field.disabled = !show;
+            field.required = show;
+            if (!show) field.removeAttribute('data-priority-invalid');
+          });
           let conflict = false;
           const selectors = priority.querySelectorAll('select');
           selectors.forEach(select => {
@@ -294,7 +298,18 @@
       group.addEventListener('input', refresh);
       group.addEventListener('change', refresh);
       if (matchMode) matchMode.addEventListener('change', refresh);
-      if (priority) priority.addEventListener('change', refresh);
+      if (priority) {
+        priority.addEventListener('invalid', event => {
+          if (event.target.matches('input, select')) event.target.setAttribute('data-priority-invalid', '');
+        }, true);
+        priority.addEventListener('input', event => {
+          if (event.target.validity?.valid) event.target.removeAttribute('data-priority-invalid');
+        });
+        priority.addEventListener('change', event => {
+          refresh();
+          if (event.target.validity?.valid) event.target.removeAttribute('data-priority-invalid');
+        });
+      }
       group.addEventListener('toggle', event => {
         if (!event.target.matches('.category-rule-form') || !event.target.open) return;
         if (event.target.hasAttribute('data-deleted')) event.target.open = false;
