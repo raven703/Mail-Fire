@@ -377,6 +377,23 @@ def update_env(path, changes):
     path.chmod(0o600)
 
 
+def archive_image_ids(directory):
+    """Read config digests from the verified docker-save payload (classic Docker IDs)."""
+    result = {}
+    with tarfile.open(str(directory / 'images.tar'), 'r:') as archive:
+        manifest = json.load(archive.extractfile('manifest.json'))
+        for entry in manifest:
+            config = archive.extractfile(entry['Config']).read()
+            config_id = 'sha256:' + hashlib.sha256(config).hexdigest()
+            for tag in entry.get('RepoTags') or []:
+                if tag.startswith('docker.io/library/'):
+                    tag = tag[len('docker.io/library/'):]
+                elif tag.startswith('docker.io/'):
+                    tag = tag[len('docker.io/'):]
+                result.setdefault(tag, set()).add(config_id)
+    return result
+
+
 def require_empty_project(project, config):
     if capture(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=' + project]).strip():
         raise ValueError('Project already has containers; refusing to alter existing installation')
@@ -425,8 +442,10 @@ def install(args):
     base = compose(directory, args.project)
     config = json.loads(capture(base + ['--profile', '*', 'config', '--format', 'json']))
     metadata = json.loads((directory / 'deployment.json').read_text())
+    archived_ids = archive_image_ids(directory) if metadata.get('includes_images') else {}
     for image, expected in metadata['images'].items():
-        if inspect('image', image)['Id'] != expected:
+        actual = inspect('image', image)['Id']
+        if actual != expected and actual not in archived_ids.get(image, set()):
             raise ValueError('Missing/wrong separately transferred image: ' + image)
     require_empty_project(args.project, config)
     environment = dict(line.split('=', 1) for line in capture(base + ['config', '--environment']).splitlines() if '=' in line)
@@ -468,9 +487,10 @@ def install_production(args):
     require_empty_project(args.project, config)
     if (directory / 'production-prepared').exists():
         raise ValueError('Bundle already prepared; do not overwrite a partial installation')
+    archived_ids = archive_image_ids(directory)
     for tag, expected in metadata['images'].items():
         local = capture(['docker', 'image', 'ls', '--no-trunc', '--format', '{{.ID}}', tag]).splitlines()
-        if any(image_id != expected for image_id in local):
+        if any(image_id != expected and image_id not in archived_ids.get(tag, set()) for image_id in local):
             raise ValueError('Destination already has a different image under tag: ' + tag)
     args.prepare = True
     install(args)
