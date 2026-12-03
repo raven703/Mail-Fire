@@ -409,6 +409,24 @@ def require_empty_project(project, config):
             raise ValueError('Destination network already exists: ' + spec['name'])
 
 
+def validate_production_secrets(config):
+    """Check resolved service environments; Compose 2.27 needs no config --environment."""
+    services = config['services']
+    migrate = services['migrate'].get('environment', {})
+    environment = {
+        'DJANGO_SECRET_KEY': migrate.get('DJANGO_SECRET_KEY'),
+        'MICE_DB_PASSWORD': services['db'].get('environment', {}).get('POSTGRES_PASSWORD'),
+        'MICE_RABBIT_PASSWORD': services['rabbitmq'].get('environment', {}).get('RABBITMQ_DEFAULT_PASS'),
+        'ADMIN_PASSWORD': migrate.get('ADMIN_PASSWORD'),
+    }
+    for key in CORE_SECRETS:
+        value = environment.get(key)
+        if not isinstance(value, str) or len(value) < 16:
+            raise ValueError('Production secret is missing/too short: ' + key)
+    if migrate.get('MICE_DB_PASSWORD') != environment['MICE_DB_PASSWORD']:
+        raise ValueError('Database and migrate service passwords differ')
+
+
 def install(args):
     directory = Path(args.directory).resolve()
     if not re.fullmatch(r'[a-z0-9][a-z0-9_-]+', args.project):
@@ -448,10 +466,7 @@ def install(args):
         if actual != expected and actual not in archived_ids.get(image, set()):
             raise ValueError('Missing/wrong separately transferred image: ' + image)
     require_empty_project(args.project, config)
-    environment = dict(line.split('=', 1) for line in capture(base + ['config', '--environment']).splitlines() if '=' in line)
-    for key in CORE_SECRETS:
-        if len(environment.get(key, '')) < 16:
-            raise ValueError('Production secret is missing/too short: ' + key)
+    validate_production_secrets(config)
     # New empty metrics volume must permit non-root PostgreSQL initialization.
     metrics = config['volumes']['resources']['name']
     run(['docker', 'volume', 'create', '--label', 'com.docker.compose.project=' + args.project,
