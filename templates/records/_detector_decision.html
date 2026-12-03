@@ -1,0 +1,10 @@
+<div class="evidence-decision">
+  <strong>{{ decision.mode }}</strong><p>{{ decision.reason }}</p>
+  {% for rule in decision.rows %}
+  <div class="decision-rule">
+    <div><strong>{{ rule.title }}</strong>{% if rule.role or rule.method %}<small>{{ rule.role }}{% if rule.role and rule.method %} · {% endif %}{{ rule.method }}</small>{% endif %}<small>{{ rule.status }}</small></div>
+    <div class="decision-rule-score"><strong>Оценка {{ rule.score }}</strong>{% for name, value in rule.thresholds %}<small>{{ name }}: {{ value }}</small>{% endfor %}</div>
+  </div>
+  {% endfor %}
+  <small>Оценка правила и риск инцидента — разные показатели.</small>
+</div>
