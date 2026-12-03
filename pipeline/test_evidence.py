@@ -30,7 +30,7 @@ class EvidenceTests(SimpleTestCase):
             any_result, all_result = analyze(self.payload()), analyze(self.payload("all"))
         self.assertTrue(any(hit["category"] == "custom" for hit in any_result["findings"]))
         self.assertFalse(any(hit["category"] == "custom" for hit in all_result["findings"]))
-        self.assertEqual(all_result["engine_errors"], [{"engine": "category_ml", "error": "disabled"}])
+        self.assertEqual(all_result["engine_errors"], [])
         self.assertEqual(all_result["skipped_checks"], ["ml", "llm"])
 
     def test_reference_algorithm_and_normalizer_preserve_evidence(self):

@@ -7,7 +7,7 @@ x-resource-check:
   retries: 3
 services:
   parser:
-    image: mice-parser:${MICE_IMAGE_REVISION:?set built Git revision}
+    image: mice-parser:${MICE_PARSER_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     command: &id001
     - python
     - -m
@@ -49,7 +49,7 @@ services:
       retries: 12
     pull_policy: never
   ocr-parser:
-    image: mice-ocr:${MICE_IMAGE_REVISION:?set built Git revision}
+    image: mice-ocr:${MICE_OCR_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     command: *id001
     environment:
       OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
@@ -70,7 +70,7 @@ services:
   ocr-surya:
     profiles:
     - ocr-surya
-    image: mice-surya:${MICE_IMAGE_REVISION:?set built Git revision}
+    image: mice-surya:${MICE_SURYA_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     command:
     - python
     - -m
@@ -110,7 +110,7 @@ services:
   ocr-surya-gateway:
     profiles:
     - ocr-surya
-    image: mice-surya:${MICE_IMAGE_REVISION:?set built Git revision}
+    image: mice-surya:${MICE_SURYA_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     user: 10001:10001
     command:
     - python
@@ -819,7 +819,7 @@ services:
     cpus: ${MICE_DETECTION_CPUS:-1}
     pull_policy: never
   ml:
-    image: mice-training:${MICE_IMAGE_REVISION:?set built Git revision}
+    image: mice-training:${MICE_TRAINING_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
       MICE_DB_NAME: mice
@@ -1054,7 +1054,7 @@ services:
     cpus: ${MICE_NOTIFICATIONS_CPUS:-1}
     pull_policy: never
   training:
-    image: mice-training:${MICE_IMAGE_REVISION:?set built Git revision}
+    image: mice-training:${MICE_TRAINING_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
       MICE_DB_NAME: mice
@@ -1115,7 +1115,7 @@ services:
     cpus: ${MICE_TRAINING_CPUS:-1}
     pull_policy: never
   semantic:
-    image: mice-semantic:${MICE_IMAGE_REVISION:?set built Git revision}
+    image: mice-semantic:${MICE_SEMANTIC_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
       MICE_DB_NAME: mice
@@ -1173,7 +1173,7 @@ services:
     cpus: ${MICE_SEMANTIC_CPUS:-2}
     pull_policy: never
   neural-training:
-    image: mice-neural:${MICE_IMAGE_REVISION:?set built Git revision}
+    image: mice-neural:${MICE_NEURAL_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
       MICE_DB_NAME: mice
@@ -1237,7 +1237,7 @@ services:
     cpus: ${MICE_NEURAL_CPUS:-4}
     pull_policy: never
   neural:
-    image: mice-neural:${MICE_IMAGE_REVISION:?set built Git revision}
+    image: mice-neural:${MICE_NEURAL_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
       MICE_DB_NAME: mice
