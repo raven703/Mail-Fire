@@ -76,6 +76,42 @@ class ProductionTransferTests(unittest.TestCase):
         bundle.configure_production_domain(args)
         self.assertEqual(args.set, ['DJANGO_ALLOWED_HOSTS=localhost,custom.internal'])
 
+    def test_export_resets_landlock_fallback_and_parameterizes_services(self):
+        config = {'services': {
+            'parser': {'environment': {bundle.LANDLOCK_ENV: 'true', 'OTHER': 'keep'}},
+            'ocr-parser': {},
+            'ocr-surya': {'environment': {bundle.LANDLOCK_ENV: 'true'}},
+            'web': {'environment': {}},
+        }}
+        changes = {bundle.LANDLOCK_ENV: 'true'}
+        bundle.parameterize_landlock(config, changes)
+        self.assertEqual(changes[bundle.LANDLOCK_ENV], 'false')
+        for service in bundle.LANDLOCK_SERVICES:
+            self.assertEqual(config['services'][service]['environment'][bundle.LANDLOCK_ENV],
+                             '${MICE_LANDLOCK_ALLOW_FALLBACK:-false}')
+        self.assertEqual(config['services']['parser']['environment']['OTHER'], 'keep')
+        self.assertNotIn(bundle.LANDLOCK_ENV, config['services']['web']['environment'])
+
+    def test_landlock_interactive_requires_full_yes(self):
+        args = argparse.Namespace(set=[], allow_landlock_fallback=False)
+        with patch.object(bundle.sys.stdin, 'isatty', return_value=True):
+            for answer, expected in (('', 'false'), ('no', 'false'), ('YES', 'true')):
+                with patch('builtins.input', return_value=answer):
+                    self.assertEqual(bundle.choose_landlock_policy(args), expected)
+            with patch('builtins.input', side_effect=['y', 'no']):
+                self.assertEqual(bundle.choose_landlock_policy(args), 'false')
+
+    def test_landlock_noninteractive_defaults_closed_and_explicit_flag(self):
+        args = argparse.Namespace(set=[], allow_landlock_fallback=False)
+        with patch.object(bundle.sys.stdin, 'isatty', return_value=False), \
+             patch('builtins.input', side_effect=AssertionError('unexpected prompt')):
+            self.assertEqual(bundle.choose_landlock_policy(args), 'false')
+            args.allow_landlock_fallback = True
+            self.assertEqual(bundle.choose_landlock_policy(args), 'true')
+        args.set = [bundle.LANDLOCK_ENV + '=true']
+        with self.assertRaises(ValueError):
+            bundle.choose_landlock_policy(args)
+
     def test_running_image_id_must_match_local_tag(self):
         config = {'services': {'web': {'image': 'mice-runtime:current'}}}
         container = {'Config': {'Labels': {'com.docker.compose.service': 'web'}},
