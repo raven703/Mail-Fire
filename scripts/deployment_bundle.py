@@ -1,6 +1,7 @@
 """Offline, configuration-only MICE deployment transfer (Python stdlib only)."""
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -461,6 +462,63 @@ def validate_production_secrets(config):
         raise ValueError('Database and migrate service passwords differ')
 
 
+def smtp_bridge_gateways(config, project, profiles):
+    """Inspect only this project's published SMTP service's bridge networks."""
+    service = config.get('services', {}).get('smtp')
+    if not service or not service.get('ports'):
+        return []
+    required = service.get('profiles', [])
+    if required and not (set(required) & set(profiles) or '*' in profiles):
+        return []
+    gateways = []
+    for key in service.get('networks') or ['default']:
+        name = config.get('networks', {}).get(key, {}).get('name')
+        if not name:
+            continue
+        network = inspect('network', name)
+        if (network.get('Driver') != 'bridge' or network.get('Internal')
+                or (network.get('Labels') or {}).get('com.docker.compose.project') != project):
+            continue
+        for item in (network.get('IPAM') or {}).get('Config') or []:
+            if not item.get('Gateway') or not item.get('Subnet'):
+                continue
+            address = ipaddress.ip_address(item['Gateway'])
+            subnet = ipaddress.ip_network(item['Subnet'], strict=False)
+            if address not in subnet or address.is_unspecified or address.is_multicast:
+                continue
+            cidr = str(ipaddress.ip_network(str(address)))
+            if cidr not in [entry[2] for entry in gateways]:
+                gateways.append((name, str(subnet), cidr))
+    return gateways
+
+
+def offer_smtp_gateways(base, directory, config, project, profiles):
+    """After restore, before SMTP starts: explicit opt-in, append exact hosts only."""
+    if not sys.stdin.isatty():
+        return
+    gateways = smtp_bridge_gateways(config, project, profiles)
+    if not gateways:
+        return
+    if config['services']['smtp'].get('pull_policy') != 'never':
+        raise ValueError('SMTP helper must have pull_policy: never')
+    print('SMTP: Docker NAT may present the gateway instead of the original sender IP.')
+    print('WARNING: trusting a gateway also trusts other connections translated to that IP.')
+    print('Only approve if upstream firewall/access controls restrict SMTP to trusted senders.')
+    approved = []
+    for name, subnet, cidr in gateways:
+        print('SMTP network: %s, subnet: %s, gateway: %s' % (name, subnet, cidr))
+        answer = input('Add this exact Docker gateway to SMTP trusted sources? [yes/NO]: ')
+        if answer.strip().lower() == 'yes':
+            approved.append(cidr)
+    if approved:
+        run(base + ['run', '--rm', '--no-deps', '-T', '--user', '0',
+                    '-v', str(directory) + ':/bundle:ro', '--entrypoint', 'python',
+                    'smtp', '/bundle/scripts/deployment_database.py',
+                    'smtp-add-gateways', json.dumps(approved)])
+    else:
+        print('SMTP trusted sources unchanged.')
+
+
 def install(args):
     directory = Path(args.directory).resolve()
     if not re.fullmatch(r'[a-z0-9][a-z0-9_-]+', args.project):
@@ -518,6 +576,8 @@ def install(args):
                 '--user', '0', '-v', str(directory) + ':/bundle:ro',
                 'migrate', 'python', '/bundle/scripts/deployment_database.py',
                 'restore-production' if metadata.get('includes_images') else 'restore', '/bundle/configuration'])
+    if metadata.get('includes_images'):
+        offer_smtp_gateways(base, directory, config, args.project, metadata.get('profiles', []))
     run(base + ['up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '300'])
     print('MICE restored. Administrator password is in the protected production .env.')
 
