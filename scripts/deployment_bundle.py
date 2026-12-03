@@ -61,6 +61,39 @@ def copy_asset(source, target):
     run(['cp', '-a', '--', source, target])
 
 
+def checked_images(config, containers):
+    """Use exact local tags and verify they still identify the deployed images."""
+    images = {}
+    revisions = {}
+    for name, service in config['services'].items():
+        tag = service['image']
+        image = inspect('image', tag)
+        images[tag] = image['Id']
+        revisions[tag] = (image['Config'].get('Labels') or {}).get('org.opencontainers.image.revision', '')
+    for container in containers:
+        name = container['Config']['Labels']['com.docker.compose.service']
+        if name not in config['services']:
+            raise ValueError('Unrecognized running service: ' + name)
+        tag = config['services'][name]['image']
+        if container['Image'] != images[tag]:
+            raise ValueError('Running image differs from Compose tag: ' + name)
+    return images, revisions
+
+
+def check_source(working, config, revisions):
+    """Host-only changes need no rebuild; web and static code must be current."""
+    for service, paths in (
+        ('web', ['app', 'mice', 'identity', 'records', 'pipeline', 'policy_engine',
+                 'templates', 'static', 'config', 'manage.py', 'pyproject.toml']),
+        ('frontend', ['static', 'config/nginx.django.conf']),
+    ):
+        revision = revisions[config['services'][service]['image']]
+        if not re.fullmatch(r'[0-9a-f]{40,64}', revision):
+            raise ValueError('Missing source revision: ' + service)
+        run(['git', '-c', 'safe.directory=' + str(working), '-C', working,
+             'diff', '--quiet', revision, '--', *paths])
+
+
 def export(args):
     web = inspect('container', args.container)
     labels = web['Config']['Labels']
@@ -75,7 +108,13 @@ def export(args):
     profiles = [x for x in environment.get('COMPOSE_PROFILES', '').split(',') if x]
     containers = json.loads(capture(['docker', 'inspect'] + capture([
         'docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=' + project]).split()))
-    active = {d['Config']['Labels']['com.docker.compose.service'] for d in containers}
+    running = [d for d in containers if d['State']['Running']]
+    active = {d['Config']['Labels']['com.docker.compose.service'] for d in running}
+    if not web['State']['Running']:
+        raise ValueError('Source web container must be running')
+    images, revisions = checked_images(config, running)
+    if args.with_images:
+        check_source(working, config, revisions)
     for service in active:
         for profile in config['services'][service].get('profiles', []):
             if profile not in profiles:
@@ -89,17 +128,22 @@ def export(args):
         (stage / 'scripts').mkdir()
         for filename in ('deployment_bundle.py', 'deployment_database.py'):
             shutil.copy2(HERE / 'scripts' / filename, stage / 'scripts' / filename)
-        for filename in ('install-deployment.sh',):
+        for filename in ('install-deployment.sh', 'install.sh') if args.with_images else ('install-deployment.sh',):
             shutil.copy2(HERE / filename, stage / filename)
         shutil.copy2(HERE / 'docs/DEPLOYMENT-TRANSFER.md', stage / 'README.md')
         shutil.copyfile(env, stage / '.env')
         (stage / '.env').chmod(0o600)
         assets = {}
-        def asset(source):
-            key = str(Path(source).resolve())
+        def asset(source, relative=None):
+            path = Path(source).resolve()
+            key = str(path)
             if key not in assets:
-                relative = 'assets/mount-' + str(len(assets)).zfill(3)
-                copy_asset(Path(key), stage / relative)
+                # Horizon normally resides inside the neural model directory.
+                for parent, destination in assets.items():
+                    if path.is_relative_to(Path(parent)):
+                        return destination + '/' + path.relative_to(parent).as_posix()
+                relative = relative or 'assets/mount-' + str(len(assets)).zfill(3)
+                copy_asset(path, stage / relative)
                 assets[key] = './' + relative
             return assets[key]
         for section in ('configs', 'secrets'):
@@ -117,21 +161,21 @@ def export(args):
             if spec.get('external'):
                 raise ValueError('External network requires explicit production provisioning: ' + name)
             spec['name'] = '${COMPOSE_PROJECT_NAME}_' + name
-        images = {}
         empty_mounts = []
+        model_paths = {'/opt/neural-models': 'data/base-models',
+                       '/opt/horizon': 'data/base-models/horizon',
+                       '/run/mice-smtp-tls': 'config/smtp-tls'}
         for name, service in config['services'].items():
             service.pop('build', None)
             service.pop('container_name', None)
             service['pull_policy'] = 'never'
-            image = inspect('image', service['image'])
-            images[service['image']] = image['Id']
             for mount in service.get('volumes', []):
                 if mount['type'] != 'bind':
                     continue
                 source = Path(mount['source'])
                 # Intake directories can contain mail: create an EMPTY replacement.
                 if mount['target'] == '/imports':
-                    relative = 'assets/empty-imports'
+                    relative = 'data/import/inbox' if args.with_images else 'assets/empty-imports'
                     (stage / relative).mkdir(parents=True, exist_ok=True)
                     if source.exists():
                         (stage / relative).chmod(source.stat().st_mode & 0o7777)
@@ -140,14 +184,31 @@ def export(args):
                     mount['source'] = './' + relative
                     empty_mounts.append(name + ':' + mount['target'])
                 elif source.exists():
-                    mount['source'] = asset(source)
-                elif name not in active:
-                    relative = 'assets/empty-' + name + '-' + str(len(empty_mounts))
+                    if args.with_images and mount['target'] not in model_paths:
+                        raise ValueError('Review unexpected bind mount: ' + mount['target'])
+                    mount['source'] = asset(source, model_paths.get(mount['target']) if args.with_images else None)
+                elif name not in active and (not args.with_images or mount['target'] == '/run/mice-smtp-tls'):
+                    relative = (model_paths.get(mount['target']) if args.with_images else None) or 'assets/empty-' + name + '-' + str(len(empty_mounts))
                     (stage / relative).mkdir(parents=True)
                     mount['source'] = './' + relative
                     empty_mounts.append(name + ':' + mount['target'])
                 else:
                     raise ValueError('Missing active bind source: ' + str(source))
+        if args.with_images:
+            # Required base models are data, not a cache to recreate on production.
+            for model in ('rubert', 'setfit', 'horizon'):
+                path = stage / 'data/base-models' / model
+                if not (path / 'config.json').is_file() or not any(
+                    p.is_file() and p.stat().st_size for pattern in ('*.safetensors', '*.bin')
+                    for p in path.glob(pattern)
+                ):
+                    raise ValueError('Missing local base model: ' + model)
+            update_env(stage / '.env', {
+                'MICE_NEURAL_MODELS_DIR': './data/base-models',
+                'MICE_HORIZON_MODEL_DIR': './data/base-models/horizon',
+                'MICE_SMTP_CERT_DIRECTORY': './config/smtp-tls',
+                'MICE_IMPORT_DIRECTORY': './data/import/inbox',
+            })
         # Compose JSON is standard Compose YAML. Escape literal dollars first,
         # then reintroduce ONLY explicit secret/project substitutions.
         secret_values = {k: v for k, v in environment.items()
@@ -184,14 +245,22 @@ def export(args):
              '--security-opt', 'no-new-privileges:true', '--user', f'{os.getuid()}:{os.getgid()}',
              '--env-file', environment_file, '-v', f'{stage}:/bundle',
              '--entrypoint', 'python', web['Image'],
-             '/bundle/scripts/deployment_database.py', 'export', '/bundle/configuration'])
+             '/bundle/scripts/deployment_database.py',
+             'export-production' if args.with_images else 'export', '/bundle/configuration'])
         environment_file.unlink()
         private_json(stage / 'deployment.json', {
             'version': 1, 'source_project': project, 'profiles': profiles,
-            'images': images, 'secret_keys': sorted(secret_values),
+            'images': images, 'revisions': revisions, 'includes_images': args.with_images,
+            'secret_keys': sorted(secret_values),
             'empty_mounts': empty_mounts,
-            'excluded': 'mail, attachments, incidents, investigations, logs, audit, jobs, queues, statistics, training corpora, source users/sessions',
+            'excluded': 'mail, attachments, incidents, investigations, logs, audit, jobs, queues, statistics, training corpora, sessions' + ('' if args.with_images else ', source users'),
         })
+        if args.with_images:
+            run(['docker', 'save', '-o', stage / 'images.tar', *sorted(images)])
+            # A mutable tag must not change while docker save is running.
+            for tag, expected in images.items():
+                if inspect('image', tag)['Id'] != expected:
+                    raise ValueError('Image tag changed during export: ' + tag)
         manifest = {str(p.relative_to(stage)): digest(p) for p in sorted(stage.rglob('*'))
                     if p.is_file() and not p.is_symlink()}
         private_json(stage / 'checksums.json', manifest)
@@ -244,6 +313,17 @@ def update_env(path, changes):
     path.chmod(0o600)
 
 
+def require_empty_project(project, config):
+    if capture(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=' + project]).strip():
+        raise ValueError('Project already has containers; refusing to alter existing installation')
+    if capture(['docker', 'volume', 'ls', '-q', '--filter', 'label=com.docker.compose.project=' + project]).strip():
+        raise ValueError('Project already has volumes')
+    existing_volumes = set(capture(['docker', 'volume', 'ls', '-q']).splitlines())
+    for spec in config.get('volumes', {}).values():
+        if spec['name'] in existing_volumes:
+            raise ValueError('Destination volume already exists: ' + spec['name'])
+
+
 def install(args):
     directory = Path(args.directory).resolve()
     if not re.fullmatch(r'[a-z0-9][a-z0-9_-]+', args.project):
@@ -273,12 +353,7 @@ def install(args):
     for image, expected in metadata['images'].items():
         if inspect('image', image)['Id'] != expected:
             raise ValueError('Missing/wrong separately transferred image: ' + image)
-    if capture(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=' + args.project]).strip():
-        raise ValueError('Project already has containers; refusing to alter existing installation')
-    existing_volumes = set(capture(['docker', 'volume', 'ls', '-q']).splitlines())
-    for spec in config.get('volumes', {}).values():
-        if spec['name'] in existing_volumes:
-            raise ValueError('Destination volume already exists: ' + spec['name'])
+    require_empty_project(args.project, config)
     environment = dict(line.split('=', 1) for line in capture(base + ['config', '--environment']).splitlines() if '=' in line)
     for key in CORE_SECRETS:
         if len(environment.get(key, '')) < 16:
@@ -295,9 +370,34 @@ def install(args):
                 'migrate', 'python', 'manage.py', 'migrate', '--noinput'])
     run(base + ['run', '--rm', '--no-deps', '--pull', 'never', '-T',
                 '--user', '0', '-v', str(directory) + ':/bundle:ro',
-                'migrate', 'python', '/bundle/scripts/deployment_database.py', 'restore', '/bundle/configuration'])
+                'migrate', 'python', '/bundle/scripts/deployment_database.py',
+                'restore-production' if metadata.get('includes_images') else 'restore', '/bundle/configuration'])
     run(base + ['up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '300'])
-    print('MICE restored. Administrator password is in the protected production .env; no source credentials/users were imported.')
+    print('MICE restored. Administrator password is in the protected production .env.')
+
+
+def install_production(args):
+    """One invocation; reuse the existing clean configuration-only restore."""
+    directory = Path(args.directory).resolve()
+    if os.geteuid() != 0:
+        raise ValueError('Run installation as root')
+    verify(directory)
+    metadata = json.loads((directory / 'deployment.json').read_text())
+    if not metadata.get('includes_images'):
+        raise ValueError('Not a self-contained production bundle')
+    if not re.fullmatch(r'[a-z0-9][a-z0-9_-]+', args.project):
+        raise ValueError('Invalid Compose project name')
+    # Refuse before loading tags or modifying local credentials.
+    base = compose(directory, args.project)
+    config = json.loads(capture(base + ['--profile', '*', 'config', '--format', 'json']))
+    require_empty_project(args.project, config)
+    if (directory / 'production-prepared').exists():
+        raise ValueError('Bundle already prepared; do not overwrite a partial installation')
+    args.prepare = True
+    install(args)
+    run(['docker', 'load', '-i', directory / 'images.tar'])
+    args.prepare = False
+    install(args)
 
 
 def main():
@@ -308,13 +408,18 @@ def main():
     p.add_argument('--container', default='mice-web-1')
     p.add_argument('--env', help='Source dotenv override (otherwise discovered from container labels)')
     p.add_argument('--output', default='MICE-deployment.tar.gz')
+    p.add_argument('--with-images', action='store_true')
     p = commands.add_parser('install')
     p.add_argument('--directory', default=str(HERE))
     p.add_argument('--project', default='mice')
     p.add_argument('--prepare', action='store_true')
     p.add_argument('--set', action='append', default=[], metavar='KEY=VALUE', help='Dotenv overrides during --prepare')
+    p = commands.add_parser('install-production')
+    p.add_argument('--directory', default=str(HERE))
+    p.add_argument('--project', default='mice')
+    p.add_argument('--set', action='append', default=[], metavar='KEY=VALUE')
     args = parser.parse_args()
-    {'export': export, 'install': install}[args.action](args)
+    {'export': export, 'install': install, 'install-production': install_production}[args.action](args)
 
 
 if __name__ == '__main__':
