@@ -254,7 +254,7 @@ def export(args):
                 value = value.replace('$${COMPOSE_PROJECT_NAME}', '${COMPOSE_PROJECT_NAME}')
                 if not args.with_images:
                     for key, secret in sorted(secret_values.items(), key=lambda item: -len(item[1])):
-                        value = value.replace(secret.replace('
+                        value = value.replace(secret.replace('$', '$$'), '${' + key + '}')
             return value
         config['name'] = '${COMPOSE_PROJECT_NAME}'
         for key in list(config):
