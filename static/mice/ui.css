@@ -251,3 +251,34 @@ label :is(input, select, textarea) { color: var(--text); }
   width: 16px; height: 16px; flex: 0 0 16px; background: white; border-radius: 50%;
 }
 .rule-enabled-switch[aria-checked="true"] > span { transform: translateX(16px); }
+
+
+/* Analyst workspace: native header sorting and compact priority settings. */
+.ui-data-table th .ui-date-sort {
+  display: inline-flex; align-items: center; gap: 5px;
+  color: inherit; text-decoration: none; font: inherit; border-radius: 4px;
+  padding: 3px 4px; margin: -3px -4px;
+}
+.ui-data-table th .ui-date-sort:hover { color: var(--text); background: var(--selected); }
+.ui-data-table th .ui-date-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ui-date-sort svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ui-data-table th[aria-sort="ascending"] .ui-date-sort svg,
+.ui-data-table th[aria-sort="descending"] .ui-date-sort svg { color: var(--accent); }
+.priority-settings[data-priority-fields] { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 8px 10px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.priority-settings[data-priority-fields][hidden] { display: none; }
+.priority-settings legend { color: var(--muted); font-size: 12px; padding: 0 5px; }
+.priority-rules, .priority-thresholds { display: grid; gap: 8px; align-items: start; }
+.priority-rules { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.priority-thresholds { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.priority-settings label { margin: 0; }
+.priority-settings p { margin: 0; font-size: 12px; }
+.priority-settings :is(input, select):is([aria-invalid="true"], [data-priority-invalid]) { border-color: var(--high); box-shadow: 0 0 0 1px var(--high); }
+.priority-settings .errorlist { color: var(--high); margin: 2px 0 0; padding-left: 14px; font-size: 12px; }
+.settings-build-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
+.build-revision { font-size: 12px; font-variant-numeric: tabular-nums; }
+.my-work-bell { position: relative; }
+.my-work-count { position: absolute; top: -1px; right: -5px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 10px; display: grid; place-items: center; color: var(--accent); background: var(--selected); border: 1px solid var(--border); font-size: 10px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.my-work-count:empty { display: none; }
+@media (max-width: 650px) {
+  .priority-rules, .priority-thresholds { grid-template-columns: minmax(0, 1fr); }
+}
