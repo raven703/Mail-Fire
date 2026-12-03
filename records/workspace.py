@@ -7,14 +7,14 @@ from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import CharField, Q
 from django.db.models.functions import Cast
-from django.http import FileResponse, HttpResponseForbidden
+from django.http import FileResponse, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_http_methods
 
 from identity.models import User
 from policy_engine.service import EvidenceUnavailable, request_evaluation
 from records.models import Attachment, Audit, Category, Comment, Incident, MailEvent, Message, Policy
-from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period
+from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period, date_sort
 
 OPEN_STATUSES = ("NEW", "ASSIGNED", "REVIEW", "REOPENED")
 HIGH_RISK = 70
@@ -60,13 +60,21 @@ def access(request, *, write=False, originals=False):
 
 
 @transaction.atomic
-def update_investigation(actor, incident_id, *, status=None, assignee=KEEP_ASSIGNEE, comment=""):
+def update_investigation(actor, incident_id, *, status=None, assignee=KEEP_ASSIGNEE, comment="", claim=False):
     actor = User.objects.select_for_update().get(pk=actor.pk)
     if not actor.has_perm("identity.investigate"):
         raise PermissionError("Недостаточно прав")
     if (status is not None and status not in STATUSES) or len(comment) > 10000:
         raise ValueError("Некорректное решение")
     row = Incident.objects.select_for_update().get(pk=incident_id)
+    if claim:
+        if row.status not in OPEN_STATUSES:
+            raise ValueError("Инцидент уже завершён.")
+        if row.assignee_ref_id not in (None, actor.pk):
+            raise ValueError("Инцидент уже взят другим аналитиком.")
+        if row.assignee_ref_id == actor.pk and row.status == "REVIEW":
+            return row
+        assignee, status = actor, "REVIEW"
     if assignee is not KEEP_ASSIGNEE and assignee is not None:
         target = User.objects.select_for_update().get(pk=assignee.pk)
         if not target.is_active or target.role not in {"admin", "analyst"}:
@@ -92,9 +100,14 @@ def incidents(request):
     if error is not None:
         return error
     resolve_period(request)
-    rows = filter_dates(Incident.objects.select_related("message", "assignee_ref", "policy", "event").defer(
+    my_work = request.GET.get("scope") == "mine"
+    if my_work and not request.user.has_perm("identity.investigate"):
+        return HttpResponseForbidden("Недостаточно прав")
+    rows = Incident.objects.select_related("message", "assignee_ref", "policy", "event").defer(
         "message__headers", "message__error", "event__envelope", "findings",
-    ), list_period(request.GET))
+    )
+    if not my_work:
+        rows = filter_dates(rows, list_period(request.GET))
     query, status, assignee = (request.GET.get(key, "").strip()[:500] for key in ("q", "status", "assignee"))
     bands = {"high": Q(risk__gte=HIGH_RISK), "medium": Q(risk__gte=MEDIUM_RISK, risk__lt=HIGH_RISK),
              "low": Q(risk__lt=MEDIUM_RISK)}
@@ -120,6 +133,8 @@ def incidents(request):
         if request.user.has_perm("identity.view_originals"):
             criteria |= Q(message__subject__icontains=query) | Q(message__sender__icontains=query)
         rows = rows.filter(criteria)
+    if my_work:
+        status, assignee = "open", "me"
     if status == "open" or "status" not in request.GET:
         rows = rows.filter(status__in=OPEN_STATUSES)
     elif status:
@@ -154,7 +169,8 @@ def incidents(request):
         row.status_label = STATUS_LABELS.get(row.status, row.status)
         row.sender_name = row.message.sender.split("@", 1)[0]
     return render(request, "records/incidents.html", {
-        "page": page, "statuses": STATUS_LABELS.items(), "query": query,
+        "page": page, "statuses": STATUS_LABELS.items(), "query": query, "my_work": my_work,
+        "date_sort": date_sort(request.GET),
         "selected_status": status, "selected_assignee": assignee, "pagination_query": pagination_query(request.GET),
         "categories": Category.objects.filter(active=True).exclude(mode="label").exclude(
             pk__in=[key for key in ("RU_INN", "RU_PHONE") if key not in selected_categories]
@@ -163,6 +179,17 @@ def incidents(request):
         "sources": MailEvent.objects.values_list("source", flat=True).distinct().order_by("source"),
     })
 
+
+
+@require_GET
+def my_work_count(request):
+    error = access(request, write=True)
+    if error is not None:
+        return error
+    count = Incident.objects.filter(assignee_ref_id=request.user.pk, status__in=OPEN_STATUSES).count()
+    response = HttpResponse(str(count), content_type="text/plain")
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 
 @require_http_methods(["GET", "POST"])
@@ -190,7 +217,18 @@ def incident_detail(request, incident_id):
         )
         for field in (("status", "comment") if editing == "assignee" else ("assignee",)):
             form.fields.pop(field)
-    if training_action:
+    claim_error = None
+    if request.method == "POST" and editing == "claim":
+        try:
+            update_investigation(request.user, row.pk, claim=True)
+        except PermissionError:
+            return HttpResponseForbidden("Недостаточно прав")
+        except ValueError as exc:
+            claim_error = str(exc)
+            row.refresh_from_db()
+        else:
+            return redirect("incident-detail", incident_id=row.pk)
+    elif training_action:
         if training_form is None:
             return HttpResponseForbidden("Нет доступа к содержимому письма")
         if training_form.is_valid():
@@ -211,6 +249,8 @@ def incident_detail(request, incident_id):
             return redirect("incident-detail", incident_id=row.pk)
     return render(request, "records/incident.html", {
         "incident": row, "form": form, "editing": editing, "can_edit": can_edit,
+        "claim_error": claim_error,
+        "can_claim": can_edit and row.status in OPEN_STATUSES and row.assignee_ref_id in (None, request.user.pk) and not (row.assignee_ref_id == request.user.pk and row.status == "REVIEW"),
         "severity": severity(row.risk), "policy_label": policy_label(row),
         "status_label": STATUS_LABELS.get(row.status, row.status),
         "training_form": training_form, "can_train": can_train,
