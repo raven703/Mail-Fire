@@ -29,6 +29,9 @@ def main():
         tag = '0.24.0-loopback' if component == 'surya' else 'ubuntu26.04'
         seeds[component] = json.loads(output(
             'docker', 'image', 'inspect', f'mice-security-pr50-{component}:{tag}'))[0]
+        seeds[component]['local_reference'] = f'mice-offline-seed/{component}:{seeds[component]["Id"][7:19]}'
+        subprocess.run(['docker', 'tag', seeds[component]['Id'],
+                        seeds[component]['local_reference']], check=True)
     # git archive excludes .env, local databases, TLS keys and untracked artifacts.
     with tempfile.TemporaryDirectory(prefix='mice-source-') as temporary:
         context = Path(temporary)
@@ -44,7 +47,7 @@ def main():
             tag = f'mice-{component}:{revision[:12]}'
             subprocess.run([
                 'docker', 'build', '--pull=false', '--network=none',
-                '--build-arg', f'BASE_IMAGE={seed["Id"]}',
+                '--build-arg', f'BASE_IMAGE={seed["local_reference"]}',
                 '--build-arg', f'SOURCE_REVISION={revision}',
                 '-f', str(context / recipe), '-t', tag, temporary,
             ], check=True)
