@@ -240,9 +240,11 @@ def categories(request, category_id=None, rule_id=None):
         else:
             form = CategoryForm(data, instance=category)
             rules_form = category_rules(data, category)
-            if data is not None and form.is_valid():
-                needs_rules = form.cleaned_data["mode"] in {"custom", "rules"}
-                if (not needs_rules or rules_form.is_valid()) and priority_rules_valid(form, rules_form if needs_rules else None):
+            if data is not None:
+                form_valid = form.is_valid()
+                needs_rules = data.get("mode") in {"custom", "rules"}
+                rules_valid = rules_form.is_valid() if needs_rules else True
+                if form_valid and rules_valid and priority_rules_valid(form, rules_form if needs_rules else None):
                     row = save_category(request.user, form, rules_form if needs_rules else None)
                     return redirect(filtered_url("category-detail", category_id=row.pk))
     rows = Category.objects.order_by("group_name", "name")
@@ -255,7 +257,7 @@ def categories(request, category_id=None, rule_id=None):
         return redirect("/models/?tab=label")
     if query:
         rows = rows.filter(Q(name__icontains=query) | Q(group_name__icontains=query) | Q(pk__icontains=query))
-    return render(request, "policy_engine/categories.html", {
+    response = render(request, "policy_engine/categories.html", {
         "category_list_url": category_list_url,
         "categories": rows, "category": category, "system": system, "admin": admin, "kind": kind, "query": query,
         "rules": (CategoryRule.objects.filter(category=category, config__builtin_context=True) if context_allowed else
@@ -263,6 +265,9 @@ def categories(request, category_id=None, rule_id=None):
         "form": form, "rules_form": rules_form, "editing_rule": editing_rule,
         "context_allowed": context_allowed,
     }, status=400 if data is not None else 200)
+    if data is not None:
+        response["X-MICE-Form-Errors"] = "true"
+    return response
 
 
 @require_http_methods(["GET", "POST"])

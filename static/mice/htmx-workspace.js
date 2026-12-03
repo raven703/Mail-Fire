@@ -74,6 +74,12 @@
     if (event.detail.elt.matches(filterSelector)) event.detail.xhr.miceFilterRevision = filterRevision;
   });
   document.addEventListener('htmx:beforeSwap', event => {
+    // Only opt in to swapping our rendered validation responses, not generic
+    // 400 pages (CSRF/upload limits/proxy errors must remain request failures).
+    if (event.detail.xhr.status === 400 && event.detail.xhr.getResponseHeader('X-MICE-Form-Errors') === 'true') {
+      event.detail.shouldSwap = true;
+      event.detail.isError = false;
+    }
     const revision = event.detail.xhr.miceFilterRevision;
     if (revision !== undefined && (revision !== filterRevision || event.detail.xhr.miceGeneration !== generation)) {
       event.detail.shouldSwap = false;

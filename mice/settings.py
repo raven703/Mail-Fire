@@ -81,6 +81,9 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"]
+# Up to 100 structured rules, including 30 weighted term slots per rule.
+# Keep a finite bound while allowing the complete category formset.
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 20000
 SESSION_COOKIE_NAME = "mice_session"
 SESSION_COOKIE_SECURE = os.environ.get("MICE_COOKIE_SECURE", "true").lower() == "true"
 SESSION_COOKIE_HTTPONLY = True

@@ -245,6 +245,8 @@
             toggle.title = isActive ? 'Правило включено' : 'Правило выключено';
           }
           details.toggleAttribute('data-inactive-rule', live && !isActive);
+          const status = details.querySelector('[data-rule-status]');
+          if (status) status.textContent = !live ? 'Удалено' : isActive ? 'Включено' : 'Выключено';
           if (title.trim() && live) {
             count++;
             if (isActive) {
