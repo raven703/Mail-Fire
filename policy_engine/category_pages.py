@@ -88,7 +88,18 @@ class CategoryForm(forms.ModelForm):
 
     def clean(self):
         values = super().clean()
-        if values.get('match_mode') == 'priority' and not self.errors:
+        if values.get('match_mode') == 'priority':
+            for key in ('leader', 'supporter', 'upper', 'lower', 'support_threshold'):
+                if key not in self.errors and values.get(key) in (None, ''):
+                    self.add_error(key, "Обязательное поле для приоритетного обнаружения.")
+            if self.errors:
+                return values
+            if values['leader'] == values['supporter']:
+                self.add_error('supporter', "Выберите другое подтверждающее правило.")
+                return values
+            if values['lower'] > values['upper']:
+                self.add_error('lower', "Нижний порог не должен превышать верхний.")
+                return values
             from app.detector_combination import validate
             try:
                 self.instance.combination = validate({k: values.get(k) for k in
