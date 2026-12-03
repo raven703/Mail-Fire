@@ -103,10 +103,14 @@ def export(args):
     labels = web['Config']['Labels']
     project = labels['com.docker.compose.project']
     working = Path(labels['com.docker.compose.project.working_dir'])
-    env = Path(args.env or labels['com.docker.compose.project.environment_file'])
+    env = Path(args.env or labels.get('com.docker.compose.project.environment_file') or working / '.env')
+    if not env.is_absolute():
+        env = working / env
+    if not env.is_file():
+        raise ValueError('Source .env not found; specify --env')
     command = ['docker', 'compose', '--project-directory', working, '--env-file', env, '-p', project]
     for filename in labels['com.docker.compose.project.config_files'].split(','):
-        command += ['-f', filename]
+        command += ['-f', working / filename]
     config = json.loads(capture(command + ['--profile', '*', 'config', '--format', 'json']))
     environment = dict(line.split('=', 1) for line in capture(command + ['config', '--environment']).splitlines() if '=' in line)
     profiles = [x for x in environment.get('COMPOSE_PROFILES', '').split(',') if x]
@@ -134,7 +138,8 @@ def export(args):
             shutil.copy2(HERE / 'scripts' / filename, stage / 'scripts' / filename)
         for filename in ('install-deployment.sh', 'install.sh') if args.with_images else ('install-deployment.sh',):
             shutil.copy2(HERE / filename, stage / filename)
-        shutil.copy2(HERE / 'docs/DEPLOYMENT-TRANSFER.md', stage / 'README.md')
+        documentation = 'PRODUCTION-TRANSFER.md' if args.with_images else 'DEPLOYMENT-TRANSFER.md'
+        shutil.copy2(HERE / 'docs' / documentation, stage / 'README.md')
         shutil.copyfile(env, stage / '.env')
         (stage / '.env').chmod(0o600)
         assets = {}
