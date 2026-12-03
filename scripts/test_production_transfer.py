@@ -30,6 +30,23 @@ class ProductionTransferTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Unsafe manifest path'):
                     verify(root)
 
+    def test_validate_secrets_from_resolved_compose_config(self):
+        secret = 'a' * 32
+        config = {'services': {
+            'db': {'environment': {'POSTGRES_PASSWORD': secret}},
+            'rabbitmq': {'environment': {'RABBITMQ_DEFAULT_PASS': secret}},
+            'migrate': {'environment': {'DJANGO_SECRET_KEY': secret,
+                                       'MICE_DB_PASSWORD': secret,
+                                       'ADMIN_PASSWORD': secret}},
+        }}
+        bundle.validate_production_secrets(config)
+        config['services']['migrate']['environment']['MICE_DB_PASSWORD'] = 'b' * 32
+        with self.assertRaisesRegex(ValueError, 'passwords differ'):
+            bundle.validate_production_secrets(config)
+        config['services']['rabbitmq']['environment']['RABBITMQ_DEFAULT_PASS'] = ''
+        with self.assertRaisesRegex(ValueError, 'MICE_RABBIT_PASSWORD'):
+            bundle.validate_production_secrets(config)
+
     def test_running_image_id_must_match_local_tag(self):
         config = {'services': {'web': {'image': 'mice-runtime:current'}}}
         container = {'Config': {'Labels': {'com.docker.compose.service': 'web'}},
@@ -83,6 +100,7 @@ class ProductionTransferTests(unittest.TestCase):
             with patch.object(bundle.os, 'geteuid', return_value=0), \
                  patch.object(bundle, 'verify'), \
                  patch.object(bundle, 'capture', side_effect=['{}', '']), \
+                 patch.object(bundle, 'archive_image_ids', return_value={}), \
                  patch.object(bundle, 'require_empty_project'), \
                  patch.object(bundle, 'install', side_effect=lambda a: actions.append('prepare' if a.prepare else 'restore')), \
                  patch.object(bundle, 'run', side_effect=lambda a: actions.append(a)):
