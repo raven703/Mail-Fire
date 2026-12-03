@@ -57,8 +57,8 @@ class PR58HTTPTests(TestCase):
     def test_incident_actions_only_in_header_toolbar(self):
         response = self.client.get(f'/incidents/{self.row.pk}/')
         html = response.content.decode()
-        header = html.split('class="incident-heading"')[1].split('</header>')[0]
-        self.assertIn('incident-detail-toolbar', header)
+        header = html.split('class="detail-heading"')[1].split('</header>')[0]
+        self.assertIn('detail-toolbar', header)
         self.assertIn('data-workspace-back', header)
         for label in ('Взять в работу', 'Назначить аналитика', 'Изменить решение'):
             self.assertIn(label, header)
@@ -73,6 +73,34 @@ class PR58HTTPTests(TestCase):
         self.assertContains(response, 'data-workspace-back')
         self.assertNotContains(response, '?edit=assignee')
         self.assertNotContains(response, '?edit=decision')
+
+    def test_message_toolbar_preserves_permissions_and_availability(self):
+        from django.template.loader import render_to_string
+        from types import SimpleNamespace
+        for state in ('ANALYZED', 'PARTIAL', 'FAILED', 'PROCESSING', 'RETRYING'):
+            for investigate, originals in ((True, True), (True, False), (False, True), (False, False)):
+                with self.subTest(state=state, investigate=investigate, originals=originals):
+                    html = render_to_string('records/message.html', {
+                        'message': self.row.message,
+                        'processing': SimpleNamespace(state=state),
+                        'perms': {'identity': {'investigate': investigate, 'view_originals': originals}},
+                        'reanalysis_token': 'test-token',
+                    })
+                    header = html.split('<header>')[1].split('</header>')[0]
+                    self.assertIn('detail-toolbar', header)
+                    self.assertIn('data-workspace-back', header)
+                    self.assertEqual(html.count('Переоценить политики'), int(investigate))
+                    self.assertEqual(html.count('Скачать оригинал'), int(originals))
+                    self.assertNotIn('message-actions', html)
+                    if investigate:
+                        self.assertIn('Переоценить политики', header)
+                        forms = header.split('<form')[1:]
+                        self.assertEqual(' disabled' in forms[0].split('</button>')[0], state not in ('ANALYZED', 'PARTIAL'))
+                        self.assertEqual(' disabled' in forms[1].split('</button>')[0], state in ('PROCESSING', 'RETRYING'))
+                        self.assertIn('test-token', forms[1])
+                        self.assertIn('Повторить анализ' if state in ('FAILED', 'PARTIAL') else 'Полный переанализ', forms[1])
+                    if originals:
+                        self.assertIn('hx-boost="false" download', header)
 
     def test_bulk_claim_count_filters_and_receipts(self):
         closed, occupied = make_incident(2), make_incident(3)

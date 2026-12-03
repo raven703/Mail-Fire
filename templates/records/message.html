@@ -2,7 +2,7 @@
 {% block body %}
 <main>
   <section class="detail">
-    <header><div><h1>{% if perms.identity.view_originals %}{{ message.subject|default:'Без темы' }}{% else %}Письмо {{ message.pk }}{% endif %}</h1><p class="muted">Копия получена · {{ message.created_at|date:'d.m.Y H:i' }}</p>{% url 'messages-page' as back_fallback %}{% include 'ui/workspace_back.html' with fallback=back_fallback only %}</div><a class="action-button" href="{% url 'messages-page' %}">← К списку</a></header>
+    <header><div class="detail-heading"><h1>{% if perms.identity.view_originals %}{{ message.subject|default:'Без темы' }}{% else %}Письмо {{ message.pk }}{% endif %}</h1><p class="muted">Копия получена · {{ message.created_at|date:'d.m.Y H:i' }}</p>{% url 'messages-page' as back_fallback %}{% include 'ui/detail_toolbar.html' with actions_template='records/_message_toolbar_actions.html' %}</div></header>
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <div class="message-meta-line">
       {% if perms.identity.view_originals %}<span>Отправитель <b>{{ message.sender|default:'—' }}</b></span><span>Получателей <b>{{ message.recipients|length }}</b></span><span>Вложений <b>{{ attachments|length }}</b></span>{% endif %}
@@ -17,13 +17,7 @@
     </div>
     {% endif %}
     {% include 'records/_message_tabs.html' %}
-    <div class="actions message-actions">
-      {% if perms.identity.investigate %}
-      <form method="post">{% csrf_token %}<button{% if processing.state != "ANALYZED" and processing.state != "PARTIAL" %} disabled{% endif %}>Переоценить политики</button></form>
-      <form method="post" action="{% url 'messages-reanalyze' %}">{% csrf_token %}<input type="hidden" name="message_ids" value="{{ message.pk }}"><input type="hidden" name="request_token" value="{{ reanalysis_token }}"><button{% if processing.state == "PROCESSING" or processing.state == "RETRYING" %} disabled{% endif %}>{% if processing.state == "FAILED" or processing.state == "PARTIAL" %}Повторить анализ{% else %}Полный переанализ{% endif %}</button></form>
-      {% endif %}
-      {% if perms.identity.view_originals %}<a class="action-button" href="{% url 'message-original' message.pk %}" hx-boost="false" download>Скачать оригинал</a>{% endif %}
-    </div>
+
   </section>
   {% if perms.identity.administer %}
   <section><header><h2>Legal hold</h2><span class="badge">{{ message.legal_hold|yesno:'Установлен,Не установлен' }}</span></header>

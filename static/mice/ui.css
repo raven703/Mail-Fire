@@ -309,14 +309,18 @@ label :is(input, select, textarea) { color: var(--text); }
 .ui-data-table--incidents .incident-select-column { width: 36px; }
 .ui-data-table--incidents .incident-select-cell { width: 36px; text-align: center; }
 .incident-select-cell input { vertical-align: middle; margin: 0; }
-.incident-heading { min-width: 0; width: 100%; }
-.incident-detail-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.incident-detail-toolbar form { margin: 0; padding: 0; border: 0; background: transparent; }
-.incident-detail-toolbar :is(button, .action-button) { min-height: 34px; padding: 6px 10px; font-size: 12px; white-space: nowrap; }
-.incident-detail-toolbar .detail-back { flex: 0 0 34px; }
+.detail-heading { min-width: 0; width: 100%; }
+.detail-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.detail-toolbar form { margin: 0; padding: 0; border: 0; background: transparent; }
+.detail-toolbar :is(button, .action-button) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 6px 10px; font-size: 12px; white-space: nowrap; }
+.detail-toolbar .detail-back { flex: 0 0 34px; }
 
 /* Return to the exact previous analyst workspace view. */
 .detail-back { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 32px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); text-decoration: none; }
 .detail-back:hover { background: var(--selected); color: var(--accent); }
 .detail-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .detail-back svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+.detail-toolbar { margin: 0; padding: 0; }
+.detail-toolbar .detail-back { height: 34px; }
+.detail-toolbar .toolbar-icon { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
