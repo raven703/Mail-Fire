@@ -114,7 +114,7 @@ def group_categories(groups):
         bucket = result.setdefault(cid, {'category':cid, 'name':group['finding'].get('historical_category') or cid,
                                         'methods':[], 'groups':[]})
         for row in [group['finding']] + group['finding'].get('supporting_rules', []):
-            method = method_label(row.get('ml_engine') or row.get('source', ''))
+            method = row.get('ml_engine') or row.get('source', '')
             if method not in bucket['methods']:
                 bucket['methods'].append(method)
         bucket['groups'].append(group)
@@ -123,7 +123,10 @@ def group_categories(groups):
 
 @register.simple_tag(takes_context=True)
 def category_findings(context, findings):
-    return group_categories(grouped_findings(context, findings))
+    groups = group_categories(grouped_findings(context, findings))
+    for group in groups:
+        group["method_labels"] = list(dict.fromkeys(method_label(method) for method in group["methods"]))
+    return groups
 
 
 @register.simple_tag(takes_context=True)
