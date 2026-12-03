@@ -184,6 +184,9 @@ def copy_models(source, dest):
             target = dest / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(item, target)
+            target.chmod(0o644)
+    for folder in [dest, *(p for p in dest.rglob("*") if p.is_dir())]:
+        folder.chmod(0o755)
 
 
 def convert_compose(compose, containers, stage):
@@ -226,10 +229,14 @@ def convert_compose(compose, containers, stage):
                 path = Path(mount["Source"])
                 if not target.startswith(("/opt/", "/models/")) or mount["RW"] or not path.is_dir():
                     raise RuntimeError("Unapproved/missing model bind: " + name + ":" + target)
-                dest = stage / "models" / hashlib.sha256(str(path).encode()).hexdigest()[:16]
-                if not dest.exists():
-                    dest.mkdir(parents=True)
-                    copy_models(path, dest)
+                if path.is_relative_to(stage / "models" / "base"):
+                    # Already staged and verified by the base model preflight.
+                    dest = path
+                else:
+                    dest = stage / "models" / hashlib.sha256(str(path).encode()).hexdigest()[:16]
+                    if not dest.exists():
+                        dest.mkdir(parents=True)
+                        copy_models(path, dest)
                 volumes.append({"type": "bind", "source": "./" + dest.relative_to(stage).as_posix(),
                                 "target": target, "read_only": True, "bind": {"create_host_path": False}})
             elif mount["Type"] != "tmpfs":
@@ -335,6 +342,8 @@ def audit_images(path, expected):
 def required_models(containers, data, verification, stage, detector_plan):
     """Presence only. Never imports model libraries or performs inference."""
     result = list(data["models"])
+    result.extend({k: v for k, v in model.items() if k != "source"}
+                  for model in detector_plan["models"] if model["engine"] in {"rubert-base", "setfit-base"})
     # Availability is independent of activation. Never publish the old reduced
     # package just because both optional inference gates happen to be disabled.
     for engine in ("horizon", "semantic"):
@@ -478,7 +487,7 @@ def build(project=None, output=None, image_plan=None):
             before = snapshot(containers)
             source, compose = configuration(project, containers)
             print(f"Discovered {project}: {len(containers)} services; source {source}", flush=True)
-            from local_detectors import preflight
+            from local_detectors import preflight, stage_neural_bases
             semantic_cache = ROOT / "dist/semantic-preparation"
             detector_plan = preflight(source, containers, semantic_cache)
             # Native Compose service, even if production did not start its profile.
@@ -504,16 +513,20 @@ def build(project=None, output=None, image_plan=None):
                     shutil.copy2(Path(horizon["source"]) / name, target)
                 if sha(target) != digest:
                     raise RuntimeError("Horizon changed during copying: " + name)
-            for c in release_containers.values():
+            base_mounts = stage_neural_bases(detector_plan["models"], stage)
+            for service_name, c in release_containers.items():
                 for mount in c["Mounts"]:
                     if mount["Destination"] == "/opt/horizon":
                         mount["Source"] = str(cached_horizon)
-                    if mount["Destination"] == "/opt/neural-models":
-                        # Training base-model mount is not used by inference. Keep
-                        # it empty instead of recursively duplicating Horizon.
-                        empty = Path(work) / "empty-neural-training-models"
-                        empty.mkdir(exist_ok=True)
-                        mount["Source"] = str(empty)
+                if service_name in {"neural", "neural-training"}:
+                    c["Mounts"] = [m for m in c["Mounts"] if m["Destination"] not in
+                                   {"/opt/neural-models", "/opt/neural-models/rubert", "/opt/neural-models/setfit"}]
+                    c["Mounts"].extend(copy.deepcopy(base_mounts))
+                    for key, path in (("ML_RUBERT_BASE_PATH", "/opt/neural-models/rubert"),
+                                      ("ML_SETFIT_BASE_PATH", "/opt/neural-models/setfit")):
+                        c["Config"]["Env"] = [v for v in c["Config"]["Env"] if not v.startswith(key + "=")]
+                        c["Config"]["Env"].append(key + "=" + path)
+                        compose["services"][service_name].setdefault("environment", {})[key] = path
             if not any(m["Destination"] == "/opt/horizon" for m in release_containers["neural"]["Mounts"]):
                 release_containers["neural"]["Mounts"].append({"Type": "bind", "Source": str(cached_horizon),
                                                                "Destination": "/opt/horizon", "RW": False})
