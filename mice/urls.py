@@ -68,6 +68,7 @@ urlpatterns = [
     path("categories/<str:category_id>/", categories, name="category-detail"),
     path("categories/<str:category_id>/rules/<str:rule_id>/", categories, name="category-rule"),
     path("incidents/", workspace.incidents, name="incidents-page"),
+    path("incidents/claim/", workspace.claim_incidents, name="incidents-claim"),
     path("incidents/my-work-count/", workspace.my_work_count, name="my-work-count"),
     path("incidents/<str:incident_id>/", workspace.incident_detail, name="incident-detail"),
     path("messages/<str:message_id>/original/", workspace.original_message, name="message-original"),
