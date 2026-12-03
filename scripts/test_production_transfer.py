@@ -10,6 +10,26 @@ from scripts import deployment_bundle as bundle
 
 
 class ProductionTransferTests(unittest.TestCase):
+    def test_python37_path_helpers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertTrue(bundle.is_relative_to(root, root))
+            self.assertTrue(bundle.is_relative_to(root / 'child', root))
+            self.assertFalse(bundle.is_relative_to(root.parent / (root.name + '-other'), root))
+            child = root / 'file'
+            bundle.unlink_if_exists(child)
+            child.write_text('data')
+            bundle.unlink_if_exists(child)
+            self.assertFalse(child.exists())
+
+    def test_manifest_still_rejects_escape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'checksums.json').write_text(json.dumps({'../outside': 'bad'}))
+            for verify in (bundle.verify, bundle.verify_payload):
+                with self.assertRaisesRegex(ValueError, 'Unsafe manifest path'):
+                    verify(root)
+
     def test_running_image_id_must_match_local_tag(self):
         config = {'services': {'web': {'image': 'mice-runtime:current'}}}
         container = {'Config': {'Labels': {'com.docker.compose.service': 'web'}},
