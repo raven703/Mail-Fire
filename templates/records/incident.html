@@ -22,7 +22,8 @@
   {% if can_edit %}
   <section class="incident-actions-panel">
     <header><div><h2>Решение аналитика</h2><p class="muted">{{ status_label }} · {{ incident.assignee_ref.username|default:'Не назначен' }}</p></div>
-      <div class="actions"><a class="action-button" href="?edit=assignee">Назначить аналитика</a><a class="action-button primary" href="?edit=decision">Изменить решение</a></div></header>
+      <div class="actions">{% if can_claim %}<form method="post" hx-boost="false">{% csrf_token %}<button type="submit" class="primary" name="action" value="claim">Взять в работу</button></form>{% endif %}<a class="action-button" href="?edit=assignee">Назначить аналитика</a><a class="action-button primary" href="?edit=decision">Изменить решение</a></div></header>
+    {% if claim_error %}<p role="alert" class="error">{{ claim_error }}</p>{% endif %}
   </section>
   {% endif %}
   {% if form %}
