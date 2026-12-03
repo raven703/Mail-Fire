@@ -9,7 +9,8 @@ from django.db.models import CharField, Q
 from django.db.models.functions import Cast
 from django.http import FileResponse, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_GET, require_http_methods
+from django.urls import reverse
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from identity.models import User
 from policy_engine.service import EvidenceUnavailable, request_evaluation
@@ -163,14 +164,17 @@ def incidents(request):
         sort = "message__sender"
     rows = rows.order_by(("" if request.GET.get("order") == "asc" else "-") + sort, "pk")
     page = Paginator(rows, 50).get_page(request.GET.get("page"))
+    can_edit = request.user.has_perm("identity.investigate")
     for row in page:
+        row.can_claim = can_edit and row.status in OPEN_STATUSES and row.assignee_ref_id in (None, request.user.pk) and not (row.assignee_ref_id == request.user.pk and row.status == "REVIEW")
         row.severity = severity(row.risk)
         row.policy_label = policy_label(row)
         row.status_label = STATUS_LABELS.get(row.status, row.status)
         row.sender_name = row.message.sender.split("@", 1)[0]
     return render(request, "records/incidents.html", {
         "page": page, "statuses": STATUS_LABELS.items(), "query": query, "my_work": my_work,
-        "date_sort": date_sort(request.GET),
+        "date_sort": date_sort(request.GET), "claim_notice": request.session.pop("incident_claim_notice", None),
+        "claim_query": request.GET.urlencode(),
         "selected_status": status, "selected_assignee": assignee, "pagination_query": pagination_query(request.GET),
         "categories": Category.objects.filter(active=True).exclude(mode="label").exclude(
             pk__in=[key for key in ("RU_INN", "RU_PHONE") if key not in selected_categories]
@@ -179,6 +183,31 @@ def incidents(request):
         "sources": MailEvent.objects.values_list("source", flat=True).distinct().order_by("source"),
     })
 
+
+
+@require_POST
+def claim_incidents(request):
+    error = access(request, write=True)
+    if error is not None:
+        return error
+    single = request.POST.get("single_incident")
+    identifiers = [single] if single else list(dict.fromkeys(request.POST.getlist("incident_ids")))
+    if not identifiers or len(identifiers) > 50 or any(not value or len(value) > 36 for value in identifiers):
+        request.session["incident_claim_notice"] = {"error": "Выберите от 1 до 50 инцидентов."}
+    else:
+        claimed = skipped = 0
+        for incident_id in sorted(identifiers):
+            try:
+                update_investigation(request.user, incident_id, claim=True)
+            except PermissionError:
+                return HttpResponseForbidden("Недостаточно прав")
+            except (ValueError, Incident.DoesNotExist):
+                skipped += 1
+            else:
+                claimed += 1
+        request.session["incident_claim_notice"] = {"claimed": claimed, "skipped": skipped}
+    url = reverse("incidents-page")
+    return redirect(url + ("?" + request.GET.urlencode() if request.GET else ""))
 
 
 @require_GET
@@ -213,7 +242,7 @@ def incident_detail(request, incident_id):
     if can_edit and editing in {"assignee", "decision"}:
         form = InvestigationForm(
             request.POST if request.method == "POST" else None,
-            initial={"status": row.status, "assignee": row.assignee_ref_id},
+            initial={"status": row.status, "assignee": row.assignee_ref_id or request.user.pk},
         )
         for field in (("status", "comment") if editing == "assignee" else ("assignee",)):
             form.fields.pop(field)
