@@ -112,6 +112,49 @@ class ProductionTransferTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bundle.choose_landlock_policy(args)
 
+    def test_smtp_gateway_only_from_active_project_bridge(self):
+        config = {'services': {'smtp': {'ports': [{'target': 2525}],
+                  'profiles': ['smtp'], 'networks': {'default': {}, 'internal': {}, 'foreign': {}}}},
+                  'networks': {key: {'name': 'mice_' + key}
+                               for key in ('default', 'internal', 'foreign')}}
+        bridge = {'Driver': 'bridge', 'Internal': False,
+                  'Labels': {'com.docker.compose.project': 'mice'},
+                  'IPAM': {'Config': [{'Subnet': '172.20.0.0/16', 'Gateway': '172.20.0.1'},
+                                      {'Subnet': 'fd00::/64', 'Gateway': 'fd00::1'}]}}
+        with patch.object(bundle, 'inspect', side_effect=[
+                bridge, dict(bridge, Internal=True),
+                dict(bridge, Labels={'com.docker.compose.project': 'other'})]) as inspect:
+            self.assertEqual(bundle.smtp_bridge_gateways(config, 'mice', []), [])
+            inspect.assert_not_called()
+            self.assertEqual(bundle.smtp_bridge_gateways(config, 'mice', ['smtp']),
+                             [('mice_default', '172.20.0.0/16', '172.20.0.1/32'),
+                              ('mice_default', 'fd00::/64', 'fd00::1/128')])
+
+    def test_smtp_gateway_prompt_requires_yes_and_never_prompts_without_tty(self):
+        config = {'services': {'smtp': {'pull_policy': 'never'}}}
+        gateways = [('mice_default', '172.20.0.0/16', '172.20.0.1/32')]
+        base = ['docker', 'compose']
+        directory = Path('/bundle-test')
+        with patch.object(bundle, 'smtp_bridge_gateways', return_value=gateways) as discover, \
+             patch.object(bundle, 'run') as run:
+            with patch.object(bundle.sys.stdin, 'isatty', return_value=False), \
+                 patch('builtins.input', side_effect=AssertionError('unexpected prompt')):
+                bundle.offer_smtp_gateways(base, directory, config, 'mice', ['smtp'])
+            discover.assert_not_called()
+            run.assert_not_called()
+            with patch.object(bundle.sys.stdin, 'isatty', return_value=True):
+                for answer in ('', 'no', 'y'):
+                    with patch('builtins.input', return_value=answer):
+                        bundle.offer_smtp_gateways(base, directory, config, 'mice', ['smtp'])
+                    run.assert_not_called()
+                with patch('builtins.input', return_value='yes'):
+                    bundle.offer_smtp_gateways(base, directory, config, 'mice', ['smtp'])
+            run.assert_called_once()
+            command = run.call_args[0][0]
+            self.assertEqual(command[-2], 'smtp-add-gateways')
+            self.assertEqual(json.loads(command[-1]), ['172.20.0.1/32'])
+            self.assertIn('--no-deps', command)
+
     def test_running_image_id_must_match_local_tag(self):
         config = {'services': {'web': {'image': 'mice-runtime:current'}}}
         container = {'Config': {'Labels': {'com.docker.compose.service': 'web'}},
