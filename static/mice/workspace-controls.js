@@ -346,12 +346,17 @@
       if (toggle.dataset.ready) return;
       toggle.dataset.ready = 'true';
       const form = toggle.form;
-      const boxes = () => [...document.querySelectorAll('input[name="message_ids"]')].filter(box => box.form === form);
+      const boxes = () => [...document.querySelectorAll('input[type="checkbox"]')].filter(box => box.form === form && box.name === toggle.dataset.selectPage && !box.disabled);
       const update = () => {
         const items = boxes(), count = items.filter(box => box.checked).length;
         toggle.checked = items.length > 0 && count === items.length;
         toggle.indeterminate = count > 0 && count < items.length;
         form.querySelector('[data-selection-count]').textContent = 'Выбрано: ' + count;
+        const claim = form.querySelector('[data-bulk-claim]');
+        if (claim) {
+          claim.disabled = count === 0;
+          toggle.disabled = items.length === 0;
+        }
       };
       toggle.addEventListener('change', () => { boxes().forEach(box => box.checked = toggle.checked); update(); });
       boxes().forEach(box => box.addEventListener('change', update));
