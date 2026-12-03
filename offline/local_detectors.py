@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import struct
+import shutil
 from pathlib import Path
 
 from build_bundle import sha
@@ -32,11 +33,124 @@ def candidates(containers, variable, target, model_name):
     return list(dict.fromkeys(paths))
 
 
+def base_candidates(source, containers, engine):
+    """Prefer explicit overrides and mounted paths, then bounded local roots."""
+    override = os.environ.get("MICE_OFFLINE_" + engine.upper() + "_DIR")
+    if override:
+        return [Path(override).expanduser().resolve()]
+    paths = []
+    for container in containers.values():
+        for mount in container.get("Mounts", []):
+            if mount["Type"] == "bind" and mount["Destination"] == "/opt/neural-models":
+                paths.append(Path(mount["Source"]) / engine)
+            elif mount["Type"] == "bind" and mount["Destination"] == "/opt/neural-models/" + engine:
+                paths.append(Path(mount["Source"]))
+    for root in (source, source.parent / "Mice", source.parent / "Mail-Fire"):
+        for folder in ("data/models", "offline-models", "models", "optional-models"):
+            paths.append(root / folder / engine)
+    if engine == "setfit":
+        paths.extend(base_candidates(source, containers, "rubert"))
+    return list(dict.fromkeys(path.resolve() for path in paths))
+
+
+BASE_FILES = (
+    "config.json", "tokenizer_config.json", "tokenizer.json", "vocab.txt",
+    "special_tokens_map.json", "added_tokens.json", "modules.json",
+    "sentence_bert_config.json", "config_sentence_transformers.json",
+    "1_Pooling/config.json",
+)
+
+
+def inspect_base(root, engine):
+    """Allowlist model files only, not the surrounding cache/training corpus."""
+    if not root.is_dir():
+        raise ValueError("not a model directory")
+    names = [name for name in BASE_FILES if (root / name).is_file()]
+    weights = next((name for name in ("model.safetensors", "pytorch_model.bin")
+                    if (root / name).is_file()), None)
+    if not weights or not {"config.json", "tokenizer_config.json"} <= set(names):
+        raise ValueError("missing model weights/config/tokenizer configuration")
+    if not {"tokenizer.json", "vocab.txt"} & set(names):
+        raise ValueError("missing tokenizer vocabulary")
+    if engine == "setfit" and not {"modules.json", "1_Pooling/config.json"} <= set(names):
+        raise ValueError("missing SentenceTransformer modules/pooling metadata")
+    names.append(weights)
+    digests = {}
+    for name in names:
+        path = root / name
+        if not path.resolve().is_relative_to(root.resolve()) or not path.stat().st_size:
+            raise ValueError("unsafe or empty model file: " + name)
+        if path.suffix == ".json":
+            with path.open() as stream:
+                json.load(stream)
+        digests[name] = sha(path)
+    config = json.loads((root / "config.json").read_text())
+    if not isinstance(config, dict) or (engine == "rubert" and config.get("model_type") != "bert"):
+        raise ValueError("invalid model configuration")
+    if engine == "setfit":
+        modules = json.loads((root / "modules.json").read_text())
+        if not isinstance(modules, list) or not any(
+            m.get("type") == "sentence_transformers.models.Pooling"
+            and m.get("path") == "1_Pooling" for m in modules if isinstance(m, dict)
+        ):
+            raise ValueError("unsupported SentenceTransformer pooling layout")
+    return {"engine": engine + "-base", "required": True, "storage": "bind",
+            "source": str(root), "target": "/opt/neural-models/" + engine, "files": digests}
+
+
+def neural_bases(source, containers):
+    result = []
+    for engine in ("rubert", "setfit"):
+        errors = []
+        for root in base_candidates(source, containers, engine):
+            try:
+                result.append(inspect_base(root, engine))
+                break
+            except (OSError, ValueError, TypeError) as exc:
+                errors.append(str(root) + ": " + str(exc))
+        else:
+            raise RuntimeError("Missing complete local " + engine + " base; set MICE_OFFLINE_"
+                               + engine.upper() + "_DIR. " + "; ".join(errors))
+    return result
+
+
+def stage_neural_bases(models, stage):
+    """One physical copy per identical checkpoint; two read-only bind targets."""
+    mounts = []
+    for model in models:
+        if model["engine"] not in {"rubert-base", "setfit-base"}:
+            continue
+        identity = hashlib.sha256(json.dumps(model["files"], sort_keys=True).encode()).hexdigest()
+        dest = stage / "models" / "base" / identity
+        if not dest.exists():
+            dest.mkdir(parents=True)
+            dest.chmod(0o755)
+            for name, digest in model["files"].items():
+                target = dest / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.parent.chmod(0o755)
+                shutil.copyfile(Path(model["source"]) / name, target)
+                target.chmod(0o644)
+                if sha(target) != digest:
+                    raise RuntimeError("Base model changed during copying: " + name)
+        for name, digest in model["files"].items():
+            if sha(dest / name) != digest:
+                raise RuntimeError("Staged base checksum mismatch: " + name)
+        model["directory"] = dest.relative_to(stage).as_posix()
+        mounts.append({"Type": "bind", "Source": str(dest),
+                       "Destination": model["target"], "RW": False})
+    return mounts
+
+
 def horizon(source, containers):
     integration = source / "app/horizon.py"
     model, revision = constant(integration, "MODEL"), constant(integration, "REVISION")
     errors = []
-    for root in candidates(containers, "MICE_OFFLINE_HORIZON_DIR", "/opt/horizon", "horizon"):
+    paths = candidates(containers, "MICE_OFFLINE_HORIZON_DIR", "/opt/horizon", "horizon")
+    if not os.environ.get("MICE_OFFLINE_HORIZON_DIR"):
+        paths += [source / "offline-models/horizon", source / "data/models/horizon",
+                  source.parent / "horizon-pr39-assets/checkpoint"]
+    for root in dict.fromkeys(paths):
         try:
             names = ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json")
             digests = {}
@@ -91,6 +205,10 @@ def preflight(source, containers, cache):
     try:
         models.append(horizon(source, containers))
         print("Horizon local upstream checkpoint confirmed: " + json.dumps(models[-1]), flush=True)
+    except RuntimeError as exc:
+        errors.append(str(exc))
+    try:
+        models.extend(neural_bases(source, containers))
     except RuntimeError as exc:
         errors.append(str(exc))
     semantic_model = constant(source / "records/semantic.py", "MODEL")
