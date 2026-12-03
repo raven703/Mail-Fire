@@ -89,10 +89,17 @@ def combination_display(finding, rules=None):
 def exact_excerpt_parts(finding):
     """Mark only the stored literal span, never a speculative ML attribution."""
     excerpt = finding.get("excerpt") or ""
+    if finding.get("source") in CONTEXTUAL:
+        if not excerpt:
+            candidates = [part for part in finding.get("fragments") or []
+                          if isinstance(part.get("excerpt"), str) and part["excerpt"]
+                          and type(part.get("score")) in (int, float)
+                          and math.isfinite(part["score"])]
+            if candidates:
+                excerpt = max(candidates, key=lambda part: part["score"])["excerpt"]
+        return [{"text": excerpt, "marked": False}] if isinstance(excerpt, str) and excerpt else []
     if not isinstance(excerpt, str) or not excerpt:
         return []
-    if finding.get("source") in CONTEXTUAL:
-        return [{"text": excerpt, "marked": False}]
     literal = finding.get("original_excerpt")
     if isinstance(literal, str) and literal and excerpt.count(literal) == 1:
         start = excerpt.index(literal)
