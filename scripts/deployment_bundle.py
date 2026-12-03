@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import sys
 
 HERE = Path(__file__).resolve().parents[1]
 CORE_SECRETS = ('DJANGO_SECRET_KEY', 'MICE_DB_PASSWORD', 'MICE_RABBIT_PASSWORD', 'ADMIN_PASSWORD')
@@ -487,6 +488,31 @@ def install(args):
     print('MICE restored. Administrator password is in the protected production .env.')
 
 
+def production_allowed_hosts(domain):
+    """Allow a specific DNS name without removing local healthcheck hosts."""
+    domain = domain.strip().rstrip('.').lower()
+    if not domain or len(domain) > 253:
+        raise ValueError('Enter a DNS hostname without scheme, path or port')
+    labels = domain.split('.')
+    if any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label)
+           for label in labels):
+        raise ValueError('Enter a DNS hostname without scheme, path or port')
+    return ','.join(dict.fromkeys(('localhost', '127.0.0.1', domain)))
+
+
+def configure_production_domain(args):
+    # Explicit overrides take priority; automation never waits for input.
+    domain = getattr(args, 'domain', None)
+    if any(item.startswith('DJANGO_ALLOWED_HOSTS=') for item in args.set):
+        if domain is not None:
+            raise ValueError('Use either --domain or --set DJANGO_ALLOWED_HOSTS, not both')
+        return
+    if domain is None and sys.stdin.isatty():
+        domain = input('Server DNS name (e.g. mice.example.internal; Enter = keep existing hosts): ').strip()
+    if domain:
+        args.set.append('DJANGO_ALLOWED_HOSTS=' + production_allowed_hosts(domain))
+
+
 def install_production(args):
     """One invocation; reuse the existing clean configuration-only restore."""
     directory = Path(args.directory).resolve()
@@ -509,6 +535,7 @@ def install_production(args):
         local = capture(['docker', 'image', 'ls', '--no-trunc', '--format', '{{.ID}}', tag]).splitlines()
         if any(image_id != expected and image_id not in archived_ids.get(tag, set()) for image_id in local):
             raise ValueError('Destination already has a different image under tag: ' + tag)
+    configure_production_domain(args)
     args.prepare = True
     install(args)
     run(['docker', 'load', '-i', directory / 'images.tar'])
@@ -533,6 +560,7 @@ def main():
     p = commands.add_parser('install-production')
     p.add_argument('--directory', default=str(HERE))
     p.add_argument('--project', default='mice')
+    p.add_argument('--domain', help='Production DNS hostname without scheme or port')
     p.add_argument('--set', action='append', default=[], metavar='KEY=VALUE')
     args = parser.parse_args()
     {'export': export, 'install': install, 'install-production': install_production}[args.action](args)
