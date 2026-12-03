@@ -1,0 +1,185 @@
+{
+  "provenance": {
+    "model-4": {
+      "original_splits_match": true,
+      "all_text_hashes_and_labels_match": true,
+      "raw_dataset_sha256": "03f60817f5981dc01bf8f50384ef07599347f2f85a75643501e5450356a0f756",
+      "trainer_prepared_dataset_sha256": "12689b1956e065c577f5bb14e3733b8ad779387bfd493a52208c41ee7fea079b",
+      "note": "Trainer hashes normalized temporary .job-input.jsonl, not the raw source JSONL"
+    },
+    "model-5": {
+      "original_splits_match": true,
+      "all_text_hashes_and_labels_match": true,
+      "raw_dataset_sha256": "03f60817f5981dc01bf8f50384ef07599347f2f85a75643501e5450356a0f756",
+      "trainer_prepared_dataset_sha256": "12689b1956e065c577f5bb14e3733b8ad779387bfd493a52208c41ee7fea079b",
+      "note": "Trainer hashes normalized temporary .job-input.jsonl, not the raw source JSONL"
+    },
+    "THREAT-train": {
+      "sha256": "44f563da735c450ec2be7484789eb57ec7b6a9c6990a224962ce8964921144df",
+      "rows": 423,
+      "original_text_labels_groups_splits_match": true
+    },
+    "THREAT-validation": {
+      "sha256": "6e16d3548a60ccbddb2b8d1ad492aa8aa7441442277ce5b00a5e707f4c1f951d",
+      "rows": 62,
+      "original_text_labels_groups_splits_match": true
+    },
+    "THREAT-test": {
+      "sha256": "611ba234cc6efbad138bc4db8fb60a153f1d3d65c39c40ffcdb8666bf017230f",
+      "rows": 122,
+      "original_text_labels_groups_splits_match": true
+    }
+  },
+  "validation_f2": {
+    "A": {
+      "pack-ru2-financial-plans": {
+        "threshold": 0.0022763870656490326,
+        "TP": 367,
+        "FP": 8,
+        "FN": 0,
+        "TN": 825,
+        "n": 1200,
+        "precision": 0.9786666666666667,
+        "recall": 1.0,
+        "f1": 0.9892183288409704,
+        "f2": 0.9956592512208355
+      },
+      "pack-ru2-pricing": {
+        "threshold": 0.27744027972221375,
+        "TP": 360,
+        "FP": 10,
+        "FN": 3,
+        "TN": 827,
+        "n": 1200,
+        "precision": 0.972972972972973,
+        "recall": 0.9917355371900827,
+        "f1": 0.9822646657571623,
+        "f2": 0.9879253567508233
+      },
+      "THREAT": {
+        "threshold": 0.2912887632846832,
+        "TP": 11,
+        "FP": 1,
+        "FN": 0,
+        "TN": 50,
+        "n": 62,
+        "precision": 0.9166666666666666,
+        "recall": 1.0,
+        "f1": 0.9565217391304348,
+        "f2": 0.9821428571428571
+      }
+    },
+    "B": {
+      "pack-ru2-financial-plans": {
+        "threshold": 0.3896734416484833,
+        "TP": 366,
+        "FP": 2,
+        "FN": 1,
+        "TN": 831,
+        "n": 1200,
+        "precision": 0.9945652173913043,
+        "recall": 0.997275204359673,
+        "f1": 0.9959183673469387,
+        "f2": 0.9967320261437909
+      },
+      "pack-ru2-pricing": {
+        "threshold": 0.25472360849380493,
+        "TP": 360,
+        "FP": 16,
+        "FN": 3,
+        "TN": 821,
+        "n": 1200,
+        "precision": 0.9574468085106383,
+        "recall": 0.9917355371900827,
+        "f1": 0.9742895805142084,
+        "f2": 0.9846827133479212
+      },
+      "THREAT": {
+        "threshold": 0.023166539147496223,
+        "TP": 11,
+        "FP": 4,
+        "FN": 0,
+        "TN": 47,
+        "n": 62,
+        "precision": 0.7333333333333333,
+        "recall": 1.0,
+        "f1": 0.8461538461538461,
+        "f2": 0.9322033898305084
+      }
+    },
+    "C": {
+      "pack-ru2-financial-plans": {
+        "threshold": 0.40691903233528137,
+        "TP": 366,
+        "FP": 11,
+        "FN": 1,
+        "TN": 822,
+        "n": 1200,
+        "precision": 0.9708222811671088,
+        "recall": 0.997275204359673,
+        "f1": 0.9838709677419355,
+        "f2": 0.991869918699187
+      },
+      "pack-ru2-pricing": {
+        "threshold": 0.44995951652526855,
+        "TP": 357,
+        "FP": 30,
+        "FN": 6,
+        "TN": 807,
+        "n": 1200,
+        "precision": 0.9224806201550387,
+        "recall": 0.9834710743801653,
+        "f1": 0.952,
+        "f2": 0.9706362153344209
+      },
+      "THREAT": {
+        "threshold": 0.2912887632846832,
+        "TP": 11,
+        "FP": 1,
+        "FN": 0,
+        "TN": 50,
+        "n": 62,
+        "precision": 0.9166666666666666,
+        "recall": 1.0,
+        "f1": 0.9565217391304348,
+        "f2": 0.9821428571428571
+      }
+    }
+  },
+  "native_specialist_parity": {
+    "pack-ru2-financial-plans": {
+      "native_cpu_prediction_matches_gpu": true,
+      "absolute_difference": 5.820766091346741e-11
+    },
+    "pack-ru2-pricing": {
+      "native_cpu_prediction_matches_gpu": true,
+      "absolute_difference": 6.402842700481415e-10
+    },
+    "THREAT": {
+      "native_cpu_prediction_matches_gpu": true,
+      "absolute_difference": 1.1920928955078125e-07
+    }
+  },
+  "experimental_exports": {
+    "B": {
+      "native_export_rejected": true,
+      "reason": "Binary model category mismatch",
+      "artifact_sha256": "31cb7b3191695f57f0aeb09a45a68ea8a978f11a282a46ddbbaefed60532542c",
+      "native_runtime_rejected": true
+    },
+    "C": {
+      "native_export_rejected": true,
+      "reason": "Binary model category mismatch",
+      "artifact_sha256": "80dbb99b4ced4610edf6d2a4d91d96752989127f9bb5a6bcab2baab96b3ffb3e",
+      "native_runtime_rejected": true
+    }
+  },
+  "source_fingerprints": {
+    "app/ml_engines.py": "27ef22c8ac6e541860bb04d8af409feab07166d53c61d3165cb95e7537bbebcf",
+    "app/ml_runtime.py": "026a303557f0f08cae3bf12e4d58d9ff8644f6d40709303ea2c7a768908bf07f",
+    "app/trainer_package.py": "a260cae5b28d22e842665100f041349cced442fafe6d2828503b05cefb16d039",
+    "records/trainer_import.py": "ced8f67c0ca090534ed0c22a0669aae50fe0eda5cfa82ffd16cf239a9080a567",
+    "records/models.py": "a25673f295cba2334d881d6cd7d5805e51c0eaaf2107f45d847d338344c4422e",
+    "pipeline/inference.py": "1524821ad814940ad586ac271d2905c3557048ca92188224a63d071c2418e37b"
+  }
+}

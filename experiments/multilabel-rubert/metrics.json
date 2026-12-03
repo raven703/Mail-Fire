@@ -1,0 +1,537 @@
+{
+  "status": "completed",
+  "protocol": {
+    "seed": 42,
+    "device": "NVIDIA GeForce RTX 4060",
+    "torch": "2.15.0+cu132",
+    "base_source": {
+      "repo": "cointegrated/rubert-tiny2",
+      "revision": "e8ed3b0c8bbf4fb6984c3de043bf7d2f4e5969ae"
+    },
+    "primary_objective": "validation F2, ties recall, precision, threshold",
+    "secondary_objective": "validation F1, ties recall, precision, threshold",
+    "loss": "masked BCEWithLogits, pos_weight=negative/positive; equal task mass",
+    "missing": "B6000 threat unknown; THREAT finance/pricing unknown; never negative",
+    "learning_rate": 2e-05,
+    "weight_decay": 0.01,
+    "max_length": 512,
+    "schedule": "linear decay, no warmup",
+    "epochs": {
+      "B": 4,
+      "C": 2
+    },
+    "model_selection": "fixed final epoch; no test selection",
+    "inputs": {
+      "/home/user/Mice/Trainer/B-6000/dataset.jsonl": "03f60817f5981dc01bf8f50384ef07599347f2f85a75643501e5450356a0f756",
+      "/home/user/mice-trainer-data/output/B6000-20261128-five-models/split.json": "3837bcc542d61338f233934bcd0e225a8f101f3062529892c9651d4e4e67a6ef"
+    },
+    "script_sha256": "fd0d5eb6a5fad65add8dc59a67c40d16fea3682432e4d222cc116ec142953a7c"
+  },
+  "data_audit": {
+    "total": 6607,
+    "group_isolation": true,
+    "normalized_exact_isolation": true,
+    "similarity_audit": {
+      "train:validation": {
+        "max_similarity": 0.5677653551101685,
+        "rows_at_or_above_078": 0
+      },
+      "train:test": {
+        "max_similarity": 0.5839608907699585,
+        "rows_at_or_above_078": 0
+      },
+      "validation:test": {
+        "max_similarity": 0.5583603382110596,
+        "rows_at_or_above_078": 0
+      }
+    },
+    "observed_labels": {
+      "train": {
+        "pack-ru2-financial-plans": {
+          "positive": 1087,
+          "negative": 2513
+        },
+        "pack-ru2-pricing": {
+          "positive": 1067,
+          "negative": 2533
+        },
+        "THREAT": {
+          "positive": 72,
+          "negative": 351
+        }
+      },
+      "validation": {
+        "pack-ru2-financial-plans": {
+          "positive": 367,
+          "negative": 833
+        },
+        "pack-ru2-pricing": {
+          "positive": 363,
+          "negative": 837
+        },
+        "THREAT": {
+          "positive": 11,
+          "negative": 51
+        }
+      },
+      "test": {
+        "pack-ru2-financial-plans": {
+          "positive": 346,
+          "negative": 854
+        },
+        "pack-ru2-pricing": {
+          "positive": 370,
+          "negative": 830
+        },
+        "THREAT": {
+          "positive": 21,
+          "negative": 101
+        }
+      }
+    },
+    "unknown_labels": {
+      "train": {
+        "pack-ru2-financial-plans": 423,
+        "pack-ru2-pricing": 423,
+        "THREAT": 3600
+      },
+      "validation": {
+        "pack-ru2-financial-plans": 62,
+        "pack-ru2-pricing": 62,
+        "THREAT": 1200
+      },
+      "test": {
+        "pack-ru2-financial-plans": 122,
+        "pack-ru2-pricing": 122,
+        "THREAT": 1200
+      }
+    }
+  },
+  "trained": {
+    "B": {
+      "columns": [
+        0,
+        1,
+        2
+      ],
+      "epochs": 4,
+      "steps": 2012,
+      "seed": 42,
+      "batch_size": 8,
+      "positive_weights": [
+        2.3118674755096436,
+        2.373945713043213,
+        4.875
+      ],
+      "task_weights": [
+        0.3725000023841858,
+        0.3725000023841858,
+        3.170212745666504
+      ],
+      "losses": [
+        0.6869201253410836,
+        0.20871439652432267,
+        0.10440316899988808,
+        0.07348003411373016
+      ],
+      "training_seconds": 108.46000541199999,
+      "weights_sha256": "bd1d1f0e04b08a5c90e31bbe326f244da1f5981bfac6e1fb0c8728f52990ff49",
+      "thresholds": {
+        "f2": {
+          "pack-ru2-financial-plans": 0.3896734416484833,
+          "pack-ru2-pricing": 0.25472360849380493,
+          "THREAT": 0.023166539147496223
+        },
+        "f1": {
+          "pack-ru2-financial-plans": 0.3896734416484833,
+          "pack-ru2-pricing": 0.4228622615337372,
+          "THREAT": 0.023166539147496223
+        }
+      }
+    },
+    "C": {
+      "columns": [
+        0,
+        1
+      ],
+      "epochs": 2,
+      "steps": 900,
+      "seed": 42,
+      "batch_size": 8,
+      "positive_weights": [
+        2.3118674755096436,
+        2.373945713043213
+      ],
+      "task_weights": [
+        0.5,
+        0.5
+      ],
+      "losses": [
+        0.6039080895980199,
+        0.25719439627395735
+      ],
+      "training_seconds": 51.17931238599999,
+      "weights_sha256": "d1d4fcbde4abcfb91328c38aee0a7cd03e3d5514cd274d693fedf4d0c5854719",
+      "thresholds": {
+        "f2": {
+          "pack-ru2-financial-plans": 0.40691903233528137,
+          "pack-ru2-pricing": 0.44995951652526855
+        },
+        "f1": {
+          "pack-ru2-financial-plans": 0.46118539571762085,
+          "pack-ru2-pricing": 0.49998658895492554
+        }
+      }
+    }
+  },
+  "specialists": {
+    "pack-ru2-financial-plans": {
+      "artifact_sha256": "8617ba0545f07ebb0bcddff32e03c72632314f150fb9889ce9907f639eaa0dbf",
+      "original_threshold": 0.6,
+      "thresholds": {
+        "f2": 0.0022763870656490326,
+        "f1": 0.6119904518127441
+      }
+    },
+    "pack-ru2-pricing": {
+      "artifact_sha256": "66d3a4369dea7962944c6b0452749c6eccb429bd6214aeea2daa24c38ce37123",
+      "original_threshold": 0.7,
+      "thresholds": {
+        "f2": 0.27744027972221375,
+        "f1": 0.4778970777988434
+      }
+    },
+    "THREAT": {
+      "artifact_sha256": "67db7ec83b7841d9be4366ddf8552578df31f68adbf6974a8b797bb03c8401a9",
+      "original_threshold": 0.29128873348236084,
+      "thresholds": {
+        "f2": 0.2912887632846832,
+        "f1": 0.2912887632846832
+      }
+    }
+  },
+  "results": {
+    "f2": {
+      "A": {
+        "pack-ru2-financial-plans": {
+          "threshold": 0.0022763870656490326,
+          "TP": 343,
+          "FP": 14,
+          "FN": 3,
+          "TN": 840,
+          "n": 1200,
+          "precision": 0.9607843137254902,
+          "recall": 0.9913294797687862,
+          "f1": 0.9758179231863442,
+          "f2": 0.9850660539919587
+        },
+        "pack-ru2-pricing": {
+          "threshold": 0.27744027972221375,
+          "TP": 366,
+          "FP": 11,
+          "FN": 4,
+          "TN": 819,
+          "n": 1200,
+          "precision": 0.9708222811671088,
+          "recall": 0.9891891891891892,
+          "f1": 0.9799196787148594,
+          "f2": 0.9854604200323102
+        },
+        "THREAT": {
+          "threshold": 0.2912887632846832,
+          "TP": 21,
+          "FP": 1,
+          "FN": 0,
+          "TN": 100,
+          "n": 122,
+          "precision": 0.9545454545454546,
+          "recall": 1.0,
+          "f1": 0.9767441860465116,
+          "f2": 0.9905660377358491
+        }
+      },
+      "B": {
+        "pack-ru2-financial-plans": {
+          "threshold": 0.3896734416484833,
+          "TP": 339,
+          "FP": 5,
+          "FN": 7,
+          "TN": 849,
+          "n": 1200,
+          "precision": 0.9854651162790697,
+          "recall": 0.9797687861271677,
+          "f1": 0.9826086956521739,
+          "f2": 0.9809027777777778
+        },
+        "pack-ru2-pricing": {
+          "threshold": 0.25472360849380493,
+          "TP": 363,
+          "FP": 11,
+          "FN": 7,
+          "TN": 819,
+          "n": 1200,
+          "precision": 0.9705882352941176,
+          "recall": 0.981081081081081,
+          "f1": 0.9758064516129032,
+          "f2": 0.9789644012944984
+        },
+        "THREAT": {
+          "threshold": 0.023166539147496223,
+          "TP": 21,
+          "FP": 3,
+          "FN": 0,
+          "TN": 98,
+          "n": 122,
+          "precision": 0.875,
+          "recall": 1.0,
+          "f1": 0.9333333333333333,
+          "f2": 0.9722222222222222
+        }
+      },
+      "C": {
+        "pack-ru2-financial-plans": {
+          "threshold": 0.40691903233528137,
+          "TP": 341,
+          "FP": 10,
+          "FN": 5,
+          "TN": 844,
+          "n": 1200,
+          "precision": 0.9715099715099715,
+          "recall": 0.9855491329479769,
+          "f1": 0.9784791965566715,
+          "f2": 0.9827089337175793
+        },
+        "pack-ru2-pricing": {
+          "threshold": 0.44995951652526855,
+          "TP": 359,
+          "FP": 32,
+          "FN": 11,
+          "TN": 798,
+          "n": 1200,
+          "precision": 0.9181585677749361,
+          "recall": 0.9702702702702702,
+          "f1": 0.9434954007884363,
+          "f2": 0.9593800106894709
+        },
+        "THREAT": {
+          "threshold": 0.2912887632846832,
+          "TP": 21,
+          "FP": 1,
+          "FN": 0,
+          "TN": 100,
+          "n": 122,
+          "precision": 0.9545454545454546,
+          "recall": 1.0,
+          "f1": 0.9767441860465116,
+          "f2": 0.9905660377358491
+        }
+      }
+    },
+    "f1": {
+      "A": {
+        "pack-ru2-financial-plans": {
+          "threshold": 0.6119904518127441,
+          "TP": 339,
+          "FP": 5,
+          "FN": 7,
+          "TN": 849,
+          "n": 1200,
+          "precision": 0.9854651162790697,
+          "recall": 0.9797687861271677,
+          "f1": 0.9826086956521739,
+          "f2": 0.9809027777777778
+        },
+        "pack-ru2-pricing": {
+          "threshold": 0.4778970777988434,
+          "TP": 366,
+          "FP": 10,
+          "FN": 4,
+          "TN": 820,
+          "n": 1200,
+          "precision": 0.973404255319149,
+          "recall": 0.9891891891891892,
+          "f1": 0.9812332439678284,
+          "f2": 0.9859913793103449
+        },
+        "THREAT": {
+          "threshold": 0.2912887632846832,
+          "TP": 21,
+          "FP": 1,
+          "FN": 0,
+          "TN": 100,
+          "n": 122,
+          "precision": 0.9545454545454546,
+          "recall": 1.0,
+          "f1": 0.9767441860465116,
+          "f2": 0.9905660377358491
+        }
+      },
+      "B": {
+        "pack-ru2-financial-plans": {
+          "threshold": 0.3896734416484833,
+          "TP": 339,
+          "FP": 5,
+          "FN": 7,
+          "TN": 849,
+          "n": 1200,
+          "precision": 0.9854651162790697,
+          "recall": 0.9797687861271677,
+          "f1": 0.9826086956521739,
+          "f2": 0.9809027777777778
+        },
+        "pack-ru2-pricing": {
+          "threshold": 0.4228622615337372,
+          "TP": 359,
+          "FP": 8,
+          "FN": 11,
+          "TN": 822,
+          "n": 1200,
+          "precision": 0.9782016348773842,
+          "recall": 0.9702702702702702,
+          "f1": 0.9742198100407056,
+          "f2": 0.9718462371413102
+        },
+        "THREAT": {
+          "threshold": 0.023166539147496223,
+          "TP": 21,
+          "FP": 3,
+          "FN": 0,
+          "TN": 98,
+          "n": 122,
+          "precision": 0.875,
+          "recall": 1.0,
+          "f1": 0.9333333333333333,
+          "f2": 0.9722222222222222
+        }
+      },
+      "C": {
+        "pack-ru2-financial-plans": {
+          "threshold": 0.46118539571762085,
+          "TP": 340,
+          "FP": 5,
+          "FN": 6,
+          "TN": 849,
+          "n": 1200,
+          "precision": 0.9855072463768116,
+          "recall": 0.9826589595375722,
+          "f1": 0.984081041968162,
+          "f2": 0.9832272990167727
+        },
+        "pack-ru2-pricing": {
+          "threshold": 0.49998658895492554,
+          "TP": 357,
+          "FP": 24,
+          "FN": 13,
+          "TN": 806,
+          "n": 1200,
+          "precision": 0.937007874015748,
+          "recall": 0.9648648648648649,
+          "f1": 0.9507323568575233,
+          "f2": 0.9591617409994626
+        },
+        "THREAT": {
+          "threshold": 0.2912887632846832,
+          "TP": 21,
+          "FP": 1,
+          "FN": 0,
+          "TN": 100,
+          "n": 122,
+          "precision": 0.9545454545454546,
+          "recall": 1.0,
+          "f1": 0.9767441860465116,
+          "f2": 0.9905660377358491
+        }
+      }
+    },
+    "original_A": {
+      "pack-ru2-financial-plans": {
+        "threshold": 0.6,
+        "TP": 339,
+        "FP": 5,
+        "FN": 7,
+        "TN": 849,
+        "n": 1200,
+        "precision": 0.9854651162790697,
+        "recall": 0.9797687861271677,
+        "f1": 0.9826086956521739,
+        "f2": 0.9809027777777778
+      },
+      "pack-ru2-pricing": {
+        "threshold": 0.7,
+        "TP": 366,
+        "FP": 9,
+        "FN": 4,
+        "TN": 821,
+        "n": 1200,
+        "precision": 0.976,
+        "recall": 0.9891891891891892,
+        "f1": 0.9825503355704698,
+        "f2": 0.9865229110512129
+      },
+      "THREAT": {
+        "threshold": 0.29128873348236084,
+        "TP": 21,
+        "FP": 1,
+        "FN": 0,
+        "TN": 100,
+        "n": 122,
+        "precision": 0.9545454545454546,
+        "recall": 1.0,
+        "f1": 0.9767441860465116,
+        "f2": 0.9905660377358491
+      }
+    }
+  },
+  "paired_positive_errors": {
+    "B": {
+      "pack-ru2-financial-plans": {
+        "new_misses": 6,
+        "recovered_misses": 2
+      },
+      "pack-ru2-pricing": {
+        "new_misses": 4,
+        "recovered_misses": 1
+      },
+      "THREAT": {
+        "new_misses": 0,
+        "recovered_misses": 0
+      }
+    },
+    "C": {
+      "pack-ru2-financial-plans": {
+        "new_misses": 5,
+        "recovered_misses": 3
+      },
+      "pack-ru2-pricing": {
+        "new_misses": 8,
+        "recovered_misses": 1
+      },
+      "THREAT": {
+        "new_misses": 0,
+        "recovered_misses": 0
+      }
+    }
+  },
+  "compatibility": {
+    "source_sha256": "a260cae5b28d22e842665100f041349cced442fafe6d2828503b05cefb16d039",
+    "checks": {
+      "B": {
+        "supported": false,
+        "error": "Binary model category mismatch"
+      },
+      "C": {
+        "supported": false,
+        "error": "Binary model category mismatch"
+      },
+      "A-finance": {
+        "metadata_accepted": true
+      },
+      "A-pricing": {
+        "metadata_accepted": true
+      },
+      "A-threat": {
+        "metadata_accepted": true
+      }
+    }
+  }
+}
