@@ -19,3 +19,13 @@ def asset_version(name):
 @register.simple_tag
 def versioned_static(name):
     return static(name) + '?v=' + asset_version(name)
+
+@register.simple_tag
+def build_revision():
+    """Revision embedded in the running application image, not the host checkout."""
+    import re
+    try:
+        value = (Path(settings.BASE_DIR) / ".mice-build-revision").read_text().strip()
+    except OSError:
+        return ""
+    return value if re.fullmatch(r"[0-9a-f]{40,64}", value) else ""
