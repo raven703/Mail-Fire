@@ -4,6 +4,10 @@ import json
 from django import template
 
 from policy_engine.models import AnalysisRevision
+from policy_engine.evidence_presentation import (
+    combination_display, configuration_labels, exact_excerpt_parts,
+    highlighted_body, method_label, prediction_display, score_text,
+)
 from records.models import Attachment, CategoryRule, Content, Message, Setting
 
 register = template.Library()
@@ -53,6 +57,22 @@ def historical_findings(context, findings):
                 if rule:
                     row["historical_rule"] = rule
                     row["historical_category"] = archive.value.get("categories", {}).get(row.get("category"), row.get("category"))
+        # Resolve all score labels from the same saved configuration, never
+        # the current editable rules. Prefer an exact historical finding.
+        saved = next((analysis for analysis in snapshots
+                      if (not row.get("configuration_sha256") or
+                          row["configuration_sha256"] == analysis.get("configuration_sha256"))
+                      and finding in analysis.get("findings", [])), None)
+        if saved is None and row.get("configuration_sha256"):
+            saved = next((analysis for analysis in snapshots
+                          if row["configuration_sha256"] == analysis.get("configuration_sha256")), None)
+        _, labels = configuration_labels(saved)
+        row["combination_display"] = combination_display(row, labels)
+        row["excerpt_parts"] = exact_excerpt_parts(row)
+        row["excerpt_has_exact"] = any(part["marked"] for part in row["excerpt_parts"])
+        row["display_confidence"] = score_text(row.get("confidence"))
+        row["display_threshold"] = score_text(row.get("threshold"))
+        row["method_title"] = method_label(row.get("ml_engine") or row.get("source"))
         result.append(row)
     return result
 
@@ -103,7 +123,10 @@ def group_categories(groups):
 
 @register.simple_tag(takes_context=True)
 def category_findings(context, findings):
-    return group_categories(grouped_findings(context, findings))
+    groups = group_categories(grouped_findings(context, findings))
+    for group in groups:
+        group["method_labels"] = list(dict.fromkeys(method_label(method) for method in group["methods"]))
+    return groups
 
 
 @register.simple_tag(takes_context=True)
@@ -141,3 +164,13 @@ def grouped_findings(context, findings):
                         if isinstance(item, dict) and item.get("id") in missing and isinstance(item.get("name"), str):
                             names[item["id"]] = item["name"]
     return group_findings(rows, names)
+
+
+@register.simple_tag
+def message_highlights(text, analysis):
+    return highlighted_body(text, analysis)
+
+
+@register.simple_tag
+def ml_prediction_rows(analysis):
+    return prediction_display(analysis)

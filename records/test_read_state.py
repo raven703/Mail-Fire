@@ -45,7 +45,7 @@ class ReadStateTests(TestCase):
             response = self.client.get(path, {"range": "24", "status": "", "page": "2"})
             self.assertEqual(len(response.context["page"]), 2)
             self.assertContains(response, "order=asc")
-            self.assertNotIn("page=", response.context["date_sort_query"])
+            self.assertNotIn("page=", response.context["date_sort"]["query"])
             response = self.client.get(path, {"range": "24", "status": "", "sort": "date", "order": "asc"})
             self.assertEqual(response.context["page"][0].pk, oldest)
             self.assertEqual(response.context["page"].paginator.count, 52)
@@ -53,7 +53,7 @@ class ReadStateTests(TestCase):
             response = self.client.get(path, {"range": "24", "status": "", "q": "Read state 1"})
             self.assertEqual(response.context["page"][0].pk, newest)
             self.assertEqual(response.context["page"].paginator.count, 11)
-            self.assertIn("q=Read+state+1", response.context["date_sort_query"])
+            self.assertIn("q=Read+state+1", response.context["date_sort"]["query"])
             response = self.client.get(path, {"range": "24", "status": "", "sort": "date", "order": "asc", "page": "2"})
             self.assertEqual(response.context["page"][-1].pk, newest)
 

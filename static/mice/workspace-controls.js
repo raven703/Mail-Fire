@@ -269,7 +269,11 @@
         if (priority && matchMode) {
           const show = matchMode.value === 'priority';
           priority.hidden = !show;
-          priority.querySelectorAll('input, select').forEach(field => { field.disabled = !show; });
+          priority.querySelectorAll('input, select').forEach(field => {
+            field.disabled = !show;
+            field.required = show;
+            if (!show) field.removeAttribute('data-priority-invalid');
+          });
           let conflict = false;
           const selectors = priority.querySelectorAll('select');
           selectors.forEach(select => {
@@ -294,7 +298,18 @@
       group.addEventListener('input', refresh);
       group.addEventListener('change', refresh);
       if (matchMode) matchMode.addEventListener('change', refresh);
-      if (priority) priority.addEventListener('change', refresh);
+      if (priority) {
+        priority.addEventListener('invalid', event => {
+          if (event.target.matches('input, select')) event.target.setAttribute('data-priority-invalid', '');
+        }, true);
+        priority.addEventListener('input', event => {
+          if (event.target.validity?.valid) event.target.removeAttribute('data-priority-invalid');
+        });
+        priority.addEventListener('change', event => {
+          refresh();
+          if (event.target.validity?.valid) event.target.removeAttribute('data-priority-invalid');
+        });
+      }
       group.addEventListener('toggle', event => {
         if (!event.target.matches('.category-rule-form') || !event.target.open) return;
         if (event.target.hasAttribute('data-deleted')) event.target.open = false;
@@ -331,12 +346,17 @@
       if (toggle.dataset.ready) return;
       toggle.dataset.ready = 'true';
       const form = toggle.form;
-      const boxes = () => [...document.querySelectorAll('input[name="message_ids"]')].filter(box => box.form === form);
+      const boxes = () => [...document.querySelectorAll('input[type="checkbox"]')].filter(box => box.form === form && box.name === toggle.dataset.selectPage && !box.disabled);
       const update = () => {
         const items = boxes(), count = items.filter(box => box.checked).length;
         toggle.checked = items.length > 0 && count === items.length;
         toggle.indeterminate = count > 0 && count < items.length;
         form.querySelector('[data-selection-count]').textContent = 'Выбрано: ' + count;
+        const claim = form.querySelector('[data-bulk-claim]');
+        if (claim) {
+          claim.disabled = count === 0;
+          toggle.disabled = items.length === 0;
+        }
       };
       toggle.addEventListener('change', () => { boxes().forEach(box => box.checked = toggle.checked); update(); });
       boxes().forEach(box => box.addEventListener('change', update));
@@ -552,4 +572,17 @@ document.addEventListener('change', event => {
   if (event.target.id === 'ocr-preview-page') {
     document.getElementById('ocr-original').src = event.target.dataset.preview + '&page=' + encodeURIComponent(event.target.value);
   }
+});
+
+// Open the real detail link from non-interactive cells, including HTMX swaps.
+// Keep native link keyboard/context-menu behaviour and independent row actions.
+document.addEventListener('click', event => {
+  if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  if (!(event.target instanceof Element)) return;
+  const row = event.target.closest('tr[data-open-row]');
+  if (!row || event.target.closest('a, button, input, select, textarea, label, summary, form, [role="button"], [contenteditable], [data-row-action]')) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed && (row.contains(selection.anchorNode) || row.contains(selection.focusNode))) return;
+  const link = row.querySelector('a[data-row-link]');
+  if (link) link.click();
 });

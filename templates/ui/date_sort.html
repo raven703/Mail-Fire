@@ -1,0 +1,6 @@
+<a class="ui-date-sort" data-date-sort href="?{{ date_sort.query }}" title="{% if date_sort.next == 'asc' %}Сначала старые{% else %}Сначала новые{% endif %}" aria-label="{{ title }}: {% if date_sort.next == 'asc' %}сначала старые{% else %}сначала новые{% endif %}">
+  {{ title }}
+  <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+    {% if date_sort.aria == 'ascending' %}<path d="M8 13V3M4 7l4-4 4 4"/>{% elif date_sort.aria == 'descending' %}<path d="M8 3v10M4 9l4 4 4-4"/>{% else %}<path d="M5 13V3M2 6l3-3 3 3M11 3v10m-3-3 3 3 3-3"/>{% endif %}
+  </svg>
+</a>

@@ -80,3 +80,13 @@ class CategoryEditorTests(TestCase):
         html = render_to_string('identity/base.html')
         self.assertRegex(html, r'workspace-controls\.js\?v=[0-9a-f]{16}')
         self.assertRegex(html, r'controls\.css\?v=[0-9a-f]{16}')
+
+    def test_priority_requires_each_field(self):
+        data = self.payload()
+        data.update(match_mode='priority', leader='', supporter='', upper='', lower='', support_threshold='')
+        response = self.client.post(self.url, data)
+        self.assertEqual(response.status_code, 400)
+        for field in ('leader', 'supporter', 'upper', 'lower', 'support_threshold'):
+            self.assertIn(field, response.context['form'].errors)
+        self.category.refresh_from_db()
+        self.assertNotEqual(self.category.match_mode, 'priority')

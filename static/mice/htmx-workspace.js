@@ -1,6 +1,7 @@
 /* Progressive enhancement: native links/forms remain the no-JS fallback. */
 (() => {
   htmx.config.historyCacheSize = 0;
+  htmx.config.refreshOnHistoryMiss = true;
   htmx.config.allowEval = false;
   htmx.config.allowScriptTags = false;
   // The workspace starts below a sticky toolbar. Scrolling the swap target
@@ -72,6 +73,10 @@
   }
   document.addEventListener('htmx:beforeRequest', event => {
     if (event.detail.elt.matches(filterSelector)) event.detail.xhr.miceFilterRevision = filterRevision;
+    if (event.detail.elt.closest('[data-date-sort]')) {
+      const advanced = document.querySelector('#mice-content .ui-filter-advanced');
+      if (advanced) event.detail.xhr.miceAdvancedOpen = advanced.open;
+    }
   });
   document.addEventListener('htmx:beforeSwap', event => {
     // Only opt in to swapping our rendered validation responses, not generic
@@ -94,6 +99,10 @@
     }
   });
   document.addEventListener('htmx:afterSwap', event => {
+    if (event.detail.xhr && event.detail.xhr.miceAdvancedOpen !== undefined) {
+      const advanced = document.querySelector('#mice-content .ui-filter-advanced');
+      if (advanced) advanced.open = event.detail.xhr.miceAdvancedOpen;
+    }
     const saved = event.detail.xhr && event.detail.xhr.miceFilterFocus;
     if (!saved) return;
     prepareFilters(document);
@@ -156,7 +165,11 @@
   }
   document.addEventListener('DOMContentLoaded', () => initialize());
   document.addEventListener('htmx:afterSettle', event => {
+    if (event.detail.target && event.detail.target.id === 'my-work-count') return;
     initialize();
+    if (event.detail.target && event.detail.target.id === 'mice-content') {
+      document.body.dispatchEvent(new Event('mice-work-changed', {bubbles: true}));
+    }
     if (event.detail.target && event.detail.target.id === 'mice-content' && (!event.detail.xhr || event.detail.xhr.miceFilterRevision === undefined)) window.scrollTo(0, 0);
   });
   document.addEventListener('htmx:configRequest', event => {
@@ -166,7 +179,7 @@
   });
   let generation = 0;
   document.addEventListener('htmx:beforeRequest', event => {
-    if (event.detail.elt.id !== 'overview-live') generation++;
+    if (!['overview-live', 'my-work-count'].includes(event.detail.elt.id)) generation++;
     event.detail.xhr.miceGeneration = generation;
   });
   document.addEventListener('htmx:beforeSwap', event => {
@@ -184,7 +197,7 @@
   });
   function requestStatus(event, message) {
     const status = document.getElementById('workspace-status');
-    if (status && !['monitor-live', 'overview-live'].includes(event.detail.elt.id)) status.textContent = message;
+    if (status && !['monitor-live', 'overview-live', 'my-work-count'].includes(event.detail.elt.id)) status.textContent = message;
   }
   document.addEventListener('htmx:beforeRequest', event => requestStatus(event, 'Загрузка…'));
   document.addEventListener('htmx:afterRequest', event => {

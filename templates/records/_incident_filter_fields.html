@@ -1,14 +1,15 @@
 {% include 'ui/input.html' with label='Поиск' name='q' value=query placeholder='Номер, тема, отправитель или политика' only %}
-<label>Статус<select name="status"><option value="open"{% if selected_status == 'open' or 'status' not in request.GET %} selected{% endif %}>Открытые</option><option value="">Все</option>{% for key, title in statuses %}<option value="{{ key }}"{% if key == selected_status %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+{% if my_work %}<input type="hidden" name="scope" value="mine">{% else %}<label>Статус<select name="status"><option value="open"{% if selected_status == 'open' or 'status' not in request.GET %} selected{% endif %}>Открытые</option><option value="">Все</option>{% for key, title in statuses %}<option value="{{ key }}"{% if key == selected_status %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
 {% include 'ui/input.html' with label='Аналитик' name='assignee' value=selected_assignee placeholder='Все аналитики' list='incident-assignments' only %}
+{% endif %}
 {% include 'records/_incident_filters.html' with primary_only=True %}
 
 <datalist id="incident-assignments"><option value="me">Мои</option><option value="unassigned">Без аналитика</option></datalist>
-<details class="ui-filter-advanced"{% if request.GET.category or request.GET.direction or request.GET.source or request.GET.sender or request.GET.recipient or request.GET.sort or request.GET.order %} open{% endif %}>
+<details class="ui-filter-advanced"{% if request.GET.category or request.GET.direction or request.GET.source or request.GET.sender or request.GET.recipient %} open{% endif %}>
   <summary>Доп. фильтры{% if selected_categories %} · Категории: {{ selected_categories|length }}{% endif %}</summary>
   <div class="ui-filter-fields">
     {% include 'records/_investigation_filters.html' with hide_reset=True %}
     {% include 'ui/multiselect.html' with label='Категории данных' name='category' options=categories selected=selected_categories only %}
   </div>
 </details>
-<div class="ui-filter-actions">{% url 'incidents-page' as reset_url %}{% include 'ui/button.html' with href=reset_url text='Сбросить' only %}<button type="submit" class="primary" data-live-submit>Найти</button></div>
+<div class="ui-filter-actions">{% url 'incidents-page' as reset_url %}{% if my_work %}<a class="action-button" href="{{ reset_url }}?scope=mine">Сбросить</a>{% else %}{% include 'ui/button.html' with href=reset_url text='Сбросить' only %}{% endif %}<button type="submit" class="primary" data-live-submit>Найти</button></div>

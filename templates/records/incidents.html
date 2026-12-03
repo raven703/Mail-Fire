@@ -1,9 +1,20 @@
 {% extends 'identity/base.html' %}
 {% block body %}
 <main>
-  <header class="ui-page-header"><h1>Инциденты</h1>{% include 'records/_global_period.html' %}</header>
+  <header class="ui-page-header"><h1>Инциденты</h1>{% if not my_work %}{% include 'records/_global_period.html' %}{% else %}<span class="muted">Все даты</span>{% endif %}</header>
+  {% if perms.identity.investigate %}<nav class="tabs" aria-label="Инциденты в работе"><a href="{% url 'incidents-page' %}"{% if not my_work %} aria-current="page"{% endif %}>Все инциденты</a><a href="{% url 'incidents-page' %}?scope=mine"{% if my_work %} aria-current="page"{% endif %}>Мои в работе</a></nav>{% endif %}
   <section>
     {% include 'ui/filter_bar.html' with layout='ui-filter-grid' fields_template='records/_incident_filter_fields.html' %}
+    {% if perms.identity.investigate %}
+    {% if claim_notice %}<div class="message-bulk-notice" role="status">{% if claim_notice.error %}{{ claim_notice.error }}{% else %}В работе: {{ claim_notice.claimed }}. Пропущено: {{ claim_notice.skipped }} (уже назначены другому аналитику, завершены или отсутствуют).{% endif %}</div>{% endif %}
+    <form id="bulk-incident-claim" method="post" action="{% url 'incidents-claim' %}?{{ claim_query }}" hx-boost="false">{% csrf_token %}
+      <div class="message-bulk-bar">
+        <label class="message-select-all"><input type="checkbox" data-select-page="incident_ids"> Выбрать доступные на странице</label>
+        <span data-selection-count aria-live="polite">Выбрано: 0</span>
+        <div class="message-bulk-buttons"><button type="submit" class="primary" data-bulk-claim>Взять выбранные в работу</button><button type="reset">Снять выбор</button></div>
+      </div>
+    </form>
+    {% endif %}
     <div class="incident-table">
       {% include 'ui/data_table.html' with label='Инциденты' table_class='ui-data-table--incidents' content_template='records/_incident_table.html' %}
       {% if not page.object_list %}{% include 'ui/empty_state.html' with text='Инциденты по выбранным условиям не найдены' %}{% endif %}

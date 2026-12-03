@@ -50,18 +50,6 @@ def pagination_query(params):
     return values.urlencode()
 
 
-def date_sort_context(params):
-    ascending = params.get("sort", "date") == "date" and params.get("order") == "asc"
-    values = params.copy()
-    values.pop("page", None)
-    values["sort"] = "date"
-    values["order"] = "desc" if ascending else "asc"
-    active = params.get("sort", "date") == "date"
-    return {"date_sort_query": values.urlencode(),
-            "date_sort_arrow": ("↑" if ascending else "↓") if active else "↕",
-            "date_sort_aria": ("ascending" if ascending else "descending") if active else "none"}
-
-
 def resolve_period(request):
     """One session-backed period contract; invalid input never replaces state."""
     from django.http import QueryDict
@@ -89,3 +77,17 @@ def resolve_period(request):
     dates.update(selected)
     request.mice_period = dates
     return dates
+
+
+
+def date_sort(params):
+    """Keep repeated filter values, reset pagination, default newest first."""
+    active = params.get("sort", "date") in ("", "date")
+    ascending = active and params.get("order") == "asc"
+    query = params.copy()
+    query.pop("page", None)
+    query["sort"] = "date"
+    query["order"] = "desc" if ascending or not active else "asc"
+    return {"query": query.urlencode(),
+            "aria": ("ascending" if ascending else "descending") if active else "none",
+            "next": query["order"]}
