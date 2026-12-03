@@ -467,6 +467,8 @@ def install(args):
             raise ValueError('Missing/wrong separately transferred image: ' + image)
     require_empty_project(args.project, config)
     validate_production_secrets(config)
+    if config['services']['migrate'].get('pull_policy') != 'never':
+        raise ValueError('Migration service must have pull_policy: never')
     # New empty metrics volume must permit non-root PostgreSQL initialization.
     metrics = config['volumes']['resources']['name']
     run(['docker', 'volume', 'create', '--label', 'com.docker.compose.project=' + args.project,
@@ -475,9 +477,9 @@ def install(args):
          '-v', metrics + ':/mice-metrics', '--entrypoint', 'sh', config['services']['db']['image'],
          '-c', 'mkdir -p /mice-metrics/samples && chmod 1777 /mice-metrics/samples'])
     run(base + ['up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '180', 'db'])
-    run(base + ['run', '--rm', '--no-deps', '--pull', 'never', '-T',
+    run(base + ['run', '--rm', '--no-deps', '-T',
                 'migrate', 'python', 'manage.py', 'migrate', '--noinput'])
-    run(base + ['run', '--rm', '--no-deps', '--pull', 'never', '-T',
+    run(base + ['run', '--rm', '--no-deps', '-T',
                 '--user', '0', '-v', str(directory) + ':/bundle:ro',
                 'migrate', 'python', '/bundle/scripts/deployment_database.py',
                 'restore-production' if metadata.get('includes_images') else 'restore', '/bundle/configuration'])
