@@ -4,6 +4,7 @@ Export uses one read-only repeatable-read transaction. Only explicitly selected
 configuration objects and reference-document blobs can leave the database.
 """
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -194,8 +195,42 @@ def restore(directory, production=False):
     print('Configuration, references and model publication restored; operational DB is clean.')
 
 
+def smtp_add_gateways(raw):
+    """Update persisted policy using native validation, not the environment fallback."""
+    from pipeline.smtp_config import CONFIG_KEY, parse_networks, validate
+    requested = json.loads(raw)
+    if not isinstance(requested, list) or not requested:
+        raise ValueError('Expected approved SMTP gateway list')
+    gateways = []
+    for value in requested:
+        network = ipaddress.ip_network(value, strict=True)
+        if network.prefixlen != network.max_prefixlen:
+            raise ValueError('Only exact SMTP gateway hosts may be added')
+        gateways.append(network)
+    with transaction.atomic():
+        row = m.Setting.objects.select_for_update().filter(pk=CONFIG_KEY).first()
+        policy = validate(row.value if row else {})
+        existing = list(parse_networks(policy['networks']))
+        added = []
+        for gateway in gateways:
+            if not any(gateway.version == item.version and gateway.subnet_of(item)
+                       for item in existing):
+                existing.append(gateway)
+                added.append(str(gateway))
+        if not added:
+            print('Approved SMTP gateways already allowed; policy unchanged.')
+            return
+        policy['networks'] = ', '.join(map(str, existing))
+        policy = validate(policy)
+        m.Setting.objects.update_or_create(pk=CONFIG_KEY, defaults={'value': policy})
+    print('SMTP trusted gateway(s) added: ' + ', '.join(added))
+
+
 if __name__ == '__main__':
     action, location = sys.argv[1:]
+    if action == 'smtp-add-gateways':
+        smtp_add_gateways(location)
+        sys.exit(0)
     {'export': export, 'restore': restore,
      'export-production': lambda path: export(path, production=True),
      'restore-production': lambda path: restore(path, production=True)}[action](Path(location))
