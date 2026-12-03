@@ -4,6 +4,7 @@ Export uses one read-only repeatable-read transaction. Only explicitly selected
 configuration objects and reference-document blobs can leave the database.
 """
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ from django.core.management.color import no_style
 from django.db import connection, transaction
 from django.utils import timezone
 from records import models as m
+from identity.models import User
 from records.detection_settings import apply_settings, export_settings, parse
 
 SETTINGS = {
@@ -32,6 +34,8 @@ EPHEMERAL_SETTINGS = {'smtp_intake_status', 'dlp_ru2_history'}
 ORDER = ('records.blob', 'records.reference', 'records.category',
          'records.mlmodel', 'records.categoryrule', 'records.policy',
          'records.setting', 'records.semanticchunk', 'pipeline.periodicschedule')
+PRODUCTION_ORDER = ('auth.group', 'records.account', 'identity.user',
+                    'records.identity', 'records.address')
 FORBIDDEN = (
     'records.message', 'records.attachment', 'records.content', 'records.incident',
     'records.comment', 'records.audit', 'records.diagnostic', 'records.metric',
@@ -39,7 +43,7 @@ FORBIDDEN = (
     'records.trainingexample', 'records.mldataset', 'records.ocrtestdocument',
     'records.inferenceartifact', 'records.loginsession', 'pipeline.workitem',
     'pipeline.dispatch', 'pipeline.attempt', 'policy_engine.analysisrevision',
-    'policy_engine.evaluation', 'records.readreceipt',
+    'policy_engine.evaluation', 'records.readreceipt', 'sessions.session',
 )
 
 
@@ -47,7 +51,7 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
 
 
-def export(directory):
+def export(directory, production=False):
     directory.mkdir(exist_ok=True)
     with transaction.atomic():
         with connection.cursor() as cursor:
@@ -71,11 +75,30 @@ def export(directory):
             'records.semanticchunk': m.SemanticChunk.objects.filter(source_type='reference', source_id__in=references),
             'pipeline.periodicschedule': apps.get_model('pipeline.PeriodicSchedule').objects.all(),
         }
+        order = ORDER
+        if production:
+            admin = User.objects.filter(is_active=True, role='admin').order_by('username')
+            selected = admin.filter(username=os.environ.get('ADMIN_USERNAME', 'admin')).first() or admin.first()
+            if selected is None:
+                raise ValueError('No active administrator in source')
+            write_json(directory / 'administrator.json', {'username': selected.username})
+            selections.update({
+                'auth.group': apps.get_model('auth.Group').objects.all(),
+                'records.account': m.Account.objects.filter(pk__in=User.objects.values('pk')),
+                'identity.user': User.objects.all(),
+                'records.identity': m.Identity.objects.all(),
+                'records.address': m.Address.objects.all(),
+            })
+            if selections['records.account'].count() != selections['identity.user'].count():
+                raise ValueError('Source user/account mirror is incomplete')
+            order += PRODUCTION_ORDER
         counts = {}
-        for label in ORDER:
+        for label in order:
             model = apps.get_model(label)
             def rows():
                 for row in selections[label].order_by('pk').iterator(chunk_size=1):
+                    if label == 'identity.user':
+                        row.last_login = None  # No inherited login activity.
                     if label == 'records.mlmodel':
                         row.dataset_id = None  # Training corpora are deliberately not transferred.
                         actual = hashlib.sha256(bytes(row.artifact)).hexdigest()
@@ -89,7 +112,8 @@ def export(directory):
                     yield row
             path = directory / (label + '.json')
             with path.open('w') as stream:
-                serializers.serialize('json', rows(), stream=stream)
+                serializers.serialize('json', rows(), stream=stream,
+                                      use_natural_foreign_keys=label in ('auth.group', 'identity.user'))
             counts[label] = selections[label].count()
         write_json(directory / 'counts.json', counts)
     print('Configuration snapshot exported (no operational tables).')
@@ -110,13 +134,12 @@ def load_rows(directory, label):
             obj.save()
 
 
-def restore(directory):
+def restore(directory, production=False):
     with transaction.atomic():
         for label in FORBIDDEN:
             if apps.get_model(label).objects.exists():
                 raise ValueError('Destination is not clean: ' + label)
-        from identity.models import User
-        if User.objects.exists():
+        if User.objects.exists() or m.Account.objects.exists():
             raise ValueError('Destination already has users')
         # Remove migration-seeded catalog defaults, not operational data.
         m.CategoryRule.all_objects.all().delete()
@@ -124,7 +147,11 @@ def restore(directory):
         m.MLModel.objects.all().delete()
         m.Category.objects.all().delete()
         m.Setting.objects.all().delete()
-        for label in ORDER:
+        order = ORDER + (PRODUCTION_ORDER if production else ())
+        if production and (m.Identity.objects.exists() or m.Address.objects.exists()
+                           or apps.get_model('auth.Group').objects.exists()):
+            raise ValueError('Destination already has directory or role records')
+        for label in order:
             load_rows(directory, label)
         native = parse((directory / 'detection-settings.json').read_bytes())
         # Use the native importer for validation and application of supported config.
@@ -134,18 +161,23 @@ def restore(directory):
         for label in ('records.category', 'records.mlmodel', 'records.categoryrule',
                       'records.policy', 'records.setting'):
             load_rows(directory, label)
-        reset_models = [apps.get_model(label) for label in ORDER]
+        reset_models = [apps.get_model(label) for label in order]
         with connection.cursor() as cursor:
             for sql in connection.ops.sequence_reset_sql(no_style(), reset_models):
                 cursor.execute(sql)
             connection.check_constraints()
         # Create the production administrator without invoking optional default
         # rulepack installation on an intentionally empty exported catalog.
-        from identity.models import User
         password = os.environ.get('ADMIN_PASSWORD', '')
         if len(password) < 16:
             raise ValueError('Production ADMIN_PASSWORD must have at least 16 characters')
-        User.objects.create_superuser(os.environ.get('ADMIN_USERNAME', 'admin'), password, originals=True)
+        if production:
+            username = json.loads((directory / 'administrator.json').read_text())['username']
+            admin = User.objects.get(username=username, is_active=True, role='admin')
+            admin.set_password(password)
+            admin.save()  # Synchronizes the existing legacy Account mirror.
+        else:
+            User.objects.create_superuser(os.environ.get('ADMIN_USERNAME', 'admin'), password, originals=True)
         expected = json.loads((directory / 'counts.json').read_text())
         for label, count in expected.items():
             actual = apps.get_model(label).objects.count()
@@ -163,6 +195,42 @@ def restore(directory):
     print('Configuration, references and model publication restored; operational DB is clean.')
 
 
+def smtp_add_gateways(raw):
+    """Update persisted policy using native validation, not the environment fallback."""
+    from pipeline.smtp_config import CONFIG_KEY, parse_networks, validate
+    requested = json.loads(raw)
+    if not isinstance(requested, list) or not requested:
+        raise ValueError('Expected approved SMTP gateway list')
+    gateways = []
+    for value in requested:
+        network = ipaddress.ip_network(value, strict=True)
+        if network.prefixlen != network.max_prefixlen:
+            raise ValueError('Only exact SMTP gateway hosts may be added')
+        gateways.append(network)
+    with transaction.atomic():
+        row = m.Setting.objects.select_for_update().filter(pk=CONFIG_KEY).first()
+        policy = validate(row.value if row else {})
+        existing = list(parse_networks(policy['networks']))
+        added = []
+        for gateway in gateways:
+            if not any(gateway.version == item.version and gateway.subnet_of(item)
+                       for item in existing):
+                existing.append(gateway)
+                added.append(str(gateway))
+        if not added:
+            print('Approved SMTP gateways already allowed; policy unchanged.')
+            return
+        policy['networks'] = ', '.join(map(str, existing))
+        policy = validate(policy)
+        m.Setting.objects.update_or_create(pk=CONFIG_KEY, defaults={'value': policy})
+    print('SMTP trusted gateway(s) added: ' + ', '.join(added))
+
+
 if __name__ == '__main__':
     action, location = sys.argv[1:]
-    {'export': export, 'restore': restore}[action](Path(location))
+    if action == 'smtp-add-gateways':
+        smtp_add_gateways(location)
+        sys.exit(0)
+    {'export': export, 'restore': restore,
+     'export-production': lambda path: export(path, production=True),
+     'restore-production': lambda path: restore(path, production=True)}[action](Path(location))
