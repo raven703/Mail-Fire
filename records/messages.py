@@ -11,7 +11,7 @@ from django.views.decorators.http import require_GET
 
 from records.processing_status import describe, latest_jobs
 from records.models import Attachment, Content, ImportRecord, Incident, MailEvent, Message
-from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period
+from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period, date_sort
 from records.workspace import HIGH_RISK, MEDIUM_RISK, access, severity
 
 
@@ -89,7 +89,7 @@ def messages(request):
         row.delivery = deliveries.get(row.pk)
         row.severity = severity(row.incident_risk) if row.incident_risk is not None else ""
     return render(request, "records/messages.html", {
-        "page": page, "query": query, "status": status,
+        "page": page, "query": query, "status": status, "date_sort": date_sort(request.GET),
         "request_token": uuid4().hex,
         "pagination_query": pagination_query(request.GET),
         "sources": MailEvent.objects.values_list("source", flat=True).distinct().order_by("source"),
