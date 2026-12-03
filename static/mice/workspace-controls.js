@@ -573,3 +573,16 @@ document.addEventListener('change', event => {
     document.getElementById('ocr-original').src = event.target.dataset.preview + '&page=' + encodeURIComponent(event.target.value);
   }
 });
+
+// Open the real detail link from non-interactive cells, including HTMX swaps.
+// Keep native link keyboard/context-menu behaviour and independent row actions.
+document.addEventListener('click', event => {
+  if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  if (!(event.target instanceof Element)) return;
+  const row = event.target.closest('tr[data-open-row]');
+  if (!row || event.target.closest('a, button, input, select, textarea, label, summary, form, [role="button"], [contenteditable], [data-row-action]')) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed && (row.contains(selection.anchorNode) || row.contains(selection.focusNode))) return;
+  const link = row.querySelector('a[data-row-link]');
+  if (link) link.click();
+});
