@@ -55,8 +55,8 @@ label :is(input, select, textarea) { color: var(--text); }
 .ui-data-table--incidents .incident-title-column { width: 22%; }
 .ui-data-table--incidents .incident-address-column { width: 18%; }
 .ui-data-table--incidents .incident-category-column { width: 18%; }
-.ui-data-table--incidents th:last-child { width: 135px; }
-.ui-data-table--incidents :is(th:nth-last-child(2), th:nth-last-child(3)) { width: 105px; }
+.ui-data-table--incidents .incident-date-column { width: 135px; }
+.ui-data-table--incidents :is(th:last-child, th:nth-last-child(2)) { width: 105px; }
 .ui-data-table--incidents td,
 .ui-data-table--incidents :is(.incident-subject, .table-secondary, .category-tag) { max-width: 100%; white-space: normal; overflow-wrap: normal; word-break: normal; }
 .ui-data-table--incidents .sender-copy { min-width: 120px; }

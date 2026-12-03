@@ -36,10 +36,13 @@ class PR58HTTPTests(TestCase):
         body = html.split('<tbody>')[1].split('</tbody>')[0]
         cells = body.split('<td')[1:]
         self.assertIn('name="incident_ids"', cells[0])
-        self.assertIn('incident-subject', cells[1])
-        self.assertNotIn('Не назначен', cells[1])
-        self.assertIn('incident-assignee', cells[-2])
-        self.assertIn('Не назначен', cells[-2])
+        self.assertIn('incident-date-cell', cells[1])
+        self.assertIn('incident-subject', cells[2])
+        self.assertLess(html.index('title="Сначала старые"'), html.index('incident-title-column'))
+        self.assertContains(response, 'Дата: сначала старые')
+        self.assertNotIn('Не назначен', cells[2])
+        self.assertIn('incident-assignee', cells[-1])
+        self.assertIn('Не назначен', cells[-1])
         self.assertContains(response, 'Взять выбранные в работу')
         self.assertContains(response, 'clickable unread-row')
         self.assertContains(response, 'data-open-row')
