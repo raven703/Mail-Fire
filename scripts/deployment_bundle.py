@@ -14,6 +14,8 @@ import sys
 
 HERE = Path(__file__).resolve().parents[1]
 CORE_SECRETS = ('DJANGO_SECRET_KEY', 'MICE_DB_PASSWORD', 'MICE_RABBIT_PASSWORD', 'ADMIN_PASSWORD')
+LANDLOCK_ENV = 'MICE_LANDLOCK_ALLOW_FALLBACK'
+LANDLOCK_SERVICES = ('parser', 'ocr-parser', 'ocr-surya')
 PRODUCTION_OVERRIDES = ('DJANGO_ALLOWED_HOSTS', 'MICE_COOKIE_SECURE',
                         'MICE_FRONTEND_HOST', 'MICE_FRONTEND_PORT',
                         'MICE_SMTP_PUBLISHED_HOST', 'MICE_SMTP_PUBLISHED_PORT')
@@ -113,6 +115,36 @@ def check_source(working, config, revisions):
             raise ValueError('Missing source revision: ' + service)
         run(['git', '-c', 'safe.directory=' + str(working), '-C', working,
              'diff', '--quiet', revision, '--', *paths])
+
+
+def parameterize_landlock(config, changes):
+    """Never carry source approval of reduced isolation to a new server."""
+    changes[LANDLOCK_ENV] = 'false'
+    for name in LANDLOCK_SERVICES:
+        if name in config['services']:
+            config['services'][name].setdefault('environment', {})[LANDLOCK_ENV] = (
+                '${MICE_LANDLOCK_ALLOW_FALLBACK:-false}')
+
+
+def choose_landlock_policy(args):
+    """Explicit destination administrator decision; default to full isolation."""
+    if any(item.split('=', 1)[0].strip() == LANDLOCK_ENV for item in args.set):
+        raise ValueError('Use --allow-landlock-fallback instead of --set ' + LANDLOCK_ENV)
+    warning = ('WARNING: reduced filesystem isolation if Landlock is unavailable. '
+               'For trusted synthetic tests only; production mail requires separate security approval.')
+    if getattr(args, 'allow_landlock_fallback', False):
+        print(warning, file=sys.stderr)
+        return 'true'
+    if not sys.stdin.isatty():
+        return 'false'
+    print(warning, file=sys.stderr)
+    while True:
+        answer = input('Allow Astra Linux compatibility mode (Landlock fallback)? [yes/NO]: ').strip().lower()
+        if answer == 'yes':
+            return 'true'
+        if answer in ('', 'n', 'no'):
+            return 'false'
+        print('Enter yes to explicitly approve, or no to keep full isolation.')
 
 
 def export(args):
@@ -296,6 +328,7 @@ def export(args):
                         env_changes[host_key] = str(port.get('host_ip') or '0.0.0.0')
                         env_changes[port_key] = str(port['published'])
                         port['host_ip'], port['published'] = '${' + host_key + '}', '${' + port_key + '}'
+            parameterize_landlock(normalized, env_changes)
             update_env(stage / '.env', env_changes)
         private_json(stage / 'compose.yaml', normalized)
         database = stage / 'configuration'
@@ -442,6 +475,7 @@ def install(args):
         if metadata.get('includes_images'):
             username = json.loads((directory / 'configuration/administrator.json').read_text())['username']
             changes['ADMIN_USERNAME'] = username
+            changes[LANDLOCK_ENV] = choose_landlock_policy(args)
             allowed = set(CORE_SECRETS) | set(PRODUCTION_OVERRIDES) | set(metadata['secret_keys'])
             if set(overrides) - allowed:
                 raise ValueError('Unsupported production override: ' + ', '.join(sorted(set(overrides) - allowed)))
@@ -556,13 +590,20 @@ def main():
     p.add_argument('--directory', default=str(HERE))
     p.add_argument('--project', default='mice')
     p.add_argument('--prepare', action='store_true')
+    p.add_argument('--allow-landlock-fallback', action='store_true',
+                   help='Explicitly approve reduced isolation if Landlock is unavailable (trusted synthetic tests only)')
     p.add_argument('--set', action='append', default=[], metavar='KEY=VALUE', help='Dotenv overrides during --prepare')
     p = commands.add_parser('install-production')
     p.add_argument('--directory', default=str(HERE))
     p.add_argument('--project', default='mice')
     p.add_argument('--domain', help='Production DNS hostname without scheme or port')
+    p.add_argument('--allow-landlock-fallback', action='store_true',
+                   help='Explicitly approve reduced isolation if Landlock is unavailable (trusted synthetic tests only)')
     p.add_argument('--set', action='append', default=[], metavar='KEY=VALUE')
     args = parser.parse_args()
+    if args.action != 'export':
+        # Compose shell variables otherwise take precedence over the approved .env value.
+        os.environ.pop(LANDLOCK_ENV, None)
     {'export': export, 'install': install, 'install-production': install_production}[args.action](args)
 
 
