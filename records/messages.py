@@ -4,14 +4,14 @@ from uuid import uuid4
 
 from django.contrib.postgres.search import SearchQuery, SearchVector
 from django.core.paginator import Paginator
-from django.db.models import CharField, Count, F, OuterRef, Q, Subquery
+from django.db.models import CharField, Count, Exists, F, OuterRef, Q, Subquery
 from django.db.models.functions import Cast
 from django.shortcuts import render
 from django.views.decorators.http import require_GET
 
 from records.processing_status import describe, latest_jobs
-from records.models import Attachment, Content, ImportRecord, Incident, MailEvent, Message
-from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period
+from records.models import Attachment, Content, ImportRecord, Incident, MailEvent, Message, ReadReceipt
+from records.ui_filters import date_sort_context, filter_dates, list_period, pagination_query, resolve_period
 from records.workspace import HIGH_RISK, MEDIUM_RISK, access, severity
 
 
@@ -23,7 +23,8 @@ def messages(request):
     resolve_period(request)
     rows = filter_dates(Message.objects.defer("headers", "error"), list_period(request.GET))
     risks = Incident.objects.filter(message_id=OuterRef("pk")).values("risk")
-    rows = rows.annotate(incident_risk=Subquery(risks[:1]))
+    rows = rows.annotate(incident_risk=Subquery(risks[:1]), is_read=Exists(
+        ReadReceipt.objects.filter(user=request.user, message_id=OuterRef("pk"))))
     events = MailEvent.objects.all()
     direction, source = request.GET.get("direction", ""), request.GET.get("source", "")
     if direction:
@@ -89,6 +90,7 @@ def messages(request):
         row.delivery = deliveries.get(row.pk)
         row.severity = severity(row.incident_risk) if row.incident_risk is not None else ""
     return render(request, "records/messages.html", {
+        **date_sort_context(request.GET),
         "page": page, "query": query, "status": status,
         "request_token": uuid4().hex,
         "pagination_query": pagination_query(request.GET),

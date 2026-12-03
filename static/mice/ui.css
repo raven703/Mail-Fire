@@ -251,3 +251,20 @@ label :is(input, select, textarea) { color: var(--text); }
   width: 16px; height: 16px; flex: 0 0 16px; background: white; border-radius: 50%;
 }
 .rule-enabled-switch[aria-checked="true"] > span { transform: translateX(16px); }
+.rule-enabled-switch:hover:not(:disabled), .rule-enabled-switch:focus-visible { background: #747b87; opacity: 1; }
+.rule-enabled-switch[aria-checked="true"]:hover:not(:disabled),
+.rule-enabled-switch[aria-checked="true"]:focus-visible { background: var(--ui-primary, var(--accent)); opacity: 1; }
+.unread-row > td:first-child { box-shadow: inset 4px 0 0 var(--ui-primary, var(--accent)); }
+.rule-editor-dialog .editor-dialog-header { padding: 10px 18px; }
+.rule-editor-dialog .editor-dialog-header h2 { margin: 0; font-size: 17px; }
+.category-active { display: flex; align-items: center; gap: 7px; margin: 6px 0 0; font-size: 13px; }
+.rule-editor-dialog .editor-dialog-body > [data-category-tabs] > .tabs { padding: 8px 18px 0; }
+.rule-editor-dialog .editor-dialog-body > [data-category-tabs] > [role="tabpanel"] { padding: 10px 18px; }
+.rule-editor-dialog .ui-form-grid { gap: 8px 12px; }
+.rule-editor-dialog .ui-field { gap: 4px; }
+.rule-editor-dialog .category-rule-form { margin-bottom: 5px; }
+.rule-editor-dialog .category-rule-form > summary { min-height: 34px; padding: 5px 9px; gap: 8px; }
+.rule-editor-dialog .category-rule-form .category-rule { padding: 8px 0; gap: 6px; }
+.category-help-dialog { width: min(580px, calc(100vw - 24px)); }
+.category-help-dialog .editor-dialog-body { font-size: 14px; line-height: 1.5; }
+.category-help-dialog p { margin: 0 0 12px; }
