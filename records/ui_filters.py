@@ -77,3 +77,17 @@ def resolve_period(request):
     dates.update(selected)
     request.mice_period = dates
     return dates
+
+
+
+def date_sort(params):
+    """Keep repeated filter values, reset pagination, default newest first."""
+    active = params.get("sort", "date") in ("", "date")
+    ascending = active and params.get("order") == "asc"
+    query = params.copy()
+    query.pop("page", None)
+    query["sort"] = "date"
+    query["order"] = "desc" if ascending or not active else "asc"
+    return {"query": query.urlencode(),
+            "aria": ("ascending" if ascending else "descending") if active else "none",
+            "next": query["order"]}
