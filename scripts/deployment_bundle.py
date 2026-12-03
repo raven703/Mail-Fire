@@ -98,6 +98,19 @@ def check_source(working, config, revisions):
              'diff', '--quiet', revision, '--', *paths])
 
 
+def portable_volumes(config):
+    """Recreate plain local volumes empty, including externally managed source volumes."""
+    for name, spec in config.get('volumes', {}).items():
+        if spec.get('driver_opts') or spec.get('driver', 'local') != 'local':
+            raise ValueError('Review nonstandard volume before export: ' + name)
+        if spec.get('external'):
+            source = inspect('volume', spec['name'])
+            if source['Driver'] != 'local' or source.get('Options'):
+                raise ValueError('Review nonstandard volume before export: ' + name)
+        spec.pop('external', None)
+        spec['name'] = '${COMPOSE_PROJECT_NAME}_' + name
+
+
 def export(args):
     web = inspect('container', args.container)
     labels = web['Config']['Labels']
@@ -164,10 +177,7 @@ def export(args):
                 if spec.get('external') or 'environment' in spec:
                     raise ValueError('External config/secret must be materialized before export')
         # Never transfer any named volume (DB, queues, scheduler, metrics, IPC).
-        for name, spec in config.get('volumes', {}).items():
-            if spec.get('external') or spec.get('driver_opts'):
-                raise ValueError('Review nonstandard volume before export: ' + name)
-            spec['name'] = '${COMPOSE_PROJECT_NAME}_' + name
+        portable_volumes(config)
         for name, spec in config.get('networks', {}).items():
             if spec.get('external'):
                 raise ValueError('External network requires explicit production provisioning: ' + name)
@@ -238,7 +248,7 @@ def export(args):
                 value = value.replace('$${COMPOSE_PROJECT_NAME}', '${COMPOSE_PROJECT_NAME}')
                 if not args.with_images:
                     for key, secret in sorted(secret_values.items(), key=lambda item: -len(item[1])):
-                        value = value.replace(secret.replace('
+                        value = value.replace(secret.replace('$', '$$'), '${' + key + '}')
             return value
         config['name'] = '${COMPOSE_PROJECT_NAME}'
         for key in list(config):
@@ -428,7 +438,8 @@ def install(args):
     run(base + ['run', '--rm', '--no-deps', '--pull', 'never', '-T',
                 'migrate', 'python', 'manage.py', 'migrate', '--noinput'])
     run(base + ['run', '--rm', '--no-deps', '--pull', 'never', '-T',
-                '--user', '0', '-v', str(directory) + ':/bundle:ro',
+                '--user', f'{directory.stat().st_uid}:{directory.stat().st_gid}',
+                '-v', str(directory) + ':/bundle:ro',
                 'migrate', 'python', '/bundle/scripts/deployment_database.py',
                 'restore-production' if metadata.get('includes_images') else 'restore', '/bundle/configuration'])
     run(base + ['up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '300'])
@@ -456,203 +467,6 @@ def install_production(args):
         local = capture(['docker', 'image', 'ls', '--no-trunc', '--format', '{{.ID}}', tag]).splitlines()
         if any(image_id != expected for image_id in local):
             raise ValueError('Destination already has a different image under tag: ' + tag)
-    args.prepare = True
-    install(args)
-    run(['docker', 'load', '-i', directory / 'images.tar'])
-    args.prepare = False
-    install(args)
-
-
-def main():
-    os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest='action', required=True)
-    p = commands.add_parser('export')
-    p.add_argument('--container', default='mice-web-1')
-    p.add_argument('--env', help='Source dotenv override (otherwise discovered from container labels)')
-    p.add_argument('--output', default='MICE-deployment.tar.gz')
-    p.add_argument('--with-images', action='store_true')
-    p = commands.add_parser('install')
-    p.add_argument('--directory', default=str(HERE))
-    p.add_argument('--project', default='mice')
-    p.add_argument('--prepare', action='store_true')
-    p.add_argument('--set', action='append', default=[], metavar='KEY=VALUE', help='Dotenv overrides during --prepare')
-    p = commands.add_parser('install-production')
-    p.add_argument('--directory', default=str(HERE))
-    p.add_argument('--project', default='mice')
-    p.add_argument('--set', action='append', default=[], metavar='KEY=VALUE')
-    args = parser.parse_args()
-    {'export': export, 'install': install, 'install-production': install_production}[args.action](args)
-
-
-if __name__ == '__main__':
-    main(), '$'), '${' + key + '}')
-            return value
-        config['name'] = '${COMPOSE_PROJECT_NAME}'
-        for key in list(config):
-            if key.startswith('x-'):
-                del config[key]
-        private_json(stage / 'compose.yaml', portable(config))
-        database = stage / 'configuration'
-        database.mkdir()
-        environment_file = stage / '.snapshot.env'
-        values = web['Config']['Env']
-        environment_file.write_text('\n'.join(v for v in values if v.split('=', 1)[0].startswith(('MICE_DB_', 'DJANGO_SECRET_KEY'))) + '\n')
-        environment_file.chmod(0o600)
-        network = next(n for n in web['NetworkSettings']['Networks'] if n.endswith('_default'))
-        run(['docker', 'run', '--rm', '--pull=never', '--network', network,
-             '--read-only', '--tmpfs', '/tmp:rw,noexec,nosuid', '--cap-drop', 'ALL',
-             '--security-opt', 'no-new-privileges:true', '--user', f'{os.getuid()}:{os.getgid()}',
-             '--env-file', environment_file, '-v', f'{stage}:/bundle',
-             '--entrypoint', 'python', web['Image'],
-             '/bundle/scripts/deployment_database.py',
-             'export-production' if args.with_images else 'export', '/bundle/configuration'])
-        environment_file.unlink()
-        private_json(stage / 'deployment.json', {
-            'version': 1, 'source_project': project, 'profiles': profiles,
-            'images': images, 'revisions': revisions, 'includes_images': args.with_images,
-            'secret_keys': sorted(secret_values),
-            'empty_mounts': empty_mounts,
-            'excluded': 'mail, attachments, incidents, investigations, logs, audit, jobs, queues, statistics, training corpora, sessions' + ('' if args.with_images else ', source users'),
-        })
-        if args.with_images:
-            run(['docker', 'save', '-o', stage / 'images.tar', *sorted(images)])
-            # A mutable tag must not change while docker save is running.
-            for tag, expected in images.items():
-                if inspect('image', tag)['Id'] != expected:
-                    raise ValueError('Image tag changed during export: ' + tag)
-        manifest = {str(p.relative_to(stage)): digest(p) for p in sorted(stage.rglob('*'))
-                    if p.is_file() and not p.is_symlink()}
-        private_json(stage / 'checksums.json', manifest)
-        part = output.with_name(output.name + '.part')
-        try:
-            run(['tar', '--numeric-owner', '--acls', '--xattrs', '-czf', part, '-C', stage, '.'])
-            part.chmod(0o600)
-            os.replace(part, output)
-        finally:
-            part.unlink(missing_ok=True)
-    output.with_name(output.name + '.sha256').write_text(digest(output) + '  ' + output.name + '\n')
-    print('Archive (contains secrets):', output)
-
-
-def verify(directory):
-    for name, expected in json.loads((directory / 'checksums.json').read_text()).items():
-        p = directory / name
-        if Path(name).is_absolute() or '..' in Path(name).parts or not p.resolve().is_relative_to(directory.resolve()):
-            raise ValueError('Unsafe manifest path')
-        if digest(p) != expected:
-            raise ValueError('Checksum mismatch: ' + name)
-
-
-def verify_payload(directory, allow_env_change=False):
-    manifest = json.loads((directory / 'checksums.json').read_text())
-    for name, expected in manifest.items():
-        path = directory / name
-        if Path(name).is_absolute() or '..' in Path(name).parts or not path.resolve().is_relative_to(directory.resolve()):
-            raise ValueError('Unsafe manifest path')
-        if allow_env_change and name == '.env':
-            continue
-        if digest(path) != expected:
-            raise ValueError('Payload changed: ' + name)
-
-
-def update_env(path, changes):
-    lines = path.read_text().splitlines()
-    # Do not source shell code. Compose reads this dotenv file directly.
-    result = []
-    for line in lines:
-        match = re.match(r'^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=', line)
-        if match and match[1] in changes:
-            continue
-        result.append(line)
-    for key, value in changes.items():
-        if '\n' in value or '\r' in value or "'" in value:
-            raise ValueError('Override contains unsupported newline/quote: ' + key)
-        result.append(key + "='" + value + "'")
-    path.write_text('\n'.join(result) + '\n')
-    path.chmod(0o600)
-
-
-def require_empty_project(project, config):
-    if capture(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=' + project]).strip():
-        raise ValueError('Project already has containers; refusing to alter existing installation')
-    if capture(['docker', 'volume', 'ls', '-q', '--filter', 'label=com.docker.compose.project=' + project]).strip():
-        raise ValueError('Project already has volumes')
-    existing_volumes = set(capture(['docker', 'volume', 'ls', '-q']).splitlines())
-    for spec in config.get('volumes', {}).values():
-        if spec['name'] in existing_volumes:
-            raise ValueError('Destination volume already exists: ' + spec['name'])
-
-
-def install(args):
-    directory = Path(args.directory).resolve()
-    if not re.fullmatch(r'[a-z0-9][a-z0-9_-]+', args.project):
-        raise ValueError('Use a lowercase Compose project name (at least two characters)')
-    if args.prepare:
-        verify(directory)
-        metadata = json.loads((directory / 'deployment.json').read_text())
-        changes = {key: secrets.token_hex(32) for key in CORE_SECRETS}
-        changes.update(COMPOSE_PROJECT_NAME=args.project,
-                       COMPOSE_PROFILES=','.join(metadata['profiles']))
-        changes.update(dict(item.split('=', 1) for item in args.set))
-        update_env(directory / '.env', changes)
-        (directory / 'production-prepared').write_text(args.project + '\n')
-        print('Production .env prepared. Review endpoints, hosts, TLS and external API secrets; then run install without --prepare.')
-        return
-    if not (directory / 'production-prepared').is_file():
-        raise ValueError('First run --prepare to rotate production secrets')
-    if (directory / 'production-prepared').read_text().strip() != args.project:
-        raise ValueError('Project differs from prepared project')
-    # .env intentionally changes during preparation; all other payload is immutable.
-    verify_payload(directory, allow_env_change=True)
-    if os.geteuid() != 0:
-        raise ValueError('Run installation as root to preserve numeric asset ownership and modes')
-    base = compose(directory, args.project)
-    config = json.loads(capture(base + ['--profile', '*', 'config', '--format', 'json']))
-    metadata = json.loads((directory / 'deployment.json').read_text())
-    for image, expected in metadata['images'].items():
-        if inspect('image', image)['Id'] != expected:
-            raise ValueError('Missing/wrong separately transferred image: ' + image)
-    require_empty_project(args.project, config)
-    environment = dict(line.split('=', 1) for line in capture(base + ['config', '--environment']).splitlines() if '=' in line)
-    for key in CORE_SECRETS:
-        if len(environment.get(key, '')) < 16:
-            raise ValueError('Production secret is missing/too short: ' + key)
-    # New empty metrics volume must permit non-root PostgreSQL initialization.
-    metrics = config['volumes']['resources']['name']
-    run(['docker', 'volume', 'create', '--label', 'com.docker.compose.project=' + args.project,
-         '--label', 'com.docker.compose.volume=resources', metrics], stdout=subprocess.DEVNULL)
-    run(['docker', 'run', '--rm', '--pull=never', '--network', 'none', '--user', '0',
-         '-v', metrics + ':/mice-metrics', '--entrypoint', 'sh', config['services']['db']['image'],
-         '-c', 'mkdir -p /mice-metrics/samples && chmod 1777 /mice-metrics/samples'])
-    run(base + ['up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '180', 'db'])
-    run(base + ['run', '--rm', '--no-deps', '--pull', 'never', '-T',
-                'migrate', 'python', 'manage.py', 'migrate', '--noinput'])
-    run(base + ['run', '--rm', '--no-deps', '--pull', 'never', '-T',
-                '--user', '0', '-v', str(directory) + ':/bundle:ro',
-                'migrate', 'python', '/bundle/scripts/deployment_database.py',
-                'restore-production' if metadata.get('includes_images') else 'restore', '/bundle/configuration'])
-    run(base + ['up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '300'])
-    print('MICE restored. Administrator password is in the protected production .env.')
-
-
-def install_production(args):
-    """One invocation; reuse the existing clean configuration-only restore."""
-    directory = Path(args.directory).resolve()
-    if os.geteuid() != 0:
-        raise ValueError('Run installation as root')
-    verify(directory)
-    metadata = json.loads((directory / 'deployment.json').read_text())
-    if not metadata.get('includes_images'):
-        raise ValueError('Not a self-contained production bundle')
-    if not re.fullmatch(r'[a-z0-9][a-z0-9_-]+', args.project):
-        raise ValueError('Invalid Compose project name')
-    # Refuse before loading tags or modifying local credentials.
-    base = compose(directory, args.project)
-    config = json.loads(capture(base + ['--profile', '*', 'config', '--format', 'json']))
-    require_empty_project(args.project, config)
-    if (directory / 'production-prepared').exists():
-        raise ValueError('Bundle already prepared; do not overwrite a partial installation')
     args.prepare = True
     install(args)
     run(['docker', 'load', '-i', directory / 'images.tar'])

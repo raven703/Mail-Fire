@@ -10,6 +10,34 @@ from scripts import deployment_bundle as bundle
 
 
 class ProductionTransferTests(unittest.TestCase):
+    def test_external_local_volumes_are_recreated_without_source_data(self):
+        config = {'volumes': {'postgres': {'name': 'mice_postgres', 'external': True}}}
+        with patch.object(bundle, 'inspect', return_value={'Driver': 'local', 'Options': None}):
+            bundle.portable_volumes(config)
+        self.assertEqual(config['volumes']['postgres'], {'name': '${COMPOSE_PROJECT_NAME}_postgres'})
+
+    def test_nonstandard_external_volume_is_rejected(self):
+        config = {'volumes': {'postgres': {'name': 'mice_postgres', 'external': True}}}
+        with patch.object(bundle, 'inspect', return_value={'Driver': 'local', 'Options': {'device': '/data'}}):
+            with self.assertRaisesRegex(ValueError, 'nonstandard volume'):
+                bundle.portable_volumes(config)
+
+    def test_project_network_collision_is_rejected(self):
+        config = {'networks': {'default': {'name': 'production_default'}}}
+        with patch.object(bundle, 'capture', side_effect=['', '', '', 'production_default\n']):
+            with self.assertRaisesRegex(ValueError, 'network already exists'):
+                bundle.require_empty_project('production', config)
+
+    def test_verify_rejects_tampered_install_script(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            script = directory / 'install.sh'
+            script.write_text('original')
+            (directory / 'checksums.json').write_text(json.dumps({'install.sh': bundle.digest(script)}))
+            script.write_text('tampered')
+            with self.assertRaisesRegex(ValueError, 'Checksum mismatch'):
+                bundle.verify(directory)
+
     def test_running_image_id_must_match_local_tag(self):
         config = {'services': {'web': {'image': 'mice-runtime:current'}}}
         container = {'Config': {'Labels': {'com.docker.compose.service': 'web'}},
