@@ -1,6 +1,6 @@
 {% load evidence_history %}{% category_findings findings as categories %}
 <div class="evidence-list">
-{% for category in categories %}<section class="evidence-category"><h2>{{ category.name }}</h2><p>Методы: {{ category.methods|join:', ' }}</p>
+{% for category in categories %}<section class="evidence-category"><h2>{{ category.name }}</h2><p>Методы: {{ category.method_labels|join:', ' }}</p>
 {% for group in category.groups %}{% with finding=group.finding %}
 <article class="evidence-card">
   <header><div><h3>{{ finding.historical_category|default:finding.category|default:'Обнаруженный признак' }}</h3>
