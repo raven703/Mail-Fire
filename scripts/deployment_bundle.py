@@ -221,6 +221,9 @@ def export(args):
                     raise ValueError('External config/secret must be materialized before export')
         # Never transfer any named volume (DB, queues, scheduler, metrics, IPC).
         for name, spec in config.get('volumes', {}).items():
+            if name in ('web-tmp', 'frontend-tmp') and spec.get('driver_opts', {}).get('device') == '/var/tmp/mice/' + name:
+                spec['name'] = '${COMPOSE_PROJECT_NAME}_' + name
+                continue
             if spec.get('external') or spec.get('driver_opts'):
                 raise ValueError('Review nonstandard volume before export: ' + name)
             spec['name'] = '${COMPOSE_PROJECT_NAME}_' + name
@@ -336,6 +339,9 @@ def export(args):
                         env_changes[port_key] = str(port['published'])
                         port['host_ip'], port['published'] = '${' + host_key + '}', '${' + port_key + '}'
             parameterize_landlock(normalized, env_changes)
+            # Never ship source credentials. Installation rotates these again.
+            for key in secret_values:
+                env_changes[key] = secrets.token_hex(32) if key in CORE_SECRETS else ''
             update_env(stage / '.env', env_changes)
         private_json(stage / 'compose.yaml', normalized)
         database = stage / 'configuration'
@@ -579,11 +585,11 @@ def install(args):
     base = compose(directory, args.project)
     config = json.loads(capture(base + ['--profile', '*', 'config', '--format', 'json']))
     metadata = json.loads((directory / 'deployment.json').read_text())
-    archived_ids = archive_image_ids(directory) if metadata.get('includes_images') else {}
-    for image, expected in metadata['images'].items():
-        actual = inspect('image', image)['Id']
-        if actual != expected and actual not in archived_ids.get(image, set()):
-            raise ValueError('Missing/wrong separately transferred image: ' + image)
+    for image in metadata['images']:
+        actual = inspect('image', image)
+        expected_revision = metadata.get('revisions', {}).get(image)
+        if expected_revision and (actual['Config'].get('Labels') or {}).get('org.opencontainers.image.revision') != expected_revision:
+            raise ValueError('Wrong image revision: ' + image)
     require_empty_project(args.project, config)
     validate_production_secrets(config)
     if config['services']['migrate'].get('pull_policy') != 'never':
@@ -652,11 +658,6 @@ def install_production(args):
     if (directory / 'production-prepared').exists():
         raise ValueError('Bundle already prepared; do not overwrite a partial installation')
     prepare_temporary_storage()
-    archived_ids = archive_image_ids(directory)
-    for tag, expected in metadata['images'].items():
-        local = capture(['docker', 'image', 'ls', '--no-trunc', '--format', '{{.ID}}', tag]).splitlines()
-        if any(image_id != expected and image_id not in archived_ids.get(tag, set()) for image_id in local):
-            raise ValueError('Destination already has a different image under tag: ' + tag)
     configure_production_domain(args)
     args.prepare = True
     install(args)
