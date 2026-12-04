@@ -28,7 +28,7 @@ def snapshot_hash(examples):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def train(examples, min_f1=0.7, *, seed=42):
+def train(examples, min_f1=0.7, *, seed=42, parent_artifact=None, parent_metrics=None):
     from app.ml_split import partition
 
     if not 0 <= min_f1 <= 1:
@@ -45,6 +45,9 @@ def train(examples, min_f1=0.7, *, seed=42):
         groups[key] = example
     if len(groups) < 30:
         raise ValueError("At least 30 distinct approved examples are required")
+    from app.ml_split import continuation_groups, split_history
+
+    groups = continuation_groups(groups, parent_metrics)
     partitions = partition(groups, seed=seed)
     if partitions is None:
         keys = sorted(groups)
@@ -60,6 +63,9 @@ def train(examples, min_f1=0.7, *, seed=42):
     labels.fit([e["labels"] for e in groups.values()])
     if len(labels.classes_) < 2:
         raise ValueError("At least two labels required")
+    previous = pickle.loads(parent_artifact) if parent_artifact is not None else None
+    if previous is not None and previous["labels"] != list(labels.classes_):
+        raise ValueError("Для новых или отсутствующих категорий TF-IDF обучите новую модель")
     x = {split: [groups[k]["text"] for k in members] for split, members in partitions.items()}
     y = {
         split: labels.transform([groups[k]["labels"] for k in members])
@@ -76,7 +82,20 @@ def train(examples, min_f1=0.7, *, seed=42):
             ("classifier", OneVsRestClassifier(LogisticRegression(max_iter=500, random_state=seed))),
         ]
     )
-    pipeline.fit(x["train"], y["train"])
+    if parent_artifact is None:
+        pipeline.fit(x["train"], y["train"])
+    else:
+        # Only trusted internally generated artifacts from the database are accepted.
+        pipeline = previous["pipeline"]
+        features = pipeline.named_steps["tfidf"].transform(x["train"])
+        classifier = pipeline.named_steps["classifier"]
+        if len(classifier.estimators_) != len(labels.classes_):
+            raise ValueError("Несовместимый классификатор TF-IDF")
+        for column, estimator in enumerate(classifier.estimators_):
+            if not isinstance(estimator, LogisticRegression):
+                raise ValueError("Эта модель TF-IDF не поддерживает дообучение")
+            estimator.set_params(warm_start=True, max_iter=500)
+            estimator.fit(features, y["train"][:, column])
     # Category thresholds are selected only on validation, never on test data.
     probabilities = pipeline.predict_proba(x["validation"])
     thresholds = []
@@ -96,8 +115,11 @@ def train(examples, min_f1=0.7, *, seed=42):
         "split_sizes": {k: len(v) for k, v in partitions.items()},
         "labels": list(labels.classes_),
         "thresholds": thresholds,
-        "split_group_hashes": partitions,
+        "split_group_hashes": split_history(partitions, parent_metrics),
         "quality_gate_min_f1": min_f1,
+        "continuation": parent_artifact is not None,
+        "evaluation_history_known": bool((parent_metrics or {}).get("split_group_hashes"))
+            and (parent_metrics or {}).get("evaluation_history_known", True) if parent_artifact else True,
     }
     for split in ("validation", "test"):
         predicted = pipeline.predict_proba(x[split]) >= np.array(thresholds)

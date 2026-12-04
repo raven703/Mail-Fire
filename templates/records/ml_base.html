@@ -1,8 +1,10 @@
 {% extends 'identity/base.html' %}
+{% load ml_display %}
 {% block body %}
 <main class="management">
   {% include 'ui/page_header.html' with title='ML-модели и обучение' %}
-  <p class="muted" role="status">ML-анализ выключен · Активных моделей: {{ active_count|default:0 }}</p>
+  {% current_ml_status as current_ml %}
+  <p class="muted" role="status">ML-анализ (конфигурация): {{ current_ml.status_label }} · Активных моделей: {{ current_ml.published_count }}</p>
   <nav class="tabs" aria-label="Модели и обучение">
     {% if perms.identity.administer %}<a href="{% url 'trainer-import' %}">Импорт обученных моделей</a><a href="{% url 'detection-settings' %}">Импорт / экспорт обнаружения</a>{% endif %}
     <a href="{% url 'models-page' %}?tab=models"{% if request.resolver_match.url_name == 'models-page' and tab == 'models' %} aria-current="page"{% endif %}>Модели</a>

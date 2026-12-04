@@ -79,7 +79,7 @@ def _base_path(engine):
     return str(path)
 
 
-def _binary_data(examples, category_id, seed=42):
+def _binary_data(examples, category_id, seed=42, parent_metrics=None):
     from app.ml import group_hash
     from app.ml_split import partition
 
@@ -102,7 +102,9 @@ def _binary_data(examples, category_id, seed=42):
     y = np.array([v[1] for v in data])
     if min(np.bincount(y, minlength=2)) < 6:
         raise ValueError("Нужно минимум 6 положительных и 6 отрицательных примеров")
-    assigned = partition(metadata, seed=seed)
+    from app.ml_split import continuation_groups
+
+    assigned = partition(continuation_groups(metadata, parent_metrics), seed=seed)
     if assigned is None:
         x_train, x_hold, y_train, y_hold = train_test_split(x, y, test_size=0.4, random_state=seed, stratify=y)
         x_val, x_test, y_val, y_test = train_test_split(
@@ -158,7 +160,8 @@ def _scores(engine, model, texts, tokenizer=None):
 
 
 def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size=8,
-                 epochs=None, max_steps=None, show_progress=False, seed=42):
+                 epochs=None, max_steps=None, show_progress=False, seed=42,
+                 parent_artifact=None, parent_metrics=None):
     """Train using native artifact formats; CPU remains the server default."""
     if engine not in {"setfit", "rubert"}:
         raise ValueError("Неизвестный нейросетевой движок")
@@ -182,9 +185,10 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA requested but unavailable")
     _offline()
-    splits = _binary_data(examples, category, seed=seed)
+    splits = _binary_data(examples, category, seed=seed, parent_metrics=parent_metrics)
     x_train, y_train = splits["train"]
     with tempfile.TemporaryDirectory(prefix="mailfire-train-") as tmp:
+        path = _base_path(engine) if parent_artifact is None else _extract_parent(parent_artifact, engine, category, Path(tmp) / "parent")
         output = Path(tmp) / "trained"
         if engine == "setfit":
             try:
@@ -193,7 +197,7 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
             except ImportError as exc:
                 raise RuntimeError("Установите опциональные зависимости ml-neural") from exc
             model = SetFitModel.from_pretrained(
-                _base_path(engine), labels=["negative", "positive"], device=device, local_files_only=True
+                path, labels=["negative", "positive"], device=device, local_files_only=True
             )
             data = Dataset.from_dict({"text": x_train, "label": list(map(int, y_train))})
             args = TrainingArguments(
@@ -236,13 +240,12 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
                 )
             except ImportError as exc:
                 raise RuntimeError("Установите опциональные зависимости ml-neural") from exc
-            path = _base_path(engine)
             tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
             model = AutoModelForSequenceClassification.from_pretrained(
                 path,
                 num_labels=2,
                 local_files_only=True,
-                ignore_mismatched_sizes=True,
+                ignore_mismatched_sizes=parent_artifact is None,
             )
 
             class BinaryData(torch.utils.data.Dataset):
@@ -281,12 +284,20 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
             "quality_gate_min_f1": min_f1,
             "split_sizes": {key: len(value[0]) for key, value in splits.items()},
             "base_model": "local-only",
+            "continuation": parent_artifact is not None,
+            "evaluation_history_known": bool((parent_metrics or {}).get("split_group_hashes"))
+                and (parent_metrics or {}).get("evaluation_history_known", True) if parent_artifact else True,
             "training_device": device,
             "seed": seed,
             "batch_size": batch_size,
             "epochs": epochs if epochs is not None else (1 if engine == "setfit" else 2),
             "max_steps": max_steps if max_steps is not None else (120 if engine == "setfit" else 150),
         }
+        from app.ml import group_hash
+        from app.ml_split import split_history
+
+        metrics["split_group_hashes"] = split_history(
+            {name: [group_hash(text) for text in texts] for name, (texts, _) in splits.items()}, parent_metrics)
         thresholds = [0.3, 0.4, 0.5, 0.6, 0.7]
         vx, vy = splits["validation"]
         if engine == "rubert":
@@ -318,6 +329,35 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
         eligible = all(metrics[split][category]["f1"] >= min_f1 for split in ("validation", "test"))
         artifact = _bundle(output, engine, category)
         return artifact, metrics, eligible
+
+
+def _extract_parent(artifact, engine, category, folder):
+    """Extract a trusted database artifact with bounded size and strict paths."""
+    import json
+
+    if len(artifact) > MAX_ARTIFACT:
+        raise ValueError("Модель превышает лимит")
+    with zipfile.ZipFile(io.BytesIO(artifact)) as archive:
+        entries = archive.infolist()
+        if (len(entries) > 300 or len({item.filename for item in entries}) != len(entries)
+                or sum(item.file_size for item in entries) > MAX_ARTIFACT):
+            raise ValueError("Некорректный архив модели")
+        for item in entries:
+            name = item.filename
+            if (name != "manifest.json" and not name.startswith("model/")) or ".." in Path(name).parts or "\\" in name:
+                raise ValueError("Некорректный путь в архиве модели")
+        manifest = json.loads(archive.read("manifest.json"))
+        if manifest.get("engine") != engine or manifest.get("category") != category or manifest.get("format") != 1:
+            raise ValueError("Артефакт не соответствует движку и категории исходной модели")
+        for item in entries:
+            if item.filename.startswith("model/") and not item.is_dir():
+                target = folder / item.filename
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(archive.read(item))
+    path = folder / "model"
+    if not (path / "config.json").is_file():
+        raise ValueError("В исходной модели отсутствует config.json")
+    return str(path)
 
 
 @lru_cache(maxsize=1)

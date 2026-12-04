@@ -44,10 +44,16 @@ class TrainingLabelForm(forms.Form):
 
 
 class TrainingForm(forms.Form):
+    mode = forms.ChoiceField(choices=[("new", "Обучить новую модель"), ("finetune", "Дообучить существующую")],
+                             initial="new", widget=forms.HiddenInput, required=False)
+    parent_model = forms.ModelChoiceField(queryset=MLModel.objects.none(), required=False,
+                                         label="Исходная модель", empty_label="Выберите модель")
     name = forms.CharField(max_length=100, label="Название версии")
     dataset = forms.ModelChoiceField(queryset=MLDataset.objects.none(), required=False, label="Датасет",
                                      empty_label="Все подтверждённые примеры")
-    engine = forms.ChoiceField(label="Движок обучения", choices=[
+    include_added = forms.BooleanField(required=False, initial=True,
+        label="Включить подтверждённые примеры вне датасетов (из писем, инцидентов и ручной разметки)")
+    engine = forms.ChoiceField(required=False, label="Движок обучения", choices=[
         ("tfidf", "TF-IDF — лёгкий классификатор"), ("setfit", "SetFit"), ("rubert", "RuBERT-tiny2"),
     ])
     category = forms.ModelChoiceField(queryset=Category.objects.none(), required=False, label="Категория для модели",
@@ -61,9 +67,26 @@ class TrainingForm(forms.Form):
         self.fields["dataset"].label_from_instance = lambda row: f"{row.name} (v{row.version})"
         self.fields["category"].queryset = Category.objects.filter(active=True).exclude(mode="label").exclude(pk__in=LEGACY_ALIASES).order_by("name")
         self.fields["category"].label_from_instance = lambda row: row.name
+        self.fields["parent_model"].queryset = MLModel.objects.filter(engine__in=["tfidf", "rubert", "setfit"]).defer("artifact").order_by("-created_at")
+        self.fields["parent_model"].label_from_instance = lambda row: (
+            f"{row.name} · {row.engine} · {row.created_at:%d.%m.%Y %H:%M}"
+            + (" · опубликована" if row.active else " · неактивна"))
 
     def clean(self):
         values = super().clean()
+        if values.get("mode") == "finetune":
+            parent = values.get("parent_model")
+            if not parent:
+                self.add_error("parent_model", "Выберите исходную модель")
+            else:
+                values["engine"], values["category"] = parent.engine, parent.category
+                if parent.category_id and not self.fields["category"].queryset.filter(pk=parent.category_id).exists():
+                    self.add_error("parent_model", "Категория исходной модели недоступна для обучения")
+        else:
+            values["mode"] = "new"
+            values["parent_model"] = None
+            if not values.get("engine"):
+                self.add_error("engine", "Выберите движок обучения")
         if values.get("engine") == "tfidf" and values.get("category"):
             self.add_error("category", "TF-IDF — общая многометочная модель")
         if values.get("engine") in {"setfit", "rubert"} and not values.get("category"):
@@ -71,13 +94,18 @@ class TrainingForm(forms.Form):
         return values
 
 
-def corpus(dataset_id):
+def corpus(dataset_id, include_added=False):
     rows = TrainingExample.objects.filter(approved=True)
     if dataset_id:
-        rows = rows.filter(dataset_id=dataset_id)
+        from django.db.models import Q
+
+        selection = Q(dataset_id=dataset_id)
+        if include_added:
+            selection |= Q(dataset_id__isnull=True)
+        rows = rows.filter(selection)
     result = list(rows.order_by("pk").values("text", "labels")[:10001])
     if not 30 <= len(result) <= 10000:
-        raise ValueError("Нужно 30–10000 утверждённых примеров")
+        raise ValueError(f"Нужно 30–10000 утверждённых примеров; выбрано: {len(result)}")
     return result
 
 
@@ -86,21 +114,31 @@ def train_job(job):
     if job.kind != expected:
         raise ValueError("Training engine/queue mismatch")
     # Heavy libraries are loaded only by the dedicated training worker.
-    rows = corpus(job.payload.get("dataset_id"))
+    rows = corpus(job.payload.get("dataset_id"), job.payload.get("include_added", False))
     snapshot = snapshot_hash(rows)
     if snapshot != job.payload["snapshot_sha"]:
         raise ValueError("Training corpus changed; queue a new training job")
     engine = job.payload["engine"]
+    parent = None
+    if job.payload.get("parent_model_id"):
+        parent = MLModel.objects.filter(pk=job.payload["parent_model_id"]).first()
+        if (parent is None or parent.engine != engine or parent.category_id != job.payload.get("category_id")
+                or hashlib.sha256(bytes(parent.artifact)).hexdigest() != job.payload["parent_artifact_sha256"]):
+            raise ValueError("Исходная модель удалена или изменена; создайте новое задание")
+    options = {"parent_artifact": bytes(parent.artifact), "parent_metrics": parent.metrics} if parent else {}
     if engine == "tfidf":
         from app.ml import train
 
-        artifact, metrics, eligible = train(rows, job.payload["min_f1"])
+        artifact, metrics, eligible = train(rows, job.payload["min_f1"], **options)
     else:
         from app.ml_engines import train_binary
 
-        artifact, metrics, eligible = train_binary(rows, engine, job.payload["category_id"], job.payload["min_f1"])
+        artifact, metrics, eligible = train_binary(rows, engine, job.payload["category_id"], job.payload["min_f1"], **options)
     metrics = {**metrics, "dataset_snapshot_sha": snapshot, "artifact_sha256": hashlib.sha256(artifact).hexdigest(),
-               "dataset_id": job.payload.get("dataset_id"), "training_job": str(job.pk)}
+               "dataset_id": job.payload.get("dataset_id"), "training_job": str(job.pk),
+               "training_mode": "finetune" if parent else "new", "include_added": job.payload.get("include_added", False),
+               "parent_model_id": parent.pk if parent else None, "parent_model_name": parent.name if parent else None,
+               "parent_artifact_sha256": job.payload.get("parent_artifact_sha256")}
     with transaction.atomic():
         locked_current(job.pk, job.token)
         dataset_id = job.payload.get("dataset_id")
@@ -168,16 +206,26 @@ def remove_example(actor, identifier):
 
 
 def queue_training(actor, values):
+    parent = values.get("parent_model") if values.get("mode") == "finetune" else None
+    if values.get("mode") == "finetune" and not parent:
+        raise ValueError("Выберите исходную модель")
+    engine = parent.engine if parent else values["engine"]
+    category = parent.category if parent else values["category"]
+    if engine not in {"tfidf", "rubert", "setfit"} or (engine != "tfidf" and not category):
+        raise ValueError("Некорректный движок или категория")
     dataset_id = values["dataset"].pk if values["dataset"] else None
-    rows = corpus(dataset_id)
+    rows = corpus(dataset_id, values.get("include_added", False))
     with transaction.atomic():
-        kind = "training.model" if values["engine"] == "tfidf" else "training.neural"
+        kind = "training.model" if engine == "tfidf" else "training.neural"
         job = enqueue(kind, {
-            "name": values["name"], "engine": values["engine"], "dataset_id": dataset_id,
-            "category_id": values["category"].pk if values["category"] else None,
+            "name": values["name"], "engine": engine, "dataset_id": dataset_id,
+            "category_id": category.pk if category else None,
             "min_f1": values["min_f1"], "snapshot_sha": snapshot_hash(rows),
+            "include_added": values.get("include_added", False), "parent_model_id": parent.pk if parent else None,
+            "parent_artifact_sha256": hashlib.sha256(bytes(parent.artifact)).hexdigest() if parent else None,
         }, "training:" + uuid4().hex)
-        Audit.objects.create(actor=actor.pk, action="model_training_requested", target=str(job.pk))
+        Audit.objects.create(actor=actor.pk, action="model_training_requested", target=str(job.pk),
+                             details={"parent_model_id": parent.pk if parent else None, "examples": len(rows)})
 
 
 def tab_redirect(tab):
@@ -253,7 +301,8 @@ def models(request):
             else:
                 return HttpResponseBadRequest("Неизвестное действие")
     if tab == "training" and admin and request.user.has_perm("identity.view_originals") and request.GET.get("new"):
-        train_form = train_form or TrainingForm()
+        mode = "finetune" if request.GET.get("mode") == "finetune" else "new"
+        train_form = train_form or TrainingForm(initial={"mode": mode, "parent_model": request.GET.get("parent")})
     if tab == "label" and admin:
         label_form = label_form or TrainingLabelForm()
     if tab == "label" and request.GET.get("new"):
@@ -274,6 +323,7 @@ def models(request):
         context["examples"] = page
         context["pagination_query"] = "tab=examples"
     elif tab == "training":
+        context["approved_count"] = TrainingExample.objects.filter(approved=True).count()
         context["jobs"] = WorkItem.objects.filter(kind__in=["training.model", "training.neural"]).order_by("-created_at")[:30]
     elif tab == "quality":
         context["active_models"] = rows.filter(active=True)[:100]

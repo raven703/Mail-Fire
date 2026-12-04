@@ -5,6 +5,28 @@ import numpy as np
 SPLITS = ("train", "validation", "test")
 
 
+def continuation_groups(groups, parent_metrics):
+    """Keep known parent holdouts out of subsequent training, including ancestors."""
+    previous = (parent_metrics or {}).get("split_group_hashes")
+    if not previous:
+        return groups
+    assigned = {key: split for split in SPLITS for key in previous.get(split, [])}
+    result = {}
+    for key, row in groups.items():
+        if "group_id" in row:
+            raise ValueError("Дообучение с историей разбиения требует примеры без group_id")
+        split = assigned.get(key, "train")
+        if row.get("split", split) != split:
+            raise ValueError("Нельзя переносить примеры между выборками исходной модели")
+        result[key] = {**row, "split": split}
+    return result
+
+
+def split_history(current, parent_metrics):
+    previous = (parent_metrics or {}).get("split_group_hashes", {})
+    return {name: sorted(set(current[name]) | set(previous.get(name, []))) for name in SPLITS}
+
+
 def partition(groups, seed=42):
     """Return text-hash partitions, or None for the legacy trainer split.
 
