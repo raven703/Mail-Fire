@@ -369,6 +369,7 @@
       const category = form.elements.category;
       const panel = form.querySelector('[data-training-category]');
       const hint = form.querySelector('[data-training-hint]');
+      if (!panel || !category || !form.elements.engine) return;
       const update = () => {
         const neural = form.elements.engine.value !== 'tfidf';
         panel.hidden = category.disabled = !neural;
