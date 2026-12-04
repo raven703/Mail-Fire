@@ -1,5 +1,8 @@
+import json
+
 from django.contrib.auth import authenticate, login, logout
 from django.http import JsonResponse
+from django.db import transaction
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
 
@@ -82,6 +85,17 @@ def users_page(request):
     )
 
 
+def _valid_table_widths(value):
+    """Only allow stable table identifiers and bounded pixel widths."""
+    if not isinstance(value, dict) or len(value) > 16:
+        return False
+    return all(
+        isinstance(key, str) and key.isascii() and key.replace("-", "").replace("_", "").isalnum()
+        and isinstance(width, int) and not isinstance(width, bool) and 60 <= width <= 1600
+        for key, width in value.items()
+    )
+
+
 @require_http_methods(["GET", "POST"])
 def preferences(request):
     if not request.user.is_authenticated:
@@ -89,10 +103,33 @@ def preferences(request):
     key = "ui:" + request.user.pk
     if request.method == "POST":
         theme = request.POST.get("theme")
-        if theme not in {"light", "dark", "system"}:
+        table = request.POST.get("table")
+        if theme is not None and table is not None:
+            return JsonResponse({"detail": "Недопустимая комбинация"}, status=400)
+        if theme is not None and theme not in {"light", "dark", "system"}:
             return JsonResponse({"detail": "Неизвестная тема"}, status=400)
-        Setting.objects.update_or_create(pk=key, defaults={"value": {"theme": theme}})
+        if theme is None and table not in {"messages", "incidents"}:
+            return JsonResponse({"detail": "Неизвестная таблица"}, status=400)
+        if table:
+            try:
+                widths = json.loads(request.POST.get("widths", ""))
+            except (TypeError, ValueError):
+                return JsonResponse({"detail": "Некорректная ширина столбцов"}, status=400)
+            if not _valid_table_widths(widths):
+                return JsonResponse({"detail": "Некорректная ширина столбцов"}, status=400)
+        with transaction.atomic():
+            row, _ = Setting.objects.select_for_update().get_or_create(pk=key, defaults={"value": {}})
+            value = dict(row.value) if isinstance(row.value, dict) else {}
+            if theme is not None:
+                value["theme"] = theme
+            else:
+                tables = dict(value.get("table_widths", {}))
+                tables[table] = widths
+                value["table_widths"] = tables
+            row.value = value
+            row.save(update_fields=["value"])
     else:
         row = Setting.objects.filter(pk=key).first()
-        theme = row.value.get("theme", "system") if row else "system"
-    return JsonResponse({"theme": theme})
+        value = row.value if row and isinstance(row.value, dict) else {}
+    return JsonResponse({"theme": value.get("theme", "system"),
+                         "table_widths": value.get("table_widths", {})})
