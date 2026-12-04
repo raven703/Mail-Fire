@@ -300,6 +300,11 @@ def test_web_admin_preview_import(service, monkeypatch, package):
     monkeypatch.setitem(sys.modules, 'pipeline.services', services)
     models.InferenceArtifact = artifacts = Mock()
     models.Audit = Mock()
+    pipeline_models = ModuleType('pipeline.models')
+    pipeline_models.WorkItem = Mock()
+    pipeline_models.WorkItem.objects.filter.return_value.exclude.return_value.exists.return_value = False
+    pipeline_models.WorkItem.objects.filter.return_value.order_by.return_value.first.return_value = None
+    monkeypatch.setitem(sys.modules, 'pipeline.models', pipeline_models)
     request.user.pk = 'admin'
     view.trainer_import(request)
     module.infer_models.assert_not_called()

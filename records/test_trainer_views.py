@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, RequestFactory, override_settings
 
 from app.trainer_package import write_package
 from identity.models import User
@@ -52,6 +52,62 @@ class TrainerImportTests(TestCase):
         self.assertEqual(WorkItem.objects.get().kind, 'models.import')
         self.assertFalse((Path(self.tmp.name) / 'staging' / state['token']).exists())
         self.assertNotIn('trainer_preview', self.client.session)
+
+    def submit_package(self):
+        self.assertEqual(self.preview().status_code, 200)
+        token = self.client.session['trainer_preview']['token']
+        response = self.client.post('/models/import/', {'action': 'import',
+            'models': ['m1'], 'preview_token': token},
+            HTTP_HX_REQUEST='true', HTTP_HX_TARGET='trainer-import')
+        self.assertEqual(response.status_code, 200, response.content)
+        return WorkItem.objects.get(pk=self.client.session['trainer_import_job'])
+
+    def finish_import(self, job):
+        from pipeline.services import claim
+        from records.trainer_views import run_import
+        predictions = [{'category': 'a', 'threshold': .4}, {'category': 'b', 'threshold': .6}]
+        with patch('records.trainer_import.check_versions'), \
+             patch('records.trainer_import.infer_models', return_value=(predictions, [])):
+            run_import(claim(job.pk, 'reimport-test'))
+        job.refresh_from_db()
+        self.assertEqual(job.status, 'DONE')
+
+    def test_import_delete_and_reimport_same_zip(self):
+        from records.model_management import model_action
+        first = self.submit_package()
+        self.finish_import(first)
+        model = MLModel.objects.get()
+        model_action(self.user, model.pk, 'delete')
+        self.assertFalse(MLModel.objects.exists())
+        second = self.submit_package()
+        self.assertNotEqual(first.pk, second.pk)
+        self.assertEqual(second.status, 'PENDING')
+        self.finish_import(second)
+        self.assertEqual(MLModel.objects.count(), 1)
+        self.assertNotEqual(MLModel.objects.get().pk, model.pk)
+        self.assertFalse(MLModel.objects.get().active)
+
+    def test_active_job_reused_and_existing_model_not_duplicated(self):
+        first = self.submit_package()
+        self.assertEqual(self.submit_package().pk, first.pk)
+        self.assertEqual(WorkItem.objects.count(), 1)
+        self.finish_import(first)
+        original = MLModel.objects.get().pk
+        second = self.submit_package()
+        self.assertNotEqual(first.pk, second.pk)
+        self.finish_import(second)
+        self.assertEqual(MLModel.objects.get().pk, original)
+
+    def test_other_admin_cannot_queue_same_package_in_parallel(self):
+        job = self.submit_package()
+        job.payload = dict(job.payload, actor='another-admin')
+        job.save()
+        self.assertEqual(self.preview().status_code, 200)
+        token = self.client.session['trainer_preview']['token']
+        response = self.client.post('/models/import/', {'action': 'import',
+            'models': ['m1'], 'preview_token': token})
+        self.assertContains(response, 'Этот пакет уже импортируется', status_code=400)
+        self.assertEqual(WorkItem.objects.count(), 1)
 
     def test_staging_rejects_other_user_expiry_and_tampering(self):
         self.preview()
@@ -131,3 +187,39 @@ class TrainerImportTests(TestCase):
         self.assertIn('требуется 2.5.5', job.output['error_detail'])
         self.assertIn(str(job.pk), logs.output[0])
         self.assertIn('требуется 2.5.5', job.runs.get().error)
+
+
+class TrainerImportConcurrencyTests(TransactionTestCase):
+    setUp = TrainerImportTests.setUp
+
+    def test_simultaneous_confirmations_create_one_job(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from django.db import close_old_connections
+        from records.trainer_staging import stage
+        from records.trainer_views import trainer_import
+
+        states = [stage(SimpleUploadedFile('package.zip', self.package.read_bytes()), self.user.pk)
+                  for _ in range(2)]
+        barrier = Barrier(2)
+
+        def confirm(state):
+            close_old_connections()
+            try:
+                actor = User.objects.get(pk=self.user.pk)
+                request = RequestFactory().post('/models/import/', {'action': 'import',
+                    'models': ['m1'], 'preview_token': state['token']},
+                    HTTP_HX_REQUEST='true', HTTP_HX_TARGET='trainer-import')
+                request.user = actor
+                request.session = {'trainer_preview': state}
+                barrier.wait(timeout=10)
+                response = trainer_import(request)
+                return response.status_code, request.session.get('trainer_import_job')
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(confirm, states))
+        self.assertEqual([status for status, _ in results], [200, 200])
+        self.assertEqual(results[0][1], results[1][1])
+        self.assertEqual(WorkItem.objects.filter(kind='models.import').count(), 1)

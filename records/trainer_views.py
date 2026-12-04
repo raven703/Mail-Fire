@@ -3,6 +3,7 @@ import hashlib
 import io
 import warnings
 import logging
+import uuid
 
 from django.shortcuts import render, get_object_or_404
 from django.views.decorators.http import require_http_methods
@@ -38,14 +39,25 @@ def trainer_import(request):
                     from django.db import transaction
                     from pipeline.services import enqueue
                     from records.models import Audit, InferenceArtifact
+                    from pipeline.models import WorkItem
 
                     uploaded.seek(0)
                     raw = uploaded.read(MAX_TOTAL + 1)
                     checksum = state['sha256']
                     with transaction.atomic():
                         InferenceArtifact.objects.get_or_create(pk=checksum, defaults={'data': raw})
-                        job = enqueue('models.import', {'sha256': checksum, 'selected': sorted(selected),
-                            'actor': request.user.pk}, 'model-import:' + checksum + ':' + str(request.user.pk))
+                        # Serialize requests for this package, including the first
+                        # request from another administrator/session. Terminal jobs
+                        # are history, not proof that their model rows still exist.
+                        InferenceArtifact.objects.select_for_update().get(pk=checksum)
+                        payload = {'sha256': checksum, 'selected': sorted(selected), 'actor': request.user.pk}
+                        if WorkItem.objects.filter(kind='models.import', status__in=['PENDING', 'RUNNING'],
+                                payload__sha256=checksum).exclude(payload=payload).exists():
+                            raise ValueError('Этот пакет уже импортируется. Дождитесь завершения текущего задания.')
+                        job = WorkItem.objects.filter(kind='models.import',
+                            status__in=['PENDING', 'RUNNING'], payload=payload).order_by('created_at').first()
+                        if job is None:
+                            job = enqueue('models.import', payload, 'model-import:' + str(uuid.uuid4()))
                         Audit.objects.create(actor=request.user.pk, action='model_import_requested', target=str(job.pk),
                                              details={'sha256': checksum, 'models': sorted(selected)})
                 discard(state)
@@ -107,7 +119,8 @@ def run_import(job):
         locked_current(job.pk, job.token)
         with warnings.catch_warnings(record=True) as captured:
             warnings.simplefilter('always', UserWarning)
-            imported = import_models(io.BytesIO(raw), job.payload['selected'], trusted=True, commit=True)
+            imported = import_models(io.BytesIO(raw), job.payload['selected'], trusted=True, commit=True,
+                                     idempotent=True)
         notices = sorted({str(item.message) for item in captured if 'NumPy:' in str(item.message)})
         for notice in notices:
             logger.warning('Model import compatibility warning job=%s: %s', job.pk, notice)
