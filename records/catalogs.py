@@ -63,7 +63,7 @@ def catalog(request, kind, object_id=None):
     query = request.GET.get("q", "").strip()
     rows = model.objects.order_by("name" if kind == "employees" else "email")
     if query:
-        rows = rows.filter(**{("name__icontains" if kind == "employees" else "email__icontains"): query})
+        rows = rows.filter(**{("name__unicode_icontains" if kind == "employees" else "email__unicode_icontains"): query})
     if kind != "employees":
         rows = rows.select_related("identity")
     return render(request, "records/catalog.html", {

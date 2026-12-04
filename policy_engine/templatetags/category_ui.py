@@ -25,7 +25,9 @@ def detection_method(category, count=0):
         label = detector_name(category.pk) or "Встроенный детектор"
         return label + (" + правила контекста" if count else "")
     if category.mode == "ml":
-        return "ML (выключен)" + (" / правила" if count else "")
+        from pipeline.inference import enabled
+        label = 'ML' if enabled('ml') else 'ML (выключен в конфигурации развёртывания)'
+        return label + (" / правила" if count else "")
     return "Правила"
 
 

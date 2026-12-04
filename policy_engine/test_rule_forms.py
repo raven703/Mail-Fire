@@ -7,6 +7,26 @@ from records.models import CategoryRule
 
 
 class StructuredRuleTests(SimpleTestCase):
+    def test_new_rule_offers_models_before_switching_kind_to_ml(self):
+        from types import SimpleNamespace
+        model = SimpleNamespace(name='Imported RuBERT', engine='rubert',
+                                metrics={'artifact_sha256': 'a' * 64})
+        with patch('policy_engine.rule_forms.Reference.objects') as refs, \
+             patch('policy_engine.rule_forms.MLModel.objects') as models:
+            refs.order_by.return_value.values_list.return_value = []
+            models.defer.return_value.order_by.return_value = [model]
+            form = StructuredRuleForm()
+        self.assertIn('a' * 64, dict(form.fields['model_sha256'].choices))
+
+    def test_category_method_respects_deployment_gate(self):
+        from types import SimpleNamespace
+        from policy_engine.templatetags.category_ui import detection_method
+        category = SimpleNamespace(mode='ml')
+        with patch.dict('os.environ', {'MICE_ML_INFERENCE_ENABLED': 'true'}):
+            self.assertEqual(detection_method(category), 'ML')
+        with patch.dict('os.environ', {'MICE_ML_INFERENCE_ENABLED': 'false'}):
+            self.assertIn('выключен', detection_method(category))
+
     def form(self, **values):
         with patch("policy_engine.rule_forms.Reference.objects") as refs, patch('policy_engine.rule_forms.MLModel.objects') as models:
             models.defer.return_value.order_by.return_value = []

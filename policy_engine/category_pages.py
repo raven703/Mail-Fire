@@ -46,6 +46,10 @@ class CategoryForm(forms.ModelForm):
         if kwargs.get("instance") is None:
             kwargs["instance"] = Category(mode="custom", group_name="Конфиденциальные данные")
         super().__init__(*args, **kwargs)
+        from pipeline.inference import enabled
+        self.fields['mode'].widget.choices = [
+            ('custom', 'Правила'),
+            ('ml', 'ML' if enabled('ml') else 'ML (выключен в конфигурации развёртывания)')]
         # During POST the same formset can enable a previously disabled rule.
         # Only existing rules from this category may be selected; effective
         # enabled/deleted state is validated against the submitted formset.

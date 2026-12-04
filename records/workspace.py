@@ -127,12 +127,12 @@ def incidents(request):
         ], params=["%" + policy.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"])
         rows = rows.filter(pk__in=matches.values("pk"))
     if query:
-        criteria = Q(pk=query) | Q(message_id=query) | Q(policy__name__icontains=query)
+        criteria = Q(pk=query) | Q(message_id=query) | Q(policy__name__unicode_icontains=query)
         number = query.upper().removeprefix("INC-")
         if number.isascii() and number.isdecimal() and len(number) <= 19 and 0 < int(number) <= 2**63 - 1:
             criteria |= Q(number=int(number))
         if request.user.has_perm("identity.view_originals"):
-            criteria |= Q(message__subject__icontains=query) | Q(message__sender__icontains=query)
+            criteria |= Q(message__subject__unicode_icontains=query) | Q(message__sender__unicode_icontains=query)
         rows = rows.filter(criteria)
     if my_work:
         status, assignee = "open", "me"
@@ -148,17 +148,17 @@ def incidents(request):
         rows = rows.filter(message_id__in=events.values("message_id"))
     if request.user.has_perm("identity.view_originals"):
         if request.GET.get("sender"):
-            rows = rows.filter(message__sender__icontains=request.GET["sender"])
+            rows = rows.filter(message__sender__unicode_icontains=request.GET["sender"])
         if request.GET.get("recipient"):
             rows = rows.alias(recipient_search=Cast("message__recipients", CharField())).filter(
-                recipient_search__icontains=request.GET["recipient"][:200],
+                recipient_search__unicode_icontains=request.GET["recipient"][:200],
             )
     if assignee == "me":
         rows = rows.filter(assignee_ref_id=request.user.pk)
     elif assignee == "unassigned":
         rows = rows.filter(assignee_ref__isnull=True)
     elif assignee:
-        rows = rows.filter(assignee_ref__username__icontains=assignee)
+        rows = rows.filter(assignee_ref__username__unicode_icontains=assignee)
     sort = {"date": "created_at", "risk": "risk"}.get(request.GET.get("sort"), "created_at")
     if request.GET.get("sort") == "sender" and request.user.has_perm("identity.view_originals"):
         sort = "message__sender"

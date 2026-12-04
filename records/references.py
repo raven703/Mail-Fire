@@ -155,7 +155,7 @@ def references(request, reference_id=None):
             Audit.objects.create(actor=request.user.pk, action="reference_view", target=row.pk)
             context.update(view_row=row, matches=reference_matches(row.pk))
     query = request.GET.get("q", "").strip()[:200]
-    rows = indexed_references().filter(name__icontains=query).order_by("-created_at", "-pk")
+    rows = indexed_references().filter(name__unicode_icontains=query).order_by("-created_at", "-pk")
     stats = rows.aggregate(total=Count("pk"), indexed=Count("pk", filter=Q(chunk_count__gt=0)),
                            bytes=Sum("blob_sha_ref__size", default=0))
     page = Paginator(rows.select_related("blob_sha_ref").defer("text", "blob_sha_ref__data"), 50).get_page(request.GET.get("page"))

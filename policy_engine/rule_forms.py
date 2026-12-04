@@ -47,8 +47,8 @@ class StructuredRuleForm(forms.ModelForm):
         import hashlib
         self._models = {}
         choices = [('', 'Активные модели категории (прежнее поведение)')]
-        model_rows = MLModel.objects.defer('artifact').order_by('name', 'pk') if (
-            self.instance.kind == 'ml' or (self.is_bound and self.data.get(self.add_prefix('kind')) == 'ml')) else []
+        # New rows can switch to ML client-side without another server render.
+        model_rows = MLModel.objects.defer('artifact').order_by('name', 'pk')
         for model in model_rows:
             sha = model.metrics.get('artifact_sha256') or hashlib.sha256(bytes(model.artifact)).hexdigest()
             self._models[sha] = model

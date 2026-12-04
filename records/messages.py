@@ -45,11 +45,11 @@ def messages(request):
         if request.user.has_perm("identity.view_originals"):
             rows = rows.alias(recipient_search=Cast("recipients", CharField()), header_search=Cast("headers", CharField()))
             content = Content.objects.alias(fts=SearchVector("text", config="simple")).filter(
-                Q(text__icontains=query) | Q(fts=SearchQuery(query, config="simple")),
+                Q(text__unicode_icontains=query) | Q(fts=SearchQuery(query, config="simple")),
             )
-            criteria |= (Q(subject__icontains=query) | Q(sender__icontains=query) | Q(recipient_search__icontains=query)
-                         | Q(header_search__icontains=query) | Q(content_id__in=content.values("pk"))
-                         | Q(pk__in=Attachment.objects.filter(name__icontains=query).values("message_id")))
+            criteria |= (Q(subject__unicode_icontains=query) | Q(sender__unicode_icontains=query) | Q(recipient_search__unicode_icontains=query)
+                         | Q(header_search__unicode_icontains=query) | Q(content_id__in=content.values("pk"))
+                         | Q(pk__in=Attachment.objects.filter(name__unicode_icontains=query).values("message_id")))
         rows = rows.filter(criteria)
     for parameter, model in (("attachments", Attachment), ("incidents", Incident)):
         value = request.GET.get(parameter)
@@ -60,7 +60,7 @@ def messages(request):
             rows = rows.exclude(pk__in=identifiers)
     mime = request.GET.get("mime", "").strip()
     if mime:
-        rows = rows.filter(pk__in=Attachment.objects.filter(mime__icontains=mime).values("message_id"))
+        rows = rows.filter(pk__in=Attachment.objects.filter(mime__unicode_icontains=mime).values("message_id"))
     levels = {"high": Q(incident_risk__gte=HIGH_RISK),
               "medium": Q(incident_risk__gte=MEDIUM_RISK, incident_risk__lt=HIGH_RISK),
               "low": Q(incident_risk__lt=MEDIUM_RISK)}
