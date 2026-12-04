@@ -427,7 +427,7 @@ services:
     - --workers
     - '2'
     - --no-proxy-headers
-    # Disk-backed /tmp: model uploads must not consume the 512 MiB RAM budget.
+    # Disk-backed /tmp keeps uploads outside the web memory budget.
     volumes:
     - resources:/mice-metrics
     - type: volume
@@ -445,7 +445,7 @@ services:
     - parsing
     - ocr-parsing
     - conversion
-    mem_limit: ${MICE_WEB_MEMORY:-512m}
+    mem_limit: ${MICE_WEB_MEMORY:-2g}
     cpus: ${MICE_WEB_CPUS:-1}
     healthcheck:
       test:

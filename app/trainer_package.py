@@ -6,6 +6,7 @@ import math
 import re
 import stat
 import zipfile
+import warnings
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import PurePosixPath
 
@@ -14,6 +15,12 @@ MAX_TOTAL = 2 * 1024 * 1024 * 1024
 MAX_ENTRIES = 1000
 MAX_MANIFEST = 4 * 1024 * 1024
 ENGINES = {"tfidf", "setfit", "rubert"}
+
+
+class PackageCompatibilityError(ValueError):
+    """Permanent dependency mismatch, safe to show to the importing operator."""
+
+
 
 
 def digest(raw):
@@ -40,13 +47,25 @@ def check_versions(meta):
     local = versions()
     for name in required:
         exported, installed = meta["versions"].get(name), local.get(name)
+        if name == 'numpy' and exported != installed:
+            required_version = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)', exported or '')
+            local_version = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)', installed or '')
+            if required_version and local_version:
+                required_parts = tuple(map(int, required_version.groups()))
+                local_parts = tuple(map(int, local_version.groups()))
+                if required_parts[0] == local_parts[0] and local_parts >= required_parts:
+                    warnings.warn(f'NumPy: пакет требует {exported}, установлена {installed}. '
+                                  'Различие допустимо; обязательна CPU-проверка модели.', UserWarning)
+                    continue
         if name == "torch":
             # Ignore only official CPU/CUDA wheel flavor labels, not arbitrary
             # local patches. Keep the complete public release (including rc/dev).
             exported = re.sub(r"\+(?:cpu|cu[0-9]+)$", "", exported) if isinstance(exported, str) else None
             installed = re.sub(r"\+(?:cpu|cu[0-9]+)$", "", installed) if isinstance(installed, str) else None
         if not exported or exported != installed:
-            raise ValueError(f"Library version mismatch: {name}; use native dependency locks")
+            raise PackageCompatibilityError(
+                f'Library version mismatch: {name}; требуется {exported or "не указана"}, '
+                f'установлена {installed or "отсутствует"}; use native dependency locks')
 
 
 def validate_model(meta):

@@ -181,6 +181,27 @@ def test_other_critical_dependencies_remain_exact(monkeypatch, dependency):
         packages.check_versions({"engine": "setfit", "versions": exported})
 
 
+@pytest.mark.parametrize('engine', ['tfidf', 'rubert', 'setfit'])
+@pytest.mark.parametrize('required,installed,allowed', [
+    ('2.4.6', '2.5.5', True), ('2.5.5', '2.4.6', False),
+    ('2.4.6', '3.0.0', False), ('2.4.6', '2.4.7', True),
+    ('2.4.6', '2.5.0rc1', False), ('invalid', '2.5.5', False),
+])
+def test_numpy_forward_compatibility(monkeypatch, engine, required, installed, allowed):
+    import app.trainer_package as packages
+    local = dict.fromkeys(('numpy', 'scikit-learn', 'torch', 'transformers',
+                          'safetensors', 'setfit', 'sentence-transformers'), '1.0.0')
+    local['numpy'] = installed
+    monkeypatch.setattr(packages, 'versions', lambda: local)
+    meta = {'engine': engine, 'versions': dict(local, numpy=required)}
+    if allowed:
+        with pytest.warns(UserWarning, match='NumPy:'):
+            packages.check_versions(meta)
+    else:
+        with pytest.raises(packages.PackageCompatibilityError, match='numpy'):
+            packages.check_versions(meta)
+
+
 def test_orchestration_mock_training(job, monkeypatch):
     mock_rows(monkeypatch)
     data = json.loads(job.read_text())
@@ -265,13 +286,15 @@ def test_web_admin_preview_import(service, monkeypatch, package):
                               POST=QueryDict(""), FILES={})
     assert view.trainer_import(request).status_code == 403
     request.user.admin = True
+    request.user.pk = 'admin'
     request.FILES = {"package": SimpleUploadedFile("models.zip", package.read_bytes())}
     result = view.trainer_import(request)
     assert result[0][2]["manifest"]["format"] == 1
     module.infer_models.assert_not_called()
-    assert request.session["trainer_preview"] == digest(package.read_bytes())
-    request.POST = QueryDict("action=import&trust=yes&models=m1")
-    request.FILES = {"package": SimpleUploadedFile("models.zip", package.read_bytes())}
+    state = request.session["trainer_preview"]
+    assert state['sha256'] == digest(package.read_bytes())
+    request.POST = QueryDict("action=import&trust=yes&models=m1&preview_token=" + state['token'])
+    request.FILES = {}
     services = ModuleType('pipeline.services')
     services.enqueue = enqueue = Mock()
     monkeypatch.setitem(sys.modules, 'pipeline.services', services)
@@ -340,7 +363,7 @@ def test_django_templates_render():
     source = (ROOT / "templates/records/trainer_import_content.html").read_text()
     source = source.replace("{% url 'trainer-import' %}", "/models/import/")
     rendered = engine.from_string(source).render(Context({"manifest": {"models": [dict(metadata(), id="m1")]}}))
-    assert "m1" in rendered and "tfidf" in rendered and 'name="trust"' in rendered
+    assert "m1" in rendered and "tfidf" in rendered and 'name="trust"' not in rendered
     assert "hx-post" in rendered and "csrfmiddlewaretoken" not in rendered  # no request token in isolated Context
 
 

@@ -10,6 +10,14 @@ from scripts import deployment_bundle as bundle
 
 
 class ProductionTransferTests(unittest.TestCase):
+    def test_import_resource_defaults(self):
+        root = Path(__file__).resolve().parents[1]
+        compose = (root / 'compose.yaml').read_text()
+        self.assertIn('mem_limit: ${MICE_WEB_MEMORY:-2g}', compose)
+        for name in ('web-tmp', 'frontend-tmp'):
+            self.assertIn('device: /var/tmp/mice/' + name, compose)
+        self.assertIn('MICE_WEB_MEMORY', bundle.PRODUCTION_OVERRIDES)
+
     def test_temporary_storage_permissions_and_free_space(self):
         with tempfile.TemporaryDirectory(dir='/home/user/Mice') as tmp:
             root = Path(tmp) / 'mice'

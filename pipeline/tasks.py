@@ -1,4 +1,5 @@
 from datetime import timedelta
+import logging
 
 from celery.exceptions import Reject
 from django.db import OperationalError, transaction
@@ -9,6 +10,8 @@ from pipeline.handlers import handlers
 from pipeline.models import PeriodicSchedule, WorkItem
 from pipeline.services import StaleAttempt, claim, enqueue, fail, defer, reject
 from pipeline.parser_errors import ParserUnavailable, ParserRejected
+
+logger = logging.getLogger(__name__)
 
 
 @app.task(name="pipeline.purge_ocr_tests", ignore_result=True, soft_time_limit=15, time_limit=20)
@@ -56,7 +59,24 @@ def execute(self, job_id):
         if job is None:
             raise Reject(type(exc).__name__, requeue=False) from exc
         try:
-            fail(job.pk, job.token, type(exc).__name__)
+            if job.kind == 'models.import':
+                from app.trainer_package import PackageCompatibilityError
+                # Import errors concern administrator-supplied packages, not mail contents.
+                # Bound persisted text and retain the traceback only in worker logs.
+                message = f'{type(exc).__name__}: {exc}'
+                logger.exception('Model import failed job=%s attempt=%s reason=%s',
+                                 job.pk, job.attempts, message[:2000])
+                with transaction.atomic():
+                    from pipeline.services import locked_current
+                    current = locked_current(job.pk, job.token)
+                    current.output = {'error_detail': message[:4000]}
+                    current.save(update_fields=['output'])
+                    if isinstance(exc, PackageCompatibilityError):
+                        reject(job.pk, job.token, message[:160])
+                    else:
+                        fail(job.pk, job.token, message[:160])
+            else:
+                fail(job.pk, job.token, type(exc).__name__)
         except OperationalError as db_error:
             raise Reject(type(db_error).__name__, requeue=True) from db_error
 

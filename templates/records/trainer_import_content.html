@@ -1,12 +1,13 @@
 <h2>Импорт обученных моделей</h2>
-<p>Только для пакетов из доверенного источника. SHA-256 проверяет целостность, но не подтверждает автора. CPU-проверка и импорт выполняются существующим neural worker; результат — в Операциях. Модели будут неактивны; обучение не запускается.</p>
+<p>Только для пакетов из доверенного источника. SHA-256 проверяет целостность, но не подтверждает автора. CPU-проверка и импорт выполняются существующим neural worker; состояние обновляется на этой странице. Модели будут неактивны; обучение не запускается.</p>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 {% if success %}<p role="status">{{ success }}</p>{% endif %}
-<form method="post" enctype="multipart/form-data" action="{% url 'trainer-import' %}" hx-post="{% url 'trainer-import' %}" hx-target="#trainer-import" hx-encoding="multipart/form-data">
+{% if job %}{% include 'records/trainer_import_status.html' %}{% endif %}
+<form method="post" enctype="multipart/form-data" action="{% url 'trainer-import' %}" hx-post="{% url 'trainer-import' %}" hx-target="#trainer-import" hx-select="unset" hx-swap="innerHTML" hx-boost="false" hx-encoding="multipart/form-data" hx-disabled-elt="find button">
   {% csrf_token %}
-  <label>ZIP-пакет <input type="file" name="package" accept=".zip" required></label>
   {% if manifest %}
-  <p>Проверено. Для подтверждения повторно выберите тот же ZIP-файл.</p>
+  <input type="hidden" name="preview_token" value="{{ preview_token }}">
+  <p>Проверено. Пакет временно сохранён на 30 минут. Повторно выбирать и загружать ZIP не требуется.</p>
   <label><input type="checkbox" name="all" value="yes"> Импортировать весь пакет</label>
   {% for model in manifest.models %}
   <fieldset>
@@ -16,9 +17,11 @@
     <details><summary>Метрики и версии библиотек</summary><pre>{{ model.metrics }}</pre><pre>{{ model.versions }}</pre></details>
   </fieldset>
   {% endfor %}
-  <label><input type="checkbox" name="trust" value="yes" required> Я доверяю источнику этого пакета и разрешаю десериализацию моделей</label>
+  <p>Нажатие «Импортировать выбранные модели» подтверждает доверие источнику и разрешение CPU-проверки с десериализацией.</p>
   <button type="submit" name="action" value="import">Импортировать выбранные модели</button>
   {% else %}
+  <label>ZIP-пакет <input type="file" name="package" accept=".zip" required></label>
+  <p class="htmx-indicator" role="status">Загрузка ZIP и проверка содержимого… <progress aria-label="Загрузка и проверка пакета"></progress></p>
   <button type="submit" name="action" value="preview">Просмотреть пакет</button>
   {% endif %}
 </form>
