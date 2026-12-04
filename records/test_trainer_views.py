@@ -45,10 +45,10 @@ class TrainerImportTests(TestCase):
         self.assertNotContains(response, 'type="file"')
         self.assertEqual(MLModel.objects.count(), 0)
         state = self.client.session['trainer_preview']
-        response = self.client.post('/models/import/', {'action': 'import', 'trust': 'yes',
+        response = self.client.post('/models/import/', {'action': 'import',
             'models': ['m1'], 'preview_token': state['token']},
             HTTP_HX_REQUEST='true', HTTP_HX_TARGET='trainer-import')
-        self.assertContains(response, 'neural-очередь')
+        self.assertContains(response, 'Процесс импорта модели')
         self.assertEqual(WorkItem.objects.get().kind, 'models.import')
         self.assertFalse((Path(self.tmp.name) / 'staging' / state['token']).exists())
         self.assertNotIn('trainer_preview', self.client.session)
@@ -66,12 +66,12 @@ class TrainerImportTests(TestCase):
         with self.assertRaises(ValueError):
             open_staged(state, self.user.pk, state['token'])
 
-    def test_missing_trust_preserves_confirmation_and_no_job(self):
+    def test_invalid_selection_preserves_confirmation_and_no_job(self):
         self.preview()
         state = self.client.session['trainer_preview']
-        response = self.client.post('/models/import/', {'action': 'import', 'models': ['m1'],
+        response = self.client.post('/models/import/', {'action': 'import', 'models': ['unknown'],
             'preview_token': state['token']}, HTTP_HX_REQUEST='true', HTTP_HX_TARGET='trainer-import')
-        self.assertContains(response, 'Требуется явное подтверждение', status_code=400)
+        self.assertContains(response, 'Select valid models', status_code=400)
         self.assertContains(response, 'name="preview_token"', status_code=400)
         self.assertFalse(WorkItem.objects.exists())
 
@@ -79,3 +79,48 @@ class TrainerImportTests(TestCase):
         response = self.client.get('/models/import/', HTTP_HX_REQUEST='true', HTTP_HX_TARGET='mice-content')
         self.assertContains(response, 'id="mice-content"')
         self.assertContains(response, 'id="trainer-import"')
+
+    def test_status_polling_terminal_error_and_permissions(self):
+        job = WorkItem.objects.create(kind='models.import', queue='neural',
+            deduplication_key='import-status', payload={'actor': self.user.pk})
+        url = f'/models/import/{job.pk}/status/'
+        response = self.client.get(url)
+        self.assertContains(response, 'every 2s')
+        self.assertContains(response, 'ожидание в очереди')
+        job.status = 'RUNNING'
+        job.save()
+        self.assertContains(self.client.get(url), 'выполняется')
+        job.status = 'DEAD'
+        job.output = {'error_detail': 'NumPy: требуется 2.5.5, установлена 2.4.6 <unsafe>'}
+        job.save()
+        response = self.client.get(url)
+        self.assertContains(response, 'требуется 2.5.5')
+        self.assertContains(response, '&lt;unsafe&gt;')
+        self.assertNotContains(response, 'every 2s')
+        job.status = 'DONE'
+        job.output = {'warnings': ['NumPy: допустимое различие версий']}
+        job.save()
+        response = self.client.get(url)
+        self.assertContains(response, 'Перейти к списку моделей')
+        self.assertContains(response, 'допустимое различие')
+        other = User.objects.create_superuser('other-import-admin', 'safe-test-password')
+        job.payload = {'actor': other.pk}
+        job.save()
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_compatibility_failure_is_logged_and_terminal_after_one_attempt(self):
+        from app.trainer_package import PackageCompatibilityError
+        from pipeline.tasks import execute
+        job = WorkItem.objects.create(kind='models.import', queue='neural',
+            deduplication_key='import-failure', payload={'actor': self.user.pk})
+        with patch.dict('pipeline.tasks.handlers', {'models.import': ('neural',
+                lambda job: (_ for _ in ()).throw(PackageCompatibilityError(
+                    'numpy: требуется 2.5.5, установлена 2.4.6')))}):
+            with self.assertLogs('pipeline.tasks', level='ERROR') as logs:
+                execute.run(str(job.pk))
+        job.refresh_from_db()
+        self.assertEqual(job.status, 'DEAD')
+        self.assertEqual(job.attempts, 1)
+        self.assertIn('требуется 2.5.5', job.output['error_detail'])
+        self.assertIn(str(job.pk), logs.output[0])
+        self.assertIn('требуется 2.5.5', job.runs.get().error)

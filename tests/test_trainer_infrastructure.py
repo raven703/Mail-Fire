@@ -181,6 +181,27 @@ def test_other_critical_dependencies_remain_exact(monkeypatch, dependency):
         packages.check_versions({"engine": "setfit", "versions": exported})
 
 
+@pytest.mark.parametrize('engine', ['tfidf', 'rubert', 'setfit'])
+@pytest.mark.parametrize('required,installed,allowed', [
+    ('2.4.6', '2.5.5', True), ('2.5.5', '2.4.6', False),
+    ('2.4.6', '3.0.0', False), ('2.4.6', '2.4.7', True),
+    ('2.4.6', '2.5.0rc1', False), ('invalid', '2.5.5', False),
+])
+def test_numpy_forward_compatibility(monkeypatch, engine, required, installed, allowed):
+    import app.trainer_package as packages
+    local = dict.fromkeys(('numpy', 'scikit-learn', 'torch', 'transformers',
+                          'safetensors', 'setfit', 'sentence-transformers'), '1.0.0')
+    local['numpy'] = installed
+    monkeypatch.setattr(packages, 'versions', lambda: local)
+    meta = {'engine': engine, 'versions': dict(local, numpy=required)}
+    if allowed:
+        with pytest.warns(UserWarning, match='NumPy:'):
+            packages.check_versions(meta)
+    else:
+        with pytest.raises(packages.PackageCompatibilityError, match='numpy'):
+            packages.check_versions(meta)
+
+
 def test_orchestration_mock_training(job, monkeypatch):
     mock_rows(monkeypatch)
     data = json.loads(job.read_text())
@@ -342,7 +363,7 @@ def test_django_templates_render():
     source = (ROOT / "templates/records/trainer_import_content.html").read_text()
     source = source.replace("{% url 'trainer-import' %}", "/models/import/")
     rendered = engine.from_string(source).render(Context({"manifest": {"models": [dict(metadata(), id="m1")]}}))
-    assert "m1" in rendered and "tfidf" in rendered and 'name="trust"' in rendered
+    assert "m1" in rendered and "tfidf" in rendered and 'name="trust"' not in rendered
     assert "hx-post" in rendered and "csrfmiddlewaretoken" not in rendered  # no request token in isolated Context
 
 

@@ -29,20 +29,19 @@ const assert = require('node:assert/strict');
     assert.equal(response.status(), 200);
     if (process.env.MICE_IMPORT_EXPECT_BROKEN === '1') {
       await page.waitForTimeout(500);
-      assert.equal(await page.locator('#trainer-import [name=trust]').count(), 0);
+      assert.equal(await page.locator('#trainer-import [name=preview_token]').count(), 0);
       console.log('REPRODUCED: HTTP 200, confirmation absent after inherited HTMX selection/swap');
       return;
     }
-    await page.locator('#trainer-import [name=trust]').waitFor({state: 'visible'});
+    await page.locator('#trainer-import [name=preview_token]').waitFor({state: 'attached'});
     assert.equal(await page.locator('#trainer-import').count(), 1);
     assert.equal(await page.locator('#trainer-import [type=file]').count(), 0);
-    await page.locator('[name=trust]').check();
     const confirmPromise = page.waitForResponse(r => r.url().endsWith('/models/import/') && r.request().method() === 'POST');
     await page.getByRole('button', {name: 'Импортировать выбранные модели', exact: true}).click();
     const confirm = await confirmPromise;
     assert.equal(confirm.status(), 200);
     assert.ok(!confirm.request().postData().includes('filename='), 'confirmation reuploaded a file');
-    await page.getByRole('status').filter({hasText: 'neural-очередь'}).waitFor();
+    await page.locator('#trainer-import-status').waitFor();
     assert.deepEqual(errors, []);
     console.log('PASS browser: navigation, real ZIP upload, visible confirmation, no reupload, queued import, no JS errors');
   } finally {

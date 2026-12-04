@@ -1,0 +1,22 @@
+<section id="trainer-import-status" aria-live="polite" aria-label="Процесс импорта"
+ {% if job.status == 'PENDING' or job.status == 'RUNNING' %}hx-get="{% url 'trainer-import-status' job.pk %}" hx-trigger="every 2s" hx-target="this" hx-select="unset" hx-swap="outerHTML" hx-boost="false"{% endif %}>
+  <h3>Процесс импорта модели</h3>
+  <p>Задание {{ job.pk }} · {{ job.status }} · Попытки: {{ job.attempts }} / {{ job.max_attempts }}</p>
+  <ol>
+    <li>Загрузка ZIP-пакета — выполнено</li>
+    <li>Проверка содержимого — выполнено</li>
+    <li>Подтверждение импорта — выполнено</li>
+    <li>Передача в neural-очередь — выполнено</li>
+    <li>CPU-проверка и импорт модели — {% if job.status == 'PENDING' %}ожидание в очереди{% elif job.status == 'RUNNING' %}выполняется{% elif job.status == 'DONE' %}выполнено{% else %}не завершено{% endif %}</li>
+  </ol>
+  {% if job.status == 'PENDING' or job.status == 'RUNNING' %}<progress aria-label="Ожидание или выполнение импорта"></progress>{% endif %}
+  {% for warning in job.output.warnings %}<p role="status">Предупреждение: {{ warning }}</p>{% endfor %}
+  {% if job.status == 'DONE' %}
+    <p role="status">Импорт успешно завершён. Модели неактивны и готовы к проверке перед активацией.</p>
+    <a href="{% url 'models-page' %}?tab=models">Перейти к списку моделей</a>
+  {% elif job.status == 'DEAD' or job.status == 'CANCELLED' %}
+    <p role="alert">Ошибка импорта: {{ job.output.error_detail|default:job.error|default:'Импорт отменён' }}</p>
+    <p>Модель этим заданием не импортирована.</p>
+  {% elif job.error %}<p role="alert">Предыдущая попытка: {{ job.output.error_detail|default:job.error }}. Ожидается повтор.</p>{% endif %}
+  <a href="{% url 'operations' %}?tab=jobs&amp;queue=neural">Открыть «Операции»</a>
+</section>
