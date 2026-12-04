@@ -97,6 +97,8 @@ def export(directory, production=False):
             model = apps.get_model(label)
             def rows():
                 for row in selections[label].order_by('pk').iterator(chunk_size=1):
+                    if label == 'records.account':
+                        row.password_hash = '!'
                     if label == 'identity.user':
                         row.last_login = None  # No inherited login activity.
                         row.set_unusable_password()  # Never transfer source password hashes.
