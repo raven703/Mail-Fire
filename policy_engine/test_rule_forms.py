@@ -7,6 +7,14 @@ from records.models import CategoryRule
 
 
 class StructuredRuleTests(SimpleTestCase):
+    def test_ml_guidance_uses_plain_language(self):
+        from django.template.loader import render_to_string
+        html = render_to_string('policy_engine/_rule_editor.html', {'rule': self.form(kind='ml')})
+        self.assertIn('Для работы правила ML-анализ должен быть включён в настройках развёртывания.', html)
+        self.assertIn('Размер фрагмента не должен превышать лимит модели.', html)
+        self.assertIn('После изменения разбиения текста проверьте порог уверенности на контрольных примерах.', html)
+        self.assertNotIn('ML inference', html)
+
     def test_text_splitting_label_and_tooltip(self):
         form = self.form(kind='ml')
         field = form['configure_context']

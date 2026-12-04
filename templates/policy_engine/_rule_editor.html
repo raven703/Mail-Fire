@@ -12,7 +12,7 @@
 {% include 'ui/field.html' with field=rule.include_subject %}
 {% include 'ui/field.html' with field=rule.ml_aggregation %}
 {% include 'ui/field.html' with field=rule.semantics %}
-<p class="muted">Настройка правила не включает ML inference. Контекст проверяется по фактическим возможностям модели; превышение — явная ошибка. Порог не переносится между способами фрагментации автоматически.</p></div>
+<p class="muted">Для работы правила ML-анализ должен быть включён в настройках развёртывания. Размер фрагмента не должен превышать лимит модели. После изменения разбиения текста проверьте порог уверенности на контрольных примерах.</p></div>
 <div data-rule-kind="horizon"><p class="muted">Локальный Zero-shot; настройка не подтверждает доступность модели. До независимой калибровки оставьте выключенным. До 10 гипотез по 600 символов. subtract/product: одна положительная и одна исключающая; остальные режимы — только положительные.</p>{% include 'ui/field.html' with field=rule.positive_hypotheses %}{% include 'ui/field.html' with field=rule.excluding_hypotheses %}{% include 'ui/field.html' with field=rule.horizon_threshold %}{% include 'ui/field.html' with field=rule.combine %}{% include 'ui/field.html' with field=rule.aggregation %}</div>
 <div data-rule-kind="llm"><p class="muted">Укажите признаки обнаружения. OR/AND используют порог правила; приоритетный режим — пороги комбинации. Требуются разрешённый endpoint и включённый LLM-анализ.</p>{% include 'ui/field.html' with field=rule.llm_criterion %}{% include 'ui/field.html' with field=rule.llm_threshold %}</div>
 <label>{{ rule.exclude_phrases.label }}{{ rule.exclude_phrases }}{{ rule.exclude_phrases.errors }}</label>{% if rule.DELETE %}<span hidden>{{ rule.DELETE }}</span>{% endif %}</div>
