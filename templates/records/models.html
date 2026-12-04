@@ -4,7 +4,7 @@
   {% if tab == 'examples' %}
   <section>
     <header><h2>Обучающие примеры</h2><a class="action-button primary" href="?tab=label&amp;new=1">＋ Добавить пример</a></header>
-    {% for sample in examples %}<div class="policy-row"><div class="policy-info"><strong>{{ sample.label_names|join:', ' }}</strong><p>{{ sample.preview|truncatechars:280 }}</p><small>{{ sample.approved|yesno:'Подтверждён,Не проверен' }} · {% if sample.source == 'manual' %}Добавлен вручную{% elif sample.source == 'incident' %}Из инцидента{% else %}Импортирован{% endif %}</small></div>
+    {% for sample in examples %}<div class="policy-row"><div class="policy-info"><strong>{{ sample.label_names|join:', ' }}</strong><p>{{ sample.preview|truncatechars:280 }}</p><small>{{ sample.approved|yesno:'Подтверждён,Не проверен' }} · {% if sample.source == 'manual' %}Добавлен вручную{% elif sample.source == 'incident' %}Из инцидента{% elif sample.source == 'message' %}Из письма{% else %}Импортирован{% endif %}</small></div>
     {% if admin %}<form method="post" hx-confirm="Удалить обучающий пример? Действующие модели сохранятся.">{% csrf_token %}<input type="hidden" name="example_id" value="{{ sample.pk }}"><button name="action" value="delete_example">Удалить</button></form>{% endif %}
     </div>{% empty %}<p class="empty">Обучающих примеров нет</p>{% endfor %}
     {% include 'records/_pagination.html' with page=examples %}

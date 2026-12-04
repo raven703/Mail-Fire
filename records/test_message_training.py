@@ -1,0 +1,136 @@
+"""Message labeling, permissions and real supervised training on isolated test data."""
+import hashlib
+from importlib.util import find_spec
+from types import SimpleNamespace
+from unittest import skipUnless
+from unittest.mock import patch
+
+from django.test import TestCase
+from django.urls import reverse
+
+from identity.models import User
+from records.message_training import save_message_example
+from records.model_management import corpus, queue_training, snapshot_hash, train_job
+from records.models import Audit, Blob, Category, Content, Incident, Message, MLModel, TrainingExample
+
+
+class MessageTrainingTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("trainer", role="admin", originals=True)
+        self.category = Category.objects.create(pk="test-threat", name="Test threat", mode="custom")
+        Category.objects.get_or_create(pk="NORMAL", defaults={"name": "Безопасный материал", "mode": "label"})
+        blob = Blob.objects.create(sha="a" * 64, data=b"test message", size=12)
+        content = Content.objects.create(normalized_sha="b" * 64, text="В самолёте заложено взрывчатое устройство.")
+        self.message = Message.objects.create(original_sha_ref=blob, format="eml", content=content, status="ANALYZED")
+        self.url = reverse("message-detail", args=[self.message.pk])
+        self.client.force_login(self.user)
+        session = self.client.session
+        session["mice_access_version"] = self.user.access_version
+        session.save()
+
+    def submit(self, **overrides):
+        values = {"action": "training_example", "labels": [self.category.pk], "approved": "on"}
+        values.update(overrides)
+        return self.client.post(self.url, values)
+
+    def test_button_and_dialog_follow_existing_style(self):
+        response = self.client.get(self.url)
+        self.assertContains(response, 'class="action-button" href="?training=1"')
+        self.assertContains(response, "Добавить в обучающие примеры")
+        response = self.client.get(self.url + "?training=1")
+        self.assertContains(response, 'class="editor-dialog editor-dialog-wide"')
+        self.assertContains(response, 'name="action" value="training_example"')
+        self.assertContains(response, "Разметка проверена аналитиком")
+
+    def test_post_saves_reviewed_labels_without_incident_or_policy_evaluation(self):
+        with patch("records.workspace.request_evaluation") as evaluate:
+            response = self.submit()
+        self.assertRedirects(response, reverse("models-page") + "?tab=examples")
+        evaluate.assert_not_called()
+        example = TrainingExample.objects.get()
+        self.assertEqual(example.text, self.message.content.text)
+        self.assertEqual(example.labels, [self.category.pk])
+        self.assertTrue(example.approved)
+        self.assertEqual(example.reviewed_by_ref_id, self.user.pk)
+        self.assertEqual(example.source, "message")
+        self.assertEqual(Incident.objects.count(), 0)
+        self.assertTrue(Audit.objects.filter(action="ml_label_from_message", target=self.message.pk).exists())
+        self.assertContains(self.client.get(reverse("models-page") + "?tab=examples"), "Из письма")
+
+    def test_duplicate_is_rejected(self):
+        self.submit()
+        response = self.submit()
+        self.assertContains(response, "Такой текст уже есть", status_code=400)
+        self.assertEqual(TrainingExample.objects.count(), 1)
+
+    def test_invalid_and_mixed_safe_labels_are_rejected(self):
+        for labels in (["missing"], ["NORMAL", self.category.pk], []):
+            with self.subTest(labels=labels):
+                self.assertEqual(self.submit(labels=labels).status_code, 400)
+        self.assertEqual(TrainingExample.objects.count(), 0)
+
+    def test_unreviewed_sample_is_excluded_from_training(self):
+        self.submit(approved="")
+        self.assertFalse(TrainingExample.objects.get().approved)
+        with self.assertRaisesMessage(ValueError, "30–10000"):
+            corpus(None)
+
+    def test_safe_example(self):
+        self.assertEqual(self.submit(labels=["NORMAL"]).status_code, 302)
+        self.assertEqual(TrainingExample.objects.get().labels, ["NORMAL"])
+
+    def test_no_originals_and_observers_cannot_label(self):
+        for role, originals in (("analyst", False), ("observer", True)):
+            self.user.role, self.user.originals = role, originals
+            self.user.save()
+            response = self.client.get(self.url)
+            self.assertNotContains(response, "Добавить в обучающие примеры")
+            self.assertEqual(self.submit().status_code, 403)
+        self.assertEqual(TrainingExample.objects.count(), 0)
+
+    def test_missing_and_oversized_text_are_rejected(self):
+        self.message.content.text = ""
+        self.message.content.save()
+        self.assertNotContains(self.client.get(self.url), "Добавить в обучающие примеры")
+        self.assertEqual(self.submit().status_code, 400)
+        self.message.content.text = "я" * 100001
+        self.message.content.save()
+        self.assertContains(self.submit(), "Текст превышает лимит", status_code=400)
+        self.assertEqual(TrainingExample.objects.count(), 0)
+
+    def test_service_checks_permissions_and_label_invariants(self):
+        actor = SimpleNamespace(has_perm=lambda _: False)
+        with self.assertRaises(PermissionError):
+            save_message_example(actor, self.message.pk, [self.category.pk])
+        for labels in ([], ["NORMAL", self.category.pk], ["missing"]):
+            with self.assertRaises(ValueError):
+                save_message_example(self.user, self.message.pk, labels)
+
+    @skipUnless(find_spec("sklearn"), "Requires the training/neural image with scikit-learn")
+    def test_reviewed_message_enters_real_training_and_creates_inactive_model(self):
+        self.submit()
+        for i in range(100):
+            text = ("Опасность угроза взрыв заложена бомба самолёт " if i % 2 else
+                    "Безопасно обычный обед расписание встреча коллеги ") + str(i)
+            TrainingExample.objects.create(text=text, labels=[self.category.pk] if i % 2 else ["NORMAL"],
+                approved=True, group_sha=hashlib.sha256(text.encode()).hexdigest())
+        rows = corpus(None)
+        self.assertIn({"text": self.message.content.text, "labels": [self.category.pk]}, rows)
+        with patch("records.model_management.enqueue") as enqueue:
+            enqueue.return_value = SimpleNamespace(pk="queued-test")
+            queue_training(self.user, {"name": "Message smoke", "engine": "tfidf", "dataset": None,
+                                      "category": None, "min_f1": .5})
+            self.assertEqual(enqueue.call_args.args[0], "training.model")
+            payload = enqueue.call_args.args[1]
+        self.assertEqual(payload["snapshot_sha"], snapshot_hash(rows))
+        job = SimpleNamespace(kind="training.model", payload=payload, pk="test-job", token="test-token")
+        with patch("records.model_management.locked_current"), patch("records.model_management.finish") as finish:
+            train_job(job)
+        model = MLModel.objects.get(name="Message smoke")
+        self.assertGreater(len(model.artifact), 0)
+        self.assertFalse(model.active)
+        self.assertIn(self.category.pk, model.metrics["labels"])
+        self.assertIn("test", model.metrics)
+        finish.assert_called_once()
+        from app.ml import infer
+        self.assertTrue(infer(bytes(model.artifact), self.message.content.text))
