@@ -16,7 +16,7 @@
     </form>
     {% endif %}
     <div class="incident-table">
-      {% include 'ui/data_table.html' with label='Инциденты' table_class='ui-data-table--incidents' content_template='records/_incident_table.html' %}
+      {% include 'ui/data_table.html' with label='Инциденты' table_class='ui-data-table--incidents' table_key='incidents' content_template='records/_incident_table.html' %}
       {% if not page.object_list %}{% include 'ui/empty_state.html' with text='Инциденты по выбранным условиям не найдены' %}{% endif %}
     </div>
     {% include 'records/_pagination.html' %}
