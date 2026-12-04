@@ -18,7 +18,12 @@ class StructuredRuleForm(forms.ModelForm):
     min_similarity = forms.FloatField(required=False, initial=.8, min_value=.5, max_value=1, label="Минимальное сходство")
     min_confidence = forms.FloatField(required=False, initial=.7, min_value=0, max_value=1, label="Минимальная уверенность ML")
     model_sha256 = forms.ChoiceField(required=False, label='Обученная модель (точный SHA-256)')
-    configure_context = forms.BooleanField(required=False, label='Настроить фрагментацию (иначе прежнее поведение)')
+    configure_context = forms.BooleanField(required=False,
+        label='Настроить разбиение текста (иначе — один вход с обрезкой до лимита модели)',
+        widget=forms.CheckboxInput(attrs={'title':
+            'Без галочки текст передаётся модели одним входом; часть сверх лимита модели отбрасывается. '
+            'С галочкой используются выбранные параметры разбиения, перекрытия, учёта темы и объединения оценок. '
+            'После изменения разбиения проверьте порог уверенности на контрольных примерах.'}))
     text_mode = forms.ChoiceField(required=False, label='Анализ текста', choices=[('whole', 'Целый текст'), ('paragraph', 'По абзацам'), ('windows', 'Скользящие окна')])
     context_size = forms.TypedChoiceField(required=False, coerce=int, initial=512, label='Контекст, включая тему и спецтокены', choices=[(n, n) for n in (128, 256, 512, 768, 1024, 1536, 2048)])
     overlap = forms.FloatField(required=False, initial=.5, min_value=0, max_value=.99, label='Перекрытие окон (доля 0–0.99)')

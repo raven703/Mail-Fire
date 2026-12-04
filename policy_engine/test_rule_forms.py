@@ -7,6 +7,14 @@ from records.models import CategoryRule
 
 
 class StructuredRuleTests(SimpleTestCase):
+    def test_text_splitting_label_and_tooltip(self):
+        form = self.form(kind='ml')
+        field = form['configure_context']
+        self.assertEqual(field.label,
+            'Настроить разбиение текста (иначе — один вход с обрезкой до лимита модели)')
+        self.assertIn('title="Без галочки текст передаётся модели одним входом;', str(field))
+        self.assertIn('После изменения разбиения проверьте порог уверенности', str(field))
+
     def test_new_rule_offers_models_before_switching_kind_to_ml(self):
         from types import SimpleNamespace
         model = SimpleNamespace(name='Imported RuBERT', engine='rubert',
