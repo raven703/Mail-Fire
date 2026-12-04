@@ -60,7 +60,7 @@ def main():
     for service, image in metadata['services'].items():
         overlay['services'][service] = {'image': image}
     overlay['services']['web']['mem_limit'] = max(2 * 1024 ** 3, int(config['services']['web']['mem_limit']))
-    recreate = ['web', 'neural']
+    recreate = list(metadata['services'])
     for service, volume in (('web', 'web-tmp'), ('frontend', 'frontend-tmp')):
         mounts = config['services'][service].get('volumes', [])
         current = next((m for m in mounts if m['target'] == '/tmp'), None)
@@ -73,7 +73,7 @@ def main():
                 {'type': 'volume', 'source': volume, 'target': '/tmp', 'volume': {'nocopy': True}}]
             overlay['volumes'][volume] = {'driver': 'local', 'driver_opts': {
                 'type': 'none', 'device': '/var/tmp/mice/' + volume, 'o': 'bind,noexec,nosuid,nodev'}}
-            if service == 'frontend':
+            if service == 'frontend' and service not in recreate:
                 recreate.append(service)
         # A previous RAM-backed /tmp cannot coexist with the new volume.
         if any(str(t).startswith('/tmp:') or t == '/tmp' for t in config['services'][service].get('tmpfs', [])):
