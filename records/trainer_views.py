@@ -1,8 +1,7 @@
-"""Two-step package import; preview stores only a digest in the session."""
+"""Two-step package import with session-bound temporary package staging."""
 import hashlib
 import io
 
-from django.http import HttpResponseForbidden
 from django.shortcuts import render
 from django.views.decorators.http import require_http_methods
 
@@ -20,44 +19,46 @@ def trainer_import(request):
     status = 200
     if request.method == "POST":
         try:
-            uploaded = request.FILES.get("package")
-            if not uploaded or uploaded.size > MAX_TOTAL:
-                raise ValueError("Выберите ZIP допустимого размера (до 2 ГиБ)")
-            checksum = hashlib.sha256()
-            for chunk in uploaded.chunks():
-                checksum.update(chunk)
-            checksum = checksum.hexdigest()
-            uploaded.seek(0)
-            if request.POST.get("action") == "import":
-                if request.session.get("trainer_preview") != checksum:
-                    raise ValueError("Сначала просмотрите этот пакет; повторно выберите тот же файл")
-                if request.POST.get("trust") != "yes":
-                    return HttpResponseForbidden("Требуется явное подтверждение доверия")
-                selected = None if request.POST.get("all") == "yes" else request.POST.getlist("models")
-                from django.db import transaction
+            from records.trainer_staging import discard, open_staged, stage
 
-                from pipeline.services import enqueue
-                from records.models import Audit, InferenceArtifact
-                # Web has no torch/SetFit dependency. Recheck bounded metadata,
-                # then run trusted CPU deserialization on the existing worker.
-                manifest = preview(uploaded, check_runtime=False)
-                available = {m['id'] for m in manifest['models']}
-                selected = available if selected is None else set(selected)
-                if not selected or selected - available:
-                    raise ValueError('Select valid models')
-                uploaded.seek(0)
-                raw = uploaded.read(MAX_TOTAL+1)
-                with transaction.atomic():
-                    InferenceArtifact.objects.get_or_create(pk=checksum, defaults={'data': raw})
-                    job = enqueue('models.import', {'sha256': checksum, 'selected': sorted(selected),
-                        'actor': request.user.pk}, 'model-import:' + checksum + ':' + str(request.user.pk))
-                    Audit.objects.create(actor=request.user.pk, action='model_import_requested', target=str(job.pk),
-                                         details={'sha256': checksum, 'models': sorted(selected)})
+            if request.POST.get("action") == "import":
+                state = request.session.get("trainer_preview")
+                token = request.POST.get('preview_token', '')
+                with open_staged(state, request.user.pk, token) as uploaded:
+                    manifest = preview(uploaded, check_runtime=False)
+                    context.update(manifest=manifest, preview_token=token)
+                    if request.POST.get("trust") != "yes":
+                        raise ValueError("Требуется явное подтверждение доверия")
+                    available = {m['id'] for m in manifest['models']}
+                    selected = available if request.POST.get("all") == "yes" else set(request.POST.getlist("models"))
+                    if not selected or selected - available:
+                        raise ValueError('Select valid models')
+                    from django.db import transaction
+                    from pipeline.services import enqueue
+                    from records.models import Audit, InferenceArtifact
+
+                    uploaded.seek(0)
+                    raw = uploaded.read(MAX_TOTAL + 1)
+                    checksum = state['sha256']
+                    with transaction.atomic():
+                        InferenceArtifact.objects.get_or_create(pk=checksum, defaults={'data': raw})
+                        job = enqueue('models.import', {'sha256': checksum, 'selected': sorted(selected),
+                            'actor': request.user.pk}, 'model-import:' + checksum + ':' + str(request.user.pk))
+                        Audit.objects.create(actor=request.user.pk, action='model_import_requested', target=str(job.pk),
+                                             details={'sha256': checksum, 'models': sorted(selected)})
+                discard(state)
                 request.session.pop("trainer_preview", None)
-                context['success'] = f'Импорт поставлен в штатную neural-очередь: {job.pk}. Результат — в Операциях; модели появятся неактивными после CPU-проверки.'
+                context = {'success': f'Импорт поставлен в штатную neural-очередь: {job.pk}. Результат — в Операциях; модели появятся неактивными после CPU-проверки.'}
             else:
-                context["manifest"] = preview(uploaded, check_runtime=False)
-                request.session["trainer_preview"] = checksum
+                uploaded = request.FILES.get("package")
+                if not uploaded or uploaded.size > MAX_TOTAL:
+                    raise ValueError("Выберите ZIP допустимого размера (до 2 ГиБ)")
+                manifest = preview(uploaded, check_runtime=False)
+                uploaded.seek(0)
+                discard(request.session.pop('trainer_preview', None))
+                state = stage(uploaded, request.user.pk)
+                request.session['trainer_preview'] = state
+                context.update(manifest=manifest, preview_token=state['token'])
         except (OSError, ValueError, KeyError, TypeError) as exc:
             context["error"] = str(exc)
             status = 400

@@ -265,13 +265,15 @@ def test_web_admin_preview_import(service, monkeypatch, package):
                               POST=QueryDict(""), FILES={})
     assert view.trainer_import(request).status_code == 403
     request.user.admin = True
+    request.user.pk = 'admin'
     request.FILES = {"package": SimpleUploadedFile("models.zip", package.read_bytes())}
     result = view.trainer_import(request)
     assert result[0][2]["manifest"]["format"] == 1
     module.infer_models.assert_not_called()
-    assert request.session["trainer_preview"] == digest(package.read_bytes())
-    request.POST = QueryDict("action=import&trust=yes&models=m1")
-    request.FILES = {"package": SimpleUploadedFile("models.zip", package.read_bytes())}
+    state = request.session["trainer_preview"]
+    assert state['sha256'] == digest(package.read_bytes())
+    request.POST = QueryDict("action=import&trust=yes&models=m1&preview_token=" + state['token'])
+    request.FILES = {}
     services = ModuleType('pipeline.services')
     services.enqueue = enqueue = Mock()
     monkeypatch.setitem(sys.modules, 'pipeline.services', services)
