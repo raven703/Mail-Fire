@@ -298,10 +298,28 @@ def message_detail(request, message_id):
     if error is not None:
         return error
     row = get_object_or_404(Message.objects.select_related("content"), pk=message_id)
+    from records.category_picker import LabelForm
+    from records.message_training import save_message_example
+
+    training_action = request.method == "POST" and request.POST.get("action") == "training_example"
+    can_train = request.user.has_perm("identity.investigate") and request.user.has_perm("identity.view_originals")
+    training_form = None
+    if can_train and (training_action or request.GET.get("training") == "1"):
+        training_form = LabelForm(request.POST if training_action else None)
     if request.method == "GET":
         ReadReceipt.objects.get_or_create(user=request.user, message=row)
     error_text = None
-    if request.method == "POST":
+    if training_action:
+        if training_form is None:
+            return HttpResponseForbidden("Нет доступа к содержимому письма")
+        if training_form.is_valid():
+            try:
+                save_message_example(request.user, row.pk, **training_form.cleaned_data)
+            except (ValueError, PermissionError) as exc:
+                training_form.add_error(None, str(exc))
+            else:
+                return redirect(reverse("models-page") + "?tab=examples")
+    elif request.method == "POST":
         try:
             with transaction.atomic():
                 request_evaluation(row.pk, "workspace:" + uuid4().hex)
@@ -326,9 +344,12 @@ def message_detail(request, message_id):
             "id", "number", "risk", "status", "policy__name",
         ).order_by("-created_at"),
         "error": error_text,
+        "can_train": can_train,
+        "training_form": training_form,
+        "training_available": bool(row.content and len(row.content.text.strip()) >= 10),
         "reanalysis_token": uuid4().hex,
         "attachments": attachments,
-    }, status=409 if error_text else 200)
+    }, status=409 if error_text else 400 if training_action else 200)
 
 
 @require_GET
