@@ -1,4 +1,4 @@
-"""Bounded display series from persisted, explicitly scoped service samples."""
+"""Bounded service resource history and operator-friendly presentation data."""
 from collections import defaultdict
 
 from django.db.models import F, Window
@@ -14,8 +14,32 @@ STATE_LABELS = {
     "ready": "Доступен",
     "running": "Поступают замеры",
     "degraded": "Проверка доступности не прошла",
-    "completed": "Завершено",
+    "completed": "Завершён",
 }
+
+# The group is an operator-facing category, not an independent health check.
+RESOURCE_GROUPS = (
+    ("infrastructure", "Инфраструктура", ("db", "rabbitmq", "web", "frontend", "smtp", "publisher")),
+    ("mail", "Обработка писем", ("ingestion", "analysis", "detection", "policy", "notifications", "directory-import")),
+    ("documents", "Документы и OCR", ("parser", "ocr-parser", "converter", "extraction", "ocr")),
+    ("models", "Модели и обучение", ("ml", "llm", "semantic", "neural", "training", "neural-training")),
+    ("service", "Служебные процессы", ("beat", "maintenance", "migrate")),
+)
+SERVICE_LABELS = {
+    "db": "База данных", "rabbitmq": "Очередь сообщений", "web": "Веб-приложение",
+    "frontend": "Интерфейс", "smtp": "Приём почты", "publisher": "Публикация заданий",
+    "ingestion": "Загрузка писем", "analysis": "Анализ писем",
+    "detection": "Детекторы", "policy": "Применение политик",
+    "notifications": "Уведомления", "directory-import": "Импорт справочника",
+    "parser": "Разбор документов", "ocr-parser": "OCR-разбор",
+    "converter": "Конвертация файлов", "extraction": "Извлечение данных",
+    "ocr": "Распознавание текста", "ml": "ML-классификация",
+    "llm": "LLM-анализ", "semantic": "Семантический анализ",
+    "neural": "Нейросетевой анализ", "training": "Обучение моделей",
+    "neural-training": "Обучение нейросетей", "beat": "Планировщик",
+    "maintenance": "Обслуживание", "migrate": "Миграции БД",
+}
+GROUP_BY_SERVICE = {service: key for key, _, members in RESOURCE_GROUPS for service in members}
 
 
 def latest_resource_samples():
@@ -32,21 +56,49 @@ def service_series(now=None):
     return resource_history(samples, now=now, expected=SERVICES)
 
 
+def _percent(used, total):
+    return round(used / total * 100, 1) if isinstance(total, (int, float)) and total > 0 and isinstance(used, (int, float)) else None
+
+
+def _load_warning(rows):
+    """Warn only after two consecutive samples near a known limit, not a short spike."""
+    if len(rows) < 2:
+        return False
+    for row in rows[:2]:
+        cpu = row["cpu"]
+        if not (row["cpu_cores"] and cpu is not None and cpu >= 85):
+            break
+    else:
+        return True
+    for row in rows[:2]:
+        if not (row["ram_percent"] is not None and row["ram_percent"] >= 85):
+            break
+    else:
+        return True
+    for row in rows[:2]:
+        if not (row["disk_percent"] is not None and row["disk_percent"] >= 90):
+            break
+    else:
+        return True
+    return False
+
+
 def resource_history(samples, *, now=None, expected=()):
     groups = defaultdict(list)
     latest = {}
     for sample in samples:
         values = sample.values
-        total = values.get("ram_total") or 0
+        total = values.get("ram_total")
         used = values.get("ram_used")
+        disk_total, disk_used = values.get("disk_total"), values.get("disk_used")
         latest.setdefault(sample.service, sample)
         groups[sample.service].append({
             "created_at": sample.created_at,
             "cpu": values.get("cpu_percent"), "cpu_cores": values.get("cpu_cores"),
-            "ram_percent": round(used / total * 100, 1) if total and used is not None else None,
-            "ram_used": used, "ram_total": total or None,
-            "disk_free": values.get("disk_free"), "disk_total": values.get("disk_total"),
-            "swap_used": values.get("swap_used"), "gpu": values.get("gpu"),
+            "ram_percent": _percent(used, total), "ram_used": used, "ram_total": total,
+            "disk_free": values.get("disk_free"), "disk_total": disk_total,
+            "disk_percent": _percent(disk_used, disk_total),
+            "swap_used": values.get("swap_used"), "gpu": values.get("gpu") or [],
             "pids_used": values.get("pids_used"), "pids_limit": values.get("pids_limit"),
             "scope": values.get("scope", "unknown"),
         })
@@ -54,6 +106,35 @@ def resource_history(samples, *, now=None, expected=()):
     for service in sorted(set(groups) | set(expected)):
         rows = groups[service][:20]
         state = service_state(latest.get(service), now) if now else "running"
-        result.append({"service": service, "state": state, "label": STATE_LABELS[state],
-                       "latest": rows[0] if rows else None, "rows": rows, "series": list(reversed(rows))})
+        severity = ("unavailable" if state in ("missing", "stale") else
+                    "warning" if state == "degraded" or (state in ("running", "ready") and _load_warning(rows)) else
+                    "neutral" if state == "completed" else "ok")
+        reason = ("Нет свежих данных мониторинга; состояние сервиса неизвестно." if state in ("missing", "stale") else
+                  "Сервис сообщил о проблеме; проверьте его доступность." if state == "degraded" else
+                  "Высокая нагрузка на двух последних замерах." if severity == "warning" else "")
+        result.append({
+            "service": service, "name": SERVICE_LABELS.get(service, service),
+            "group": GROUP_BY_SERVICE.get(service, "service"),
+            "state": state, "label": STATE_LABELS[state], "severity": severity, "reason": reason,
+            "latest": rows[0] if rows else None, "rows": rows, "series": list(reversed(rows)),
+        })
     return result
+
+
+def resource_overview(services):
+    """Never sum per-container RAM, CPU or filesystem sizes into a fake host total."""
+    counters = {
+        "total": len(services),
+        "measured": sum(s["severity"] in ("ok", "warning") for s in services),
+        "warnings": sum(s["severity"] == "warning" for s in services),
+        "unknown": sum(s["severity"] == "unavailable" for s in services),
+        "completed": sum(s["severity"] == "neutral" for s in services),
+    }
+    groups = []
+    for key, title, _ in RESOURCE_GROUPS:
+        members = [s for s in services if s["group"] == key]
+        if members:
+            groups.append({"key": key, "title": title, "services": members,
+                           "warnings": sum(s["severity"] == "warning" for s in members),
+                           "unknown": sum(s["severity"] == "unavailable" for s in members)})
+    return {"counts": counters, "groups": groups}
