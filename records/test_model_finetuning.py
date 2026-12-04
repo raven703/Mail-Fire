@@ -9,7 +9,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import skipUnless
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase
@@ -97,7 +97,8 @@ class ModelFinetuningTests(TestCase):
         self.assertEqual(payload["engine"], "rubert")
         self.assertEqual(payload["parent_model_id"], self.parent.pk)
         job = SimpleNamespace(kind="training.neural", payload=payload, pk="test", token="token")
-        with patch("app.ml_engines.train_binary", return_value=(b"v2", {"test": {}}, True)) as train, \
+        train = Mock(return_value=(b"v2", {"test": {}}, True))
+        with patch.dict("sys.modules", {"app.ml_engines": SimpleNamespace(train_binary=train)}), \
                 patch("records.model_management.locked_current"), patch("records.model_management.finish"):
             train_job(job)
         self.assertEqual(train.call_args.kwargs["parent_artifact"], b"parent")
