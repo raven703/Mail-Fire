@@ -137,29 +137,29 @@ class TableWidthPreferencesTests(TestCase):
     def test_widths_persist_per_user_and_table_without_erasing_theme(self):
         from records.models import Setting
 
-        self.assertEqual(self.client.post("/preferences/", {"theme": "dark"}).status_code, 200)
+        self.assertEqual(self.client.post("/api/workspace/preferences", {"theme": "dark"}).status_code, 200)
         widths = '{"c1-n8": 240, "c4-n8": 360}'
-        response = self.client.post("/preferences/", {"table": "incidents", "widths": widths})
+        response = self.client.post("/api/workspace/preferences", {"table": "incidents", "widths": widths})
         self.assertEqual(response.status_code, 200)
-        self.client.post("/preferences/", {"table": "messages", "widths": '{"c2-n10": 180}'})
-        saved = self.client.get("/preferences/").json()
+        self.client.post("/api/workspace/preferences", {"table": "messages", "widths": '{"c2-n10": 180}'})
+        saved = self.client.get("/api/workspace/preferences").json()
         self.assertEqual(saved["theme"], "dark")
         self.assertEqual(saved["table_widths"]["incidents"], {"c1-n8": 240, "c4-n8": 360})
         self.assertEqual(saved["table_widths"]["messages"], {"c2-n10": 180})
-        self.client.post("/preferences/", {"theme": "light"})
-        self.assertEqual(self.client.get("/preferences/").json()["table_widths"]["incidents"]["c1-n8"], 240)
+        self.client.post("/api/workspace/preferences", {"theme": "light"})
+        self.assertEqual(self.client.get("/api/workspace/preferences").json()["table_widths"]["incidents"]["c1-n8"], 240)
         self.assertEqual(Setting.objects.get(pk="ui:" + self.first.pk).value["theme"], "light")
         self.client.force_login(self.second)
-        self.assertEqual(self.client.get("/preferences/").json()["table_widths"], {})
+        self.assertEqual(self.client.get("/api/workspace/preferences").json()["table_widths"], {})
 
     def test_invalid_widths_rejected(self):
         for widths in ('{"c1-n8": -2}', '{"c1-n8": 100000}', '{"bad key": 100}',
                        '{"c1-n8": true}', '[]', 'not json'):
             with self.subTest(widths=widths):
-                self.assertEqual(self.client.post("/preferences/", {
+                self.assertEqual(self.client.post("/api/workspace/preferences", {
                     "table": "incidents", "widths": widths,
                 }).status_code, 400)
-        self.assertEqual(self.client.post("/preferences/", {
+        self.assertEqual(self.client.post("/api/workspace/preferences", {
             "theme": "dark", "table": "incidents", "widths": "{}",
         }).status_code, 400)
 
