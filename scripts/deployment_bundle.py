@@ -519,6 +519,25 @@ def offer_smtp_gateways(base, directory, config, project, profiles):
         print('SMTP trusted sources unchanged.')
 
 
+def prepare_temporary_storage(root=Path('/var/tmp/mice')):
+    """Prepare private mount sources; never follow substituted directory symlinks."""
+    if os.geteuid() != 0:
+        raise ValueError('Run temporary storage preparation as root')
+    paths = ((root, 0o755), (root / 'web-tmp', 0o1777),
+             (root / 'frontend-tmp', 0o1777))
+    for path, mode in paths:
+        if any(parent.is_symlink() for parent in (path, *path.parents)):
+            raise ValueError('Temporary storage path must not contain symlinks: ' + str(path))
+        path.mkdir(mode=mode, exist_ok=True)
+        if not path.is_dir():
+            raise ValueError('Temporary storage path is not a directory: ' + str(path))
+        os.chown(str(path), 0, 0)
+        path.chmod(mode)
+    for path, _ in paths:
+        if shutil.disk_usage(str(path)).free < 6 * 1024 ** 3:
+            raise ValueError('Temporary storage requires at least 6 GiB free: ' + str(path))
+
+
 def install(args):
     directory = Path(args.directory).resolve()
     if not re.fullmatch(r'[a-z0-9][a-z0-9_-]+', args.project):
@@ -562,6 +581,7 @@ def install(args):
     validate_production_secrets(config)
     if config['services']['migrate'].get('pull_policy') != 'never':
         raise ValueError('Migration service must have pull_policy: never')
+    prepare_temporary_storage()
     # New empty metrics volume must permit non-root PostgreSQL initialization.
     metrics = config['volumes']['resources']['name']
     run(['docker', 'volume', 'create', '--label', 'com.docker.compose.project=' + args.project,
@@ -624,6 +644,7 @@ def install_production(args):
     require_empty_project(args.project, config)
     if (directory / 'production-prepared').exists():
         raise ValueError('Bundle already prepared; do not overwrite a partial installation')
+    prepare_temporary_storage()
     archived_ids = archive_image_ids(directory)
     for tag, expected in metadata['images'].items():
         local = capture(['docker', 'image', 'ls', '--no-trunc', '--format', '{{.ID}}', tag]).splitlines()

@@ -10,6 +10,35 @@ from scripts import deployment_bundle as bundle
 
 
 class ProductionTransferTests(unittest.TestCase):
+    def test_temporary_storage_permissions_and_free_space(self):
+        with tempfile.TemporaryDirectory(dir='/home/user/Mice') as tmp:
+            root = Path(tmp) / 'mice'
+            usage = argparse.Namespace(free=6 * 1024 ** 3)
+            with patch.object(bundle.os, 'geteuid', return_value=0), \
+                 patch.object(bundle.os, 'chown') as chown, \
+                 patch.object(bundle.shutil, 'disk_usage', return_value=usage):
+                bundle.prepare_temporary_storage(root)
+                self.assertEqual(root.stat().st_mode & 0o7777, 0o755)
+                for name in ('web-tmp', 'frontend-tmp'):
+                    self.assertEqual((root / name).stat().st_mode & 0o7777, 0o1777)
+                self.assertEqual(chown.call_count, 3)
+                for call in chown.call_args_list:
+                    self.assertEqual(call.args[1:], (0, 0))
+                usage.free -= 1
+                with self.assertRaisesRegex(ValueError, 'at least 6 GiB'):
+                    bundle.prepare_temporary_storage(root)
+
+    def test_temporary_storage_rejects_nonroot_and_symlinks(self):
+        with patch.object(bundle.os, 'geteuid', return_value=1000):
+            with self.assertRaisesRegex(ValueError, 'as root'):
+                bundle.prepare_temporary_storage()
+        with tempfile.TemporaryDirectory(dir='/home/user/Mice') as tmp:
+            root = Path(tmp) / 'mice'
+            root.symlink_to(tmp, target_is_directory=True)
+            with patch.object(bundle.os, 'geteuid', return_value=0):
+                with self.assertRaisesRegex(ValueError, 'symlinks'):
+                    bundle.prepare_temporary_storage(root)
+
     def test_python37_path_helpers(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -210,10 +239,11 @@ class ProductionTransferTests(unittest.TestCase):
                  patch.object(bundle, 'capture', side_effect=['{}', '']), \
                  patch.object(bundle, 'archive_image_ids', return_value={}), \
                  patch.object(bundle, 'require_empty_project'), \
+                 patch.object(bundle, 'prepare_temporary_storage', side_effect=lambda: actions.append('storage')), \
                  patch.object(bundle, 'install', side_effect=lambda a: actions.append('prepare' if a.prepare else 'restore')), \
                  patch.object(bundle, 'run', side_effect=lambda a: actions.append(a)):
                 bundle.install_production(args)
-            self.assertEqual(actions, ['prepare', ['docker', 'load', '-i', directory / 'images.tar'], 'restore'])
+            self.assertEqual(actions, ['storage', 'prepare', ['docker', 'load', '-i', directory / 'images.tar'], 'restore'])
 
 
 if __name__ == '__main__':

@@ -27,8 +27,8 @@ services:
     - parsing
     - ocr-parsing
     read_only: true
-    tmpfs: &id002
-    - /tmp:size=256m,noexec,nosuid
+    tmpfs:
+    - /tmp:size=512m,noexec,nosuid
     cap_drop: &id003
     - ALL
     security_opt: &id004
@@ -57,7 +57,8 @@ services:
     networks:
     - ocr-parsing
     read_only: true
-    tmpfs: *id002
+    tmpfs:
+    - /tmp:size=512m,noexec,nosuid
     cap_drop: *id003
     security_opt: *id004
     pids_limit: 96
@@ -426,9 +427,15 @@ services:
     - --workers
     - '2'
     - --no-proxy-headers
-    volumes: *id006
+    # Disk-backed /tmp: model uploads must not consume the 512 MiB RAM budget.
+    volumes:
+    - resources:/mice-metrics
+    - type: volume
+      source: web-tmp
+      target: /tmp
+      volume:
+        nocopy: true
     read_only: true
-    tmpfs: *id008
     cap_drop: *id009
     security_opt: *id010
     restart: unless-stopped
@@ -453,6 +460,11 @@ services:
   frontend:
     volumes:
     - resources:/mice-metrics
+    - type: volume
+      source: frontend-tmp
+      target: /tmp
+      volume:
+        nocopy: true
     healthcheck:
       interval: 30s
       timeout: 5s
@@ -465,10 +477,8 @@ services:
         "$$state"; test "$$state" = ready'
     image: mice-nginx:${MICE_NGINX_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     ports:
-    - 127.0.0.1:8080:8080
+    - "${MICE_FRONTEND_HOST:-127.0.0.1}:8080:8080"
     read_only: true
-    tmpfs:
-    - /tmp:size=32m,noexec,nosuid
     cap_drop:
     - ALL
     security_opt:
@@ -555,7 +565,8 @@ services:
     - pipeline.worker
     volumes: *id006
     read_only: true
-    tmpfs: *id008
+    tmpfs:
+    - /tmp:size=128m,noexec,nosuid
     cap_drop: *id009
     security_opt: *id010
     restart: unless-stopped
@@ -614,7 +625,8 @@ services:
     command: *id012
     volumes: *id006
     read_only: true
-    tmpfs: *id008
+    tmpfs:
+    - /tmp:size=256m,noexec,nosuid
     cap_drop: *id009
     security_opt: *id010
     restart: unless-stopped
@@ -675,7 +687,8 @@ services:
     command: *id012
     volumes: *id006
     read_only: true
-    tmpfs: *id008
+    tmpfs:
+    - /tmp:size=256m,noexec,nosuid
     cap_drop: *id009
     security_opt: *id010
     restart: unless-stopped
@@ -736,7 +749,8 @@ services:
     command: *id012
     volumes: *id006
     read_only: true
-    tmpfs: *id008
+    tmpfs:
+    - /tmp:size=512m,noexec,nosuid
     cap_drop: *id009
     security_opt: *id010
     restart: unless-stopped
@@ -797,7 +811,8 @@ services:
     command: *id012
     volumes: *id006
     read_only: true
-    tmpfs: *id008
+    tmpfs:
+    - /tmp:size=256m,noexec,nosuid
     cap_drop: *id009
     security_opt: *id010
     restart: unless-stopped
@@ -858,7 +873,8 @@ services:
     command: *id012
     volumes: *id006
     read_only: true
-    tmpfs: *id008
+    tmpfs:
+    - /tmp:size=512m,noexec,nosuid
     cap_drop: *id009
     security_opt: *id010
     restart: unless-stopped
@@ -1093,7 +1109,8 @@ services:
     command: *id012
     volumes: *id006
     read_only: true
-    tmpfs: *id008
+    tmpfs:
+    - /tmp:size=1g,noexec,nosuid
     cap_drop: *id009
     security_opt: *id010
     restart: unless-stopped
@@ -1152,7 +1169,8 @@ services:
     command: *id012
     volumes: *id006
     read_only: true
-    tmpfs: *id008
+    tmpfs:
+    - /tmp:size=512m,noexec,nosuid
     cap_drop: *id009
     security_opt: *id010
     restart: unless-stopped
@@ -1349,7 +1367,8 @@ services:
     volumes:
     - resources:/mice-metrics:ro
     read_only: true
-    tmpfs: *id008
+    tmpfs:
+    - /tmp:size=128m,noexec,nosuid
     cap_drop: *id009
     security_opt: *id010
     restart: unless-stopped
@@ -1370,6 +1389,21 @@ services:
     cpus: ${MICE_MAINTENANCE_CPUS:-1}
     pull_policy: never
 volumes:
+  # Prepare these dedicated directories with mode 1777 before starting services.
+  # Keep at least 6 GiB free across both: one 2 GiB upload is buffered at each tier.
+  # These are disk-backed mounts, not tmpfs; no model/data volumes are reused.
+  web-tmp:
+    driver: local
+    driver_opts:
+      type: none
+      device: /var/tmp/mice/web-tmp
+      o: bind,noexec,nosuid,nodev
+  frontend-tmp:
+    driver: local
+    driver_opts:
+      type: none
+      device: /var/tmp/mice/frontend-tmp
+      o: bind,noexec,nosuid,nodev
   surya-ipc:
     external: true
     name: mice_surya-ipc
