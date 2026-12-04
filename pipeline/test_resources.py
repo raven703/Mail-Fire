@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from django.test import SimpleTestCase
 
-from pipeline.resource_history import resource_history
+from pipeline.resource_history import resource_history, resource_overview
 from pipeline.resources import cpu_usage, decode_probe
 
 
@@ -54,3 +54,35 @@ class ResourceProbeTests(SimpleTestCase):
         recorded, values = decode_probe(self.probe(aware), naive)
         self.assertEqual(recorded, naive.replace(microsecond=0))
         self.assertEqual(values["sample_at"], int(aware.timestamp()))
+
+    def test_operator_groups_and_warning_require_two_samples(self):
+        now = datetime.now(timezone.utc)
+        samples = [
+            SimpleNamespace(service="ocr", created_at=now - timedelta(seconds=i),
+                            values={"sample_at": int(now.timestamp()) - i, "state": "running",
+                                    "cpu_percent": cpu, "cpu_cores": 1,
+                                    "ram_used": 90, "ram_total": 100,
+                                    "disk_used": 10, "disk_total": 100})
+            for i, cpu in ((0, 90), (1, 88))
+        ]
+        rows = resource_history(samples, now=now, expected=("ocr", "db", "migrate"))
+        by_name = {row["service"]: row for row in rows}
+        self.assertEqual(by_name["ocr"]["severity"], "warning")
+        self.assertEqual(by_name["ocr"]["name"], "Распознавание текста")
+        self.assertEqual(by_name["db"]["severity"], "unavailable")
+        overview = resource_overview(rows)
+        self.assertEqual(overview["counts"]["warnings"], 1)
+        self.assertEqual(overview["counts"]["unknown"], 2)
+        self.assertEqual(next(group for group in overview["groups"] if group["key"] == "documents")["warnings"], 1)
+
+    def test_no_limit_does_not_create_fake_memory_warning(self):
+        now = datetime.now(timezone.utc)
+        samples = [
+            SimpleNamespace(service="analysis", created_at=now - timedelta(seconds=i),
+                            values={"sample_at": int(now.timestamp()) - i, "state": "running",
+                                    "ram_used": 500_000, "ram_total": None, "cpu_percent": 99,
+                                    "cpu_cores": None}) for i in (0, 1)
+        ]
+        row = resource_history(samples, now=now)[0]
+        self.assertEqual(row["severity"], "ok")
+        self.assertIsNone(row["latest"]["ram_percent"])

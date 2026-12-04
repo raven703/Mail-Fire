@@ -1,1 +1,1 @@
-<div class="ui-table-scroll" role="region" aria-label="{{ label }}" tabindex="0"><table class="ui-data-table {{ table_class }}">{% include content_template %}</table></div>
+<div class="ui-table-scroll" role="region" aria-label="{{ label }}" tabindex="0"><table class="ui-data-table {{ table_class }}"{% if table_key %} data-resizable-table="{{ table_key }}"{% endif %}>{% include content_template %}</table></div>

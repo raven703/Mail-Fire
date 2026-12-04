@@ -1,29 +1,52 @@
-<section>
-  <h2>История ресурсов</h2>
-  <p class="muted">CPU рассчитан относительно квоты контейнера. Без квоты 100% соответствует одному ядру. Для диска показана файловая система сервиса.</p>
-  <div class="table-scroll"><div class="ui-table-scroll" role="region" aria-label="Таблица данных" tabindex="0"><table class="ui-data-table">
-    <thead><tr><th>Сервис</th><th>Статус</th><th>CPU</th><th>Память</th><th>Свободно на диске</th><th>Последний замер</th></tr></thead>
-    <tbody>{% for group in resource_history %}<tr>
-      <td>{% if group.latest %}<a href="#resource-{{ group.service }}" data-resource-link>{{ group.service }}</a>{% else %}{{ group.service }}{% endif %}</td>
-      <td>{{ group.label }}</td>
-      <td>{% if group.latest.cpu is not None %}{{ group.latest.cpu }}%{% else %}—{% endif %}</td>
-      <td>{% if group.latest.ram_used is not None %}{{ group.latest.ram_used|filesizeformat }}{% else %}—{% endif %}</td>
-      <td>{% if group.latest.disk_free is not None %}{{ group.latest.disk_free|filesizeformat }}{% else %}—{% endif %}</td>
-      <td>{{ group.latest.created_at|date:'d.m.Y H:i:s'|default:'—' }}</td>
-    </tr>{% endfor %}</tbody>
-  </table></div></div>
-  {% for group in resource_history %}{% if group.latest %}
-  <details id="resource-{{ group.service }}" data-resource-details>
-    <summary>{{ group.service }} · история замеров</summary>
-    <div class="system-kpis">
-      <article><span>Загрузка CPU</span><strong>{{ group.latest.cpu|default_if_none:'—' }}{% if group.latest.cpu is not None %}%{% endif %}</strong></article>
-      <article><span>Память</span><strong>{% if group.latest.ram_used is not None %}{{ group.latest.ram_used|filesizeformat }}{% else %}—{% endif %}</strong>{% if group.latest.ram_total %}<small>из {{ group.latest.ram_total|filesizeformat }} · {{ group.latest.ram_percent }}%</small>{% endif %}</article>
-      <article><span>Свободно на диске</span><strong>{% if group.latest.disk_free is not None %}{{ group.latest.disk_free|filesizeformat }}{% else %}—{% endif %}</strong></article>
-      <article><span>Используется swap</span><strong>{% if group.latest.swap_used is not None %}{{ group.latest.swap_used|filesizeformat }}{% else %}—{% endif %}</strong></article>
+<section aria-labelledby="resources-title" class="resource-page">
+  <h2 id="resources-title">Ресурсы MICE</h2>
+  <p class="muted">Мониторинг отдельных сервисов. Значения CPU и памяти относятся к контейнеру, а не ко всему серверу. Обновляется каждые 30 секунд.</p>
+  <div class="resource-overview" aria-label="Сводка мониторинга">
+    <article><span>Всего компонентов</span><strong>{{ resource_overview.counts.total }}</strong></article>
+    <article><span>С актуальными замерами</span><strong>{{ resource_overview.counts.measured }}</strong></article>
+    <article class="{% if resource_overview.counts.warnings %}resource-warning{% endif %}"><span>Требуют внимания</span><strong>{{ resource_overview.counts.warnings }}</strong></article>
+    <article class="{% if resource_overview.counts.unknown %}resource-unknown{% endif %}"><span>Нет свежих данных</span><strong>{{ resource_overview.counts.unknown }}</strong></article>
+  </div>
+  <p class="muted">Завершённых служебных процессов: {{ resource_overview.counts.completed }}. Отсутствие замеров не означает остановку сервиса. Состояние работы проверяйте во вкладке «Очереди».</p>
+  {% for group in resource_overview.groups %}
+  <section class="resource-group" aria-labelledby="resource-group-{{ group.key }}">
+    <div class="resource-group-heading">
+      <h3 id="resource-group-{{ group.key }}">{{ group.title }}</h3>
+      <span class="muted">{{ group.services|length }} компонентов{% if group.warnings %} · требуют внимания: {{ group.warnings }}{% endif %}{% if group.unknown %} · без данных: {{ group.unknown }}{% endif %}</span>
     </div>
-    <p>Процессы и потоки {{ group.latest.pids_used|default_if_none:'—' }} / {{ group.latest.pids_limit|default_if_none:'—' }}</p>
-    {% for gpu in group.latest.gpu %}<p>{{ gpu.name }} · {{ gpu.utilization }}% · VRAM {{ gpu.used_mib }} / {{ gpu.total_mib }} МиБ · {{ gpu.temperature }} °C</p>{% empty %}<p class="muted">Замеры GPU отсутствуют</p>{% endfor %}
-    <div class="ui-table-scroll" role="region" aria-label="Таблица данных" tabindex="0"><table class="ui-data-table"><caption>Последние 20 замеров</caption><thead><tr><th>Время</th><th>CPU</th><th>Память занята</th><th>Диск свободен</th></tr></thead><tbody>{% for row in group.rows %}<tr><td>{{ row.created_at|date:'d.m.Y H:i:s' }}</td><td>{% if row.cpu is not None %}{{ row.cpu }}%{% else %}—{% endif %}</td><td>{% if row.ram_used is not None %}{{ row.ram_used|filesizeformat }}{% else %}—{% endif %}</td><td>{% if row.disk_free is not None %}{{ row.disk_free|filesizeformat }}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></div>
-  </details>
-  {% endif %}{% endfor %}
+    <div class="resource-list">
+    {% for item in group.services %}
+      <details class="resource-item resource-{{ item.severity }}" id="resource-{{ item.service }}" data-resource-details>
+        <summary>
+          <span class="resource-name">{{ item.name }} <small>{{ item.service }}</small></span>
+          <span class="resource-state resource-state-{{ item.severity }}">{{ item.label }}{% if item.severity == 'warning' and item.state != 'degraded' %} · высокая нагрузка{% endif %}</span>
+          <span class="resource-quick">{% if item.latest %}CPU: {% if item.latest.cpu is not None %}{{ item.latest.cpu }}%{% else %}—{% endif %} · RAM: {% if item.latest.ram_used is not None %}{{ item.latest.ram_used|filesizeformat }}{% else %}—{% endif %}{% else %}Нет данных{% endif %}</span>
+        </summary>
+        <div class="resource-detail">
+          {% if item.reason %}<p class="resource-reason">{{ item.reason }}</p>{% endif %}
+          {% if item.latest %}
+          <p class="muted">Последний замер: {{ item.latest.created_at|date:'d.m.Y H:i:s' }} · Источник: {{ item.latest.scope }}</p>
+          <div class="resource-metrics">
+            <article><span>Загрузка CPU</span><strong>{% if item.latest.cpu is not None %}{{ item.latest.cpu }}%{% else %}Нет данных{% endif %}</strong><small>{% if item.latest.cpu_cores %}100% = квота {{ item.latest.cpu_cores|floatformat:2 }} ядра{% else %}Без квоты: 100% = одно ядро{% endif %}</small></article>
+            <article><span>Оперативная память</span><strong>{% if item.latest.ram_used is not None %}{{ item.latest.ram_used|filesizeformat }}{% else %}Нет данных{% endif %}</strong><small>{% if item.latest.ram_percent is not None %}{{ item.latest.ram_percent }}% от {{ item.latest.ram_total|filesizeformat }}{% else %}Лимит не установлен или неизвестен{% endif %}</small></article>
+            <article><span>Свободно на диске</span><strong>{% if item.latest.disk_free is not None %}{{ item.latest.disk_free|filesizeformat }}{% else %}Нет данных{% endif %}</strong><small>{% if item.latest.disk_percent is not None %}Занято {{ item.latest.disk_percent }}%{% else %}Объём неизвестен{% endif %}</small></article>
+            <article><span>Swap</span><strong>{% if item.latest.swap_used is not None %}{{ item.latest.swap_used|filesizeformat }}{% else %}Нет данных{% endif %}</strong><small>Использование подкачки</small></article>
+          </div>
+          <p>Процессы и потоки: {{ item.latest.pids_used|default_if_none:'—' }} / {{ item.latest.pids_limit|default_if_none:'без лимита' }}</p>
+          {% if item.latest.gpu %}<h4>Видеокарта</h4>{% for gpu in item.latest.gpu %}<p>{{ gpu.name }} · GPU {{ gpu.utilization }}% · видеопамять {{ gpu.used_mib }} / {{ gpu.total_mib }} МиБ · температура {{ gpu.temperature }} °C</p>{% endfor %}
+          {% else %}<p class="muted">Данные GPU отсутствуют или недоступны для этого сервиса.</p>{% endif %}
+          <div class="ui-table-scroll" role="region" aria-label="История замеров {{ item.name }}" tabindex="0">
+            <table class="ui-data-table"><caption>Последние {{ item.rows|length }} замеров (не весь архив)</caption>
+              <thead><tr><th>Время</th><th>CPU</th><th>RAM</th><th>Свободно на диске</th></tr></thead>
+              <tbody>{% for row in item.rows %}<tr><td>{{ row.created_at|date:'d.m.Y H:i:s' }}</td><td>{% if row.cpu is not None %}{{ row.cpu }}%{% else %}—{% endif %}</td><td>{% if row.ram_used is not None %}{{ row.ram_used|filesizeformat }}{% else %}—{% endif %}</td><td>{% if row.disk_free is not None %}{{ row.disk_free|filesizeformat }}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
+            </table>
+          </div>
+          <p class="muted">Показатели диска могут повторяться у контейнеров, использующих одну файловую систему; они не суммируются.</p>
+          {% endif %}
+        </div>
+      </details>
+    {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
 </section>

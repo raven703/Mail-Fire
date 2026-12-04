@@ -7,7 +7,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from pipeline.models import WorkItem
 from pipeline.monitoring import database_snapshot, flow_snapshot, flow_summary, snapshot, stage_snapshot
-from pipeline.resource_history import service_series
+from pipeline.resource_history import resource_overview, service_series
 from pipeline.services import cancel, retry
 from records.models import Audit, Diagnostic
 
@@ -50,6 +50,7 @@ def operations(request):
         context.update(flow=flow_snapshot(), flow_summary=flow_summary())
     elif tab == "resources":
         context["resource_history"] = service_series()
+        context["resource_overview"] = resource_overview(context["resource_history"])
     elif tab == "database" and admin:
         context["database"] = database_snapshot()
     elif tab == "jobs":
