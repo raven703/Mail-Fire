@@ -173,6 +173,7 @@ class ProductionTransferTests(unittest.TestCase):
         base = ['docker', 'compose']
         directory = Path('/bundle-test')
         with patch.object(bundle, 'smtp_bridge_gateways', return_value=gateways) as discover, \
+             patch.object(Path, 'read_bytes', return_value=b'helper source') as read_helper, \
              patch.object(bundle, 'run') as run:
             with patch.object(bundle.sys.stdin, 'isatty', return_value=False), \
                  patch('builtins.input', side_effect=AssertionError('unexpected prompt')):
@@ -191,6 +192,10 @@ class ProductionTransferTests(unittest.TestCase):
             self.assertEqual(command[-2], 'smtp-add-gateways')
             self.assertEqual(json.loads(command[-1]), ['172.20.0.1/32'])
             self.assertIn('--no-deps', command)
+            self.assertNotIn('-v', command)
+            self.assertEqual(command[-3], '-')
+            self.assertEqual(run.call_args.kwargs['input'], b'helper source')
+            read_helper.assert_called_once()
 
     def test_running_image_id_must_match_local_tag(self):
         config = {'services': {'web': {'image': 'mice-runtime:current'}}}

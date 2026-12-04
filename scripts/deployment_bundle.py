@@ -192,7 +192,7 @@ def export(args):
         (stage / 'scripts').mkdir()
         for filename in ('deployment_bundle.py', 'deployment_database.py'):
             shutil.copy2(HERE / 'scripts' / filename, stage / 'scripts' / filename)
-        for filename in ('install-deployment.sh', 'install.sh') if args.with_images else ('install-deployment.sh',):
+        for filename in ('install-deployment.sh', 'install.sh', 'transfer-install') if args.with_images else ('install-deployment.sh',):
             shutil.copy2(HERE / filename, stage / filename)
         documentation = 'PRODUCTION-TRANSFER.md' if args.with_images else 'DEPLOYMENT-TRANSFER.md'
         shutil.copy2(HERE / 'docs' / documentation, stage / 'README.md')
@@ -525,10 +525,12 @@ def offer_smtp_gateways(base, directory, config, project, profiles):
         if answer.strip().lower() == 'yes':
             approved.append(cidr)
     if approved:
+        # UID 0 still cannot read private bundle files with cap_drop: ALL.
+        # Stream the helper instead of exposing the bundle (including secrets).
+        helper = (directory / 'scripts' / 'deployment_database.py').read_bytes()
         run(base + ['run', '--rm', '--no-deps', '-T', '--user', '0',
-                    '-v', str(directory) + ':/bundle:ro', '--entrypoint', 'python',
-                    'smtp', '/bundle/scripts/deployment_database.py',
-                    'smtp-add-gateways', json.dumps(approved)])
+                    '--entrypoint', 'python', 'smtp', '-',
+                    'smtp-add-gateways', json.dumps(approved)], input=helper)
     else:
         print('SMTP trusted sources unchanged.')
 
