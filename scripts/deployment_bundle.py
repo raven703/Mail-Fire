@@ -221,6 +221,8 @@ def export(args):
                     raise ValueError('External config/secret must be materialized before export')
         # Never transfer any named volume (DB, queues, scheduler, metrics, IPC).
         for name, spec in config.get('volumes', {}).items():
+            if name in ('beat', 'postgres', 'postgres-locales', 'rabbitmq', 'resources', 'surya-ipc') and spec.get('external') and not spec.get('driver_opts'):
+                spec.pop('external')
             if name in ('web-tmp', 'frontend-tmp') and spec.get('driver_opts', {}).get('device') == '/var/tmp/mice/' + name:
                 spec['name'] = '${COMPOSE_PROJECT_NAME}_' + name
                 continue
