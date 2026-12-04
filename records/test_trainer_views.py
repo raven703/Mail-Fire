@@ -79,6 +79,7 @@ class TrainerImportTests(TestCase):
         response = self.client.get('/models/import/', HTTP_HX_REQUEST='true', HTTP_HX_TARGET='mice-content')
         self.assertContains(response, 'id="mice-content"')
         self.assertContains(response, 'id="trainer-import"')
+        self.assertNotContains(response, 'результат — в Операциях')
 
     def test_status_polling_terminal_error_and_permissions(self):
         job = WorkItem.objects.create(kind='models.import', queue='neural',
@@ -88,8 +89,14 @@ class TrainerImportTests(TestCase):
         self.assertContains(response, 'every 2s')
         self.assertContains(response, 'ожидание в очереди')
         job.status = 'RUNNING'
+        job.error = 'ValueError'
+        job.output = {'error_detail': 'Старая ошибка'}
         job.save()
-        self.assertContains(self.client.get(url), 'выполняется')
+        response = self.client.get(url)
+        self.assertContains(response, 'выполняется')
+        self.assertNotContains(response, 'Старая ошибка')
+        self.assertNotContains(response, 'Предыдущая попытка')
+        self.assertNotContains(response, 'Ожидается повтор')
         job.status = 'DEAD'
         job.output = {'error_detail': 'NumPy: требуется 2.5.5, установлена 2.4.6 <unsafe>'}
         job.save()

@@ -18,6 +18,7 @@ CORE_SECRETS = ('DJANGO_SECRET_KEY', 'MICE_DB_PASSWORD', 'MICE_RABBIT_PASSWORD',
 LANDLOCK_ENV = 'MICE_LANDLOCK_ALLOW_FALLBACK'
 LANDLOCK_SERVICES = ('parser', 'ocr-parser', 'ocr-surya')
 PRODUCTION_OVERRIDES = ('DJANGO_ALLOWED_HOSTS', 'MICE_COOKIE_SECURE',
+                        'MICE_WEB_MEMORY',
                         'MICE_FRONTEND_HOST', 'MICE_FRONTEND_PORT',
                         'MICE_SMTP_PUBLISHED_HOST', 'MICE_SMTP_PUBLISHED_PORT')
 
@@ -162,6 +163,11 @@ def export(args):
     for filename in labels['com.docker.compose.project.config_files'].split(','):
         command += ['-f', working / filename]
     config = json.loads(capture(command + ['--profile', '*', 'config', '--format', 'json']))
+    # Older source .env files may retain 512m. A portable installation must
+    # support package inspection without inheriting that obsolete limit.
+    web_memory = config['services']['web'].get('mem_limit', 0)
+    if str(web_memory).isdigit() and int(web_memory) < 2 * 1024 ** 3:
+        config['services']['web']['mem_limit'] = 2 * 1024 ** 3
     environment = dict(line.split('=', 1) for line in capture(command + ['config', '--environment']).splitlines() if '=' in line)
     profiles = [x for x in environment.get('COMPOSE_PROFILES', '').split(',') if x]
     containers = json.loads(capture(['docker', 'inspect'] + capture([
@@ -547,7 +553,8 @@ def install(args):
         metadata = json.loads((directory / 'deployment.json').read_text())
         changes = {key: secrets.token_hex(32) for key in CORE_SECRETS}
         changes.update(COMPOSE_PROJECT_NAME=args.project,
-                       COMPOSE_PROFILES=','.join(metadata['profiles']))
+                       COMPOSE_PROFILES=','.join(metadata['profiles']),
+                       MICE_WEB_MEMORY='2g')
         overrides = dict(item.split('=', 1) for item in args.set)
         if metadata.get('includes_images'):
             username = json.loads((directory / 'configuration/administrator.json').read_text())['username']
