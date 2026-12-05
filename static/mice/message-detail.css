@@ -60,8 +60,8 @@
 }
 .message-reader-headers {
   display: grid;
-  grid-template-columns: minmax(110px, max-content) minmax(0, 1fr);
-  gap: 7px 18px;
+  grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr);
+  gap: 7px 14px;
   margin: 0;
   padding: 0 0 16px;
   border-bottom: 1px solid var(--border);
@@ -70,6 +70,7 @@
 }
 .message-reader-headers dt { color: var(--muted); font-weight: 500; }
 .message-reader-headers dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.message-reader-headers .message-reader-wide { grid-column: 2 / -1; }
 .message-reader-attachments { margin: 0; padding-inline-start: 18px; }
 .message-reader-body-label { color: var(--muted); margin: 18px 0 8px; font-size: 12px; }
 .detail .message-reader .message-reader-body {
@@ -87,7 +88,11 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
-@media (max-width: 550px) {
+@media (max-width: 760px) {
+  .message-reader-headers { grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; }
+}
+@media (max-width: 360px) {
   .message-reader-headers { grid-template-columns: minmax(0, 1fr); gap: 3px; }
-  .message-reader-headers dd { margin-bottom: 9px; }
+  .message-reader-headers .message-reader-wide { grid-column: auto; }
+  .message-reader-headers dd { margin-bottom: 7px; }
 }
