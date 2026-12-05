@@ -387,6 +387,7 @@ services:
       MICE_DB_HOST: db
       MICE_DB_PORT: 5432
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       MICE_PARSER_URL: http://parser:8090
       MICE_OCR_PARSER_URL: http://ocr-parser:8090
       MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
@@ -1231,7 +1232,12 @@ services:
     command: *id012
     volumes:
     - resources:/mice-metrics
-    - ${MICE_NEURAL_MODELS_DIR:-./offline-models}:/opt/neural-models:ro
+    - type: bind
+      source: ${MICE_NEURAL_MODELS_DIR:-./offline-models}
+      target: /opt/neural-models
+      read_only: true
+      bind:
+        create_host_path: false
     read_only: true
     tmpfs:
     - /tmp:size=4g,noexec,nosuid
@@ -1296,7 +1302,12 @@ services:
     command: *id012
     volumes:
     - resources:/mice-metrics
-    - ${MICE_NEURAL_MODELS_DIR:-./offline-models}:/opt/neural-models:ro
+    - type: bind
+      source: ${MICE_NEURAL_MODELS_DIR:-./offline-models}
+      target: /opt/neural-models
+      read_only: true
+      bind:
+        create_host_path: false
     - type: bind
       source: ${MICE_HORIZON_MODEL_DIR:-./offline-models/horizon}
       target: /opt/horizon
