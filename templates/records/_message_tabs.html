@@ -41,23 +41,7 @@
     {% else %}<p class="muted">Требуется доступ к оригиналам.</p>{% endif %}
   </section>
   <section role="tabpanel" id="message-evidence" aria-labelledby="tab-evidence">
-    {% if perms.identity.view_originals %}{% include 'records/_evidence.html' with findings=message.content.analysis.findings %}{% endif %}
-    {% if perms.identity.view_originals %}
-    <details><summary>Оценки ML-детекторов, включая несрабатывания</summary>
-      {% ml_prediction_rows message.content.analysis as predictions %}
-      {% for prediction in predictions %}
-      <article class="evidence-prediction">
-        <h3>{{ prediction.category_title }} — {{ prediction.rule_title }}</h3>
-        <p>{{ prediction.engine_title }} · {{ prediction.document_title }}</p>
-        <p><strong>Оценка {{ prediction.score_text }}</strong> · Порог {{ prediction.threshold_text }} · {{ prediction.matched|yesno:'Обнаружено,Не обнаружено,Нет результата' }}</p>
-        {% if prediction.fragments %}<details><summary>Фрагменты, оценённые моделью ({{ prediction.fragments|length }})</summary><p class="muted">Оценка относится к фрагменту целиком.</p>{% for fragment in prediction.fragments %}<p>Оценка {{ fragment.score }}</p><blockquote>{{ fragment.excerpt }}</blockquote>{% endfor %}</details>{% endif %}
-        <details><summary>Технические данные</summary><p>Правило: {{ prediction.rule_id }} · Документ: {{ prediction.document_id }} · Модель: {{ prediction.model_id }} · SHA-256: {{ prediction.model_sha256 }}</p></details>
-      </article>
-      {% empty %}<p>Сохранённых ML-оценок нет.</p>{% endfor %}
-    </details>
-    {% endif %}
-    <h2>Связанные инциденты</h2>
-    {% for row in incidents %}<p><a href="{% url 'incident-detail' row.pk %}">{{ row.display_number }} · {{ row.policy.name|default:'Инцидент' }}</a> · <span class="badge {{ row.status }}">{{ row.status }}</span> · {{ row.risk }}/100</p>{% empty %}<p>Нет связанных инцидентов</p>{% endfor %}
+    {% include 'records/_dlp_results.html' %}
   </section>
   <section role="tabpanel" id="message-recipients" aria-labelledby="tab-recipients">
     {% if perms.identity.view_originals %}{% include 'records/_recipients.html' with recipients=message.recipients %}{% else %}<p class="muted">Требуется доступ к оригиналам.</p>{% endif %}
