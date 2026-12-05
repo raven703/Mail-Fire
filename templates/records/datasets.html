@@ -25,7 +25,7 @@
     </article>
     {% empty %}<p>Нет примеров</p>{% endfor %}
     {% if examples.paginator.count %}
-    <nav class="pagination">{% if examples.has_previous %}<a href="?page={{ examples.previous_page_number }}">Назад</a>{% endif %}<span>Примеры {{ examples.start_index }}–{{ examples.end_index }}</span>{% if examples.has_next %}<a href="?page={{ examples.next_page_number }}">Далее</a>{% endif %}</nav>
+    <nav class="pagination">{% if examples.has_previous %}<a class="action-button" href="?page={{ examples.previous_page_number }}">Назад</a>{% endif %}<span>Примеры {{ examples.start_index }}–{{ examples.end_index }}</span>{% if examples.has_next %}<a class="action-button" href="?page={{ examples.next_page_number }}">Далее</a>{% endif %}</nav>
     {% endif %}
   </section>
   {% endif %}

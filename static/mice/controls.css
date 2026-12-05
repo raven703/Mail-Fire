@@ -72,52 +72,12 @@ select[multiple] {
   padding-right: 13px;
 }
 
-/* Buttons: shared quiet geometry; keep role-specific color and layout. */
-button,
-.action-button,
-input[type="button"], input[type="submit"], input[type="reset"] {
-  color: var(--text);
-  background-color: var(--card);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 550;
-  line-height: 1.25;
-  border-radius: var(--mf-control-radius);
-  min-height: var(--mf-control-height);
-  padding: 6px 12px;
-  border: 1px solid var(--border);
-  cursor: pointer;
-  transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease;
-}
-button:where(:not(.toggle):not(.icon-control):not(.theme-toggle)) {
-  border-color: var(--border);
-}
-button:where(:not(.toggle):not(.icon-control):not(.theme-toggle)):hover:not(:disabled) {
-  background: var(--selected);
-  color: var(--text);
-  border-color: var(--border);
-}
-.action-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; }
-.action-button:hover { background: var(--selected); color: var(--text); }
-.action-button[aria-disabled="true"] { opacity: var(--mf-control-disabled-opacity); pointer-events: none; }
-button.primary,
-button.primary:hover:not(:disabled),
-.action-button.primary,
-.action-button.primary:hover,
-input[type="submit"].primary {
-  background: var(--ui-primary);
-  border-color: var(--ui-primary);
-  color: #fff;
-}
-button.primary:hover:not(:disabled) {
-  filter: brightness(.96);
-}
+/* Action buttons are owned by button_template_style.css. */
+button { font: inherit; color: var(--text); cursor: pointer; }
 button:disabled, input:disabled, select:disabled, textarea:disabled {
   opacity: var(--mf-control-disabled-opacity);
   cursor: not-allowed;
 }
-button:active:not(:disabled) { transform: translateY(1px); }
-button.primary:focus-visible { outline-color: var(--mf-control-focus-ring); }
 
 /* File inputs: style the actual browser picker button globally, including
    Django FileField, multiple uploads and HTMX-rendered forms. Keep native
@@ -472,44 +432,8 @@ a:focus-visible, summary:focus-visible {
   padding: 0;
 }
 .category-actions-popover[popover] :is(a, button).category-actions-item {
-  appearance: none;
-  display: flex;
-  align-items: center;
   justify-content: flex-start;
-  box-sizing: border-box;
   width: 100%;
-  min-height: 36px;
-  height: auto;
   margin: 0;
-  padding: 8px 10px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.4;
   text-align: left;
-  text-decoration: none;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-.category-actions-popover[popover] :is(a, button).category-actions-item:hover,
-.category-actions-popover[popover] :is(a, button).category-actions-item:focus-visible {
-  background: var(--selected);
-  color: var(--text);
-  border-color: transparent;
-  text-decoration: none;
-}
-.category-actions-popover[popover] :is(a, button).category-actions-item:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.category-actions-popover[popover] button.category-actions-item:active { transform: none; }
-.category-actions-popover[popover] button.category-actions-item:disabled {
-  opacity: var(--mf-control-disabled-opacity);
-  cursor: not-allowed;
 }

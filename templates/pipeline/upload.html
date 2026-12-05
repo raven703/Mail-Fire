@@ -1,7 +1,7 @@
 {% extends 'identity/base.html' %}
 {% block body %}
 <main>
-  <header><h1>Загрузка почты</h1><a href="{% url 'imports-page' %}">История импорта</a></header>
+  <header><h1>Загрузка почты</h1><a class="action-button" href="{% url 'imports-page' %}">История импорта</a></header>
   <section>
     {% if results %}
       <header><h2>Результат приёма</h2><p role="status">Файлов {{ results|length }} · Ошибок {{ failures }}</p></header>

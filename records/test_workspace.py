@@ -56,8 +56,35 @@ class WorkspaceTests(SimpleTestCase):
         result = message_reader_headers(message)
         self.assertEqual(result["sent"], "04.12.2026 17:30:00 (UTC+03:00)")
         self.assertEqual(result["to"], "one@example.test, two@example.test")
+        self.assertEqual(result["to_preview"], "one@example.test; two@example.test")
         self.assertEqual(result["cc"], "copy@example.test")
         self.assertEqual(result["from"], "Sender <sender@example.test>")
+
+    def test_reader_recipient_preview_counts_remaining_only_above_four(self):
+        for count in (0, 1, 2, 4, 5, 6, 105):
+            addresses = [f"person{index}@example.test" for index in range(count)]
+            with self.subTest(count=count):
+                message = SimpleNamespace(sender="sender@example.test", headers={"To": ", ".join(addresses)},
+                                          recipients=addresses)
+                result = message_reader_headers(message)
+                expected = "; ".join(addresses[:2] if count > 4 else addresses)
+                if count > 4:
+                    expected += f"; (+{count - 2})"
+                self.assertEqual(result["to_preview"], expected)
+                self.assertEqual(message.recipients, addresses)
+                self.assertEqual(message.headers["To"], ", ".join(addresses))
+
+    def test_reader_recipient_preview_parses_quoted_names_and_groups(self):
+        message = SimpleNamespace(sender="sender@example.test", headers={"To": [
+            '"Surname, Name" <one@example.test>',
+            'Team: two@example.test, three@example.test, four@example.test, five@example.test;',
+        ]}, recipients=[])
+        self.assertEqual(message_reader_headers(message)["to_preview"], "one@example.test; two@example.test; (+3)")
+
+    def test_reader_recipient_preview_falls_back_to_envelope_recipients(self):
+        message = SimpleNamespace(sender="sender@example.test", headers={},
+                                  recipients=[f"person{index}@example.test" for index in range(100)])
+        self.assertEqual(message_reader_headers(message)["to_preview"], "person0@example.test; person1@example.test; (+98)")
 
     def test_reader_handles_absent_and_invalid_dates(self):
         message = SimpleNamespace(sender="fallback@example.test", headers={})

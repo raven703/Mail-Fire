@@ -24,7 +24,7 @@
     <div class="ui-table-scroll" role="region" aria-label="Таблица данных" tabindex="0"><table class="ui-data-table"><thead><tr><th>Задание</th><th>Движок</th><th>Статус</th><th>Попытки</th><th>Ошибка</th></tr></thead><tbody>
       {% for job in jobs %}<tr><td>{{ job.created_at }} · {{ job.pk }} · {{ job.payload.name }}{% if job.payload.parent_model_id %} · Дообучение{% else %} · Новая модель{% endif %}</td><td>{{ job.payload.engine }}</td><td>{{ job.status }}</td><td>{{ job.attempts }} / {{ job.max_attempts }}</td><td>{{ job.error|default:'—' }}</td></tr>
       {% empty %}<tr><td colspan="5">Заданий обучения нет</td></tr>{% endfor %}
-    </tbody></table></div><a href="{% url 'operations' %}?tab=jobs">Очереди обработки →</a>
+    </tbody></table></div><a class="action-button" href="{% url 'operations' %}?tab=jobs">Очереди обработки →</a>
   </section>
   {% elif tab == 'quality' %}
   <section><h2>Метрики опубликованных моделей на test</h2>
@@ -50,7 +50,7 @@
     </div>
     {% empty %}<p class="empty">Обученных моделей нет</p>{% endfor %}
   </section>
-  {% if metric_model %}<section><header><h2>Метрики · {{ metric_model.name }}</h2><a href="{% url 'models-page' %}">Закрыть</a></header>
+  {% if metric_model %}<section><header><h2>Метрики · {{ metric_model.name }}</h2><a class="action-button" href="{% url 'models-page' %}">Закрыть</a></header>
     <p>Размер выборок: train {{ metric_model.metrics.split_sizes.train|default_if_none:'—' }}, validation {{ metric_model.metrics.split_sizes.validation|default_if_none:'—' }}, test {{ metric_model.metrics.split_sizes.test|default_if_none:'—' }}</p>
     <h3>Validation</h3>{% include 'records/_model_scores.html' with scores=metric_model.metrics.validation %}
     <h3>Test</h3>{% include 'records/_model_scores.html' with scores=metric_model.metrics.test %}

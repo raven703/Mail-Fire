@@ -1,7 +1,10 @@
+import re
+from html.parser import HTMLParser
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 from django.http import QueryDict
+from django.conf import settings
 from django.template.loader import get_template, render_to_string
 from django.test import SimpleTestCase
 
@@ -9,6 +12,46 @@ from records.ui_filters import filter_dates, pagination_query
 
 
 class NativeUIParityTests(SimpleTestCase):
+    def test_all_web_templates_compile(self):
+        root = settings.BASE_DIR / "templates"
+        for path in root.rglob("*.html"):
+            with self.subTest(template=str(path.relative_to(root))):
+                get_template(str(path.relative_to(root)))
+
+    def test_reference_button_stylesheet_is_versioned_and_loaded_last(self):
+        html = render_to_string("identity/base.html")
+        styles = re.findall(r'<link rel="stylesheet" href="([^"]+)"', html)
+        self.assertRegex(styles[-1], r'button_template_style\.css\?v=[0-9a-f]{16}$')
+        css = (settings.BASE_DIR / "static/mice/button_template_style.css").read_text()
+        for declaration in ("--button-template-height: 38px", "--button-template-radius: 10px",
+                            "white-space: normal", "word-break: normal", "overflow-wrap: normal",
+                            ":focus-visible", "aria-disabled", "prefers-reduced-motion"):
+            self.assertIn(declaration, css)
+        self.assertNotIn("text-overflow: ellipsis", css)
+        self.assertNotIn("overflow: hidden", css)
+
+    def test_standalone_action_links_use_reference_button_class(self):
+        class ActionLinks(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.links = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag == "a":
+                    self.links.append(dict(attrs))
+
+        actions = {"?edit=", "?history=", "?archived=", "?export=", "?training=", "?page="}
+        for path in (settings.BASE_DIR / "templates").rglob("*.html"):
+            # Mask Django syntax before HTML parsing: expressions can contain > or quotes.
+            source = re.sub(r"{%.*?%}|{{.*?}}", "DYNAMIC", path.read_text(), flags=re.S)
+            parser = ActionLinks()
+            parser.feed(source)
+            for link in parser.links:
+                href = link.get("href", "")
+                if any(href.startswith(prefix) for prefix in actions):
+                    with self.subTest(template=str(path), href=href):
+                        self.assertIn("action-button", link.get("class", "").split())
+
     def test_changed_templates_compile(self):
         for name in ("records/message.html", "records/messages.html", "records/incidents.html",
                      "records/overview.html", "pipeline/operations.html", "records/_message_tabs.html",

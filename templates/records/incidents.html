@@ -3,7 +3,7 @@
 <main>
   <header class="ui-page-header"><h1>Инциденты</h1>{% if not my_work and not related_message_id %}{% include 'records/_global_period.html' %}{% else %}<span class="muted">Все даты</span>{% endif %}</header>
   {% if perms.identity.investigate %}<nav class="tabs" aria-label="Инциденты в работе"><a href="{% url 'incidents-page' %}"{% if not my_work %} aria-current="page"{% endif %}>Все инциденты</a><a href="{% url 'incidents-page' %}?scope=mine"{% if my_work %} aria-current="page"{% endif %}>Мои в работе</a></nav>{% endif %}
-  {% if related_message_id %}<div class="notice" role="status">Связанные инциденты выбранного письма · все даты. <a href="{% url 'message-detail' related_message_id %}">Вернуться к письму</a> · <a href="{% url 'incidents-page' %}">Все инциденты</a></div>{% endif %}
+  {% if related_message_id %}<div class="notice" role="status">Связанные инциденты выбранного письма · все даты. <a class="action-button" href="{% url 'message-detail' related_message_id %}">Вернуться к письму</a> · <a class="action-button" href="{% url 'incidents-page' %}">Все инциденты</a></div>{% endif %}
   <section>
     {% include 'ui/filter_bar.html' with layout='ui-filter-grid' fields_template='records/_incident_filter_fields.html' %}
     {% if perms.identity.investigate %}

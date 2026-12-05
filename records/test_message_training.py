@@ -81,6 +81,23 @@ class MessageTrainingTests(TestCase):
         self.assertNotContains(response, 'class="message-reader"')
         self.assertContains(response, "Связанные инциденты (0)")
 
+    def test_reader_limits_to_preview_but_keeps_full_recipient_tab(self):
+        addresses = [f"recipient{index}@example.test" for index in range(100)]
+        self.message.recipients = addresses
+        self.message.headers = {"To": ", ".join(addresses)}
+        self.message.save()
+        response = self.client.get(self.url)
+        html = response.content.decode()
+        reader = html.split('<article class="message-reader"', 1)[1].split('</article>', 1)[0]
+        self.assertIn("recipient0@example.test; recipient1@example.test; (+98)", reader)
+        self.assertNotIn("recipient2@example.test", reader)
+        recipient_tab = html.split('id="message-recipients"', 1)[1].split('</section>', 1)[0]
+        for address in addresses:
+            self.assertIn(address, recipient_tab)
+        self.message.refresh_from_db()
+        self.assertEqual(self.message.recipients, addresses)
+        self.assertEqual(self.message.headers["To"], ", ".join(addresses))
+
     def test_reader_attachments_and_escaped_body_follow_reference_layout(self):
         self.message.subject = '<script>alert("subject")</script>'
         self.message.save()

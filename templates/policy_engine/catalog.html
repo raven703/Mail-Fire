@@ -4,7 +4,7 @@
   <h1>DLP-политики</h1>
   <div class="actions"><a class="action-button" href="?history=all">История версий</a>{% if can_administer %}<a class="action-button primary" href="?new=1">＋ Новая политика</a>{% endif %}</div>
 </header>
-<div class="actions"><a href="?archived={% if request.GET.archived == '1' %}0{% else %}1{% endif %}">{% if request.GET.archived == '1' %}Скрыть архивные политики{% else %}Показать архивные политики{% endif %}</a>{% if can_administer %}<a href="{% url 'rulepacks-page' %}">Импорт и экспорт Rulepacks</a>{% endif %}</div>
+<div class="actions"><a class="action-button" href="?archived={% if request.GET.archived == '1' %}0{% else %}1{% endif %}">{% if request.GET.archived == '1' %}Скрыть архив{% else %}Показать архив{% endif %}</a>{% if can_administer %}<a class="action-button" href="{% url 'rulepacks-page' %}">Импорт и экспорт Rulepacks</a>{% endif %}</div>
 <div class="cards management-stats">
   <article><span>Активные политики</span><strong>{{ counts.active }}</strong><small>Включённые правила</small></article>
   <article><span>Теневой режим</span><strong>{{ counts.shadow }}</strong><small>Без создания инцидентов</small></article>
@@ -20,7 +20,7 @@
     {% if can_administer %}<form class="actions" method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ policy.pk }}">
       {% if policy.archived %}<button name="action" value="restore">Восстановить</button>{% else %}<input type="hidden" name="enabled" value="{{ policy.enabled|yesno:'false,true' }}"><button name="action" value="toggle" class="toggle{% if policy.enabled %} on{% endif %}" role="switch" aria-checked="{{ policy.enabled|yesno:'true,false' }}" aria-label="Включить {{ policy.name }}"></button><a class="action-button" href="?edit={{ policy.pk|urlencode }}" aria-label="Редактировать {{ policy.name }}">⋯</a>{% endif %}
     </form>{% endif %}
-    <a href="?history={{ policy.pk|urlencode }}">История</a>
+    <a class="action-button" href="?history={{ policy.pk|urlencode }}">История</a>
   </div>
   {% empty %}<p class="empty">Политик пока нет</p>{% endfor %}
   {% if error and not show_editor %}<p role="alert" class="error">{{ error }}</p>{% endif %}

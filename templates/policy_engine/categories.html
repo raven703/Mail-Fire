@@ -26,9 +26,9 @@
             {% if admin and row.mode != 'builtin' and row.mode != 'label' %}<a class="icon-control" href="{% url 'category-detail' row.pk %}?edit=1&amp;kind={{ kind|urlencode }}&amp;q={{ query|urlencode }}" aria-label="Правила и настройки · {{ row.name }}" title="Редактировать">{% include 'ui/icons/pencil.html' %}</a>{% endif %}
             <button type="button" class="icon-control category-actions-trigger" popovertarget="category-actions-{{ forloop.parentloop.counter }}-{{ forloop.counter }}" aria-label="Действия · {{ row.name }}" title="Действия" data-category-actions-trigger>⋯</button>
             <div popover="auto" id="category-actions-{{ forloop.parentloop.counter }}-{{ forloop.counter }}" class="category-actions-popover" aria-label="Действия · {{ row.name }}">
-              <a class="category-actions-item" href="{% url 'category-detail' row.pk %}?kind={{ kind|urlencode }}&amp;q={{ query|urlencode }}">Просмотр и описание</a>
-              {% category_context_supported row as supported %}{% if admin and supported %}<a class="category-actions-item" href="{% url 'category-detail' row.pk %}?rule=new&amp;kind={{ kind|urlencode }}&amp;q={{ query|urlencode }}">Добавить правило контекста</a>{% endif %}
-              {% if admin and row.active and row.mode != 'builtin' and row.mode != 'label' %}<form method="post" action="{% url 'category-detail' row.pk %}?kind={{ kind|urlencode }}&amp;q={{ query|urlencode }}" hx-confirm="Архивировать категорию? История сохранится.">{% csrf_token %}<button class="category-actions-item" name="action" value="archive">Архивировать</button></form>{% endif %}
+              <a class="action-button category-actions-item" href="{% url 'category-detail' row.pk %}?kind={{ kind|urlencode }}&amp;q={{ query|urlencode }}">Просмотр и описание</a>
+              {% category_context_supported row as supported %}{% if admin and supported %}<a class="action-button category-actions-item" href="{% url 'category-detail' row.pk %}?rule=new&amp;kind={{ kind|urlencode }}&amp;q={{ query|urlencode }}">Добавить правило контекста</a>{% endif %}
+              {% if admin and row.active and row.mode != 'builtin' and row.mode != 'label' %}<form method="post" action="{% url 'category-detail' row.pk %}?kind={{ kind|urlencode }}&amp;q={{ query|urlencode }}" hx-confirm="Архивировать категорию? История сохранится.">{% csrf_token %}<button class="action-button category-actions-item" name="action" value="archive">Архивировать</button></form>{% endif %}
             </div>
           </div></td>
         </tr>

@@ -1,6 +1,6 @@
 """Native analyst workspace and transactional investigation actions."""
 
-from email.utils import parsedate_to_datetime
+from email.utils import getaddresses, parsedate_to_datetime
 from uuid import uuid4
 
 from django import forms
@@ -322,9 +322,17 @@ def message_reader_headers(message):
             sent += " (UTC" + offset[:3] + ":" + offset[3:] + ")" if offset else " (часовой пояс не указан)"
         except (ValueError, TypeError, OverflowError):
             pass
+    to_header = header("to")
+    recipients = [address for _, address in getaddresses([to_header]) if address] if to_header else []
+    if not recipients:
+        recipients = list(getattr(message, "recipients", []) or [])
+    to_preview = "; ".join(recipients[:2] if len(recipients) > 4 else recipients)
+    if len(recipients) > 4:
+        to_preview += f"; (+{len(recipients) - 2})"
     return {
         "from": header("from") or message.sender,
-        "to": header("to"),
+        "to": to_header,
+        "to_preview": to_preview,
         "cc": header("cc"),
         "bcc": header("bcc"),
         "sent": sent,

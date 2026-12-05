@@ -14,7 +14,7 @@
       <h2 class="message-reader-subject">Тема: {{ message.subject|default:'Без темы' }}</h2>
       <dl class="message-reader-headers">
         <div class="message-reader-field message-reader-address"><dt>От:</dt><dd>{{ reader_headers.from|default:'Не указан' }}</dd></div>
-        <div class="message-reader-field message-reader-address"><dt>Кому:</dt><dd>{% if reader_headers.to %}{{ reader_headers.to }}{% else %}{{ message.recipients|join:', '|default:'Не указаны' }}{% endif %}</dd></div>
+        <div class="message-reader-field message-reader-address"><dt>Кому:</dt><dd>{{ reader_headers.to_preview|default:'Не указаны' }}</dd></div>
         <div class="message-reader-field"><dt>Отправлено:</dt><dd>{% if reader_headers.sent %}{{ reader_headers.sent }}{% elif reader_headers.date_invalid %}Дата в заголовке не распознана{% else %}Не указано в письме{% endif %}</dd></div>
         <div class="message-reader-field"><dt>Получено:</dt><dd>{{ message.created_at|date:'d.m.Y H:i:s' }}</dd></div>
         {% if reader_headers.bcc %}<div class="message-reader-field message-reader-wide"><dt>Скрытая копия:</dt><dd>{{ reader_headers.bcc }}</dd></div>{% endif %}

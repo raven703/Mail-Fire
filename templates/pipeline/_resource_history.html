@@ -29,7 +29,7 @@
         {% else %}<p class="muted">Нет замеров. Работа и доступность неизвестны.</p>{% endif %}
         {% endwith %}
         {% if item.reason %}<p>{{ item.reason }}</p>{% endif %}
-        <a href="#resource-{{ item.service }}" data-resource-diagnostic>Подробная история</a>
+        <a class="action-button" href="#resource-{{ item.service }}" data-resource-diagnostic>Подробная история</a>
       </article>
       {% endfor %}
     </div>
