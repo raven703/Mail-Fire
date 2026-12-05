@@ -42,6 +42,34 @@ class MessageTrainingTests(TestCase):
         self.assertContains(response, 'name="action" value="training_example"')
         self.assertContains(response, "Разметка проверена аналитиком")
 
+    def test_reader_shows_headers_and_linked_incident_action(self):
+        self.message.subject = "Reader subject"
+        self.message.sender = "reader@example.test"
+        self.message.headers = {"Date": "Fri, 04 Dec 2026 17:30:00 +0300",
+                                "To": "receiver@example.test",
+                                "Cc": "copy@example.test"}
+        self.message.save()
+        response = self.client.get(self.url)
+        self.assertContains(response, "Связанные инциденты (0)")
+        self.assertContains(response, "message_id=" + self.message.pk)
+        self.assertContains(response, "04.12.2026 17:30:00 (UTC+03:00)")
+        self.assertContains(response, "receiver@example.test")
+        self.assertContains(response, "copy@example.test")
+        self.assertContains(response, "Копия получена")
+        self.assertContains(response, 'class="message-reader"')
+
+    def test_reader_preserves_originals_permission(self):
+        self.message.headers = {"From": "private-reader@example.test",
+                                "Date": "Fri, 04 Dec 2026 17:30:00 +0300"}
+        self.message.save()
+        self.user.originals = False
+        self.user.save()
+        response = self.client.get(self.url)
+        self.assertNotContains(response, "private-reader@example.test")
+        self.assertNotContains(response, "04.12.2026 17:30:00")
+        self.assertNotContains(response, 'class="message-reader"')
+        self.assertContains(response, "Связанные инциденты (0)")
+
     def test_post_saves_reviewed_labels_without_incident_or_policy_evaluation(self):
         with patch("records.workspace.request_evaluation") as evaluate:
             response = self.submit()
