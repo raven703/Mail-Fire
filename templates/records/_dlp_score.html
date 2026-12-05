@@ -1,0 +1,3 @@
+{% load dlp_ui %}{% dlp_score_bar score threshold as bar %}
+<div class="dlp-score"><strong>{{ score_text|default:'—' }}</strong><small>Порог {{ threshold_text|default:'—' }}</small>
+{% if bar %}<div class="dlp-score-track" role="img" aria-label="Оценка {{ score_text }}; порог {{ threshold_text }}"><span class="dlp-score-fill" style="width:{{ bar.score }}%"></span><span class="dlp-score-marker" style="left:{{ bar.threshold }}%"></span></div>{% endif %}</div>
