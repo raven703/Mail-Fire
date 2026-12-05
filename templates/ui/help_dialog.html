@@ -1,0 +1,7 @@
+<dialog id="{{ help_id }}" class="editor-dialog category-help-dialog" aria-labelledby="{{ help_id }}-title">
+  <div class="editor-dialog-layout">
+    <header class="editor-dialog-header"><h2 id="{{ help_id }}-title">{{ help_title }}</h2><button type="button" class="editor-dialog-close" data-help-close aria-label="Закрыть справку">×</button></header>
+    <div class="editor-dialog-body">{% include help_template %}</div>
+    <footer class="editor-dialog-footer"><button type="button" data-help-close>Понятно</button></footer>
+  </div>
+</dialog>
