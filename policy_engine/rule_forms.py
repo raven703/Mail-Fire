@@ -59,7 +59,7 @@ class StructuredRuleForm(forms.ModelForm):
         # New rows can switch to ML client-side without another server render.
         model_rows = MLModel.objects.defer('artifact').order_by('name', 'pk')
         for model in model_rows:
-            sha = model.metrics.get('artifact_sha256') or hashlib.sha256(bytes(model.artifact)).hexdigest()
+            sha = model.artifact_sha256
             self._models[sha] = model
             choices.append((sha, f'Конкретная обученная модель: {model.name} / {model.engine} / {sha[:12]}'))
             thresholds[sha] = self.model_threshold(model)

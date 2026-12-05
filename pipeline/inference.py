@@ -2,12 +2,18 @@
 
 import hashlib
 import os
+import logging
+import resource
+import time
 from types import SimpleNamespace
 
 from django.db import transaction
+from django.db.models import Q
 
 from pipeline.services import enqueue, finish, locked_current
 from records.models import Content, InferenceArtifact, Message, MLModel, Setting
+
+logger = logging.getLogger(__name__)
 
 
 def enabled(engine):
@@ -46,15 +52,17 @@ def route(message, key, *, after_semantic=False, after_horizon=False):
                             if ml_requested and r['kind'] == 'ml' and r['config'].get('model_sha256')]
         selected_hashes = {r['config']['model_sha256'] for r in configured_rules}
         if ml_requested:
-            candidates = MLModel.objects.all() if selected_hashes else MLModel.objects.filter(active=True)
-            for row in candidates.order_by("pk"):
-                data = bytes(row.artifact)
-                sha = hashlib.sha256(data).hexdigest()
-                if not row.active and (sha not in selected_hashes or not row.eligible):
-                    continue
-                InferenceArtifact.objects.get_or_create(pk=sha, defaults={"data": data})
+            started = time.monotonic()
+            candidates = MLModel.objects.filter(
+                Q(active=True) | Q(eligible=True, artifact_sha256__in=selected_hashes)).defer('artifact')
+            for row in candidates.order_by("pk").iterator(chunk_size=100):
+                sha = row.artifact_sha256
                 model_snapshots.append({"id": row.pk, "engine": row.engine, "category_id": row.category_id, 'active': row.active,
-                                        "metrics": row.metrics, "sha256": sha, "eligible": row.eligible})
+                                        "metrics": row.metrics, "sha256": sha, "eligible": row.eligible,
+                                        'artifact_size': row.artifact_size})
+            logger.info('ml_snapshot models=%s artifact_bytes=0 seconds=%.6f peak_rss_bytes=%s',
+                        len(model_snapshots), time.monotonic() - started,
+                        resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024)
         snapshot = {
             "models": model_snapshots,
             "settings": {row.pk: row.value for row in Setting.objects.filter(pk__in=["llm_analyzer", "normalizer"])},
@@ -96,13 +104,21 @@ def run(job):
 
             models = []
             for metadata in snapshot["models"]:
-                row = InferenceArtifact.objects.filter(pk=metadata["sha256"]).first()
-                if row is None or hashlib.sha256(bytes(row.data)).hexdigest() != metadata["sha256"]:
+                from app.model_cache import ArtifactRef
+                size = metadata.get('artifact_size')
+                if size is None:
+                    # Durable jobs created before this migration have no size.
+                    # Read PostgreSQL's bytea length, never the bytea itself.
+                    from django.db.models.functions import Length
+                    size = InferenceArtifact.objects.filter(pk=metadata['sha256']).annotate(
+                        size=Length('data')).values_list('size', flat=True).first()
+                if size is None:
                     errors.append({"model_id": metadata["id"], "error": "snapshot_artifact_unavailable"})
                     continue
                 models.append(SimpleNamespace(id=metadata["id"], engine=metadata["engine"], active=metadata.get('active', True),
                                               category_id=metadata["category_id"], metrics=metadata["metrics"],
-                                              eligible=metadata.get('eligible', True), artifact=bytes(row.data)))
+                                              eligible=metadata.get('eligible', True),
+                                              artifact=ArtifactRef(metadata['sha256'], size)))
             from pipeline.semantic_detection import documents
             for identifier, filename, document_text in documents(source, job.payload['message_id']):
                 if snapshot.get('ml_rules'):

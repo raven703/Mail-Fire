@@ -14,6 +14,7 @@ from records.models import CategoryRule
 class MLSelectionTests(SimpleTestCase):
     def model(self, engine='rubert', active=True):
         return SimpleNamespace(id='model', name='Model', engine=engine, category_id='cat' if engine != 'tfidf' else None,
+            artifact_sha256=hashlib.sha256(b'trusted-test-artifact').hexdigest(),
             artifact=b'trusted-test-artifact', eligible=True, active=active,
             metrics={'threshold': .4, 'labels': ['cat'], 'thresholds': [.4]})
 

@@ -33,7 +33,9 @@ def infer_models(active, text, *, rules=(), subject=""):
         return copy.deepcopy(cache[key])
     for model in active:
         try:
-            sha = hashlib.sha256(bytes(model.artifact)).hexdigest()
+            from app.model_cache import ArtifactRef
+            sha = (model.artifact.sha256 if isinstance(model.artifact, ArtifactRef)
+                   else hashlib.sha256(bytes(model.artifact)).hexdigest())
             for rule in rules:
                 config = rule['config']
                 if rule['kind'] != 'ml' or config.get('model_sha256') != sha:

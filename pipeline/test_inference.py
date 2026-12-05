@@ -88,7 +88,7 @@ class InferenceRoutingTests(SimpleTestCase):
 
     def test_explicit_ml_gate_routes_id_only_durable_work(self):
         with patch.dict("os.environ", {"MICE_ML_INFERENCE_ENABLED": "true"}, clear=True), patch('policy_engine.service.request_evaluation') as evaluate, patch("pipeline.inference.enqueue") as enqueue, patch("pipeline.inference.MLModel.objects") as models, patch("pipeline.inference.Setting.objects") as settings, patch("records.models.Category.objects") as categories:
-            models.filter.return_value.order_by.return_value = []
+            models.filter.return_value.defer.return_value.order_by.return_value.iterator.return_value = []
             settings.filter.return_value = []
             categories.filter.return_value.values.return_value = []
             route(SimpleNamespace(pk="message", content_id="content"), "key")
@@ -102,9 +102,9 @@ class InferenceRoutingTests(SimpleTestCase):
         rule = dict(id='selected-rule', kind='ml', config={'model_sha256': sha})
         message = SimpleNamespace(pk='message', content_id='content', subject='Тема',
             content=SimpleNamespace(analysis={'configuration_snapshot': {'groups': [{'rules': [rule]}]}}))
-        row = SimpleNamespace(pk='model', artifact=raw, engine='setfit', category_id='custom', metrics={}, active=False, eligible=True)
+        row = SimpleNamespace(pk='model', artifact_sha256=sha, artifact_size=len(raw), engine='setfit', category_id='custom', metrics={}, active=False, eligible=True)
         with patch.dict('os.environ', {'MICE_ML_INFERENCE_ENABLED': 'true'}, clear=True), patch('policy_engine.service.request_evaluation'), patch('pipeline.inference.enqueue') as enqueue, patch('pipeline.inference.MLModel.objects') as models, patch('pipeline.inference.Setting.objects') as settings, patch('records.models.Category.objects') as categories, patch('pipeline.inference.InferenceArtifact.objects') as artifacts:
-            models.all.return_value.order_by.return_value = [row]
+            models.filter.return_value.defer.return_value.order_by.return_value.iterator.return_value = [row]
             settings.filter.return_value = []
             categories.filter.return_value.values.return_value = []
             route(message, 'frozen')
@@ -113,14 +113,15 @@ class InferenceRoutingTests(SimpleTestCase):
         self.assertEqual(snapshot['ml_rules'], [rule])
         self.assertEqual(snapshot['subject'], 'Тема')
         self.assertFalse(snapshot['models'][0]['active'])
-        artifacts.get_or_create.assert_called_once_with(pk=sha, defaults={'data': raw})
+        artifacts.get_or_create.assert_not_called()
+        self.assertEqual(snapshot['models'][0]['artifact_size'], len(raw))
 
     def test_missing_selected_model_is_recorded_not_silently_ignored(self):
         rule = dict(id='selected-rule', kind='ml', config={'model_sha256': 'a'*64})
         message = SimpleNamespace(pk='message', content_id='content',
             content=SimpleNamespace(analysis={'configuration_snapshot': {'groups': [{'rules': [rule]}]}}))
         with patch.dict('os.environ', {'MICE_ML_INFERENCE_ENABLED': 'true'}, clear=True), patch('policy_engine.service.request_evaluation'), patch('pipeline.inference.enqueue') as enqueue, patch('pipeline.inference.MLModel.objects') as models, patch('pipeline.inference.Setting.objects') as settings, patch('records.models.Category.objects') as categories:
-            models.all.return_value.order_by.return_value = []
+            models.filter.return_value.defer.return_value.order_by.return_value.iterator.return_value = []
             settings.filter.return_value = []
             categories.filter.return_value.values.return_value = []
             route(message, 'missing')

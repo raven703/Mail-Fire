@@ -55,7 +55,7 @@ class DetectionSettingsTests(SimpleTestCase):
     def test_form_exposes_model_and_all_context_controls(self):
         from policy_engine.rule_forms import StructuredRuleForm
         from records.models import CategoryRule
-        model = SimpleNamespace(name='B6000', pk='one', engine='setfit', eligible=True, category_id='custom-test', metrics={'artifact_sha256': 'a'*64})
+        model = SimpleNamespace(name='B6000', pk='one', engine='setfit', eligible=True, category_id='custom-test', artifact_sha256='a'*64, metrics={'artifact_sha256': 'a'*64})
         with patch('policy_engine.rule_forms.Reference.objects') as refs, patch('policy_engine.rule_forms.MLModel.objects') as models:
             refs.order_by.return_value.values_list.return_value = []
             models.defer.return_value.order_by.return_value = [model]

@@ -377,6 +377,8 @@ class InferenceArtifact(models.Model):
 
 
 class MLModel(models.Model):
+    artifact_sha256 = models.CharField(max_length=64, db_index=True, editable=False, default='')
+    artifact_size = models.PositiveBigIntegerField(editable=False, default=0)
     engine = models.CharField(max_length=24, default="tfidf")
     category = models.ForeignKey(
         "Category", on_delete=models.SET_NULL, db_column="category_id", related_name="+", null=True
@@ -394,6 +396,10 @@ class MLModel(models.Model):
 
     class Meta:
         db_table = "ml_models"
+
+    def save(self, *args, **kwargs):
+        from records.model_artifacts import save_model
+        return save_model(self, *args, **kwargs)
 
 
 class Comment(models.Model):
