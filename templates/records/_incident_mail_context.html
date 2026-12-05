@@ -1,0 +1,23 @@
+{% load evidence_history %}
+<div class="incident-mail-context">
+  <dl class="incident-mail-facts">
+    <div><dt>Аналитик</dt><dd>{{ incident.assignee_ref.username|default:'Не назначен' }}</dd></div>
+    {% if perms.identity.view_originals %}
+    <div><dt>Отправитель</dt><dd>{{ reader_headers.from|default:'—' }}</dd></div>
+    <div><dt>Получатели</dt><dd>{% include 'records/_recipients.html' with recipients=incident.message.recipients %}</dd></div>
+    <div><dt>Получено</dt><dd>{{ incident.message.created_at|date:'d.m.Y H:i:s' }}</dd></div>
+    <div><dt>Отправлено</dt><dd>{{ reader_headers.sent|default:'Не указано или не распознано' }}</dd></div>
+    {% endif %}
+  </dl>
+  <a class="action-button" href="{% url 'message-detail' incident.message_id %}">Открыть связанное письмо</a>
+  {% if perms.identity.view_originals %}
+  <details class="dlp-disclosure"><summary>Содержимое письма</summary>
+    <p class="muted">Текущий сохранённый текст письма. Исторические доказательства приведены отдельно в основаниях инцидента.</p>
+    {% message_highlights incident.message.content.text incident.message.content.analysis as body_parts %}
+    <pre class="mail-text">{% for part in body_parts %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% empty %}Содержимое не извлечено{% endfor %}</pre>
+  </details>
+  <details class="dlp-disclosure"><summary>Вложения ({{ incident_attachments|length }})</summary>
+    {% for attachment in incident_attachments %}<div class="incident-attachment"><a href="{% url 'attachment-detail' attachment.pk %}">{{ attachment.name }}</a><small>{{ attachment.status }} · {{ attachment.ocr_status_label }}</small>{% if attachment.processing_reason %}<p class="muted">{{ attachment.processing_reason }}</p>{% endif %}</div>{% empty %}<p>Нет вложений.</p>{% endfor %}
+  </details>
+  {% endif %}
+</div>
