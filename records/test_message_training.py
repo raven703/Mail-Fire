@@ -56,9 +56,15 @@ class MessageTrainingTests(TestCase):
         self.assertContains(response, "message_id=" + self.message.pk)
         self.assertContains(response, "04.12.2026 17:30:00 (UTC+03:00)")
         self.assertContains(response, "receiver@example.test")
-        self.assertContains(response, "copy@example.test")
-        self.assertContains(response, "Копия получена")
+        self.assertContains(response, '<dt>Получено</dt>')
         self.assertContains(response, 'class="message-reader"')
+        reader = response.content.decode().split('<article class="message-reader"', 1)[1].split('</article>', 1)[0]
+        self.assertNotIn("copy@example.test", reader)
+        self.assertNotIn("<dt>Копия</dt>", reader)
+        self.assertContains(response, "copy@example.test")  # Still available in original headers.
+        self.assertLess(reader.index("<dt>От</dt>"), reader.index("<dt>Кому</dt>"))
+        self.assertLess(reader.index("<dt>Кому</dt>"), reader.index("<dt>Отправлено</dt>"))
+        self.assertLess(reader.index("<dt>Отправлено</dt>"), reader.index("<dt>Получено</dt>"))
 
     def test_reader_preserves_originals_permission(self):
         self.message.headers = {"From": "private-reader@example.test",
