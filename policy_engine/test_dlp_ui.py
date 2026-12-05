@@ -70,7 +70,7 @@ class DlpUiTests(SimpleTestCase):
                    "processing": {"state": "PARTIAL", "label": "Неполный анализ"},
                    "perms": {"identity": {"view_originals": True}}}
         with patch("policy_engine.templatetags.evidence_history.Evaluation.objects.filter") as evaluations:
-            evaluations.return_value.order_by.return_value.first.return_value = None
+            evaluations.return_value.select_related.return_value.order_by.return_value.first.return_value = None
             html = render_to_string("records/_dlp_results.html", context)
         for text in ("Неполный анализ", "Не сработало", "Оценка недоступна", "Ошибка проверки",
                      "Пропущено", "sensitive-fragment", "Историческое совпадение"):

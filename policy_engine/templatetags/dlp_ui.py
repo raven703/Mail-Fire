@@ -23,6 +23,12 @@ def dlp_risk_band(risk):
     return "HIGH" if risk >= 70 else "MEDIUM" if risk >= 40 else "LOW"
 
 
+def risk_finding_row(finding):
+    labels = {"category": "Наследуется от категории", "individual": "Индивидуальный",
+              "detector": "Штатный риск детектора", "stored": "Сохранённый риск: нет точного происхождения"}
+    return {**finding, "risk_source_label": labels.get(finding.get("risk_source"), "Источник не сохранён")}
+
+
 def hit_categories(hit, names):
     return list(dict.fromkeys(
         finding.get("historical_category") or names.get(finding.get("category"))

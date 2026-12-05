@@ -128,3 +128,23 @@
 .dlp-category-risks { margin:8px 0; padding-inline-start:20px; }
 .dlp-prediction-details td { color:var(--muted); font-size:12px; }
 @media(max-width:640px) { .dlp-overview { grid-template-columns:1fr; } .dlp-risk-total { justify-items:start; } .dlp-kpis { grid-template-columns:1fr; } }
+
+/* Incident investigation uses the DLP layout and existing theme tokens. */
+.incident-investigation { margin-top:12px; }
+.incident-risk-reason,.incident-policy,.incident-mail-context { border:1px solid var(--border); border-radius:10px; padding:12px; background:var(--card); min-width:0; }
+.incident-risk-reason p { margin:5px 0 0; }
+.incident-policy-summary { cursor:pointer; padding:2px 0; }
+.incident-policy-summary > span:first-child { display:inline-block; max-width:80%; vertical-align:middle; overflow-wrap:anywhere; }
+.incident-policy-summary small { display:block; margin-top:4px; }
+.incident-policy-summary > .badge { float:right; }
+.incident-policy-body { margin-top:12px; clear:both; }
+.incident-mail-context { display:grid; gap:10px; }
+.incident-mail-context > .action-button { justify-self:start; }
+.incident-mail-facts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 24px; margin:0; }
+.incident-mail-facts dt { font-size:12px; color:var(--muted); margin:0 0 4px; }
+.incident-mail-facts dd { margin:0; overflow-wrap:anywhere; }
+.incident-mail-facts .recipient-list { margin:0; padding:0; min-height:0; display:block; }
+.incident-mail-facts .recipient-list p { margin:0 0 4px; padding:0; }
+.incident-attachment { padding:8px 0; border-top:1px solid var(--border); overflow-wrap:anywhere; }
+.incident-attachment small { display:block; }
+@media(max-width:640px) { .incident-mail-facts { grid-template-columns:1fr; } .incident-policy-summary > span:first-child { max-width:100%; } .incident-policy-summary > .badge { float:none; margin-top:6px; } }

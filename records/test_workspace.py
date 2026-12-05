@@ -4,6 +4,7 @@ from unittest.mock import patch
 from django.template.loader import render_to_string
 from django.test import RequestFactory, SimpleTestCase
 
+from records.incident_presentation import incident_overview
 from records.workspace import access, message_reader_headers, original_message, update_investigation
 
 
@@ -38,14 +39,32 @@ class WorkspaceTests(SimpleTestCase):
         self.assertEqual(audit.call_args.kwargs["details"]["before"]["status"], "NEW")
 
     def test_incident_template_hides_sensitive_findings(self):
+        attachment = SimpleNamespace(pk="attachment", name="private-attachment")
         incident = SimpleNamespace(
-            pk="incident", message_id="message", status="NEW", risk=70,
-            policy_hits=[{"name": "Policy", "findings": [{"excerpt": "sensitive-evidence"}]}],
+            pk="incident", message_id="message", status="NEW", risk=70, findings=[],
+            policy_hits=[{"name": "Policy", "active": True, "findings": [{"excerpt": "sensitive-evidence"}]}],
+            message=SimpleNamespace(content=SimpleNamespace(text="<script>email</script>", analysis={})),
         )
-        context = {"incident": incident, "perms": {"identity": {"view_originals": False}}}
-        self.assertNotIn("sensitive-evidence", render_to_string("records/incident.html", context))
+        context = {"incident": incident, "overview": incident_overview(incident),
+                   "processing": {"previous_evidence": True}, "incident_attachments": [attachment],
+                   "perms": {"identity": {"view_originals": False}}}
+        restricted = render_to_string("records/incident.html", context)
+        for value in ("sensitive-evidence", "private-attachment", "email"):
+            self.assertNotIn(value, restricted)
         context["perms"]["identity"]["view_originals"] = True
-        self.assertIn("sensitive-evidence", render_to_string("records/incident.html", context))
+        with patch("policy_engine.templatetags.evidence_history.AnalysisRevision.objects.filter") as revisions, \
+             patch("policy_engine.templatetags.evidence_history.CategoryRule.all_objects.filter"), \
+             patch("policy_engine.templatetags.evidence_history.Setting.objects.filter") as settings:
+            revisions.return_value.order_by.return_value = []
+            settings.return_value.first.return_value = None
+            incident.message.content_id = None
+            html = render_to_string("records/incident.html", context)
+        self.assertIn("sensitive-evidence", html)
+        self.assertIn("&lt;script&gt;email&lt;/script&gt;", html)
+        self.assertIn("private-attachment", html)
+        self.assertIn("Сохранённое совпадение", html)
+        self.assertNotIn("Сохранённое действующее совпадение", html)
+
     def test_reader_uses_date_header_not_receipt_timestamp(self):
         message = SimpleNamespace(sender="fallback@example.test", headers={
             "DATE": "Fri, 04 Dec 2026 17:30:00 +0300",

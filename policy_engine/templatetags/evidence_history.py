@@ -5,7 +5,7 @@ from django import template
 
 from app.evidence import ALIASES
 from policy_engine.models import AnalysisRevision, Evaluation
-from policy_engine.templatetags.dlp_ui import dlp_risk_band
+from policy_engine.templatetags.dlp_ui import dlp_risk_band, risk_finding_row
 from policy_engine.evidence_presentation import (
     combination_display, configuration_labels, exact_excerpt_parts,
     highlighted_body, method_label, prediction_display, score_text,
@@ -79,30 +79,32 @@ def historical_findings(context, findings):
     return result
 
 
+def current_policy_evaluation(message):
+    evaluation = (Evaluation.objects.filter(analysis__message=message)
+                  .select_related("analysis", "job").order_by("-job__created_at", "-created_at").first())
+    if evaluation is None or evaluation.analysis.results.get("content_id") != message.content_id:
+        return None
+    from pipeline.models import WorkItem
+    if WorkItem.objects.filter(kind="policy.evaluate", payload__message_id=message.pk,
+                               created_at__gt=evaluation.job.created_at).exclude(status__in=["DONE", "CANCELLED"]).exists():
+        return None
+    return evaluation
+
+
 @register.simple_tag(takes_context=True)
 def risk_diagnostics(context):
-    message = context.get('message')
-    request = context.get('request')
-    if message is None or request is None or not request.user.has_perm('identity.view_originals'):
+    message = context.get("message")
+    request = context.get("request")
+    if message is None or request is None or not request.user.has_perm("identity.view_originals"):
         return None
-    evaluation = Evaluation.objects.filter(analysis__message=message).order_by('-job__created_at', '-created_at').first()
+    evaluation = current_policy_evaluation(message)
     if evaluation is None:
-        return {'pending': True}
-    # Never present an old content revision as the decision for a new analysis.
-    if evaluation.analysis.results.get('content_id') != message.content_id:
-        return {'pending': True}
-    from pipeline.models import WorkItem
-    if WorkItem.objects.filter(kind='policy.evaluate', payload__message_id=message.pk,
-                               created_at__gt=evaluation.job.created_at).exclude(status__in=['DONE', 'CANCELLED']).exists():
-        return {'pending': True}
+        return {"pending": True}
     incident = Incident.objects.filter(message=message).first()
     rows = historical_findings(context, evaluation.risk_findings)
-    source_labels = {'category': 'Наследуется от категории', 'individual': 'Индивидуальный',
-                     'detector': 'Штатный риск детектора', 'stored': 'Сохранённый риск: нет точного происхождения'}
-    for row in rows:
-        row['risk_source_label'] = source_labels.get(row.get('risk_source'), 'Источник не сохранён')
-    return {'evaluation': evaluation, 'findings': rows, 'incident': incident,
-            'legacy': not evaluation.decisions, 'pending': False}
+    return {"evaluation": evaluation, "findings": [risk_finding_row(row) for row in rows],
+            "incident": incident, "legacy": not evaluation.decisions, "pending": False}
+
 
 def group_findings(findings, document_names=None):
     """Group only for display. Preserve every finding and historical rule revision."""
