@@ -1,0 +1,3 @@
+<article class="dlp-policy"><div class="dlp-policy-head"><strong>{{ row.name }}</strong>{% if row.active %}<span class="badge dlp-positive">Условия выполнены</span>{% else %}<span class="badge UNKNOWN">Историческое совпадение</span>{% endif %}</div>
+{% if perms.identity.view_originals %}<p class="muted">Основание: {{ row.categories|join:', '|default:'Категории не сохранены' }}</p>{% endif %}
+<p>Риск сохранённого совпадения: {{ row.risk }}/100 · <a href="{% url 'incident-detail' row.incident_id %}">Связанный инцидент</a></p></article>
