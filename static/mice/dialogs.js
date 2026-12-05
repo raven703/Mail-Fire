@@ -1,5 +1,16 @@
 (() => {
   document.addEventListener('click', event => {
+    const helpTrigger = event.target.closest('[data-page-help]');
+    if (helpTrigger) {
+      const dialog = document.getElementById(helpTrigger.dataset.pageHelp);
+      if (dialog && !dialog.open) {
+        dialog.addEventListener('close', () => {
+          if (helpTrigger.isConnected) helpTrigger.focus();
+        }, {once: true});
+        dialog.showModal();
+      }
+      return;
+    }
     if (event.target.closest('[data-category-help]')) {
       document.querySelector('[data-category-help-dialog]').showModal();
     }
