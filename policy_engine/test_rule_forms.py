@@ -69,6 +69,7 @@ class StructuredRuleTests(SimpleTestCase):
     def test_new_rule_offers_models_before_switching_kind_to_ml(self):
         from types import SimpleNamespace
         model = SimpleNamespace(name='Imported RuBERT', engine='rubert',
+                                artifact_sha256='a' * 64, category_id=None, active=True,
                                 metrics={'artifact_sha256': 'a' * 64})
         with patch('policy_engine.rule_forms.Reference.objects') as refs, \
              patch('policy_engine.rule_forms.MLModel.objects') as models:
