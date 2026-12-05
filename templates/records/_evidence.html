@@ -13,7 +13,7 @@
 <article class="evidence-card">
   <header><div><h3>{% if dlp %}{{ finding.historical_rule.title|default:finding.method_title|default:'Обнаруженный признак' }}{% else %}{{ finding.historical_category|default:finding.category|default:'Обнаруженный признак' }}{% endif %}</h3>
     <small>{% if dlp %}{{ finding.method_title }}{% else %}{{ finding.historical_rule.title|default:finding.method_title }}{% endif %} · Совпадений: {{ group.matches|length }}</small></div>
-    <span class="badge {% if group.risk >= 70 %}HIGH{% elif group.risk >= 40 %}MEDIUM{% else %}LOW{% endif %}">{% if dlp %}Исходный риск{% else %}Риск{% endif %} {{ group.risk }}</span>
+    <span class="badge {% if group.risk >= 70 %}HIGH{% elif group.risk >= 40 %}MEDIUM{% else %}LOW{% endif %}">{% if incident_evidence %}Сохранённый риск{% elif dlp %}Исходный риск{% else %}Риск{% endif %} {{ group.risk }}</span>
   </header>
   {% if finding.rule_deleted %}<span class="badge">Правило удалено</span>{% endif %}
   <div class="evidence-matches">
