@@ -203,17 +203,22 @@
       const priority = scope && scope.querySelector('[data-priority-fields]');
       const matchMode = scope && scope.querySelector('select[name$="match_mode"]');
       const activeCount = group.querySelector('[data-active-rule-count]');
-      group.querySelectorAll('.category-rule-form').forEach(details => {
-        const deleted = details.querySelector('[name$="-DELETE"]');
-        if (!deleted || !deleted.checked) return;
+      const hideDeleted = details => {
+        const checkbox = details.querySelector('[name$="-DELETE"]');
+        if (!checkbox || !checkbox.checked) return;
+        details.hidden = true;
         details.setAttribute('data-deleted', '');
         details.open = false;
-        details.querySelector('[data-undo-rule]').hidden = false;
-        details.querySelector('[data-delete-rule]').hidden = true;
-        details.querySelector('[data-edit-rule]').hidden = true;
-      });
+        // Submit the deletion flag and the existing row ID, but not invalid
+        // controls in a deleted rule. Preserve formset indices and TOTAL_FORMS.
+        details.querySelectorAll('[data-structured-rule] input, [data-structured-rule] select, [data-structured-rule] textarea').forEach(input => {
+          if (input === checkbox || input.type === 'hidden') return;
+          input.disabled = true;
+        });
+      };
+      group.querySelectorAll('.category-rule-form').forEach(hideDeleted);
       group.addEventListener('click', event => {
-        const action = event.target.closest('[data-delete-rule], [data-undo-rule], [data-edit-rule], [data-toggle-rule]');
+        const action = event.target.closest('[data-delete-rule], [data-edit-rule], [data-toggle-rule]');
         if (!action) return;
         event.preventDefault(); event.stopPropagation();
         const details = action.closest('.category-rule-form');
@@ -229,21 +234,10 @@
           details.open = !details.open;
         } else {
           const checkbox = details.querySelector('[name$="-DELETE"]');
-          const undo = action.hasAttribute('data-undo-rule');
           const title = details.querySelector('[data-rule-title]').textContent;
-          if (!undo && !window.confirm('Удалить правило «' + title + '»? Изменение применяется при сохранении категории.')) return;
-          checkbox.checked = !undo;
-          if (!undo && details.dataset.newRule) details.hidden = true;
-          details.toggleAttribute('data-deleted', !undo);
-          if (!undo) details.open = false;
-          details.querySelector('[data-undo-rule]').hidden = undo;
-          details.querySelector('[data-delete-rule]').hidden = !undo;
-          details.querySelector('[data-edit-rule]').hidden = !undo;
-          // Keep the formset index/ID but omit native validation for a tombstone.
-          details.querySelectorAll('[data-structured-rule] input, [data-structured-rule] select, [data-structured-rule] textarea').forEach(input => {
-            if (input === checkbox || input.type === 'hidden') return;
-            input.disabled = !undo;
-          });
+          if (!window.confirm('Удалить правило «' + title + '»? Изменение применяется при сохранении категории.')) return;
+          checkbox.checked = true;
+          hideDeleted(details);
           refresh();
         }
         if (panel) panel.scrollTop = top;
@@ -259,7 +253,8 @@
           const deleted = editor.querySelector('[name$="-DELETE"]');
           const enabled = editor.querySelector('[name$="-enabled"]');
           const live = !(deleted && deleted.checked);
-          const isActive = Boolean(live && enabled && enabled.checked);
+          if (!live) { hideDeleted(details); return; }
+          const isActive = Boolean(enabled && enabled.checked);
           const toggle = details.querySelector('[data-toggle-rule]');
           if (toggle) {
             toggle.hidden = !live;
@@ -316,7 +311,8 @@
               : 'Выберите два разных включённых правила. Отключённые или удалённые правила недоступны.';
           }
         }
-        button.disabled = Number(total.value) >= Number(group.dataset.ruleLimit || 30);
+        const liveCount = forms.filter(details => !details.hasAttribute('data-deleted')).length;
+        button.disabled = Number(total.value) >= Number(group.dataset.ruleLimit || 105) || liveCount >= Number(group.dataset.liveRuleLimit || 100);
       };
       group.addEventListener('input', refresh);
       group.addEventListener('change', refresh);
@@ -339,7 +335,7 @@
       }, true);
       button.addEventListener('click', () => {
         const index = Number(total.value);
-        if (index >= Number(group.dataset.ruleLimit || 30)) return;
+        if (button.disabled || index >= Number(group.dataset.ruleLimit || 105)) return;
         const template = group.querySelector('[data-empty-rule]');
         const fragment = template.content.cloneNode(true);
         fragment.querySelectorAll('*').forEach(element => {
@@ -569,7 +565,7 @@
         if (details) details.open = true;
       }, true);
       if (buttons.length) {
-        const error = group.querySelector('.errorlist');
+        const error = [...group.querySelectorAll('.errorlist')].find(item => !item.closest('[data-deleted]'));
         const errorPanel = error && error.closest('[role="tabpanel"]');
         activate(buttons.find(button => errorPanel && button.dataset.tab === errorPanel.id) || buttons[0]);
       }

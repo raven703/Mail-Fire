@@ -4,7 +4,7 @@ from unittest.mock import patch
 from django.template.loader import render_to_string
 from django.test import RequestFactory, SimpleTestCase
 
-from records.workspace import access, original_message, update_investigation
+from records.workspace import access, message_reader_headers, original_message, update_investigation
 
 
 class WorkspaceTests(SimpleTestCase):
@@ -46,3 +46,24 @@ class WorkspaceTests(SimpleTestCase):
         self.assertNotIn("sensitive-evidence", render_to_string("records/incident.html", context))
         context["perms"]["identity"]["view_originals"] = True
         self.assertIn("sensitive-evidence", render_to_string("records/incident.html", context))
+    def test_reader_uses_date_header_not_receipt_timestamp(self):
+        message = SimpleNamespace(sender="fallback@example.test", headers={
+            "DATE": "Fri, 04 Dec 2026 17:30:00 +0300",
+            "From": "Sender <sender@example.test>",
+            "To": ["one@example.test", "two@example.test"],
+            "Cc": "copy@example.test",
+        })
+        result = message_reader_headers(message)
+        self.assertEqual(result["sent"], "04.12.2026 17:30:00 (UTC+03:00)")
+        self.assertEqual(result["to"], "one@example.test, two@example.test")
+        self.assertEqual(result["cc"], "copy@example.test")
+        self.assertEqual(result["from"], "Sender <sender@example.test>")
+
+    def test_reader_handles_absent_and_invalid_dates(self):
+        message = SimpleNamespace(sender="fallback@example.test", headers={})
+        self.assertEqual(message_reader_headers(message)["sent"], "")
+        self.assertFalse(message_reader_headers(message)["date_invalid"])
+        message.headers = {"Date": "invalid"}
+        self.assertTrue(message_reader_headers(message)["date_invalid"])
+        message.headers = {"Date": "Fri, 04 Dec 2026 17:30:00 -0000"}
+        self.assertIn("часовой пояс не указан", message_reader_headers(message)["sent"])

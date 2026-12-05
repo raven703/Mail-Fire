@@ -1,5 +1,6 @@
+{% if related_message_id %}<input type="hidden" name="message_id" value="{{ related_message_id }}">{% endif %}
 {% include 'ui/input.html' with label='Поиск' name='q' value=query placeholder='Номер, тема, отправитель или политика' only %}
-{% if my_work %}<input type="hidden" name="scope" value="mine">{% else %}<label>Статус<select name="status"><option value="open"{% if selected_status == 'open' or 'status' not in request.GET %} selected{% endif %}>Открытые</option><option value="">Все</option>{% for key, title in statuses %}<option value="{{ key }}"{% if key == selected_status %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+{% if my_work %}<input type="hidden" name="scope" value="mine">{% else %}<label>Статус<select name="status"><option value="open"{% if selected_status == 'open' or not related_message_id and 'status' not in request.GET %} selected{% endif %}>Открытые</option><option value=""{% if related_message_id and not selected_status %} selected{% endif %}>Все</option>{% for key, title in statuses %}<option value="{{ key }}"{% if key == selected_status %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
 {% include 'ui/input.html' with label='Аналитик' name='assignee' value=selected_assignee placeholder='Все аналитики' list='incident-assignments' only %}
 {% endif %}
 {% include 'records/_incident_filters.html' with primary_only=True %}

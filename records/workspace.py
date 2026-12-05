@@ -1,5 +1,6 @@
 """Native analyst workspace and transactional investigation actions."""
 
+from email.utils import parsedate_to_datetime
 from uuid import uuid4
 
 from django import forms
@@ -101,13 +102,18 @@ def incidents(request):
     if error is not None:
         return error
     resolve_period(request)
+    related_message_id = request.GET.get("message_id", "").strip()
+    if related_message_id:
+        get_object_or_404(Message.objects.only("pk"), pk=related_message_id)
     my_work = request.GET.get("scope") == "mine"
     if my_work and not request.user.has_perm("identity.investigate"):
         return HttpResponseForbidden("Недостаточно прав")
     rows = Incident.objects.select_related("message", "assignee_ref", "policy", "event").defer(
         "message__headers", "message__error", "event__envelope", "findings",
     )
-    if not my_work:
+    if related_message_id:
+        rows = rows.filter(message_id=related_message_id)
+    elif not my_work:
         rows = filter_dates(rows, list_period(request.GET))
     query, status, assignee = (request.GET.get(key, "").strip()[:500] for key in ("q", "status", "assignee"))
     bands = {"high": Q(risk__gte=HIGH_RISK), "medium": Q(risk__gte=MEDIUM_RISK, risk__lt=HIGH_RISK),
@@ -136,7 +142,7 @@ def incidents(request):
         rows = rows.filter(criteria)
     if my_work:
         status, assignee = "open", "me"
-    if status == "open" or "status" not in request.GET:
+    if status == "open" or ("status" not in request.GET and not related_message_id):
         rows = rows.filter(status__in=OPEN_STATUSES)
     elif status:
         rows = rows.filter(status=status)
@@ -175,6 +181,7 @@ def incidents(request):
         row.sender_name = row.message.sender.split("@", 1)[0]
     return render(request, "records/incidents.html", {
         "page": page, "statuses": STATUS_LABELS.items(), "query": query, "my_work": my_work,
+        "related_message_id": related_message_id,
         "date_sort": date_sort(request.GET), "claim_notice": request.session.pop("incident_claim_notice", None),
         "claim_query": request.GET.urlencode(),
         "selected_status": status, "selected_assignee": assignee, "pagination_query": pagination_query(request.GET),
@@ -292,6 +299,39 @@ def incident_detail(request, incident_id):
     }, status=400 if request.method == "POST" else 200)
 
 
+def message_reader_headers(message):
+    """Use stored message headers, never receipt time as a sent timestamp."""
+    headers = message.headers if isinstance(message.headers, dict) else {}
+
+    def header(name):
+        for key, value in headers.items():
+            if str(key).casefold() == name:
+                if isinstance(value, str):
+                    return value.strip()
+                if isinstance(value, (list, tuple)):
+                    return ", ".join(item.strip() for item in value if isinstance(item, str) and item.strip())
+        return ""
+
+    date_header = header("date")
+    sent = ""
+    if date_header:
+        try:
+            stamp = parsedate_to_datetime(date_header)
+            sent = stamp.strftime("%d.%m.%Y %H:%M:%S")
+            offset = stamp.strftime("%z")
+            sent += " (UTC" + offset[:3] + ":" + offset[3:] + ")" if offset else " (часовой пояс не указан)"
+        except (ValueError, TypeError, OverflowError):
+            pass
+    return {
+        "from": header("from") or message.sender,
+        "to": header("to"),
+        "cc": header("cc"),
+        "bcc": header("bcc"),
+        "sent": sent,
+        "date_invalid": bool(date_header and not sent),
+    }
+
+
 @require_http_methods(["GET", "POST"])
 def message_detail(request, message_id):
     error = access(request, write=request.method == "POST")
@@ -339,6 +379,7 @@ def message_detail(request, message_id):
     return render(request, "records/message.html", {
         "processing": processing,
         "message": row, "events": MailEvent.objects.filter(message=row).order_by("created_at"),
+        "reader_headers": message_reader_headers(row) if request.user.has_perm("identity.view_originals") else {},
         "history": Audit.objects.filter(target=row.pk).order_by("-created_at")[:100],
         "incidents": Incident.objects.filter(message=row).select_related("policy").only(
             "id", "number", "risk", "status", "policy__name",

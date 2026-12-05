@@ -1,5 +1,6 @@
 """Message labeling, permissions and real supervised training on isolated test data."""
 import hashlib
+from datetime import timedelta
 from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest import skipUnless
@@ -7,11 +8,12 @@ from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from identity.models import User
 from records.message_training import save_message_example
 from records.model_management import corpus, queue_training, snapshot_hash, train_job
-from records.models import Audit, Blob, Category, Content, Incident, Message, MLModel, TrainingExample
+from records.models import Audit, Blob, Category, Content, Incident, MailEvent, Message, MLModel, TrainingExample
 
 
 class MessageTrainingTests(TestCase):
@@ -41,6 +43,53 @@ class MessageTrainingTests(TestCase):
         self.assertContains(response, 'class="editor-dialog editor-dialog-wide"')
         self.assertContains(response, 'name="action" value="training_example"')
         self.assertContains(response, "Разметка проверена аналитиком")
+
+    def test_reader_shows_headers_and_linked_incident_action(self):
+        self.message.subject = "Reader subject"
+        self.message.sender = "reader@example.test"
+        self.message.headers = {"Date": "Fri, 04 Dec 2026 17:30:00 +0300",
+                                "To": "receiver@example.test",
+                                "Cc": "copy@example.test"}
+        self.message.save()
+        response = self.client.get(self.url)
+        self.assertContains(response, "Связанные инциденты (0)")
+        self.assertContains(response, "message_id=" + self.message.pk)
+        self.assertContains(response, "04.12.2026 17:30:00 (UTC+03:00)")
+        self.assertContains(response, "receiver@example.test")
+        self.assertContains(response, '<dt>Получено</dt>')
+        self.assertContains(response, 'class="message-reader"')
+        reader = response.content.decode().split('<article class="message-reader"', 1)[1].split('</article>', 1)[0]
+        self.assertNotIn("copy@example.test", reader)
+        self.assertNotIn("<dt>Копия</dt>", reader)
+        self.assertContains(response, "copy@example.test")  # Still available in original headers.
+        self.assertLess(reader.index("<dt>От</dt>"), reader.index("<dt>Кому</dt>"))
+        self.assertLess(reader.index("<dt>Кому</dt>"), reader.index("<dt>Отправлено</dt>"))
+        self.assertLess(reader.index("<dt>Отправлено</dt>"), reader.index("<dt>Получено</dt>"))
+
+    def test_reader_preserves_originals_permission(self):
+        self.message.headers = {"From": "private-reader@example.test",
+                                "Date": "Fri, 04 Dec 2026 17:30:00 +0300"}
+        self.message.save()
+        self.user.originals = False
+        self.user.save()
+        response = self.client.get(self.url)
+        self.assertNotContains(response, "private-reader@example.test")
+        self.assertNotContains(response, "04.12.2026 17:30:00")
+        self.assertNotContains(response, 'class="message-reader"')
+        self.assertContains(response, "Связанные инциденты (0)")
+
+    def test_linked_incident_scope_ignores_global_period_and_default_open_status(self):
+        old = timezone.now() - timedelta(days=40)
+        event = MailEvent.objects.create(message=self.message, source="smtp", source_key="reader-event")
+        related = Incident.objects.create(message=self.message, event=event, status="CLOSED",
+                                          findings=[], created_at=old)
+        other_blob = Blob.objects.create(sha="c" * 64, data=b"other", size=5)
+        other_message = Message.objects.create(original_sha_ref=other_blob, format="eml")
+        other_event = MailEvent.objects.create(message=other_message, source="smtp", source_key="other-event")
+        Incident.objects.create(message=other_message, event=other_event, status="NEW", findings=[])
+        response = self.client.get(reverse("incidents-page"), {"message_id": self.message.pk, "range": "24"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([row.pk for row in response.context["page"]], [related.pk])
 
     def test_post_saves_reviewed_labels_without_incident_or_policy_evaluation(self):
         with patch("records.workspace.request_evaluation") as evaluate:
