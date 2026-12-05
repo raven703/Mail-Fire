@@ -1,10 +1,10 @@
 {% load evidence_history %}{% category_findings findings as categories %}
 <div class="evidence-list">
-{% for category in categories %}<section class="evidence-category"><h2>{{ category.name }}</h2><p>Методы: {{ category.method_labels|join:', ' }}</p>
+{% for category in categories %}<section class="evidence-category"><header class="dlp-category-head"><div><h2>{{ category.name }}</h2><small>Методы: {{ category.method_labels|join:', ' }}</small></div><span class="badge dlp-positive">Есть находки</span></header>
 {% for group in category.groups %}{% with finding=group.finding %}
 <article class="evidence-card">
-  <header><div><h3>{{ finding.historical_category|default:finding.category|default:'Обнаруженный признак' }}</h3>
-    <small>{{ finding.historical_rule.title|default:finding.method_title }} · Совпадений: {{ group.matches|length }}</small></div>
+  <header><div><h3>{{ finding.historical_rule.title|default:finding.method_title|default:'Обнаруженный признак' }}</h3>
+    <small>{{ finding.method_title }} · Совпадений: {{ group.matches|length }}</small></div>
     <span class="badge {% if group.risk >= 70 %}HIGH{% elif group.risk >= 40 %}MEDIUM{% else %}LOW{% endif %}">Риск {{ group.risk }}</span>
   </header>
   {% if finding.rule_deleted %}<span class="badge">Правило удалено</span>{% endif %}
@@ -15,6 +15,7 @@
       {% if match.excerpt_parts %}<p class="evidence-excerpt-label">{% if match.excerpt_has_exact %}Совпавший текст выделен{% else %}Фрагмент, использованный детектором{% endif %}</p><blockquote>{% for part in match.excerpt_parts %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</blockquote>{% endif %}
       {% if match.reason %}<p>{{ match.reason }}</p>{% endif %}
       {% if match.combination_display %}{% include 'records/_detector_decision.html' with decision=match.combination_display only %}{% endif %}
+      {% if match.confidence != None and match.threshold != None %}{% include 'records/_dlp_score.html' with score=match.confidence threshold=match.threshold score_text=match.display_confidence threshold_text=match.display_threshold only %}{% endif %}
       {% if match.model_sha256 %}<p>{{ match.method_title }}{% if match.threshold != None %} · Порог {{ match.display_threshold }}{% endif %}</p><details><summary>Версия ML-модели</summary><p>Модель: {{ match.model_id }} · SHA-256: {{ match.model_sha256 }}</p></details>{% endif %}
       {% if match.fragments %}<details><summary>Фрагменты, оценённые моделью ML</summary><p class="muted">Оценка относится к фрагменту целиком, а не к отдельным словам.</p>{% for fragment in match.fragments %}<p>{{ fragment.start }}–{{ fragment.end }} · {{ fragment.tokens }} токенов · Оценка {{ fragment.score }}</p><blockquote>{{ fragment.excerpt }}</blockquote>{% endfor %}</details>{% endif %}
       {% if match.source == 'semantic-reference' %}<p>Эталон: {{ match.reference_name }} · Косинусное сходство: {{ match.similarity_percent }}% · Порог: {{ match.semantic_threshold }}</p><details><summary>Совпадающий фрагмент эталона</summary><pre>{{ match.reference_excerpt }}</pre></details>{% endif %}
