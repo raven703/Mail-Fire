@@ -13,7 +13,7 @@ from django.utils import timezone
 from identity.models import User
 from records.message_training import save_message_example
 from records.model_management import corpus, queue_training, snapshot_hash, train_job
-from records.models import Audit, Blob, Category, Content, Incident, MailEvent, Message, MLModel, TrainingExample
+from records.models import Attachment, Audit, Blob, Category, Content, Incident, MailEvent, Message, MLModel, TrainingExample
 
 
 class MessageTrainingTests(TestCase):
@@ -56,15 +56,18 @@ class MessageTrainingTests(TestCase):
         self.assertContains(response, "message_id=" + self.message.pk)
         self.assertContains(response, "04.12.2026 17:30:00 (UTC+03:00)")
         self.assertContains(response, "receiver@example.test")
-        self.assertContains(response, '<dt>Получено</dt>')
+        self.assertContains(response, '<dt>Получено:</dt>')
         self.assertContains(response, 'class="message-reader"')
         reader = response.content.decode().split('<article class="message-reader"', 1)[1].split('</article>', 1)[0]
         self.assertNotIn("copy@example.test", reader)
         self.assertNotIn("<dt>Копия</dt>", reader)
         self.assertContains(response, "copy@example.test")  # Still available in original headers.
-        self.assertLess(reader.index("<dt>От</dt>"), reader.index("<dt>Кому</dt>"))
-        self.assertLess(reader.index("<dt>Кому</dt>"), reader.index("<dt>Отправлено</dt>"))
-        self.assertLess(reader.index("<dt>Отправлено</dt>"), reader.index("<dt>Получено</dt>"))
+        self.assertIn('Тема: Reader subject</h2>', reader)
+        self.assertNotIn('Текст письма</h3>', reader)
+        self.assertEqual(reader.count('class="message-reader-field message-reader-address"'), 2)
+        self.assertLess(reader.index("<dt>От:</dt>"), reader.index("<dt>Кому:</dt>"))
+        self.assertLess(reader.index("<dt>Кому:</dt>"), reader.index("<dt>Отправлено:</dt>"))
+        self.assertLess(reader.index("<dt>Отправлено:</dt>"), reader.index("<dt>Получено:</dt>"))
 
     def test_reader_preserves_originals_permission(self):
         self.message.headers = {"From": "private-reader@example.test",
@@ -77,6 +80,23 @@ class MessageTrainingTests(TestCase):
         self.assertNotContains(response, "04.12.2026 17:30:00")
         self.assertNotContains(response, 'class="message-reader"')
         self.assertContains(response, "Связанные инциденты (0)")
+
+    def test_reader_attachments_and_escaped_body_follow_reference_layout(self):
+        self.message.subject = '<script>alert("subject")</script>'
+        self.message.save()
+        self.message.content.text = 'Добрый день!\n\n<script>alert("body")</script>'
+        self.message.content.save()
+        Attachment.objects.create(message=self.message, blob_sha_ref=self.message.original_sha_ref,
+                                  name="Договор.pdf", mime="application/pdf", status="READY")
+        response = self.client.get(self.url)
+        reader = response.content.decode().split('<article class="message-reader"', 1)[1].split('</article>', 1)[0]
+        self.assertIn('Тема: &lt;script&gt;', reader)
+        self.assertIn('<dt>Вложения:</dt>', reader)
+        self.assertIn('Договор.pdf</li>', reader)
+        self.assertIn('Добрый день!\n\n&lt;script&gt;', reader)
+        self.assertNotIn('<script>', reader)
+        self.assertLess(reader.index('message-reader-subject'), reader.index('message-reader-headers'))
+        self.assertLess(reader.index('<dt>Вложения:</dt>'), reader.index('mail-text message-reader-body'))
 
     def test_linked_incident_scope_ignores_global_period_and_default_open_status(self):
         old = timezone.now() - timedelta(days=40)

@@ -11,16 +11,15 @@
   <section role="tabpanel" id="message-content" aria-labelledby="tab-content">
     {% if perms.identity.view_originals %}
     <article class="message-reader" aria-label="Содержимое письма">
-      <h2 class="message-reader-subject">{{ message.subject|default:'Без темы' }}</h2>
+      <h2 class="message-reader-subject">Тема: {{ message.subject|default:'Без темы' }}</h2>
       <dl class="message-reader-headers">
-        <dt>От</dt><dd>{{ reader_headers.from|default:'Не указан' }}</dd>
-        {% if reader_headers.to %}<dt>Кому</dt><dd>{{ reader_headers.to }}</dd>{% else %}<dt>Адресаты</dt><dd>{{ message.recipients|join:', '|default:'Не указаны' }}</dd>{% endif %}
-        <dt>Отправлено</dt><dd>{% if reader_headers.sent %}{{ reader_headers.sent }}{% elif reader_headers.date_invalid %}Дата в заголовке не распознана{% else %}Не указано в письме{% endif %}</dd>
-        <dt>Получено</dt><dd>{{ message.created_at|date:'d.m.Y H:i:s' }}</dd>
-        {% if reader_headers.bcc %}<dt>Скрытая копия</dt><dd class="message-reader-wide">{{ reader_headers.bcc }}</dd>{% endif %}
-        {% if attachments %}<dt>Вложения ({{ attachments|length }})</dt><dd class="message-reader-wide"><ul class="message-reader-attachments">{% for attachment in attachments %}<li>{{ attachment.name }}</li>{% endfor %}</ul></dd>{% endif %}
+        <div class="message-reader-field message-reader-address"><dt>От:</dt><dd>{{ reader_headers.from|default:'Не указан' }}</dd></div>
+        <div class="message-reader-field message-reader-address"><dt>Кому:</dt><dd>{% if reader_headers.to %}{{ reader_headers.to }}{% else %}{{ message.recipients|join:', '|default:'Не указаны' }}{% endif %}</dd></div>
+        <div class="message-reader-field"><dt>Отправлено:</dt><dd>{% if reader_headers.sent %}{{ reader_headers.sent }}{% elif reader_headers.date_invalid %}Дата в заголовке не распознана{% else %}Не указано в письме{% endif %}</dd></div>
+        <div class="message-reader-field"><dt>Получено:</dt><dd>{{ message.created_at|date:'d.m.Y H:i:s' }}</dd></div>
+        {% if reader_headers.bcc %}<div class="message-reader-field message-reader-wide"><dt>Скрытая копия:</dt><dd>{{ reader_headers.bcc }}</dd></div>{% endif %}
+        {% if attachments %}<div class="message-reader-field message-reader-wide"><dt>Вложения:</dt><dd><ul class="message-reader-attachments">{% for attachment in attachments %}<li><svg class="message-reader-file-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h6"/></svg>{{ attachment.name }}</li>{% endfor %}</ul></dd></div>{% endif %}
       </dl>
-      <h3 class="message-reader-body-label">Текст письма</h3>
       {% message_highlights message.content.text message.content.analysis as body_parts %}<pre class="mail-text message-reader-body">{% for part in body_parts %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% empty %}Содержимое ещё не извлечено{% endfor %}</pre>
     </article>
     {% else %}<p class="muted">Требуется доступ к оригиналам.</p>{% endif %}
