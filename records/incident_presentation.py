@@ -10,6 +10,8 @@ def incident_overview(incident):
         covered.update(evidence_key(finding) for finding in findings)
         row = dict(hit)
         row["findings"] = findings
+        row["risk_findings"] = [risk_display(finding) for finding in findings
+                                if "risk_source" in finding or "category_risk" in finding]
         (active if hit.get("active") is True else historical).append(row)
     for rows in (active, historical):
         rows.sort(key=lambda hit: hit.get("risk") if isinstance(hit.get("risk"), int) else -1, reverse=True)
@@ -30,3 +32,9 @@ def incident_overview(incident):
 
 def evidence_key(finding):
     return json.dumps(finding, ensure_ascii=False, sort_keys=True)
+
+
+def risk_display(finding):
+    labels = {"category": "Наследуется от категории", "individual": "Индивидуальный",
+              "detector": "Штатный риск детектора", "stored": "Сохранённый риск: нет точного происхождения"}
+    return {**finding, "risk_source_label": labels.get(finding.get("risk_source"), "Источник не сохранён")}
