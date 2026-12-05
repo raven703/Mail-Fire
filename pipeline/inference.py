@@ -54,7 +54,7 @@ def route(message, key, *, after_semantic=False, after_horizon=False):
                     continue
                 InferenceArtifact.objects.get_or_create(pk=sha, defaults={"data": data})
                 model_snapshots.append({"id": row.pk, "engine": row.engine, "category_id": row.category_id, 'active': row.active,
-                                        "metrics": row.metrics, "sha256": sha})
+                                        "metrics": row.metrics, "sha256": sha, "eligible": row.eligible})
         snapshot = {
             "models": model_snapshots,
             "settings": {row.pk: row.value for row in Setting.objects.filter(pk__in=["llm_analyzer", "normalizer"])},
@@ -101,7 +101,8 @@ def run(job):
                     errors.append({"model_id": metadata["id"], "error": "snapshot_artifact_unavailable"})
                     continue
                 models.append(SimpleNamespace(id=metadata["id"], engine=metadata["engine"], active=metadata.get('active', True),
-                                              category_id=metadata["category_id"], metrics=metadata["metrics"], artifact=bytes(row.data)))
+                                              category_id=metadata["category_id"], metrics=metadata["metrics"],
+                                              eligible=metadata.get('eligible', True), artifact=bytes(row.data)))
             from pipeline.semantic_detection import documents
             for identifier, filename, document_text in documents(source, job.payload['message_id']):
                 if snapshot.get('ml_rules'):

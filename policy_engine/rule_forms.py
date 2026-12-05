@@ -16,8 +16,11 @@ class StructuredRuleForm(forms.ModelForm):
     pattern = forms.CharField(required=False, label="Безопасный Regex", max_length=120)
     reference_ids = forms.MultipleChoiceField(required=False, label="Эталонные документы", widget=forms.CheckboxSelectMultiple)
     min_similarity = forms.FloatField(required=False, initial=.8, min_value=.5, max_value=1, label="Минимальное сходство")
-    min_confidence = forms.FloatField(required=False, initial=.7, min_value=0, max_value=1, label="Минимальная уверенность ML")
-    model_sha256 = forms.ChoiceField(required=False, label='Обученная модель (точный SHA-256)')
+    min_confidence = forms.FloatField(required=False, min_value=0, max_value=1, label="Порог уверенности (можно изменить вручную)")
+    model_sha256 = forms.ChoiceField(required=False, label='Режим выбора ML-модели')
+    model_thresholds = forms.BooleanField(required=False, initial=True,
+        label='Использовать индивидуальные пороги активных моделей',
+        help_text='У существующего правила сохранён дополнительный порог. Включение этой настройки явно заменит его порогами моделей.')
     configure_context = forms.BooleanField(required=False,
         label='Настроить разбиение текста (иначе — один вход с обрезкой до лимита модели)',
         widget=forms.CheckboxInput(attrs={'title':
@@ -51,15 +54,22 @@ class StructuredRuleForm(forms.ModelForm):
         config = self.instance.config or {}
         import hashlib
         self._models = {}
-        choices = [('', 'Активные модели категории (прежнее поведение)')]
+        choices = [('', 'Автоматически — активные модели категории')]
+        thresholds = {}
         # New rows can switch to ML client-side without another server render.
         model_rows = MLModel.objects.defer('artifact').order_by('name', 'pk')
         for model in model_rows:
             sha = model.metrics.get('artifact_sha256') or hashlib.sha256(bytes(model.artifact)).hexdigest()
             self._models[sha] = model
-            choices.append((sha, f'{model.name} / {model.engine} / {sha[:12]}'))
+            choices.append((sha, f'Конкретная обученная модель: {model.name} / {model.engine} / {sha[:12]}'))
+            thresholds[sha] = self.model_threshold(model)
         self.fields['model_sha256'].choices = choices
+        import json
+        self.fields['model_sha256'].widget.attrs['data-model-thresholds'] = json.dumps(thresholds)
         self.initial['model_sha256'] = config.get('model_sha256', '')
+        self.initial['model_thresholds'] = config.get('model_thresholds', not bool(self.instance.pk))
+        if self.instance.pk and not config.get('model_thresholds'):
+            self.initial['min_confidence'] = config.get('min_confidence', .7)
         self.initial['configure_context'] = 'context' in config
         self.initial.update(config.get('context', {}))
         self.initial['ml_aggregation'] = config.get('context', {}).get('aggregation', 'max')
@@ -79,6 +89,11 @@ class StructuredRuleForm(forms.ModelForm):
             self.fields[f"term_{index}_required"] = forms.BooleanField(required=False, initial=term.get("required", False), label="Обязательный")
         self.term_rows = [(self[f"term_{i}_text"], self[f"term_{i}_weight"], self[f"term_{i}_required"]) for i in range(30)]
 
+    def model_threshold(self, model):
+        if model.engine == 'tfidf':
+            return dict(zip(model.metrics.get('labels', []), model.metrics.get('thresholds', []))).get(self.instance.category_id)
+        return model.metrics.get('threshold')
+
     def clean(self):
         values = super().clean()
         if self.errors:
@@ -96,8 +111,16 @@ class StructuredRuleForm(forms.ModelForm):
         elif kind == "reference":
             config.update(reference_ids=values.get("reference_ids", []), min_similarity=values.get("min_similarity") if values.get("min_similarity") is not None else .8)
         elif kind == "ml":
-            config["min_confidence"] = values.get("min_confidence") if values.get("min_confidence") is not None else .7
             sha = values.get('model_sha256')
+            if not sha and values.get('model_thresholds'):
+                config['model_thresholds'] = True
+            else:
+                threshold = values.get('min_confidence')
+                if threshold is None and sha:
+                    threshold = self.model_threshold(self._models[sha])
+                    if threshold is None:
+                        raise forms.ValidationError('Порог модели для категории неизвестен; укажите его явно.')
+                config['min_confidence'] = threshold if threshold is not None else .7
             if sha:
                 selected = self._models[sha]
                 if self.instance.category_id and selected.category_id not in (None, self.instance.category_id):
@@ -134,7 +157,7 @@ class StructuredRuleForm(forms.ModelForm):
                 if kind == 'ml':
                     # Explicitly clearing a selected model/context must not leave
                     # obsolete keys behind through the legacy preservation merge.
-                    for key in ('model_sha256', 'context'):
+                    for key in ('model_sha256', 'context', 'min_confidence', 'model_thresholds'):
                         if key not in validated:
                             updated.pop(key, None)
                 self.instance.config = updated

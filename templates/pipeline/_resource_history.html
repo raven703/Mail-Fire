@@ -1,6 +1,41 @@
 <section aria-labelledby="resources-title" class="resource-page">
   <h2 id="resources-title">Ресурсы MICE</h2>
   <p class="muted">Мониторинг отдельных сервисов. Значения CPU и памяти относятся к контейнеру, а не ко всему серверу. Обновляется каждые 30 секунд.</p>
+  <h3>Контейнеры MICE</h3>
+  <p class="muted">Docker health и точный статус контейнера недоступны при текущей изоляции. Ниже — состояние замеров и проверок приложения, не Docker health. Отсутствие данных не означает остановку; опциональный сервис может быть не запущен.</p>
+  {% for group in resource_overview.groups %}
+  <section aria-label="Карточки: {{ group.title }}">
+    <h4>{{ group.title }}</h4>
+    <div class="container-cards">
+      {% for item in group.services %}
+      <article class="container-card resource-{{ item.severity }}{% if item.oom_warning %} container-oom{% endif %}">
+        <header><strong>{{ item.service }}</strong><span class="resource-state-{{ item.severity }}">{{ item.label }}</span></header>
+        <p class="muted">{{ item.name }}</p>
+        {% with sample=item.latest %}
+        {% if sample %}
+        <small class="muted">Экземпляр: {{ sample.instance }}</small>
+        {% if item.state != 'stale' and item.state != 'completed' %}
+        <p class="container-value"><span>CPU</span><strong>{{ sample.cpu|default_if_none:'—' }}{% if sample.cpu is not None %}%{% endif %}</strong></p>
+        {% if sample.cpu is not None %}<progress class="cpu-meter" max="100" value="{{ sample.cpu_bar|stringformat:'.1f' }}" aria-label="CPU {{ item.service }}"></progress>{% endif %}
+        <small class="muted">100% = {% if sample.cpu_cores %}квота {{ sample.cpu_cores }} ядра{% else %}одно ядро (квота неизвестна или отсутствует){% endif %}</small>
+        <p class="container-value"><span>RAM</span><strong>{% if sample.ram_used is not None %}{{ sample.ram_used|filesizeformat }}{% else %}—{% endif %} / {% if sample.ram_total is not None %}{{ sample.ram_total|filesizeformat }}{% else %}лимит неизвестен / не задан{% endif %}</strong></p>
+        {% if sample.ram_percent is not None %}<progress class="ram-meter {% if sample.ram_percent >= 90 %}meter-critical{% elif sample.ram_percent >= 75 %}meter-warning{% endif %}" max="100" value="{{ sample.ram_bar|stringformat:'.1f' }}" aria-label="RAM {{ item.service }}"></progress><small>{{ sample.ram_percent }}% RAM</small>{% endif %}
+        {% else %}<p class="muted">Текущая нагрузка неизвестна. Ниже сохранён последний замер.</p>{% endif %}
+        <p>Пик RAM: {% if sample.ram_peak is not None %}{{ sample.ram_peak|filesizeformat }}{% else %}нет данных{% endif %}</p>
+        <p>OOM: {{ sample.oom|default_if_none:'нет данных' }} · OOM Kill: {{ sample.oom_kill|default_if_none:'нет данных' }}</p>
+        <small>Наблюдалось за историю: OOM {{ sample.oom_observed|default_if_none:'—' }} / Kill {{ sample.oom_kill_observed|default_if_none:'—' }}</small>
+        {% if sample.oom_last_at %}<p class="oom-alert">Последнее обнаружение OOM: {{ sample.oom_last_at|date:'d.m.Y H:i:s' }}</p>{% endif %}
+        <p class="muted">Замер: {{ sample.created_at|date:'d.m.Y H:i:s' }}</p>
+        {% else %}<p class="muted">Нет замеров. Работа и доступность неизвестны.</p>{% endif %}
+        {% endwith %}
+        {% if item.reason %}<p>{{ item.reason }}</p>{% endif %}
+        <a href="#resource-{{ item.service }}" data-resource-diagnostic>Подробная история</a>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+  <p class="muted">OOM — счётчики cgroup, не число остановок контейнера. Время — обнаружение при опросе, не точное время события. События между опросами могут быть потеряны при удалении cgroup. В cgroups v1 OOM может быть недоступен; memory.failcnt не считается OOM Kill. История замеров хранится 7 дней, наблюдаемые итоги переносятся между последовательными замерами.</p>
   <div class="resource-overview" aria-label="Сводка мониторинга">
     <article><span>Всего компонентов</span><strong>{{ resource_overview.counts.total }}</strong></article>
     <article><span>С актуальными замерами</span><strong>{{ resource_overview.counts.measured }}</strong></article>
@@ -19,7 +54,7 @@
       <details class="resource-item resource-{{ item.severity }}" id="resource-{{ item.service }}" data-resource-details>
         <summary>
           <span class="resource-name">{{ item.name }} <small>{{ item.service }}</small></span>
-          <span class="resource-state resource-state-{{ item.severity }}">{{ item.label }}{% if item.severity == 'warning' and item.state != 'degraded' %} · высокая нагрузка{% endif %}</span>
+          <span class="resource-state resource-state-{{ item.severity }}">{{ item.label }}{% if item.oom_warning %} · OOM{% elif item.severity == 'warning' and item.state != 'degraded' %} · высокая нагрузка{% endif %}</span>
           <span class="resource-quick">{% if item.latest %}CPU: {% if item.latest.cpu is not None %}{{ item.latest.cpu }}%{% else %}—{% endif %} · RAM: {% if item.latest.ram_used is not None %}{{ item.latest.ram_used|filesizeformat }}{% else %}—{% endif %}{% else %}Нет данных{% endif %}</span>
         </summary>
         <div class="resource-detail">
@@ -37,8 +72,8 @@
           {% else %}<p class="muted">Данные GPU отсутствуют или недоступны для этого сервиса.</p>{% endif %}
           <div class="ui-table-scroll" role="region" aria-label="История замеров {{ item.name }}" tabindex="0">
             <table class="ui-data-table"><caption>Последние {{ item.rows|length }} замеров (не весь архив)</caption>
-              <thead><tr><th>Время</th><th>CPU</th><th>RAM</th><th>Свободно на диске</th></tr></thead>
-              <tbody>{% for row in item.rows %}<tr><td>{{ row.created_at|date:'d.m.Y H:i:s' }}</td><td>{% if row.cpu is not None %}{{ row.cpu }}%{% else %}—{% endif %}</td><td>{% if row.ram_used is not None %}{{ row.ram_used|filesizeformat }}{% else %}—{% endif %}</td><td>{% if row.disk_free is not None %}{{ row.disk_free|filesizeformat }}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
+              <thead><tr><th>Время</th><th>CPU</th><th>RAM</th><th>Свободно на диске</th><th>OOM / Kill</th></tr></thead>
+              <tbody>{% for row in item.rows %}<tr><td>{{ row.created_at|date:'d.m.Y H:i:s' }}</td><td>{% if row.cpu is not None %}{{ row.cpu }}%{% else %}—{% endif %}</td><td>{% if row.ram_used is not None %}{{ row.ram_used|filesizeformat }}{% else %}—{% endif %}</td><td>{% if row.disk_free is not None %}{{ row.disk_free|filesizeformat }}{% else %}—{% endif %}</td><td>{{ row.oom|default_if_none:'—' }} / {{ row.oom_kill|default_if_none:'—' }}</td></tr>{% endfor %}</tbody>
             </table>
           </div>
           <p class="muted">Показатели диска могут повторяться у контейнеров, использующих одну файловую систему; они не суммируются.</p>

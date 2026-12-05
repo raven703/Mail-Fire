@@ -163,6 +163,29 @@
       editor.addEventListener('input', summary);
       editor.addEventListener('change', summary);
       summary();
+      const mlModel = editor.querySelector('[name$="model_sha256"]');
+      const mlThreshold = editor.querySelector('[name$="min_confidence"]');
+      const modelThresholds = editor.querySelector('[name$="model_thresholds"]');
+      const splitting = editor.querySelector('[name$="configure_context"]');
+      const updateML = () => {
+        if (!mlModel) return;
+        const explicit = Boolean(mlModel.value);
+        editor.querySelector('[data-ml-auto-thresholds]').hidden = explicit;
+        editor.querySelector('[data-ml-threshold]').hidden = !explicit && modelThresholds.checked;
+        editor.querySelector('[data-ml-context]').hidden = !explicit;
+        editor.querySelector('[data-ml-context-options]').hidden = !splitting.checked;
+      };
+      if (mlModel) {
+        mlModel.addEventListener('change', () => {
+          const threshold = JSON.parse(mlModel.dataset.modelThresholds || '{}')[mlModel.value];
+          mlThreshold.value = threshold ?? '';
+          if (!mlModel.value) { modelThresholds.checked = true; splitting.checked = false; }
+          updateML();
+        });
+        modelThresholds.addEventListener('change', updateML);
+        splitting.addEventListener('change', updateML);
+        updateML();
+      }
       const update = () => {
         editor.querySelectorAll('[data-rule-kind]').forEach(panel => panel.hidden = panel.dataset.ruleKind !== kind.value);
         editor.querySelector('[data-flexible-terms]').hidden = mode.value !== 'flexible';

@@ -37,7 +37,11 @@ def validate_config(kind, config):
             raise ValueError("Выберите уникальные эталоны (1–20)")
         return {"reference_ids": sorted(ids), "min_similarity": number("min_similarity", 0.8, 0.5, 1), "exclude_phrases": excludes}
     if kind == "ml":
-        result = {"min_confidence": number("min_confidence", 0.7, 0, 1), "exclude_phrases": excludes}
+        result = {"exclude_phrases": excludes}
+        if config.get('model_thresholds') is True and not config.get('model_sha256'):
+            result['model_thresholds'] = True
+        else:
+            result['min_confidence'] = number("min_confidence", 0.7, 0, 1)
         if config.get('model_sha256'):
             import re
             if not isinstance(config['model_sha256'], str) or not re.fullmatch('[0-9a-f]{64}', config['model_sha256']):

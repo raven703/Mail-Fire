@@ -12,13 +12,18 @@ sample() {
     if [ -r /sys/fs/cgroup/cgroup.controllers ]; then
         awk '$1 == "usage_usec" {print "cpu_usec", $2}' /sys/fs/cgroup/cpu.stat 2>/dev/null
         awk '{print "cpu_quota", $1; print "cpu_period", $2}' /sys/fs/cgroup/cpu.max 2>/dev/null
-        for field in memory.current memory.max memory.swap.current pids.current pids.max
+        printf 'cgroup_version 2\n'
+        awk '$1 == "oom" || $1 == "oom_kill" {print "memory." $1, $2}' /sys/fs/cgroup/memory.events 2>/dev/null
+        for field in memory.current memory.max memory.peak memory.swap.current pids.current pids.max
         do
             if IFS= read -r value < "/sys/fs/cgroup/$field"; then
                 printf '%s %s\n' "$field" "$value"
             fi
         done 2>/dev/null
     else
+        printf 'cgroup_version 1\n'
+        awk '$1 == "oom_kill" {print "memory.oom_kill", $2}' /sys/fs/cgroup/memory/memory.oom_control 2>/dev/null
+        awk '{print "memory.peak", $1}' /sys/fs/cgroup/memory/memory.max_usage_in_bytes 2>/dev/null
         awk '{printf "cpu_usec %.0f\n", $1 / 1000}' /sys/fs/cgroup/cpuacct/cpuacct.usage 2>/dev/null
         awk '{print "cpu_quota", $1}' /sys/fs/cgroup/cpu/cpu.cfs_quota_us 2>/dev/null
         awk '{print "cpu_period", $1}' /sys/fs/cgroup/cpu/cpu.cfs_period_us 2>/dev/null

@@ -4,10 +4,91 @@ from types import SimpleNamespace
 from django.test import SimpleTestCase
 
 from pipeline.resource_history import resource_history, resource_overview
-from pipeline.resources import cpu_usage, decode_probe
+from pipeline.resources import SERVICES, cpu_usage, decode_probe, memory_events
 
 
 class ResourceProbeTests(SimpleTestCase):
+    def test_memory_event_deltas_resets_instances_and_unavailable(self):
+        def sample(at, kills, instance='one', previous=None):
+            return memory_events({'sample_at': at, 'instance': instance, 'oom': kills,
+                                  'oom_kill': kills}, previous)
+        first = sample(10, 2)
+        self.assertEqual(first['oom_kill_observed'], 2)
+        repeated = sample(20, 2, previous=first)
+        self.assertEqual(repeated['oom_kill_delta'], 0)
+        self.assertEqual(repeated['oom_kill_last_at'], 10)
+        increased = sample(30, 3, previous=repeated)
+        reset = sample(40, 1, previous=increased)
+        restarted = sample(50, 1, instance='two', previous=reset)
+        self.assertEqual(restarted['oom_kill_observed'], 5)
+        missing = sample(60, None, instance='two', previous=restarted)
+        self.assertIsNone(missing['oom_kill_delta'])
+        self.assertEqual(missing['oom_kill_last_at'], 50)
+        restored = sample(70, 1, instance='two', previous=missing)
+        self.assertEqual(restored['oom_kill_delta'], 0)
+        self.assertEqual(restored['oom_kill_observed'], 5)
+
+    def test_v1_v2_optional_counters(self):
+        now = datetime.now(timezone.utc)
+        v2 = decode_probe(self.probe(now, extra='cgroup_version 2\nmemory.oom 2\nmemory.oom_kill 1\nmemory.peak 4096\n'), now)[1]
+        self.assertEqual((v2['oom'], v2['oom_kill'], v2['ram_peak']), (2, 1, 4096))
+        v1 = decode_probe(self.probe(now, extra='cgroup_version 1\nmemory.failcnt 88\nmemory.peak 8192\n'), now)[1]
+        self.assertIsNone(v1['oom_kill'])
+        self.assertIsNone(v1['oom'])
+        self.assertEqual(v1['ram_peak'], 8192)
+
+    def test_shell_probe_on_v1_and_v2_filesystems(self):
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        source = Path(__file__).resolve().parents[1].joinpath('scripts/native_resource_probe.sh').read_text()
+        now = datetime.now(timezone.utc)
+        for version in (1, 2):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fields = ({'cgroup.controllers': 'memory cpu', 'memory.events': 'oom 4\noom_kill 2\n',
+                           'memory.peak': '4096\n'} if version == 2 else
+                          {'memory/memory.oom_control': 'under_oom 0\noom_kill 2\n',
+                           'memory/memory.failcnt': '99\n', 'memory/memory.max_usage_in_bytes': '8192\n'})
+                for name, value in fields.items():
+                    path = root / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(value)
+                script = root / 'probe.sh'
+                script.write_text(source.replace('/sys/fs/cgroup', str(root)))
+                output = subprocess.run(['sh', str(script)], capture_output=True, check=True, timeout=5).stdout
+                values = decode_probe(output, now)[1]
+                self.assertEqual(values['oom_kill'], 2)
+                self.assertEqual(values['oom'], 4 if version == 2 else None)
+                self.assertEqual(values['ram_peak'], 4096 if version == 2 else 8192)
+
+    def test_oom_live_container_and_missing_cards_render(self):
+        from django.template.loader import render_to_string
+        now = datetime.now(timezone.utc)
+        values = memory_events(decode_probe(self.probe(now, extra='memory.oom_kill 1\n'), now)[1])
+        rows = resource_history([SimpleNamespace(service='analysis', created_at=now, values=values)],
+                                now=now, expected=('analysis', 'smtp'))
+        analysis = next(row for row in rows if row['service'] == 'analysis')
+        self.assertEqual(analysis['state'], 'running')
+        self.assertTrue(analysis['oom_warning'])
+        html = render_to_string('pipeline/_resource_history.html', {'resource_overview': resource_overview(rows)})
+        self.assertIn('container-oom', html)
+        self.assertIn('OOM Kill: 1', html)
+        self.assertIn('Docker health', html)
+        self.assertIn('Работа и доступность неизвестны', html)
+
+    def test_all_compose_service_names_are_covered(self):
+        self.assertTrue({'ocr-surya', 'ocr-surya-gateway', 'smtp', 'migrate', 'neural-training'} <= set(SERVICES))
+
+    def test_stale_and_completed_are_not_reported_as_stopped(self):
+        now = datetime.now(timezone.utc)
+        samples = [SimpleNamespace(service=name, created_at=now-timedelta(minutes=5),
+                    values={'sample_at': int(now.timestamp())-300, 'state': state})
+                   for name, state in [('web', 'running'), ('migrate', 'completed')]]
+        rows = {r['service']: r for r in resource_history(samples, now=now)}
+        self.assertEqual(rows['web']['state'], 'stale')
+        self.assertEqual(rows['migrate']['state'], 'completed')
+
     def test_history_keeps_services_separate_and_bounds_series(self):
         samples = [SimpleNamespace(service="parser", created_at=i,
                                    values={"cpu_percent": 10, "ram_used": 25, "ram_total": 100})

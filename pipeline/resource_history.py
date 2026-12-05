@@ -1,5 +1,6 @@
 """Bounded service resource history and operator-friendly presentation data."""
 from collections import defaultdict
+from datetime import UTC, datetime
 
 from django.db.models import F, Window
 from django.db.models.functions import RowNumber
@@ -21,7 +22,7 @@ STATE_LABELS = {
 RESOURCE_GROUPS = (
     ("infrastructure", "Инфраструктура", ("db", "rabbitmq", "web", "frontend", "smtp", "publisher")),
     ("mail", "Обработка писем", ("ingestion", "analysis", "detection", "policy", "notifications", "directory-import")),
-    ("documents", "Документы и OCR", ("parser", "ocr-parser", "converter", "extraction", "ocr")),
+    ("documents", "Документы и OCR", ("parser", "ocr-parser", "converter", "extraction", "ocr", "ocr-surya", "ocr-surya-gateway")),
     ("models", "Модели и обучение", ("ml", "llm", "semantic", "neural", "training", "neural-training")),
     ("service", "Служебные процессы", ("beat", "maintenance", "migrate")),
 )
@@ -38,6 +39,7 @@ SERVICE_LABELS = {
     "neural": "Нейросетевой анализ", "training": "Обучение моделей",
     "neural-training": "Обучение нейросетей", "beat": "Планировщик",
     "maintenance": "Обслуживание", "migrate": "Миграции БД",
+    "ocr-surya": "Surya OCR", "ocr-surya-gateway": "Шлюз Surya",
 }
 GROUP_BY_SERVICE = {service: key for key, _, members in RESOURCE_GROUPS for service in members}
 
@@ -101,21 +103,33 @@ def resource_history(samples, *, now=None, expected=()):
             "swap_used": values.get("swap_used"), "gpu": values.get("gpu") or [],
             "pids_used": values.get("pids_used"), "pids_limit": values.get("pids_limit"),
             "scope": values.get("scope", "unknown"),
+            "instance": values.get("instance", "—"), "ram_peak": values.get("ram_peak"),
+            "cpu_bar": min(100, max(0, values.get("cpu_percent") or 0)),
+            "ram_bar": min(100, max(0, _percent(used, total) or 0)),
+            "oom": values.get("oom"), "oom_kill": values.get("oom_kill"),
+            "oom_observed": values.get("oom_observed"), "oom_kill_observed": values.get("oom_kill_observed"),
+            "oom_last_at": datetime.fromtimestamp(max(values.get("oom_last_at") or 0,
+                values.get("oom_kill_last_at") or 0), UTC) if
+                (values.get("oom_last_at") or values.get("oom_kill_last_at")) else None,
         })
     result = []
     for service in sorted(set(groups) | set(expected)):
         rows = groups[service][:20]
+        oom_warning = bool(rows and (rows[0]["oom_observed"] or rows[0]["oom_kill_observed"] or
+                                    rows[0]["oom"] or rows[0]["oom_kill"]))
         state = service_state(latest.get(service), now) if now else "running"
         severity = ("unavailable" if state in ("missing", "stale") else
-                    "warning" if state == "degraded" or (state in ("running", "ready") and _load_warning(rows)) else
+                    "warning" if oom_warning or state == "degraded" or (state in ("running", "ready") and _load_warning(rows)) else
                     "neutral" if state == "completed" else "ok")
         reason = ("Нет свежих данных мониторинга; состояние сервиса неизвестно." if state in ("missing", "stale") else
+                  "Обнаружены события OOM; контейнер может продолжать работу." if oom_warning else
                   "Сервис сообщил о проблеме; проверьте его доступность." if state == "degraded" else
                   "Высокая нагрузка на двух последних замерах." if severity == "warning" else "")
         result.append({
             "service": service, "name": SERVICE_LABELS.get(service, service),
             "group": GROUP_BY_SERVICE.get(service, "service"),
             "state": state, "label": STATE_LABELS[state], "severity": severity, "reason": reason,
+            "oom_warning": oom_warning,
             "latest": rows[0] if rows else None, "rows": rows, "series": list(reversed(rows)),
         })
     return result

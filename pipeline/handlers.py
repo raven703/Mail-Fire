@@ -4,7 +4,7 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from pipeline.resource_history import latest_resource_samples
-from pipeline.resources import HISTORY_FOR, SERVICES, collect_probes, cpu_usage
+from pipeline.resources import HISTORY_FOR, SERVICES, collect_probes, cpu_usage, memory_events
 from pipeline.services import finish, locked_current, recover
 from records.models import Metric
 
@@ -20,9 +20,12 @@ def sample_resources(job):
         samples = []
         for service, (recorded, values) in probes.items():
             last = previous.get(service)
-            if last and last.values["sample_at"] >= values["sample_at"]:
+            if last and (last.values["sample_at"] > values["sample_at"] or
+                         (last.values["sample_at"] == values["sample_at"] and
+                          last.values.get("instance") == values.get("instance"))):
                 continue
             values["cpu_percent"] = cpu_usage(values, last.values if last else None)
+            memory_events(values, last.values if last else None)
             samples.append(Metric(service=service, created_at=recorded, values=values))
         Metric.objects.bulk_create(samples)
         expired = Metric.objects.filter(service__in=SERVICES, created_at__lt=now - HISTORY_FOR)

@@ -1,0 +1,6 @@
+# Refresh only the cgroup probe in an existing local hardened image.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+ARG SOURCE_REVISION
+LABEL org.opencontainers.image.revision=${SOURCE_REVISION}
+COPY scripts/native_resource_probe.sh /run/mice-resource-probe.sh

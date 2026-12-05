@@ -8,6 +8,15 @@
 .system-status details{margin-top:24px;border-top:1px solid var(--border);padding-top:18px}.system-status summary{cursor:pointer;color:var(--muted);font-size:.83rem;padding:4px 0 12px}.system-detail-link{display:inline-block;margin-top:8px;color:var(--accent);font-size:.85rem}
 @media(max-width:1050px){.system-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.system-kpis{grid-template-columns:1fr}.system-kpis article{padding:16px}}
 /* Readable service-resource dashboard; stays within the existing visual system. */
+.container-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px;margin:12px 0 24px}
+.container-card{border:1px solid var(--border);border-radius:14px;background:var(--card);padding:16px;min-width:0;overflow-wrap:anywhere}
+.container-card header,.container-value{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.container-card header span,.container-card small{font-size:.76rem}.container-card p{margin:10px 0;font-size:.84rem}
+.container-card.resource-warning{border-inline-start:3px solid #dca144}.container-card.container-oom{border-inline-start-color:#ed5555}.oom-alert{color:#ed5555}
+.container-card progress{display:block;width:100%;height:6px;border:0;border-radius:4px;overflow:hidden;background:var(--border);margin:8px 0;appearance:none}
+.container-card progress::-webkit-progress-bar{background:var(--border)}
+.cpu-meter{accent-color:#438bd1}.ram-meter{accent-color:#18a254}.meter-warning{accent-color:#df9000}.meter-critical{accent-color:#e53935}
+.cpu-meter::-webkit-progress-value{background:#438bd1}.ram-meter::-webkit-progress-value{background:#18a254}.meter-warning::-webkit-progress-value{background:#df9000}.meter-critical::-webkit-progress-value{background:#e53935}
 .resource-overview{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}
 .resource-overview article,.resource-metrics article{border:1px solid var(--border);border-radius:12px;background:var(--card);padding:14px;min-width:0;display:flex;flex-direction:column;gap:6px}
 .resource-overview article span,.resource-metrics article span{font-size:.8rem;color:var(--muted)}

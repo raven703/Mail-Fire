@@ -7,7 +7,30 @@ def infer_models(active, text, *, rules=(), subject=""):
     from app.ml import infer
     from app.ml_engines import infer_binary
 
-    predictions, errors = [], []
+    import copy
+    import json
+
+    predictions, errors, cache = [], [], {}
+
+    def raw(model, sha, options=None, subject=""):
+        # Thresholds never change raw scores. Keep every computation input in
+        # the request-local cache key, including subject and context options.
+        key = (sha, model.engine, model.category_id, text, subject,
+               json.dumps(options, sort_keys=True, separators=(',', ':')))
+        if key not in cache:
+            try:
+                if model.engine == 'tfidf':
+                    if model.category_id is not None or options is not None:
+                        raise ValueError('TF-IDF must be global without BERT fragmentation')
+                    cache[key] = infer(model.artifact, text)
+                else:
+                    cache[key] = [infer_binary(model.artifact, text, model.category_id,
+                        float(model.metrics['threshold']), options=options, subject=subject)]
+            except Exception as exc:
+                cache[key] = exc
+        if isinstance(cache[key], Exception):
+            raise cache[key]
+        return copy.deepcopy(cache[key])
     for model in active:
         try:
             sha = hashlib.sha256(bytes(model.artifact)).hexdigest()
@@ -16,15 +39,20 @@ def infer_models(active, text, *, rules=(), subject=""):
                 if rule['kind'] != 'ml' or config.get('model_sha256') != sha:
                     continue
                 try:
+                    if not getattr(model, 'eligible', True):
+                        raise ValueError('Model failed quality gate')
                     if model.engine == 'tfidf':
                         if 'context' in config:
                             raise ValueError('TF-IDF does not support BERT fragmentation')
-                        outputs = infer(model.artifact, text)
+                        outputs = raw(model, sha, subject=subject)
                         cutoff = float(config.get('min_confidence', .7))
-                        outputs = [{**p, 'threshold': cutoff, 'matched': p['confidence'] >= cutoff} for p in outputs]
+                        outputs = [{**p, 'threshold': cutoff, 'matched': p['confidence'] >= cutoff,
+                                    'uncertain': abs(p['confidence'] - cutoff) < .1} for p in outputs]
                     else:
-                        outputs = [infer_binary(model.artifact, text, model.category_id,
-                            float(config.get('min_confidence', .7)), options=config.get('context'), subject=subject)]
+                        outputs = raw(model, sha, config.get('context'), subject)
+                        cutoff = float(config.get('min_confidence', .7))
+                        outputs = [{**p, 'threshold': cutoff, 'matched': p['confidence'] >= cutoff,
+                                    'uncertain': abs(p['confidence'] - cutoff) < .1} for p in outputs]
                     predictions.extend({**p, 'rule_id': rule['id'], 'model_sha256': sha,
                         'model_id': model.id, 'engine': model.engine} for p in outputs)
                 except Exception as exc:
@@ -35,7 +63,7 @@ def infer_models(active, text, *, rules=(), subject=""):
             if model.engine == "tfidf":
                 if model.category_id is not None:
                     raise ValueError("TF-IDF model must be global")
-                for prediction in infer(model.artifact, text):
+                for prediction in raw(model, sha, subject=subject):
                     predictions.append(
                         {
                             **prediction,
@@ -45,9 +73,7 @@ def infer_models(active, text, *, rules=(), subject=""):
                         }
                     )
             elif model.engine in {"setfit", "rubert"} and model.category_id:
-                category = model.category_id
-                threshold = float(model.metrics["threshold"])
-                prediction = infer_binary(model.artifact, text, category, threshold)
+                prediction = raw(model, sha, subject=subject)[0]
                 predictions.append({**prediction, "model_id": model.id, "engine": model.engine, 'model_sha256': sha})
             else:
                 raise ValueError("Invalid ML model metadata")

@@ -140,8 +140,9 @@ def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=N
                      ml_engine=p.get("engine"), model_id=p.get("model_id"),
                      model_sha256=p.get('model_sha256'), fragments=p.get('fragments', []),
                      excerpt=max(p.get('fragments', []), key=lambda c: c['score'], default={}).get('excerpt', ''),
-                     threshold=config.get('min_confidence', .7)) for p in predictions
-                if p["matched"] and p["confidence"] >= float(config.get("min_confidence", .7))]
+                     threshold=p.get('threshold') if config.get('model_thresholds') else config.get('min_confidence', .7)) for p in predictions
+                if p["matched"] and (config.get('model_thresholds') or
+                                     p["confidence"] >= float(config.get("min_confidence", .7)))]
     if rule.kind == "llm":
         prediction = ml_scores.get("llm:" + rule.id)
         if prediction and prediction["confidence"] >= float(config.get("min_confidence", .75)):

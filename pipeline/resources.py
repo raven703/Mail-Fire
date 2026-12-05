@@ -21,6 +21,7 @@ FILE_SERVICES = (
 )
 REMOTE_SERVICES = (
     ("parser", "MICE_PARSER_URL"), ("ocr-parser", "MICE_OCR_PARSER_URL"), ("converter", "MICE_CONVERTER_URL"),
+    ("ocr-surya", "MICE_SURYA_URL"), ("ocr-surya-gateway", "MICE_SURYA_URL"),
 )
 SERVICES = (*FILE_SERVICES, *(name for name, _ in REMOTE_SERVICES), "maintenance")
 PROBE_LIMIT = 8192
@@ -34,6 +35,8 @@ COUNTERS = {
     "memory.current": "ram_used", "memory.max": "ram_total", "memory.swap.current": "swap_used",
     "disk_total": "disk_total", "disk_used": "disk_used", "disk_free": "disk_free",
     "pids.current": "pids_used", "pids.max": "pids_limit",
+    "memory.peak": "ram_peak", "memory.oom": "oom", "memory.oom_kill": "oom_kill",
+    "cgroup_version": "cgroup_version",
 }
 
 
@@ -91,6 +94,27 @@ def cpu_usage(values, previous):
     return round((usage - old_usage) / (seconds * 10_000 * (values["cpu_cores"] or 1)), 1)
 
 
+def memory_events(values, previous=None):
+    """Carry observed events across instances; count each counter increment once.
+
+    First observations and reset counters include their current value. An event
+    time is the observation time, never an invented kernel event timestamp.
+    """
+    previous = previous or {}
+    same = values.get("instance") == previous.get("instance")
+    for key in ("oom", "oom_kill"):
+        current = values.get(key)
+        old = previous.get(key + '_baseline', previous.get(key))
+        delta = 0
+        if current is not None:
+            delta = current - old if same and old is not None and current >= old else current
+        values[key + "_delta"] = delta if current is not None else None
+        values[key + '_baseline'] = current if current is not None else old if same else None
+        values[key + "_observed"] = previous.get(key + "_observed", 0) + delta
+        values[key + "_last_at"] = values["sample_at"] if delta else previous.get(key + "_last_at")
+    return values
+
+
 def read_probe(name):
     with os.fdopen(os.open(SAMPLE_ROOT / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
         if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
@@ -98,8 +122,8 @@ def read_probe(name):
         return file.read(PROBE_LIMIT + 1)
 
 
-def remote_probe(client, url):
-    with client.stream("GET", url.rstrip("/") + "/resources") as response:
+def remote_probe(client, url, *, exact=False):
+    with client.stream("GET", url if exact else url.rstrip("/") + "/resources") as response:
         response.raise_for_status()
         payload = bytearray()
         for chunk in response.iter_bytes(chunk_size=1024):
@@ -121,7 +145,10 @@ def collect_probes(now):
             url = getattr(settings, setting)
             if url:
                 try:
-                    rows[name] = decode_probe(remote_probe(client, url), timezone.now())
+                    endpoint = url.rstrip('/') + '/resources'
+                    if name == 'ocr-surya':
+                        endpoint += '/backend'
+                    rows[name] = decode_probe(remote_probe(client, endpoint, exact=True), timezone.now())
                 except (httpx.HTTPError, ValueError, OSError, OverflowError):
                     continue
     try:

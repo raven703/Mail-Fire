@@ -7,3 +7,11 @@ data
 .env
 __pycache__
 .pytest_cache
+*.tar
+*.tar.gz
+configuration
+deployment.json
+checksums.json
+compose.yaml.bak-*
+.env.bak-*
+production-prepared

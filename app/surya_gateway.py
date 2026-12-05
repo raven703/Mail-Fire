@@ -2,6 +2,7 @@
 import http.client
 import os
 import socket
+import subprocess
 import threading
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -20,9 +21,23 @@ class Connection(http.client.HTTPConnection):
 
 class Handler(BaseHTTPRequestHandler):
     def relay(self):
+        if self.command == 'GET' and self.path == '/resources':
+            try:
+                result = subprocess.run(['sh', '/run/mice-resource-probe.sh', 'print'],
+                                        capture_output=True, timeout=3, check=True)
+            except (OSError, subprocess.SubprocessError):
+                self.send_error(503)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/plain')
+            self.send_header('Content-Length', str(len(result.stdout)))
+            self.end_headers()
+            self.wfile.write(result.stdout)
+            return
+        backend_resources = self.command == 'GET' and self.path == '/resources/backend'
         if (self.command, self.path) not in {
             ("POST", "/parse"), ("GET", "/health"), ("GET", "/health?provider=surya")
-        }:
+        } and not backend_resources:
             self.send_error(404)
             return
         if not slots.acquire(blocking=False):
@@ -43,13 +58,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(400)
                 return
             with closing(Connection("localhost", timeout=650)) as conn:
-                conn.request(self.command, self.path, body, {"Content-Type": "application/json"})
+                conn.request(self.command, '/resources' if backend_resources else self.path, body, {"Content-Type": "application/json"})
                 response = conn.getresponse()
                 data = response.read(LIMIT + 1)
                 if len(data) > LIMIT:
                     raise ValueError("Oversized OCR response")
                 self.send_response(response.status)
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type", "text/plain" if backend_resources else "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
