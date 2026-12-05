@@ -1,7 +1,7 @@
 {% load dlp_ui %}
 <details class="incident-policy" {% if expand %}open{% endif %}>
   <summary class="incident-policy-summary">
-    <span><strong>{{ hit.name|default:'Историческая политика' }}</strong><small>{{ hit.findings|length }} находок · {% if hit.active == True %}Сохранённое действующее совпадение{% else %}Историческое совпадение{% endif %}</small></span>
+    <span><strong>{{ hit.name|default:'Историческая политика' }}</strong><small>{{ hit.findings|length }} находок · {% if hit.active != True %}Историческое совпадение{% elif policy_evaluation_current %}Сохранённое действующее совпадение{% else %}Сохранённое совпадение{% endif %}</small></span>
     {% if hit.risk != None %}<span class="badge {{ hit.risk|dlp_risk_band }}">Риск {{ hit.risk }}/100</span>{% endif %}
   </summary>
   <div class="incident-policy-body">

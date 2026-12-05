@@ -11,10 +11,13 @@
           {% if processing.reason %}<p role="status" class="muted">{{ processing.reason }}</p>{% endif %}
           {% if processing.previous_evidence %}<p role="status" class="muted">Новый анализ не завершён. Ниже показаны сохранённые основания инцидента.</p>{% endif %}
         </div>
-        <div class="dlp-risk-total"><small>Сохранённый риск инцидента</small><strong class="badge {{ severity }}">{{ incident.risk }}/100</strong>{% if overview.active_risk != incident.risk %}<small>Может включать исторические основания</small>{% endif %}</div>
+        <div class="dlp-risk-total"><small>Сохранённый риск инцидента</small><strong class="badge {{ severity }}">{{ incident.risk }}/100</strong>{% if overview.historical %}<small>Может включать исторические основания</small>{% endif %}</div>
         <dl class="dlp-kpis"><div><dt>Политики (сохранённые)</dt><dd>{{ incident.policy_hits|length }}</dd></div><div><dt>Категории в доказательствах</dt><dd>{% if perms.identity.view_originals %}{{ overview.category_count }}{% else %}—{% endif %}</dd></div><div><dt>Уникальные находки</dt><dd>{% if perms.identity.view_originals %}{{ overview.finding_count }}{% else %}—{% endif %}</dd></div></dl>
       </div>
-      {% if overview.highest_hits %}<div class="incident-risk-reason"><small>Наибольший риск среди сохранённых действующих совпадений</small><p>{% for hit in overview.highest_hits %}<strong>{{ hit.name|default:'Политика' }}</strong>{% if not forloop.last %}, {% endif %}{% endfor %} · {{ overview.active_risk }}/100</p></div>{% endif %}
+      {% if perms.identity.view_originals and not policy_evaluation_current and not processing.previous_evidence and overview.active %}
+      <p class="muted">Актуальная оценка политик недоступна. Ниже показаны сохранённые основания инцидента.</p>
+      {% endif %}
+      {% if overview.highest_hits %}<div class="incident-risk-reason"><small>Наибольший риск среди сохранённых совпадений{% if policy_evaluation_current %} действующих политик{% endif %}</small><p>{% for hit in overview.highest_hits %}<strong>{{ hit.name|default:'Политика' }}</strong>{% if not forloop.last %}, {% endif %}{% endfor %} · {{ overview.active_risk }}/100</p></div>{% endif %}
       <h2 class="section-divider">Основания регистрации инцидента</h2>
       {% for hit in overview.active %}{% include 'records/_incident_policy_evidence.html' with expand=forloop.first %}{% empty %}<p class="muted">Нет сохранённых действующих совпадений политик.</p>{% endfor %}
       {% if overview.historical %}<details class="dlp-disclosure"><summary>Исторические совпадения ({{ overview.historical|length }})</summary>{% for hit in overview.historical %}{% include 'records/_incident_policy_evidence.html' with expand=False %}{% endfor %}</details>{% endif %}

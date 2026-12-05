@@ -287,12 +287,16 @@ def incident_detail(request, incident_id):
             form.add_error(None, str(exc))
         else:
             return redirect("incident-detail", incident_id=row.pk)
+    from policy_engine.templatetags.evidence_history import current_policy_evaluation
     from records.incident_presentation import incident_overview
     from records.processing_status import attachment_reason, describe, latest_jobs
     can_view_originals = request.user.has_perm("identity.view_originals")
     processing = describe(row.message, latest_jobs([row.message]).get(row.message_id))
     incident_attachments = []
+    evaluation = None
     if can_view_originals:
+        if not processing["previous_evidence"]:
+            evaluation = current_policy_evaluation(row.message)
         incident_attachments = list(Attachment.objects.filter(message_id=row.message_id).only(
             "id", "name", "status", "details",
         ).order_by("created_at", "pk"))
@@ -301,6 +305,7 @@ def incident_detail(request, incident_id):
         Audit.objects.create(actor=request.user.pk, action="view_message", target=row.message_id)
     return render(request, "records/incident.html", {
         "overview": incident_overview(row),
+        "policy_evaluation_current": bool(evaluation and evaluation.decisions),
         "processing": processing,
         "reader_headers": message_reader_headers(row.message) if can_view_originals else {},
         "incident_attachments": incident_attachments,
