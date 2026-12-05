@@ -204,7 +204,7 @@ class ProductionTransferTests(unittest.TestCase):
         with patch.object(bundle, 'inspect', return_value={
             'Id': 'sha256:current', 'Config': {'Labels': {'org.opencontainers.image.revision': 'a' * 40}}
         }):
-            with self.assertRaisesRegex(ValueError, 'differs from Compose'):
+            with self.assertRaises(bundle.RunningImageMismatch):
                 bundle.checked_images(config, [container])
             container['Image'] = 'sha256:current'
             images, revisions = bundle.checked_images(config, [container])
@@ -218,7 +218,7 @@ class ProductionTransferTests(unittest.TestCase):
             model.mkdir()
             (root / 'outside').write_text('external')
             (model / 'weights').symlink_to('../outside')
-            with self.assertRaisesRegex(ValueError, 'external/absolute symlink'):
+            with self.assertRaisesRegex(ValueError, 'Внешняя или абсолютная ссылка'):
                 bundle.copy_asset(model, root / 'destination')
 
     def test_install_checks_destination_before_loading_images(self):

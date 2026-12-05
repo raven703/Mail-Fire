@@ -1,5 +1,6 @@
 """Offline, configuration-only MICE deployment transfer (Python stdlib only)."""
 import argparse
+import errno
 import hashlib
 import ipaddress
 import json
@@ -69,18 +70,22 @@ def unlink_if_exists(path):
         pass
 
 
-def copy_asset(source, target):
-    """Keep modes, timestamps, numeric ownership and internal relative symlinks."""
-    source = source.resolve()
+def validate_asset(source):
     if source.is_dir():
         for entry in source.rglob('*'):
             if entry.is_symlink():
                 if os.path.isabs(os.readlink(entry)) or not is_relative_to(entry.resolve(), source):
-                    raise ValueError('Materialize external/absolute symlink before export: ' + str(entry))
+                    raise ValueError(f'Внешняя или абсолютная ссылка {entry}. Замените её обычным файлом или внутренней относительной ссылкой.')
             elif not entry.is_dir() and not entry.is_file():
-                raise ValueError('Special file in asset: ' + str(entry))
+                raise ValueError(f'Специальный файл {entry}. Уберите его из экспортируемого каталога.')
     elif not source.is_file():
-        raise ValueError('Not a regular asset: ' + str(source))
+        raise ValueError(f'Источник {source} не является обычным файлом или каталогом. Проверьте путь.')
+
+
+def copy_asset(source, target):
+    """Keep modes, timestamps, numeric ownership and internal relative symlinks."""
+    source = source.resolve()
+    validate_asset(source)
     target.parent.mkdir(parents=True, exist_ok=True)
     run(['cp', '-a', '--', source, target])
 
@@ -88,10 +93,10 @@ def copy_asset(source, target):
 class RunningImageMismatch(ValueError):
     def __init__(self, services):
         self.services = sorted(services)
-        super().__init__('Running image differs from Compose tag: ' + ', '.join(self.services))
+        super().__init__('Образы запущенных контейнеров отличаются от Compose. Сервисы: ' + ', '.join(self.services))
 
 
-def checked_images(config, containers):
+def checked_images(config, containers, sizes=None):
     """Use exact local tags and verify they still identify the deployed images."""
     images = {}
     revisions = {}
@@ -99,14 +104,19 @@ def checked_images(config, containers):
         tag = service['image']
         if tag in images:
             continue
-        image = inspect('image', tag)
+        try:
+            image = inspect('image', tag)
+        except subprocess.CalledProcessError:
+            raise ValueError(f'Не удалось проверить локальный образ {tag}. Проверьте Docker и наличие образа с этим тегом.') from None
         images[tag] = image['Id']
         revisions[tag] = (image['Config'].get('Labels') or {}).get('org.opencontainers.image.revision', '')
+        if sizes is not None:
+            sizes[image['Id']] = image['Size']
     stale = set()
     for container in containers:
         name = container['Config']['Labels']['com.docker.compose.service']
         if name not in config['services']:
-            raise ValueError('Unrecognized running service: ' + name)
+            raise ValueError(f'Работающий сервис {name} отсутствует в Compose. Проверьте файлы проекта и список контейнеров.')
         tag = config['services'][name]['image']
         if container['Image'] != images[tag]:
             stale.add(name)
@@ -126,17 +136,76 @@ def running_containers(project):
 
 def check_source(working, config, revisions):
     """Host-only changes need no rebuild; web and static code must be current."""
+    git = ['git', '-c', 'safe.directory=' + str(working), '-C', working]
+    head = capture(git + ['rev-parse', 'HEAD']).strip()
+    branch = capture(git + ['rev-parse', '--abbrev-ref', 'HEAD']).strip()
+    if branch == 'HEAD':
+        branch = 'отсоединённый HEAD'
+    problems = []
     for service, paths in (
         ('web', ['app', 'mice', 'identity', 'records', 'pipeline', 'policy_engine',
                  'templates', 'static', 'config', 'manage.py', 'pyproject.toml',
                  'scripts/native_resource_probe.sh']),
         ('frontend', ['static', 'config/nginx.django.conf']),
     ):
-        revision = revisions[config['services'][service]['image']]
-        if not re.fullmatch(r'[0-9a-f]{40,64}', revision):
-            raise ValueError('Missing source revision: ' + service)
-        run(['git', '-c', 'safe.directory=' + str(working), '-C', working,
-             'diff', '--quiet', revision, '--', *paths])
+        tag = config['services'][service]['image']
+        revision = revisions[tag]
+        context = f'{service} ({tag}), ревизия образа: {revision or "отсутствует"}, ветка: {branch}, HEAD: {head}'
+        if not re.fullmatch(r'[0-9a-f]{40,64}', revision) or subprocess.run(
+                [str(x) for x in git + ['cat-file', '-e', revision + '^{commit}']],
+                stderr=subprocess.DEVNULL).returncode:
+            problems.append(context + '\n  Ревизия образа недоступна в локальном Git. Проверьте метку образа и наличие коммита.')
+            continue
+        diff = git + ['diff', '--no-renames', '--name-only', '-z']
+        committed = capture(diff + [revision, head, '--', *paths])
+        staged = capture(diff + ['--cached', head, '--', *paths])
+        unstaged = capture(diff + ['--', *paths])
+        untracked = capture(git + ['ls-files', '--others', '--exclude-standard', '-z', '--', *paths])
+        if not any((committed, staged, unstaged, untracked)):
+            continue
+        problems.append(context)
+        for title, entries in (
+            ('Расхождение Git-ревизий (образ и HEAD)', committed),
+            ('Незакоммиченные изменения', staged + unstaged + untracked),
+        ):
+            if entries:
+                problems.append('  ' + title)
+                problems.extend('    ' + path for path in sorted(set(entries.split('\0')) - {''}))
+        if staged or unstaged or untracked:
+            problems.append('  Проверьте локальные изменения и приведите рабочее дерево к нужному состоянию.')
+        if committed:
+            problems.append('  Сверьте коммиты и вручную подготовьте образы для нужной версии исходников.')
+    if problems:
+        raise ValueError('Исходники не удалось подтвердить для всех образов.\n' + '\n'.join(problems))
+
+
+def export_step(report, component, action):
+    report.update(component=component, action=action)
+    print(f'[{component}]', flush=True)
+
+
+def check_space(directory, required):
+    existing = next(path for path in (directory, *directory.parents) if path.exists())
+    if not existing.is_dir():
+        raise ValueError(f'{existing} не является каталогом. Укажите другой путь через --output.')
+    if not os.access(existing, os.W_OK | os.X_OK):
+        raise ValueError(f'Нет доступа на запись в {existing}. Проверьте права или укажите другой путь через --output.')
+    free = shutil.disk_usage(existing).free
+    print(f'  {existing} — свободно {free / 1024**3:.2f} ГиБ, требуется примерно {required / 1024**3:.2f} ГиБ.', flush=True)
+    if free < required:
+        raise ValueError('Недостаточно свободного места. Освободите место или укажите другой диск через --output.')
+
+
+def export_size(path):
+    return int(capture(['du', '-sb', '--', path]).split('\t', 1)[0])
+
+
+def check_base_model(path, model):
+    if path is None or not (path / 'config.json').is_file() or not any(
+        p.is_file() and p.stat().st_size for pattern in ('*.safetensors', '*.bin')
+        for p in path.glob(pattern)
+    ):
+        raise ValueError(f'Неполная локальная модель {model}. Проверьте config.json и файлы весов.')
 
 
 def parameterize_landlock(config, changes):
@@ -169,16 +238,185 @@ def choose_landlock_policy(args):
         print('Enter yes to explicitly approve, or no to keep full isolation.')
 
 
-def export(args):
+def plan_export_assets(config, active, with_images):
+    assets = {}
+    planned = {}
+
+    def source_for(relative):
+        relative = Path(relative)
+        for destination, (source, copy) in reversed(list(planned.items())):
+            if copy and is_relative_to(relative, destination):
+                return source / relative.relative_to(destination)
+        return None
+
+    def asset(source, relative=None):
+        path = Path(source).resolve()
+        key = str(path)
+        if key not in assets:
+            # Horizon normally resides inside the neural model directory.
+            for parent, destination in assets.items():
+                if is_relative_to(path, Path(parent)):
+                    return destination + '/' + path.relative_to(parent).as_posix()
+            relative = relative or 'assets/mount-' + str(len(assets)).zfill(3)
+            destination = Path(relative)
+            previous = source_for(destination)
+            if (any(is_relative_to(known, destination) for known in planned) or
+                    (previous is not None and (previous.exists() or previous.is_symlink()))):
+                raise ValueError(f'Разные источники назначены пути {relative}. Проверьте подключения в Compose.')
+            validate_asset(path)
+            planned[destination] = (path, True)
+            assets[key] = './' + relative
+        return assets[key]
+    for section in ('configs', 'secrets'):
+        for name, spec in config.get(section, {}).items():
+            if 'file' in spec:
+                spec['file'] = asset(spec['file'])
+            if spec.get('external') or 'environment' in spec:
+                raise ValueError(f'Внешний ресурс {section}/{name}. Подготовьте для него локальный файл в Compose.')
+    # Never transfer any named volume (DB, queues, scheduler, metrics, IPC).
+    for name, spec in config.get('volumes', {}).items():
+        if name in ('beat', 'postgres', 'postgres-locales', 'rabbitmq', 'resources', 'surya-ipc') and spec.get('external') and not spec.get('driver_opts'):
+            spec.pop('external')
+        if name in ('web-tmp', 'frontend-tmp') and spec.get('driver_opts', {}).get('device') == '/var/tmp/mice/' + name:
+            spec['name'] = '${COMPOSE_PROJECT_NAME}_' + name
+            continue
+        if spec.get('external') or spec.get('driver_opts'):
+            raise ValueError(f'Том {name} требует ручной проверки параметров Compose перед экспортом.')
+        spec['name'] = '${COMPOSE_PROJECT_NAME}_' + name
+    for name, spec in config.get('networks', {}).items():
+        if spec.get('external'):
+            raise ValueError(f'Внешняя сеть {name} требует явной настройки для целевого развёртывания.')
+        spec['name'] = '${COMPOSE_PROJECT_NAME}_' + name
+    empty_mounts = []
+    model_paths = {'/opt/neural-models': 'data/base-models',
+                   '/opt/horizon': 'data/base-models/horizon',
+                   '/run/mice-smtp-tls': 'config/smtp-tls'}
+    for name, service in config['services'].items():
+        service.pop('build', None)
+        service.pop('container_name', None)
+        service['pull_policy'] = 'never'
+        for mount in service.get('volumes', []):
+            if mount['type'] != 'bind':
+                continue
+            source = Path(mount['source'])
+            # Intake directories can contain mail: create an EMPTY replacement.
+            if mount['target'] == '/imports':
+                relative = 'data/import/inbox' if with_images else 'assets/empty-imports'
+                planned[Path(relative)] = (source, False)
+                mount['source'] = './' + relative
+                empty_mounts.append(name + ':' + mount['target'])
+            elif source.exists():
+                if with_images and mount['target'] not in model_paths:
+                    raise ValueError(f'Неожиданное подключение {name}:{mount["target"]}. Проверьте назначение в Compose.')
+                mount['source'] = asset(source, model_paths.get(mount['target']) if with_images else None)
+            elif name not in active and (not with_images or mount['target'] == '/run/mice-smtp-tls'):
+                relative = (model_paths.get(mount['target']) if with_images else None) or 'assets/empty-' + name + '-' + str(len(empty_mounts))
+                if Path(relative) in planned:
+                    raise ValueError(f'Каталог {relative} уже назначен другому подключению. Проверьте Compose.')
+                planned[Path(relative)] = (None, False)
+                mount['source'] = './' + relative
+                empty_mounts.append(name + ':' + mount['target'])
+            else:
+                raise ValueError(f'Не найден источник {source} для {name}:{mount["target"]}. Проверьте путь в Compose.')
+    if with_images:
+        # Required base models are data, not a cache to recreate on production.
+        for model in ('rubert', 'setfit', 'horizon'):
+            check_base_model(source_for(Path('data/base-models') / model), model)
+    return planned, empty_mounts
+
+
+def portable_export_config(config, environment, with_images):
+    # Compose JSON is standard Compose YAML. Escape literal dollars first,
+    # then reintroduce ONLY explicit secret/project substitutions.
+    secret_values = {k: v for k, v in environment.items()
+                     if re.search(r'PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY', k) and v}
+    for key in CORE_SECRETS:
+        if not secret_values.get(key):
+            raise ValueError(f'В исходном окружении отсутствует {key}. Проверьте .env.')
+    def portable(value):
+        if isinstance(value, dict):
+            return {k: portable(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [portable(v) for v in value]
+        if isinstance(value, str):
+            # Compose config retains $$ escaping in shell commands already.
+            value = value.replace('$$', '$').replace('$', '$$')
+            value = value.replace('$${COMPOSE_PROJECT_NAME}', '${COMPOSE_PROJECT_NAME}')
+            if not with_images:
+                for key, secret in sorted(secret_values.items(), key=lambda item: -len(item[1])):
+                    value = value.replace(secret.replace('$', '$$'), '${' + key + '}')
+        return value
+    config['name'] = '${COMPOSE_PROJECT_NAME}'
+    for key in list(config):
+        if key.startswith('x-'):
+            del config[key]
+    normalized = portable(config)
+    env_changes = {}
+    if with_images:
+        # Only replace known environment values, never substrings in image
+        # tags, commands or paths (a short source password could match them).
+        env_changes = {
+            **secret_values,
+            'MICE_NEURAL_MODELS_DIR': './data/base-models',
+            'MICE_HORIZON_MODEL_DIR': './data/base-models/horizon',
+            'MICE_SMTP_CERT_DIRECTORY': './config/smtp-tls',
+            'MICE_IMPORT_DIRECTORY': './data/import/inbox',
+        }
+        aliases = {'POSTGRES_PASSWORD': 'MICE_DB_PASSWORD',
+                   'RABBITMQ_DEFAULT_PASS': 'MICE_RABBIT_PASSWORD'}
+        for name, service in normalized['services'].items():
+            env_values = service.get('environment', {})
+            original = config['services'][name].get('environment', {})
+            for key in list(env_values):
+                source_key = aliases.get(key, key)
+                if source_key in secret_values:
+                    if original[key] != secret_values[source_key]:
+                        raise ValueError(f'Значение {key} у сервиса {name} расходится с {source_key} в исходном окружении.')
+                    env_values[key] = '${' + source_key + ':?required}'
+                elif key in PRODUCTION_OVERRIDES:
+                    env_changes[key] = str(original[key])
+                    env_values[key] = '${' + key + '}'
+            if 'MICE_BROKER_URL' in original:
+                expected = 'amqp://mice:' + secret_values['MICE_RABBIT_PASSWORD'] + '@rabbitmq:5672/mice'
+                if original['MICE_BROKER_URL'] != expected:
+                    raise ValueError(f'Нестандартный MICE_BROKER_URL у сервиса {name}. Проверьте адрес RabbitMQ в Compose.')
+                env_values['MICE_BROKER_URL'] = 'amqp://mice:${MICE_RABBIT_PASSWORD:?required}@rabbitmq:5672/mice'
+            if 'ADMIN_PASSWORD' in env_values:
+                env_values['ADMIN_USERNAME'] = '${ADMIN_USERNAME:-admin}'
+            if name in ('frontend', 'smtp'):
+                for port in service.get('ports', []):
+                    if not isinstance(port, dict):
+                        raise ValueError(f'Неожиданный формат порта у сервиса {name}. Проверьте раздел ports в Compose.')
+                    prefix = 'MICE_FRONTEND' if name == 'frontend' else 'MICE_SMTP_PUBLISHED'
+                    host_key, port_key = prefix + '_HOST', prefix + '_PORT'
+                    env_changes[host_key] = str(port.get('host_ip') or '0.0.0.0')
+                    env_changes[port_key] = str(port['published'])
+                    port['host_ip'], port['published'] = '${' + host_key + '}', '${' + port_key + '}'
+        parameterize_landlock(normalized, env_changes)
+    return normalized, env_changes, secret_values
+
+
+def export(args, report):
+    export_step(report, 'Проверка команд для экспорта', 'Установите требуемые команды или проверьте PATH.')
+    binaries = ['docker', 'du', 'cp', 'tar']
+    if args.with_images:
+        binaries.append('git')
+    missing = [name for name in binaries if shutil.which(name) is None]
+    if missing:
+        raise ValueError('Недоступны команды: ' + ', '.join(missing))
+    export_step(report, f'Контейнер {args.container}', 'Проверьте доступ к Docker и имя работающего контейнера (--container).')
     web = inspect('container', args.container)
+    if not web['State']['Running']:
+        raise ValueError(f'Контейнер {args.container} остановлен. Запустите сервис web.')
     labels = web['Config']['Labels']
     project = labels['com.docker.compose.project']
     working = Path(labels['com.docker.compose.project.working_dir'])
     env = Path(args.env or labels.get('com.docker.compose.project.environment_file') or working / '.env')
     if not env.is_absolute():
         env = working / env
+    export_step(report, f'Конфигурация Compose проекта {project}', 'Проверьте файлы Compose, .env и доступность Docker Compose.')
     if not env.is_file():
-        raise ValueError('Source .env not found; specify --env')
+        raise ValueError(f'Файл {env} не найден. Укажите исходный файл через --env.')
     command = ['docker', 'compose', '--project-directory', working, '--env-file', env, '-p', project]
     for filename in labels['com.docker.compose.project.config_files'].split(','):
         command += ['-f', working / filename]
@@ -190,39 +428,73 @@ def export(args):
         config['services']['web']['mem_limit'] = 2 * 1024 ** 3
     environment = dict(line.split('=', 1) for line in capture(command + ['config', '--environment']).splitlines() if '=' in line)
     profiles = [x for x in environment.get('COMPOSE_PROFILES', '').split(',') if x]
-    if not web['State']['Running']:
-        raise ValueError('Source web container must be running')
     output = Path(args.output).resolve()
+    export_step(report, 'Путь для архива', 'Проверьте путь --output и права на запись.')
     if output.exists():
-        raise ValueError('Refusing to overwrite archive: ' + str(output))
+        raise ValueError(f'Архив {output} уже существует. Укажите новый путь через --output.')
+    image_action = 'Проверьте доступ к Docker, теги образов и конфигурацию Compose.'
+    export_step(report, 'Сверка работающих контейнеров с образами Compose', image_action)
     running = running_containers(project)
+    sizes = {} if args.with_images else None
+    updated = []
     try:
-        images, revisions = checked_images(config, running)
+        images, revisions = checked_images(config, running, sizes)
     except RunningImageMismatch as mismatch:
+        if args.check_only:
+            raise ValueError(f'{mismatch}\nДля обновления с подтверждением запустите export.sh без --check-only.') from None
         if not args.offer_image_update:
-            raise
+            raise ValueError(f'{mismatch}\nПосле сверки тегов обновите указанные сервисы или запустите export.sh.') from None
         print(mismatch, file=sys.stderr)
         try:
-            answer = input('Recreate the listed services and continue export? [yes/NO] ').strip().lower()
+            answer = input('Пересоздать указанные сервисы и продолжить экспорт? [да/НЕТ] ').strip().lower()
         except EOFError:
             answer = ''
-        if answer not in ('y', 'yes'):
-            raise SystemExit('Export cancelled.') from None
+        if answer not in ('д', 'да', 'y', 'yes'):
+            raise SystemExit('Экспорт отменён. Обновление контейнеров не подтверждено.') from None
+        export_step(report, 'Обновление и ожидание healthy — ' + ', '.join(mismatch.services),
+                    'Проверьте статус и журналы указанных сервисов через Docker Compose.')
         run(command + ['--profile', '*', 'up', '--no-deps', '--no-build', '--pull', 'never',
                        '--force-recreate', '--wait', '--wait-timeout', '300', *mismatch.services])
+        export_step(report, 'Повторная сверка контейнеров и образов', image_action)
         running = running_containers(project)
-        images, revisions = checked_images(config, running)
+        if sizes is not None:
+            sizes.clear()
+        images, revisions = checked_images(config, running, sizes)
         web_name = web['Name']
         web = next((container for container in running if container['Name'] == web_name), None)
         if web is None:
-            raise ValueError('Source web container must be running')
+            raise ValueError(f'Контейнер {web_name} не работает после обновления. Проверьте состояние web.')
+        updated = mismatch.services
     if args.with_images:
+        export_step(report, 'Сверка исходников Git с ревизиями образов web и frontend',
+                    'Проверьте доступность Git, рабочее дерево и ревизии локальных образов.')
         check_source(working, config, revisions)
     active = {d['Config']['Labels']['com.docker.compose.service'] for d in running}
     for service in active:
         for profile in config['services'][service].get('profiles', []):
             if profile not in profiles:
                 profiles.append(profile)
+    export_step(report, 'Проверка файлов, моделей, томов и сетей',
+                'Проверьте пути и разрешения источников в Compose.')
+    planned, empty_mounts = plan_export_assets(config, active, args.with_images)
+    export_step(report, 'Проверка переносимых настроек и секретов',
+                'Сверьте имена переменных и настройки сервисов в Compose и .env.')
+    normalized, env_changes, secret_values = portable_export_config(config, environment, args.with_images)
+    network = next((name for name in web['NetworkSettings']['Networks'] if name.endswith('_default')), None)
+    if network is None:
+        raise ValueError(f'Контейнер {web["Name"]} не подключён к основной сети Compose. Проверьте подключение web.')
+    export_step(report, 'Оценка свободного места для временных файлов и архива',
+                'Проверьте место и права на запись на диске назначения.')
+    asset_bytes = sum(export_size(source) for source, copy in planned.values() if copy)
+    image_bytes = sum(sizes.values()) if sizes is not None else 0
+    reserve = 128 * 1024**2
+    check_space(output.parent, 2 * (asset_bytes + image_bytes) + reserve)
+    print(f'  Проект {project}, работающих контейнеров: {len(running)}, тегов образов: {len(images)}.', flush=True)
+    if args.check_only:
+        print('Предварительные проверки пройдены. Архив и снимок БД не создавались.')
+        return
+    export_step(report, 'Подготовка временной папки и копирование файлов',
+                'Проверьте доступ к экспортируемым файлам и каталогу назначения.')
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.mice-deployment-', dir=output.parent) as temp:
         stage = Path(temp)
@@ -235,169 +507,45 @@ def export(args):
         shutil.copy2(HERE / 'docs' / documentation, stage / 'README.md')
         shutil.copyfile(env, stage / '.env')
         (stage / '.env').chmod(0o600)
-        assets = {}
-        def asset(source, relative=None):
-            path = Path(source).resolve()
-            key = str(path)
-            if key not in assets:
-                # Horizon normally resides inside the neural model directory.
-                for parent, destination in assets.items():
-                    if is_relative_to(path, Path(parent)):
-                        return destination + '/' + path.relative_to(parent).as_posix()
-                relative = relative or 'assets/mount-' + str(len(assets)).zfill(3)
-                if (stage / relative).exists():
-                    raise ValueError('Two different bind sources map to: ' + relative)
-                copy_asset(path, stage / relative)
-                assets[key] = './' + relative
-            return assets[key]
-        for section in ('configs', 'secrets'):
-            for spec in config.get(section, {}).values():
-                if 'file' in spec:
-                    spec['file'] = asset(spec['file'])
-                if spec.get('external') or 'environment' in spec:
-                    raise ValueError('External config/secret must be materialized before export')
-        # Never transfer any named volume (DB, queues, scheduler, metrics, IPC).
-        for name, spec in config.get('volumes', {}).items():
-            if name in ('beat', 'postgres', 'postgres-locales', 'rabbitmq', 'resources', 'surya-ipc') and spec.get('external') and not spec.get('driver_opts'):
-                spec.pop('external')
-            if name in ('web-tmp', 'frontend-tmp') and spec.get('driver_opts', {}).get('device') == '/var/tmp/mice/' + name:
-                spec['name'] = '${COMPOSE_PROJECT_NAME}_' + name
-                continue
-            if spec.get('external') or spec.get('driver_opts'):
-                raise ValueError('Review nonstandard volume before export: ' + name)
-            spec['name'] = '${COMPOSE_PROJECT_NAME}_' + name
-        for name, spec in config.get('networks', {}).items():
-            if spec.get('external'):
-                raise ValueError('External network requires explicit production provisioning: ' + name)
-            spec['name'] = '${COMPOSE_PROJECT_NAME}_' + name
-        empty_mounts = []
-        model_paths = {'/opt/neural-models': 'data/base-models',
-                       '/opt/horizon': 'data/base-models/horizon',
-                       '/run/mice-smtp-tls': 'config/smtp-tls'}
-        for name, service in config['services'].items():
-            service.pop('build', None)
-            service.pop('container_name', None)
-            service['pull_policy'] = 'never'
-            for mount in service.get('volumes', []):
-                if mount['type'] != 'bind':
-                    continue
-                source = Path(mount['source'])
-                # Intake directories can contain mail: create an EMPTY replacement.
-                if mount['target'] == '/imports':
-                    relative = 'data/import/inbox' if args.with_images else 'assets/empty-imports'
-                    (stage / relative).mkdir(parents=True, exist_ok=True)
-                    if source.exists():
-                        (stage / relative).chmod(source.stat().st_mode & 0o7777)
-                        if os.geteuid() == 0:
-                            os.chown(stage / relative, source.stat().st_uid, source.stat().st_gid)
-                    mount['source'] = './' + relative
-                    empty_mounts.append(name + ':' + mount['target'])
-                elif source.exists():
-                    if args.with_images and mount['target'] not in model_paths:
-                        raise ValueError('Review unexpected bind mount: ' + mount['target'])
-                    mount['source'] = asset(source, model_paths.get(mount['target']) if args.with_images else None)
-                elif name not in active and (not args.with_images or mount['target'] == '/run/mice-smtp-tls'):
-                    relative = (model_paths.get(mount['target']) if args.with_images else None) or 'assets/empty-' + name + '-' + str(len(empty_mounts))
-                    (stage / relative).mkdir(parents=True)
-                    mount['source'] = './' + relative
-                    empty_mounts.append(name + ':' + mount['target'])
-                else:
-                    raise ValueError('Missing active bind source: ' + str(source))
+        for relative, (source, copy) in planned.items():
+            target = stage / relative
+            if copy:
+                if target.exists() or target.is_symlink():
+                    raise ValueError(f'Путь {relative} уже занят. Проверьте подключения в Compose.')
+                copy_asset(source, target)
+            else:
+                target.mkdir(parents=True, exist_ok=source is not None)
+                if source is not None and source.exists():
+                    stat = source.stat()
+                    target.chmod(stat.st_mode & 0o7777)
+                    if os.geteuid() == 0:
+                        os.chown(target, stat.st_uid, stat.st_gid)
         if args.with_images:
-            # Required base models are data, not a cache to recreate on production.
             for model in ('rubert', 'setfit', 'horizon'):
-                path = stage / 'data/base-models' / model
-                if not (path / 'config.json').is_file() or not any(
-                    p.is_file() and p.stat().st_size for pattern in ('*.safetensors', '*.bin')
-                    for p in path.glob(pattern)
-                ):
-                    raise ValueError('Missing local base model: ' + model)
-            update_env(stage / '.env', {
-                'MICE_NEURAL_MODELS_DIR': './data/base-models',
-                'MICE_HORIZON_MODEL_DIR': './data/base-models/horizon',
-                'MICE_SMTP_CERT_DIRECTORY': './config/smtp-tls',
-                'MICE_IMPORT_DIRECTORY': './data/import/inbox',
-            })
-        # Compose JSON is standard Compose YAML. Escape literal dollars first,
-        # then reintroduce ONLY explicit secret/project substitutions.
-        secret_values = {k: v for k, v in environment.items()
-                         if re.search(r'PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY', k) and v}
-        for key in CORE_SECRETS:
-            if not secret_values.get(key):
-                raise ValueError('Missing source secret: ' + key)
-        def portable(value):
-            if isinstance(value, dict):
-                return {k: portable(v) for k, v in value.items()}
-            if isinstance(value, list):
-                return [portable(v) for v in value]
-            if isinstance(value, str):
-                # Compose config retains $$ escaping in shell commands already.
-                value = value.replace('$$', '$').replace('$', '$$')
-                value = value.replace('$${COMPOSE_PROJECT_NAME}', '${COMPOSE_PROJECT_NAME}')
-                if not args.with_images:
-                    for key, secret in sorted(secret_values.items(), key=lambda item: -len(item[1])):
-                        value = value.replace(secret.replace('$', '$$'), '${' + key + '}')
-            return value
-        config['name'] = '${COMPOSE_PROJECT_NAME}'
-        for key in list(config):
-            if key.startswith('x-'):
-                del config[key]
-        normalized = portable(config)
-        if args.with_images:
-            # Only replace known environment values, never substrings in image
-            # tags, commands or paths (a short source password could match them).
-            env_changes = dict(secret_values)
-            aliases = {'POSTGRES_PASSWORD': 'MICE_DB_PASSWORD',
-                       'RABBITMQ_DEFAULT_PASS': 'MICE_RABBIT_PASSWORD'}
-            for name, service in normalized['services'].items():
-                env_values = service.get('environment', {})
-                original = config['services'][name].get('environment', {})
-                for key in list(env_values):
-                    source_key = aliases.get(key, key)
-                    if source_key in secret_values:
-                        if original[key] != secret_values[source_key]:
-                            raise ValueError('Service secret differs from source dotenv: ' + name + ':' + key)
-                        env_values[key] = '${' + source_key + ':?required}'
-                    elif key in PRODUCTION_OVERRIDES:
-                        env_changes[key] = str(original[key])
-                        env_values[key] = '${' + key + '}'
-                if 'MICE_BROKER_URL' in original:
-                    expected = 'amqp://mice:' + secret_values['MICE_RABBIT_PASSWORD'] + '@rabbitmq:5672/mice'
-                    if original['MICE_BROKER_URL'] != expected:
-                        raise ValueError('Review nonstandard broker URL')
-                    env_values['MICE_BROKER_URL'] = 'amqp://mice:${MICE_RABBIT_PASSWORD:?required}@rabbitmq:5672/mice'
-                if 'ADMIN_PASSWORD' in env_values:
-                    env_values['ADMIN_USERNAME'] = '${ADMIN_USERNAME:-admin}'
-                if name in ('frontend', 'smtp'):
-                    for port in service.get('ports', []):
-                        if not isinstance(port, dict):
-                            raise ValueError('Unexpected published port format')
-                        prefix = 'MICE_FRONTEND' if name == 'frontend' else 'MICE_SMTP_PUBLISHED'
-                        host_key, port_key = prefix + '_HOST', prefix + '_PORT'
-                        env_changes[host_key] = str(port.get('host_ip') or '0.0.0.0')
-                        env_changes[port_key] = str(port['published'])
-                        port['host_ip'], port['published'] = '${' + host_key + '}', '${' + port_key + '}'
-            parameterize_landlock(normalized, env_changes)
+                check_base_model(stage / 'data/base-models' / model, model)
             # Never ship source credentials. Installation rotates these again.
             for key in secret_values:
                 env_changes[key] = secrets.token_hex(32) if key in CORE_SECRETS else ''
             update_env(stage / '.env', env_changes)
         private_json(stage / 'compose.yaml', normalized)
+        export_step(report, 'Снимок конфигурации БД',
+                    'Проверьте доступность PostgreSQL, подключение web к сети проекта и настройки подключения к БД.')
         database = stage / 'configuration'
         database.mkdir()
         environment_file = stage / '.snapshot.env'
         values = web['Config']['Env']
         environment_file.write_text('\n'.join(v for v in values if v.split('=', 1)[0].startswith(('MICE_DB_', 'DJANGO_SECRET_KEY', 'ADMIN_USERNAME'))) + '\n')
         environment_file.chmod(0o600)
-        network = next(n for n in web['NetworkSettings']['Networks'] if n.endswith('_default'))
         run(['docker', 'run', '--rm', '--pull=never', '--network', network,
              '--read-only', '--tmpfs', '/tmp:rw,noexec,nosuid', '--cap-drop', 'ALL',
              '--security-opt', 'no-new-privileges:true', '--user', f'{os.getuid()}:{os.getgid()}',
              '--env-file', environment_file, '-v', f'{stage}:/bundle',
              '--entrypoint', 'python', web['Image'],
+             '-c', 'import runpy, sys; sys.tracebacklimit = 0; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name="__main__")',
              '/bundle/scripts/deployment_database.py',
              'export-production' if args.with_images else 'export', '/bundle/configuration'])
         environment_file.unlink()
+        export_step(report, 'Запись метаданных комплекта', 'Проверьте права на запись и свободное место.')
         private_json(stage / 'deployment.json', {
             'version': 1, 'source_project': project, 'profiles': profiles,
             'images': images, 'revisions': revisions, 'includes_images': args.with_images,
@@ -406,14 +554,20 @@ def export(args):
             'excluded': 'mail, attachments, incidents, investigations, logs, audit, jobs, queues, statistics, training corpora, sessions' + ('' if args.with_images else ', source users'),
         })
         if args.with_images:
+            export_step(report, f'Сохранение образов Docker ({len(images)} тегов)',
+                        'Проверьте Docker, свободное место и доступность всех локальных тегов.')
+            check_space(output.parent, export_size(stage) + 2 * image_bytes + reserve)
             run(['docker', 'save', '-o', stage / 'images.tar', *sorted(images)])
             # A mutable tag must not change while docker save is running.
             for tag, expected in images.items():
                 if inspect('image', tag)['Id'] != expected:
-                    raise ValueError('Image tag changed during export: ' + tag)
+                    raise ValueError(f'Тег {tag} изменился во время выгрузки. Повторите экспорт после завершения обновлений.')
+        export_step(report, 'Расчёт контрольных сумм содержимого', 'Проверьте доступ к файлам во временной папке.')
         manifest = {str(p.relative_to(stage)): digest(p) for p in sorted(stage.rglob('*'))
                     if p.is_file() and not p.is_symlink()}
         private_json(stage / 'checksums.json', manifest)
+        export_step(report, 'Упаковка и сжатие архива', 'Проверьте GNU tar, права на запись и свободное место.')
+        check_space(output.parent, export_size(stage) + reserve)
         part = output.with_name(output.name + '.part')
         try:
             run(['tar', '--numeric-owner', '--acls', '--xattrs', '-czf', part, '-C', stage, '.'])
@@ -421,8 +575,41 @@ def export(args):
             os.replace(part, output)
         finally:
             unlink_if_exists(part)
-    output.with_name(output.name + '.sha256').write_text(digest(output) + '  ' + output.name + '\n')
-    print('Archive (contains secrets):', output)
+    export_step(report, 'Контрольная сумма архива', 'Проверьте доступ к архиву и право записи файла .sha256.')
+    checksum = output.with_name(output.name + '.sha256')
+    checksum.write_text(digest(output) + '  ' + output.name + '\n')
+    print(f'Экспорт завершён. Архив содержит секреты: {output} ({output.stat().st_size / 1024**2:.2f} МиБ).')
+    print(f'Контрольная сумма: {checksum}')
+    print(f'Файлов в манифесте: {len(manifest)}, тегов в архиве: {len(images) if args.with_images else 0}.')
+    if updated:
+        print('Обновлённые сервисы: ' + ', '.join(updated))
+
+
+def export_cli(args):
+    report = {}
+    try:
+        export(args, report)
+        return
+    except subprocess.CalledProcessError as error:
+        reason = f'Команда {error.cmd[0]} завершилась с кодом {error.returncode}.'
+    except OSError as error:
+        if error.errno == errno.ENOSPC:
+            reason = 'Закончилось свободное место. Освободите место или укажите другой диск через --output.'
+        else:
+            path = f' ({error.filename})' if error.filename else ''
+            reason = f'Ошибка файловой системы{path}: {error.strerror or error}'
+    except KeyError as error:
+        reason = f'Отсутствует обязательное поле {error}.'
+    except (IndexError, TypeError):
+        reason = 'Docker или конфигурация вернули неполные данные.'
+    except json.JSONDecodeError:
+        reason = 'Не удалось прочитать ответ в формате JSON.'
+    except ValueError as error:
+        reason = str(error)
+    except KeyboardInterrupt:
+        raise SystemExit('Экспорт прерван пользователем.') from None
+    print(f'Ошибка экспорта [{report["component"]}]. {reason}\nЧто делать: {report["action"]}', file=sys.stderr)
+    raise SystemExit(1)
 
 
 def verify(directory):
@@ -711,13 +898,14 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='action', required=True)
-    p = commands.add_parser('export')
-    p.add_argument('--container', default='mice-web-1')
-    p.add_argument('--env', help='Source dotenv override (otherwise discovered from container labels)')
-    p.add_argument('--output', default='MICE-deployment.tar.gz')
-    p.add_argument('--with-images', action='store_true')
+    p = commands.add_parser('export', description='Проверка и упаковка переносимого комплекта MICE.')
+    p.add_argument('--container', default='mice-web-1', help='Работающий контейнер web (по умолчанию mice-web-1)')
+    p.add_argument('--env', help='Путь к исходному .env (по умолчанию определяется по контейнеру)')
+    p.add_argument('--output', default='MICE-deployment.tar.gz', help='Путь для выходного архива')
+    p.add_argument('--with-images', action='store_true', help='Включить образы в архив')
+    p.add_argument('--check-only', action='store_true', help='Выполнить предварительные проверки без создания архива и обновления контейнеров')
     p.add_argument('--offer-image-update', action='store_true',
-                   help='Ask before recreating running services whose images differ from Compose')
+                   help='Предложить пересоздать сервисы с отставшими образами')
     p = commands.add_parser('install')
     p.add_argument('--directory', default=str(HERE))
     p.add_argument('--project', default='mice')
@@ -736,7 +924,7 @@ def main():
     if args.action != 'export':
         # Compose shell variables otherwise take precedence over the approved .env value.
         os.environ.pop(LANDLOCK_ENV, None)
-    {'export': export, 'install': install, 'install-production': install_production}[args.action](args)
+    {'export': export_cli, 'install': install, 'install-production': install_production}[args.action](args)
 
 
 if __name__ == '__main__':
