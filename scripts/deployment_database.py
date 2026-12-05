@@ -125,7 +125,11 @@ def export(directory, production=False):
 def load_rows(directory, label):
     # Django's native serializer handles BinaryField, vector and date values.
     with (directory / (label + '.json')).open() as stream:
-        for obj in serializers.deserialize('json', stream):
+        fixtures = json.load(stream)
+        for item in fixtures:
+            if label == 'records.categoryrule':
+                item['fields'].setdefault('inherit_risk', False)
+        for obj in serializers.deserialize('json', json.dumps(fixtures)):
             if obj.object._meta.label_lower != label:
                 raise ValueError('Unexpected fixture model')
             if label == 'records.setting' and obj.object.pk not in SETTINGS:

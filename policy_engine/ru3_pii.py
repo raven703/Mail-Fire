@@ -82,7 +82,7 @@ def apply_pii(*, apply=False, backup_dir=None):
                              details={"category_id": row.category_id, "title": row.title,
                                       "kind": row.kind, "risk": row.risk, "config": row.config})
     for spec in new:
-        CategoryRule.objects.create(pk=spec["id"], **{k: v for k, v in spec.items() if k != "id"})
+        CategoryRule.objects.create(pk=spec["id"], inherit_risk=False, **{k: v for k, v in spec.items() if k != "id"})
     # Preserve category activation, policies and any custom category metadata.
     expected = {r["id"] for r in replacement}
     if set(CategoryRule.objects.filter(category_id__in=BASELINES).values_list("pk", flat=True)) != expected:

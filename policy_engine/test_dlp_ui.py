@@ -1,6 +1,11 @@
-from django.test import SimpleTestCase
 from types import SimpleNamespace
-from policy_engine.templatetags.dlp_ui import dlp_score_bar, dlp_overview
+from unittest.mock import Mock, patch
+
+from django.template.loader import render_to_string
+from django.test import SimpleTestCase
+from django.urls import reverse
+
+from policy_engine.templatetags.dlp_ui import dlp_overview, dlp_score_bar
 
 
 class DlpUiTests(SimpleTestCase):
@@ -9,17 +14,70 @@ class DlpUiTests(SimpleTestCase):
         for score in (None, float("nan"), -1, 2, "0.5"):
             self.assertIsNone(dlp_score_bar(score, .7))
 
-    def test_history_is_not_active(self):
-        msg = SimpleNamespace(content_id=None)
-        incident = SimpleNamespace(pk="i", risk=95, policy_hits=[
-            {"name": "Policy", "active": False, "risk": 95, "findings": []}
-        ])
-        result = dlp_overview(msg, [incident])
+    def test_current_decisions_use_saved_basis_and_separate_historical_risk(self):
+        message = SimpleNamespace(content_id=None)
+        active = {"policy_id": "p", "name": "Policy", "active": True, "risk": 45, "findings": []}
+        old = {"policy_id": "old", "name": "Old", "active": False, "risk": 95}
+        incident = SimpleNamespace(pk="i", risk=95, policy_hits=[active, old])
+        evaluation = SimpleNamespace(
+            hits=[active],
+            policy_snapshot=[{"id": "off", "enabled": False}],
+            decisions=[
+                {"policy_id": "p", "name": "Policy", "matched": True, "reason": "Текущее основание",
+                 "risk_filter_enabled": True, "min_risk": 40},
+                {"policy_id": "off", "name": "Off", "matched": False},
+                {"policy_id": "negative", "name": "Negative", "matched": False},
+            ],
+        )
+        result = dlp_overview(message, [incident], {"evaluation": evaluation}, {})
+        self.assertEqual(len(result["active_policies"]), 1)
+        self.assertEqual(result["active_policies"][0]["reason"], "Текущее основание")
+        self.assertEqual(result["active_policies"][0]["incident_id"], "i")
+        self.assertEqual([row["status"] for row in result["decisions"]], ["disabled", "not_matched"])
+        self.assertEqual(len(result["historical_policies"]), 1)
+        self.assertEqual((result["current_risk"], result["risk"]), (45, 95))
+
+    def test_previous_results_are_not_current(self):
+        message = SimpleNamespace(content_id=None)
+        incident = SimpleNamespace(pk="i", risk=95, policy_hits=[{"active": True, "risk": 95}])
+        result = dlp_overview(message, [incident], {"evaluation": object()}, {"previous_evidence": True})
         self.assertEqual(result["active_policies"], [])
         self.assertEqual(len(result["historical_policies"]), 1)
-        self.assertEqual(result["risk"], 95)
+        self.assertIsNone(result["current_risk"])
 
     def test_empty_is_not_negative_evidence(self):
-        result = dlp_overview(SimpleNamespace(content_id=None), [])
+        result = dlp_overview(SimpleNamespace(content_id=None), [], {"pending": True}, {})
         self.assertIsNone(result["risk"])
+        self.assertFalse(result["current_decisions"])
         self.assertEqual(result["incident_count"], 0)
+
+    def test_partial_and_negative_evidence_are_visible_only_with_original_access(self):
+        analysis = {
+            "engine_errors": [{"engine": "semantic", "error": "timeout"}],
+            "skipped_checks": ["llm"],
+            "ml_predictions": [
+                {"category": "pricing", "confidence": .2, "threshold": .7,
+                 "matched": False, "fragments": [{"score": .2, "excerpt": "sensitive-fragment"}]},
+                {"category": "pricing", "confidence": None},
+            ],
+        }
+        message = SimpleNamespace(content_id="content", content=SimpleNamespace(analysis=analysis))
+        incident = SimpleNamespace(pk="i", risk=90, status="NEW", display_number="№ 1",
+                                   policy=None, policy_hits=[{"name": "Old", "active": False, "risk": 90}])
+        user = Mock()
+        user.has_perm.return_value = True
+        context = {"message": message, "incidents": [incident], "request": SimpleNamespace(user=user),
+                   "processing": {"state": "PARTIAL", "label": "Неполный анализ"},
+                   "perms": {"identity": {"view_originals": True}}}
+        with patch("policy_engine.templatetags.evidence_history.Evaluation.objects.filter") as evaluations:
+            evaluations.return_value.order_by.return_value.first.return_value = None
+            html = render_to_string("records/_dlp_results.html", context)
+        for text in ("Неполный анализ", "Не сработало", "Оценка недоступна", "Ошибка проверки",
+                     "Пропущено", "sensitive-fragment", "Историческое совпадение"):
+            self.assertIn(text, html)
+        context["perms"]["identity"]["view_originals"] = False
+        user.has_perm.return_value = False
+        html = render_to_string("records/_dlp_results.html", context)
+        self.assertNotIn("sensitive-fragment", html)
+        self.assertNotIn("Историческое совпадение", html)
+        self.assertIn(reverse("incident-detail", args=["i"]), html)

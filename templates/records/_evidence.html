@@ -1,11 +1,19 @@
-{% load evidence_history %}{% category_findings findings as categories %}
+{% load evidence_history %}{% category_findings findings risk_findings as categories %}
 <div class="evidence-list">
-{% for category in categories %}<section class="evidence-category"><header class="dlp-category-head"><div><h2>{{ category.name }}</h2><small>Методы: {{ category.method_labels|join:', ' }}</small></div><span class="badge dlp-positive">Есть находки</span></header>
+{% for category in categories %}<section class="evidence-category">
+{% if dlp %}
+<header class="dlp-category-head"><div><h2>{{ category.name }}</h2><small>Методы: {{ category.method_labels|join:', ' }}</small></div>
+<span class="badge {% if previous_evidence %}UNKNOWN{% else %}dlp-positive{% endif %}">{% if previous_evidence %}Предыдущие находки{% else %}Есть находки{% endif %}</span></header>
+{% if category.risk_rows %}<ul class="dlp-category-risks">
+{% for risk in category.risk_rows %}<li>Риск категории: {{ risk.category_risk|default_if_none:'не сохранён' }} · <span class="badge {{ risk.band }}">Применённый риск {{ risk.applied }}/100</span> · {{ risk.source }} · Исходный риск: {{ risk.original|default_if_none:'не сохранён' }}</li>{% endfor %}
+</ul>{% endif %}
+<details class="dlp-category-rules"><summary>Правила и совпадения ({{ category.groups|length }})</summary>
+{% else %}<h2>{{ category.name }}</h2><p>Методы: {{ category.method_labels|join:', ' }}</p>{% endif %}
 {% for group in category.groups %}{% with finding=group.finding %}
 <article class="evidence-card">
-  <header><div><h3>{{ finding.historical_rule.title|default:finding.method_title|default:'Обнаруженный признак' }}</h3>
-    <small>{{ finding.method_title }} · Совпадений: {{ group.matches|length }}</small></div>
-    <span class="badge {% if group.risk >= 70 %}HIGH{% elif group.risk >= 40 %}MEDIUM{% else %}LOW{% endif %}">Риск {{ group.risk }}</span>
+  <header><div><h3>{% if dlp %}{{ finding.historical_rule.title|default:finding.method_title|default:'Обнаруженный признак' }}{% else %}{{ finding.historical_category|default:finding.category|default:'Обнаруженный признак' }}{% endif %}</h3>
+    <small>{% if dlp %}{{ finding.method_title }}{% else %}{{ finding.historical_rule.title|default:finding.method_title }}{% endif %} · Совпадений: {{ group.matches|length }}</small></div>
+    <span class="badge {% if group.risk >= 70 %}HIGH{% elif group.risk >= 40 %}MEDIUM{% else %}LOW{% endif %}">{% if dlp %}Исходный риск{% else %}Риск{% endif %} {{ group.risk }}</span>
   </header>
   {% if finding.rule_deleted %}<span class="badge">Правило удалено</span>{% endif %}
   <div class="evidence-matches">
@@ -15,8 +23,8 @@
       {% if match.excerpt_parts %}<p class="evidence-excerpt-label">{% if match.excerpt_has_exact %}Совпавший текст выделен{% else %}Фрагмент, использованный детектором{% endif %}</p><blockquote>{% for part in match.excerpt_parts %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</blockquote>{% endif %}
       {% if match.reason %}<p>{{ match.reason }}</p>{% endif %}
       {% if match.combination_display %}{% include 'records/_detector_decision.html' with decision=match.combination_display only %}{% endif %}
-      {% if match.confidence != None and match.threshold != None %}{% include 'records/_dlp_score.html' with score=match.confidence threshold=match.threshold score_text=match.display_confidence threshold_text=match.display_threshold only %}{% endif %}
-      {% if match.model_sha256 %}<p>{{ match.method_title }}{% if match.threshold != None %} · Порог {{ match.display_threshold }}{% endif %}</p><details><summary>Версия ML-модели</summary><p>Модель: {{ match.model_id }} · SHA-256: {{ match.model_sha256 }}</p></details>{% endif %}
+      {% if dlp and match.confidence != None and match.threshold != None %}{% include 'records/_dlp_score.html' with score=match.confidence threshold=match.threshold score_text=match.display_confidence threshold_text=match.display_threshold only %}{% endif %}
+      {% if match.model_sha256 %}<p>{{ match.method_title }}{% if match.threshold != None %} · Порог {{ match.display_threshold }}{% endif %}{% if match.threshold_source == 'model' %} · Источник порога: модель{% elif match.threshold_source == 'rule' %} · Источник порога: индивидуальное правило{% endif %}</p><details><summary>Версия ML-модели</summary><p>Модель: {{ match.model_id }} · SHA-256: {{ match.model_sha256 }}</p></details>{% endif %}
       {% if match.fragments %}<details><summary>Фрагменты, оценённые моделью ML</summary><p class="muted">Оценка относится к фрагменту целиком, а не к отдельным словам.</p>{% for fragment in match.fragments %}<p>{{ fragment.start }}–{{ fragment.end }} · {{ fragment.tokens }} токенов · Оценка {{ fragment.score }}</p><blockquote>{{ fragment.excerpt }}</blockquote>{% endfor %}</details>{% endif %}
       {% if match.source == 'semantic-reference' %}<p>Эталон: {{ match.reference_name }} · Косинусное сходство: {{ match.similarity_percent }}% · Порог: {{ match.semantic_threshold }}</p><details><summary>Совпадающий фрагмент эталона</summary><pre>{{ match.reference_excerpt }}</pre></details>{% endif %}
       {% if match.source == 'custom-horizon' %}<p>Оценка Horizon: {{ match.horizon_score }} · Порог: {{ match.horizon_threshold }} · {{ match.source_label }} {{ match.filename }}</p><p class="muted">Смысловая оценка фрагмента, не точное совпадение слов.</p><details><summary>Проверенные гипотезы и версия модели</summary><ul>{% for hypothesis in match.horizon_hypotheses %}<li>{{ hypothesis.text }} · Оценка {{ hypothesis.score }} ({{ hypothesis.polarity }})</li>{% endfor %}</ul><p>Модель: {{ match.model_version }} · SHA-256 весов: {{ match.model_weights_sha256 }} · Конфигурация: {{ match.horizon_config_version }}</p><p>{{ match.horizon_combine }} / {{ match.horizon_aggregation }} · Фрагментов: {{ match.horizon_windows }}</p></details>{% endif %}
@@ -39,5 +47,5 @@
     <div><dt>Версия</dt><dd>{{ finding.version|default:'—' }}</dd></div>
   </dl></details>
 </article>
-{% endwith %}{% endfor %}</section>{% empty %}<p class="empty">Обнаруженные признаки отсутствуют или анализ ещё не завершён.</p>{% endfor %}
+{% endwith %}{% endfor %}{% if dlp %}</details>{% endif %}</section>{% empty %}<p class="empty">Обнаруженные признаки отсутствуют или анализ ещё не завершён.</p>{% endfor %}
 </div>

@@ -1,4 +1,7 @@
 {{ form.non_field_errors }}{% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
+{% include 'ui/risk_slider.html' with name=form.base_risk.html_name control_id=form.base_risk.auto_id value=form.base_risk.value label='Базовый риск категории' category_control=True %}{{ form.base_risk.errors }}
+<p class="risk-information">Уверенность детектора определяет факт обнаружения. Риск задаёт серьёзность нарушения; политика определяет регистрацию инцидента.</p>
+<label>{{ form.inherit_all }} {{ form.inherit_all.label }}</label><p class="muted">Заменить индивидуальные настройки всех живых правил этой категории при сохранении. Выключенные правила останутся выключенными.</p>
 <div class="ui-form-grid">
   {% include 'ui/field.html' with field=form.name label='Название категории' field_class='ui-span-full' %}
   {% include 'ui/field.html' with field=form.group_name label='Группа' %}

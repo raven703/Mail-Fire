@@ -1,0 +1,41 @@
+{% load dlp_ui %}
+<details class="dlp-disclosure">
+  <summary>Дополнительные проверки</summary>
+  {% if previous_evidence %}<p><span class="badge UNKNOWN">Предыдущий анализ</span></p>{% endif %}
+  {% for issue in analysis.engine_errors %}
+  <p><span class="badge ERROR">Ошибка проверки</span> {{ issue.engine }} · {{ issue.error }}</p>
+  {% endfor %}
+  {% if analysis.skipped_checks %}<p><span class="badge WARNING">Пропущено</span> {{ analysis.skipped_checks|join:', ' }}</p>{% endif %}
+  {% for document in analysis.ml_skipped_documents %}
+  <p><span class="badge WARNING">ML пропущено</span> {{ document.filename|default:document.document_id }}{% if document.reason == 'no_extracted_text' %} · Нет извлечённого текста{% endif %}</p>
+  {% endfor %}
+  {% dlp_prediction_groups analysis as prediction_groups %}
+  {% for category, predictions in prediction_groups.items %}
+  <h3>{{ category }}</h3>
+  <div class="dlp-table-wrap" role="region" aria-label="Оценки ML. {{ category }}" tabindex="0">
+    <table class="ui-data-table">
+      <thead><tr><th>Правило</th><th>Метод / документ</th><th>Оценка / порог</th><th>Результат</th></tr></thead>
+      <tbody>
+      {% for prediction in predictions %}
+      <tr>
+        <td><strong>{{ prediction.rule_title }}</strong></td>
+        <td>{{ prediction.engine_title }}<small>{{ prediction.document_title }}</small></td>
+        <td>{% include 'records/_dlp_score.html' with score=prediction.confidence threshold=prediction.threshold score_text=prediction.score_text threshold_text=prediction.threshold_text only %}</td>
+        <td>{% if prediction.matched == True %}<span class="badge dlp-positive">Сработало</span>
+            {% elif prediction.matched == False %}<span class="badge UNKNOWN">Не сработало</span>
+            {% else %}<span class="badge WARNING">Оценка недоступна</span>{% endif %}</td>
+      </tr>
+      <tr class="dlp-prediction-details"><td colspan="4">
+        <details><summary>Подробности оценки</summary>
+          {% if prediction.fragments %}<p class="muted">Оценка относится к фрагменту целиком.</p>
+          {% for fragment in prediction.fragments %}<p>Оценка {{ fragment.score }}</p><blockquote>{{ fragment.excerpt }}</blockquote>{% endfor %}{% endif %}
+          <p>Правило: {{ prediction.rule_id }} · Документ: {{ prediction.document_id }} · Модель: {{ prediction.model_id }} · SHA-256: {{ prediction.model_sha256 }}</p>
+        </details>
+      </td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% empty %}<p>Сохранённых ML-оценок нет.</p>{% endfor %}
+  <p class="muted">Оценка ML относится к отдельному правилу или документу. Результат категории определяется её сохранёнными находками.</p>
+</details>

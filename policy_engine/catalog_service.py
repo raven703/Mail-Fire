@@ -33,6 +33,9 @@ def validate(body, *, available_categories=None):
     if not isinstance(body.get("name"), str) or not 1 <= len(body["name"]) <= 200:
         raise PolicyError("Укажите имя политики длиной до 200 символов")
     result = {"name": body["name"]}
+    result['risk_filter_enabled'] = body.get('risk_filter_enabled', 'min_risk' in body)
+    if type(result['risk_filter_enabled']) is not bool:
+        raise PolicyError('Некорректное значение risk_filter_enabled')
     for key, default in [("enabled", True), ("shadow", False)]:
         result[key] = body.get(key, default)
         if type(result[key]) is not bool:

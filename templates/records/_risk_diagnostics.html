@@ -1,0 +1,10 @@
+{% if processing.previous_evidence or diagnostics.pending %}
+<p role="status">Оценка политик для текущего анализа ещё не завершена. Отсутствие решения не означает отсутствие нарушения.</p>
+{% elif diagnostics.legacy %}
+<p class="muted">Для этой исторической оценки подробные причины не сохранялись. Выполните «Переоценить политики», чтобы получить диагностику без повторного запуска детекторов.</p>
+{% elif diagnostics.evaluation %}
+<p class="muted">Оценка от {{ diagnostics.evaluation.created_at }}. Исходные обнаружения и прежние оценки сохранены.</p>
+{% if diagnostics.evaluation.settings_snapshot.reanalysis_required %}
+<p class="risk-information">После исходного анализа изменились правила обнаружения или комбинация детекторов. Здесь переоценены только ранее подтверждённые находки; для проверки новых условий требуется полный переанализ.</p>
+{% endif %}
+{% endif %}

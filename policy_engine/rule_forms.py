@@ -6,6 +6,12 @@ from records.models import CategoryRule, MLModel, Reference
 
 
 class StructuredRuleForm(forms.ModelForm):
+    risk = forms.IntegerField(required=False, min_value=0, max_value=100, initial=70)
+
+    def _get_validation_exclusions(self):
+        # IntegerField and clean() validate this scalar locally; avoid a SQL
+        # SELECT solely to revalidate its identical database CHECK constraint.
+        return super()._get_validation_exclusions() | {'risk'}
     phrases = forms.CharField(required=False, label="Ключевые фразы — по одной на строку", widget=forms.Textarea(attrs={"rows": 4}))
     exclude_phrases = forms.CharField(required=False, label="Исключающие фразы — по одной на строку", widget=forms.Textarea(attrs={"rows": 3}))
     match_type = forms.ChoiceField(required=False, initial="substring", label="Сопоставление", choices=[
@@ -16,11 +22,11 @@ class StructuredRuleForm(forms.ModelForm):
     pattern = forms.CharField(required=False, label="Безопасный Regex", max_length=120)
     reference_ids = forms.MultipleChoiceField(required=False, label="Эталонные документы", widget=forms.CheckboxSelectMultiple)
     min_similarity = forms.FloatField(required=False, initial=.8, min_value=.5, max_value=1, label="Минимальное сходство")
-    min_confidence = forms.FloatField(required=False, min_value=0, max_value=1, label="Порог уверенности (можно изменить вручную)")
+    min_confidence = forms.FloatField(required=False, min_value=0, max_value=1, label="Индивидуальный порог правила")
     model_sha256 = forms.ChoiceField(required=False, label='Режим выбора ML-модели')
     model_thresholds = forms.BooleanField(required=False, initial=True,
-        label='Использовать индивидуальные пороги активных моделей',
-        help_text='У существующего правила сохранён дополнительный порог. Включение этой настройки явно заменит его порогами моделей.')
+        label='Наследовать порог обученной модели',
+        help_text='Выключите только для явного переопределения. Используется один порог: модели либо правила.')
     configure_context = forms.BooleanField(required=False,
         label='Настроить разбиение текста (иначе — один вход с обрезкой до лимита модели)',
         widget=forms.CheckboxInput(attrs={'title':
@@ -44,12 +50,16 @@ class StructuredRuleForm(forms.ModelForm):
 
     class Meta:
         model = CategoryRule
-        fields = ["title", "kind", "risk", "priority", "enabled"]
+        fields = ["title", "kind", "risk", "inherit_risk", "priority", "enabled"]
         widgets = {"kind": forms.Select(choices=[("keywords", "Ключевые слова"), ("regex", "Безопасный Regex"),
                                                   ("reference", "Эталонные документы"), ("ml", "ML-модель"), ('horizon', 'Horizon Zero-shot'), ('llm', 'Внешняя LLM')])}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['inherit_risk'].label = 'Использовать базовый риск категории'
+        self.fields['inherit_risk'].widget.attrs['data-inherit-risk'] = ''
+        if self.is_bound and self.data.get(self.add_prefix('risk')) in (None, ''):
+            self.initial['risk'] = self.instance.risk
         self.fields["reference_ids"].choices = list(Reference.objects.order_by("name").values_list("pk", "name"))
         config = self.instance.config or {}
         import hashlib
@@ -67,16 +77,33 @@ class StructuredRuleForm(forms.ModelForm):
         import json
         self.fields['model_sha256'].widget.attrs['data-model-thresholds'] = json.dumps(thresholds)
         self.initial['model_sha256'] = config.get('model_sha256', '')
-        self.initial['model_thresholds'] = config.get('model_thresholds', not bool(self.instance.pk))
+        from app.ml_thresholds import uses_model_threshold
+        self.initial['model_thresholds'] = uses_model_threshold(config)
         if self.instance.pk and not config.get('model_thresholds'):
             self.initial['min_confidence'] = config.get('min_confidence', .7)
         self.initial['configure_context'] = 'context' in config
+        self.ml_threshold_summary = []
+        self.fields['model_sha256'].widget.attrs['data-active-thresholds'] = '; '.join(
+            f'{model.name}: {self.model_threshold(model)}' for model in self._models.values()
+            if getattr(model, 'active', False) and model.category_id in (None, self.instance.category_id))
+        selected_sha = self.data.get(self.add_prefix('model_sha256'), '') if self.is_bound else config.get('model_sha256', '')
+        inherit = bool(self.data.get(self.add_prefix('model_thresholds'))) if self.is_bound else uses_model_threshold(config)
+        for sha, model in self._models.items():
+            if sha != selected_sha and (selected_sha or not getattr(model, 'active', False)):
+                continue
+            if model.category_id not in (None, self.instance.category_id):
+                continue
+            self.ml_threshold_summary.append({'name': model.name, 'threshold': self.model_threshold(model) if inherit else (
+                self.data.get(self.add_prefix('min_confidence')) if self.is_bound else config.get('min_confidence', .7)),
+                'source': 'Модель' if inherit else 'Индивидуальное правило'})
         self.initial.update(config.get('context', {}))
         self.initial['ml_aggregation'] = config.get('context', {}).get('aggregation', 'max')
         for key in ("phrases", "exclude_phrases", 'positive_hypotheses', 'excluding_hypotheses'):
             self.initial[key] = "\n".join(config.get(key, []))
         self.initial['llm_criterion'] = config.get('criterion', '')
-        self.initial['llm_threshold'] = config.get('min_confidence', .75)
+        # min_confidence is shared by ML and LLM configs, but their controls
+        # have different ranges. Never seed the hidden LLM input from ML.
+        self.initial['llm_threshold'] = config.get('min_confidence', .75) if self.instance.kind == 'llm' else .75
         self.initial['horizon_threshold'] = config.get('threshold', .5)
         for key in ("match_type", "min_score", "window", "ordered", "pattern", "reference_ids", "min_similarity", "min_confidence", 'combine', 'aggregation'):
             if key in config:
@@ -96,6 +123,8 @@ class StructuredRuleForm(forms.ModelForm):
 
     def clean(self):
         values = super().clean()
+        if values.get('risk') is None:
+            values['risk'] = self.instance.risk
         if self.errors:
             return values
         kind = values.get("kind")
@@ -112,15 +141,13 @@ class StructuredRuleForm(forms.ModelForm):
             config.update(reference_ids=values.get("reference_ids", []), min_similarity=values.get("min_similarity") if values.get("min_similarity") is not None else .8)
         elif kind == "ml":
             sha = values.get('model_sha256')
-            if not sha and values.get('model_thresholds'):
+            if values.get('model_thresholds'):
                 config['model_thresholds'] = True
             else:
                 threshold = values.get('min_confidence')
-                if threshold is None and sha:
-                    threshold = self.model_threshold(self._models[sha])
-                    if threshold is None:
-                        raise forms.ValidationError('Порог модели для категории неизвестен; укажите его явно.')
-                config['min_confidence'] = threshold if threshold is not None else .7
+                if threshold is None:
+                    raise forms.ValidationError('Включите наследование порога модели или явно укажите индивидуальный порог.')
+                config['min_confidence'] = threshold
             if sha:
                 selected = self._models[sha]
                 if self.instance.category_id and selected.category_id not in (None, self.instance.category_id):
@@ -178,6 +205,7 @@ class BuiltinContextRuleForm(StructuredRuleForm):
         ]
         self.fields["risk"].widget = forms.HiddenInput()
         self.fields["risk"].initial = 0
+        self.fields['inherit_risk'].widget = forms.HiddenInput()
 
     def clean(self):
         from app.category_catalog import CONTEXT_KINDS, CONTEXT_MARKER
@@ -188,5 +216,6 @@ class BuiltinContextRuleForm(StructuredRuleForm):
             self.add_error("kind", "Для встроенных категорий доступны только текстовые правила контекста.")
             return values
         values["risk"] = 0
+        values['inherit_risk'] = False
         self.instance.config = {**self.instance.config, CONTEXT_MARKER: True}
         return values

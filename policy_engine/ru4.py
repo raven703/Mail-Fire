@@ -117,7 +117,7 @@ def apply_managed(pack, actor):
         current = CategoryRule.all_objects.filter(pk=spec['id']).first()
         if current and current.deleted_at:
             raise ValueError('Archived RU4 rule cannot be resurrected: '+current.pk)
-        CategoryRule.objects.update_or_create(pk=spec['id'], defaults={k: v for k, v in spec.items() if k != 'id'})
+        CategoryRule.objects.update_or_create(pk=spec['id'], defaults={**{k: v for k, v in spec.items() if k != 'id'}, 'inherit_risk': spec.get('inherit_risk', False)})
     mapping = {}
     for spec in pack['policies']:
         row = rows[spec['id']]

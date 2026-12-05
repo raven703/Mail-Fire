@@ -3,6 +3,7 @@
 import uuid
 
 from django.conf import settings
+from django.core.validators import MinValueValidator, MaxValueValidator
 from django.db import models
 from django.utils import timezone
 from pgvector.django import VectorField
@@ -274,12 +275,15 @@ class Category(models.Model):
     combination = models.JSONField(default=dict)
     active = models.BooleanField(default=True)
     keywords = models.JSONField(default=list)
+    base_risk = models.IntegerField(default=70, validators=[MinValueValidator(0), MaxValueValidator(100)])
+    override_builtin_risk = models.BooleanField(default=False)
     reference = models.ForeignKey(
         "Reference", on_delete=models.SET_NULL, db_column="reference_id", related_name="+", null=True
     )
 
     class Meta:
         db_table = "categories"
+        constraints = [models.CheckConstraint(condition=models.Q(base_risk__gte=0, base_risk__lte=100), name="category_base_risk_range")]
 
 
 class ImportRecord(models.Model):
@@ -326,7 +330,8 @@ class CategoryRule(models.Model):
     kind = models.CharField(max_length=24)
     title = models.CharField(max_length=160, default="")
     enabled = models.BooleanField(default=True)
-    risk = models.IntegerField(default=70)
+    risk = models.IntegerField(default=70, validators=[MinValueValidator(0), MaxValueValidator(100)])
+    inherit_risk = models.BooleanField(default=True)
     priority = models.IntegerField(default=100)
     config = models.JSONField(default=dict)
     id = models.CharField(max_length=36, primary_key=True, default=record_id)
@@ -334,6 +339,12 @@ class CategoryRule(models.Model):
 
     class Meta:
         db_table = "category_rules"
+        constraints = [models.CheckConstraint(condition=models.Q(risk__gte=0, risk__lte=100), name="category_rule_risk_range")]
+
+    @property
+    def effective_risk(self):
+        from app.risk import effective_risk
+        return effective_risk(self, self.category)
 
 
 class Incident(models.Model):

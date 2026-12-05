@@ -22,6 +22,8 @@ from records.models import Audit, Category, CategoryRule
 
 
 class CategoryForm(forms.ModelForm):
+    base_risk = forms.IntegerField(required=False, min_value=0, max_value=100, initial=70)
+    inherit_all = forms.BooleanField(required=False, label='Использовать базовый риск для всех правил')
     confirm_distinct = forms.BooleanField(required=False, label="Это другая категория, несмотря на похожее название")
     leader = forms.ChoiceField(required=False, label='Ведущее правило')
     supporter = forms.ChoiceField(required=False, label='Подтверждающее правило')
@@ -68,7 +70,7 @@ class CategoryForm(forms.ModelForm):
 
     class Meta:
         model = Category
-        fields = ["name", "group_name", "description", "mode", "match_mode", "active"]
+        fields = ["name", "group_name", "description", "mode", "match_mode", "active", "base_risk"]
         widgets = {
             "mode": forms.Select(choices=[("custom", "Правила"), ("ml", "ML (выключен)")]),
             "match_mode": forms.Select(choices=[("any", "Любое правило — OR"), ("all", "Все включённые правила — AND"), ('priority', 'Приоритетное обнаружение')]),
@@ -92,6 +94,8 @@ class CategoryForm(forms.ModelForm):
 
     def clean(self):
         values = super().clean()
+        if values.get('base_risk') is None:
+            values['base_risk'] = self.instance.base_risk
         if values.get('match_mode') == 'priority':
             for key in ('leader', 'supporter', 'upper', 'lower', 'support_threshold'):
                 if key not in self.errors and values.get(key) in (None, ''):
@@ -124,6 +128,13 @@ class CategoryRuleSet(BaseModelFormSet):
         live = [form for form in self.forms if form.cleaned_data and not form.cleaned_data.get("DELETE")]
         if self.require_enabled and not any(form.cleaned_data.get("enabled") for form in live):
             raise forms.ValidationError("Активной категории нужно хотя бы одно включённое правило. Включите правило или отключите категорию на вкладке «Основное».")
+
+
+class BuiltinRiskForm(forms.ModelForm):
+    class Meta:
+        model = Category
+        fields = ['base_risk', 'override_builtin_risk']
+        labels = {'override_builtin_risk': 'Использовать базовый риск категории вместо штатного риска детектора'}
 
 
 CategoryRules = modelformset_factory(
@@ -170,6 +181,9 @@ def save_category(actor, form, rules):
             rule.category = row
             rule.created_at = timezone.now()
             rule.save()
+    if form.cleaned_data.get('inherit_all'):
+        count = CategoryRule.objects.filter(category=row).exclude(config__contains={'builtin_context': True}).update(inherit_risk=True)
+        Audit.objects.create(actor=actor.pk, action='category_inherit_all', target=row.pk, details={'rules': count})
     Audit.objects.create(actor=actor.pk, action="category_update", target=row.pk)
     return row
 
@@ -204,7 +218,8 @@ def categories(request, category_id=None, rule_id=None):
     editing_rule = bool(rule or request.GET.get("rule") == "new" or (data and data.get("entity") == "rule"))
     editing = admin and (editing_rule or action == "save" or request.GET.get("new") == "1" or request.GET.get("edit") == "1")
     form = rules_form = None
-    if request.method == "POST" and system and not (context_allowed and editing_rule and action in {"save", "delete_context"}):
+    builtin_risk_edit = bool(category and category.mode == 'builtin' and not editing_rule and editing)
+    if request.method == "POST" and system and not builtin_risk_edit and not (context_allowed and editing_rule and action in {"save", "delete_context"}):
         return HttpResponseForbidden("Встроенный детектор и метки обучения нельзя менять здесь")
     if action == "delete_context" and context_allowed:
         if request.method != "POST" or not admin or rule is None:
@@ -227,7 +242,19 @@ def categories(request, category_id=None, rule_id=None):
             category.save(update_fields=["active"])
             Audit.objects.create(actor=request.user.pk, action="category_archive", target=category.pk)
         return redirect(category_list_url)
-    if editing and (not system or (context_allowed and editing_rule)):
+    if builtin_risk_edit:
+        form = BuiltinRiskForm(data, instance=category)
+        if data is not None and form.is_valid():
+            with transaction.atomic():
+                current = Category.objects.select_for_update().get(pk=category.pk, mode='builtin')
+                before = {'base_risk': current.base_risk, 'override_builtin_risk': current.override_builtin_risk}
+                current.base_risk = form.cleaned_data['base_risk']
+                current.override_builtin_risk = form.cleaned_data['override_builtin_risk']
+                current.save(update_fields=['base_risk', 'override_builtin_risk'])
+                Audit.objects.create(actor=request.user.pk, action='category_risk_update', target=current.pk,
+                                     details={'before': before, 'after': form.cleaned_data})
+            return redirect(filtered_url('category-detail', category_id=category.pk))
+    elif editing and (not system or (context_allowed and editing_rule)):
         if editing_rule:
             if not category:
                 return HttpResponseForbidden("Правила недоступны для этой категории")
@@ -282,10 +309,45 @@ def categories(request, category_id=None, rule_id=None):
                   CategoryRule.objects.filter(category=category)).order_by("priority", "created_at") if category else [],
         "form": form, "rules_form": rules_form, "editing_rule": editing_rule,
         "context_allowed": context_allowed,
+        'risk_category': category,
+        'builtin_risk_edit': builtin_risk_edit,
+        'risk_editor_data': risk_editor_data(category, form, rules_form, editing_rule),
     }, status=400 if data is not None else 200)
     if data is not None:
         response["X-MICE-Form-Errors"] = "true"
     return response
+
+
+def risk_editor_data(category, form=None, rules=None, editing_rule=False):
+    """Server-validated advisory plus data for live draft diagnostics."""
+    from policy_engine.risk import risk_snapshot, configuration_warnings
+    from records.models import Policy
+    snapshot = risk_snapshot()
+    cid = category.pk if category else '__new__'
+    if form is not None and form.is_bound and form.is_valid():
+        if editing_rule:
+            row = snapshot['rules'].get(form.instance.pk)
+            if row:
+                row.update(risk=form.cleaned_data['risk'], inherit_risk=form.cleaned_data['inherit_risk'], active=form.cleaned_data['enabled'])
+        elif cid in snapshot['categories']:
+            snapshot['categories'][cid]['base_risk'] = form.cleaned_data['base_risk']
+            if 'override_builtin_risk' in form.cleaned_data:
+                snapshot['categories'][cid]['override_builtin_risk'] = form.cleaned_data['override_builtin_risk']
+            if form.cleaned_data.get('inherit_all'):
+                for row in snapshot['rules'].values():
+                    if row['category_id'] == cid and not row['context']:
+                        row['inherit_risk'] = True
+    if rules is not None and rules.is_bound and rules.is_valid():
+        for item in rules:
+            if item.cleaned_data:
+                snapshot['rules'][item.instance.pk or item.prefix] = {
+                    'category_id': cid, 'risk': item.cleaned_data.get('risk', 70),
+                    'inherit_risk': item.cleaned_data.get('inherit_risk', False), 'context': False,
+                    'active': item.cleaned_data.get('enabled', False) and not item.cleaned_data.get('DELETE')}
+    policies = [{'name': p.name, 'conditions': p.conditions} for p in Policy.objects.filter(enabled=True, archived=False)]
+    warnings = [{'policy': p['name'], **w} for p in policies for w in configuration_warnings(p['conditions'], snapshot)
+                if w['category_id'] == cid]
+    return {'snapshot': snapshot, 'policies': policies, 'category_id': cid, 'warnings': warnings}
 
 
 @require_http_methods(["GET", "POST"])

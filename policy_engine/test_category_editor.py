@@ -56,6 +56,24 @@ class CategoryEditorTests(TestCase):
             self.assertEqual(self.category.match_mode, mode)
             self.assertTrue(CategoryRule.objects.get(pk=data['rules-11-id']).enabled)
 
+    def test_inactive_low_threshold_rule_does_not_block_saving_another_rule(self):
+        rules = list(CategoryRule.objects.filter(category=self.category).order_by('priority', 'pk'))
+        rules[0].kind = 'ml'
+        rules[0].enabled = False
+        rules[0].config = {'min_confidence': .002263581147417426}
+        rules[0].save()
+        rules[1].enabled = False
+        rules[1].save()
+        data = self.payload()
+        data['rules-1-enabled'] = 'on'
+        response = self.client.post(self.url, data)
+        self.assertEqual(response.status_code, 302)
+        rules[0].refresh_from_db()
+        rules[1].refresh_from_db()
+        self.assertFalse(rules[0].enabled)
+        self.assertEqual(rules[0].config['min_confidence'], .002263581147417426)
+        self.assertTrue(rules[1].enabled)
+
     def test_invalid_category_and_formset_are_both_visible(self):
         data = self.payload()
         data.update(name='', **{'rules-0-title': ''})

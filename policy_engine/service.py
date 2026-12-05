@@ -10,7 +10,7 @@ from django.utils import timezone
 from pipeline.services import enqueue, finish, locked_current
 from policy_engine.catalog import DETECTORS
 from policy_engine.models import AnalysisRevision, Evaluation, PolicyRevision
-from policy_engine.rules import classify_direction, policy_matches
+from policy_engine.rules import classify_direction
 from records.models import Category, CategoryRule, Incident, MailEvent, Message, Outbox, Policy, Setting
 
 
@@ -92,6 +92,10 @@ def request_evaluation(message_id, request_id):
         "active_rule_ids": list(CategoryRule.objects.filter(
             enabled=True, category__active=True).values_list("pk", flat=True)),
     }
+    from policy_engine.risk import risk_snapshot
+    config['risk'] = risk_snapshot()
+    config['risk']['detectors'] = config['detectors']
+    config['risk_sha256'] = digest(config['risk'])
     if not config["event_ids"]:
         raise EvidenceUnavailable("No delivery events available")
     job = enqueue(
@@ -164,31 +168,48 @@ def evaluate(job):
         if not config["detectors"].get(key, True)
         for category in value[2]
     }
+    from app.risk import apply_risks
+    from policy_engine.risk import policy_decision
+    source_findings = apply_risks(evidence['analysis']['findings'], config['risk']) if 'risk' in config else evidence['analysis']['findings']
     findings = [
         finding
-        for original in evidence["analysis"]["findings"]
+        for original in source_findings
         for finding in [{**original, "category": ALIASES.get(original["category"], original["category"])}]
         if finding["category"] in config["active_categories"]
         and finding["category"] not in disabled
         and (finding.get("source") not in {"custom-keywords", "custom-regex", "custom-reference", "custom-ml", 'custom-horizon', 'custom-llm'}
-             or "active_rule_ids" not in config or finding.get("rule_id") in config["active_rule_ids"])
+             or "active_rule_ids" not in config or finding.get("rule_id") in config["active_rule_ids"]
+             or ('risk' in config and (finding.get('supporting_rules') or finding.get('risk_source') == 'stored')))
         and not (
             not config["detectors"].get("ml", True)
             and finding.get("source") in {"supervised-ml", "custom-ml"}
         )
         and not (finding.get('source') == 'custom-horizon' and not config['detectors'].get('horizon', False))
     ]
-    matched = []
+    reanalysis_required = False
+    saved_config = evidence['analysis'].get('configuration_snapshot', {})
+    if 'risk' in config:
+        for group in saved_config.get('groups', []):
+            old_category = group['category']
+            current_category = config['risk']['categories'].get(old_category['id'])
+            if current_category and any(old_category.get(k) != current_category.get(k) for k in ('mode', 'match_mode', 'combination') if k in old_category):
+                reanalysis_required = True
+            old_ids = {r['id'] for r in group['rules']}
+            current_ids = {rid for rid, r in config['risk']['rules'].items()
+                           if r['category_id'] == old_category['id'] and r['active']}
+            if old_ids != current_ids:
+                reanalysis_required = True
+            for old_rule in group['rules']:
+                current = config['risk']['rules'].get(old_rule['id'])
+                if current and any(old_rule.get(k) != current.get(k) for k in ('kind', 'config')):
+                    reanalysis_required = True
+    config = {**config, 'reanalysis_required': reanalysis_required}
+    matched, decisions = [], []
     for policy in payload["policies"]:
-        if not policy["enabled"] or policy["archived"]:
-            continue
         conditions = policy["conditions"]
-        if conditions.get("direction") and direction not in conditions["direction"]:
-            continue
-        if conditions.get("senders") and evidence["sender"] not in conditions["senders"]:
-            continue
-        matches = policy_matches(findings, conditions)
-        if not matches or policy["shadow"]:
+        matches, decision = policy_decision(policy, findings, direction, evidence['sender'])
+        decisions.append(decision)
+        if not matches:
             continue
         matched.append(
             {
@@ -229,6 +250,11 @@ def evaluate(job):
                 risk=risk,
             )
             enqueue_notifications(incident)
+    elif incident:
+        # No current matches: retain historical risk/evidence and analyst state,
+        # but do not continue advertising yesterday's hits as currently active.
+        incident.policy_hits = [{**hit, 'active': False} for hit in incident.policy_hits]
+        incident.save(update_fields=['policy_hits'])
     Evaluation.objects.create(
         job=job,
         analysis=analysis,
@@ -236,6 +262,8 @@ def evaluate(job):
         policy_snapshot=payload["policies"],
         settings_snapshot=config,
         hits=matched,
+        decisions=decisions,
+        risk_findings=findings,
     )
     # Never changes message completeness: PARTIAL remains PARTIAL.
     finish(

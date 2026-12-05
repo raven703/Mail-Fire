@@ -16,7 +16,7 @@ from records.models import Audit, Category, CategoryRule, Policy, Reference, Set
 from records.operations import admin_access
 
 LIMIT = 1024 * 1024
-CONDITIONS = {"min_risk", "min_count", "category_match", "categories", "direction", "senders"}
+CONDITIONS = {"min_risk", "min_count", "category_match", "categories", "direction", "senders", 'risk_filter_enabled'}
 
 
 def text(value, low, high):
@@ -67,7 +67,7 @@ def parse(raw):
     policies = objects(pack.setdefault("policies", []), 100)
     ids, names = set(), set()
     for cat in cats:
-        if set(cat) - {"id", "name", "group_name", "description", "active", "match_mode", "rules", "builtin_context", "confirm_distinct"}:
+        if set(cat) - {"id", "name", "group_name", "description", "active", "match_mode", "rules", "builtin_context", "confirm_distinct", 'base_risk'}:
             raise ValueError("Неизвестные поля категории")
         identifier = cat.get("id", "")
         context = boolean(cat.get("builtin_context", False))
@@ -86,6 +86,7 @@ def parse(raw):
         cat["group_name"] = text(cat.get("group_name"), 1, 120)
         cat["description"] = text(cat.get("description", ""), 0, 2000)
         cat["active"] = boolean(cat.get("active", True))
+        cat['base_risk'] = number(cat.get('base_risk', 70), 0, 100)
         cat.setdefault("match_mode", "any")
         if cat["match_mode"] not in {"any", "all"}:
             raise ValueError("Некорректная логика категории")
@@ -93,13 +94,14 @@ def parse(raw):
         if not rules:
             raise ValueError("Категория без правил")
         for rule in rules:
-            metadata = {"kind", "title", "enabled", "risk", "priority"}
+            metadata = {"kind", "title", "enabled", "risk", "priority", 'inherit_risk'}
             allowed = metadata | {"phrases", "match_type", "terms", "min_score", "window", "ordered", "pattern", "reference_ids", "min_similarity", "min_confidence", "exclude_phrases"}
             if set(rule) - allowed:
                 raise ValueError("Неизвестные поля правила")
             rule["title"] = text(rule.get("title", ""), 0, 160)
             rule["enabled"] = boolean(rule.get("enabled", True))
             rule["risk"] = number(rule.get("risk", 70), 0, 100)
+            rule['inherit_risk'] = boolean(rule.get('inherit_risk', False))
             rule["priority"] = number(rule.get("priority", 100), 0, 10000)
             if context and rule.get("kind") not in CONTEXT_KINDS:
                 raise ValueError("Встроенный контекст: только keywords и regex")
@@ -118,6 +120,7 @@ def parse(raw):
         names.add(policy["name"].casefold())
         policy["enabled"] = boolean(policy.get("enabled", False))
         policy["shadow"] = boolean(policy.get("shadow", False))
+        policy['risk_filter_enabled'] = boolean(policy.get('risk_filter_enabled', True))
         for key, default, low, high in [("priority", 100, 0, 10000), ("min_risk", 40, 0, 100), ("min_count", 1, 1, 1000)]:
             policy[key] = number(policy.get(key, default), low, high)
         for key, limit in [("categories", 50), ("direction", 4), ("senders", 200)]:
@@ -203,12 +206,12 @@ def apply(pack, actor, update=False):
                 Audit.objects.create(actor=actor.pk, action="rule_delete", target=previous.pk,
                                      details={"category_id": row.pk, "title": previous.title})
             for rule in spec["rules"]:
-                item = CategoryRule.objects.create(category=row, **{key: rule[key] for key in ("kind", "title", "enabled", "risk", "priority", "config")})
+                item = CategoryRule.objects.create(category=row, **{key: rule[key] for key in ("kind", "title", "enabled", "risk", "priority", "config", 'inherit_risk')})
                 Audit.objects.create(actor=actor.pk, action="rulepack_context_" + change["action"], target=item.pk,
                                      details={"pack": pack["name"], "category_id": row.pk})
             continue
         row, _ = Category.objects.update_or_create(pk=spec["id"], defaults={
-            **{key: spec[key] for key in ("name", "group_name", "description", "active", "match_mode")},
+            **{key: spec[key] for key in ("name", "group_name", "description", "active", "match_mode", 'base_risk')},
             "mode": "custom", "keywords": [],
         })
         from django.utils import timezone
@@ -218,7 +221,7 @@ def apply(pack, actor, update=False):
             Audit.objects.create(actor=actor.pk, action="rule_delete", target=previous.pk,
                                  details={"category_id": row.pk, "title": previous.title, "pack": pack["name"]})
         for rule in spec["rules"]:
-            CategoryRule.objects.create(category=row, **{key: rule[key] for key in ("kind", "title", "enabled", "risk", "priority", "config")})
+            CategoryRule.objects.create(category=row, **{key: rule[key] for key in ("kind", "title", "enabled", "risk", "priority", "config", 'inherit_risk')})
         Audit.objects.create(actor=actor.pk, action="rulepack_category_" + change["action"], target=row.pk, details={"pack": pack["name"]})
     for spec, change in zip(pack["policies"], changes[len(pack["categories"]):]):
         if change["action"] == "skip":
@@ -236,9 +239,9 @@ def apply(pack, actor, update=False):
 def export():
     categories = []
     for row in Category.objects.filter(mode__in=["custom", "rules"]).order_by("pk"):
-        rules = [{"kind": rule.kind, "title": rule.title, "enabled": rule.enabled, "risk": rule.risk, "priority": rule.priority, **rule.config} for rule in CategoryRule.objects.filter(category=row).order_by("priority", "pk")]
+        rules = [{"kind": rule.kind, "title": rule.title, "enabled": rule.enabled, "risk": rule.risk, 'inherit_risk': rule.inherit_risk, "priority": rule.priority, **rule.config} for rule in CategoryRule.objects.filter(category=row).order_by("priority", "pk")]
         if rules:
-            categories.append({"id": row.pk, "name": row.name, "group_name": row.group_name, "description": row.description, "active": row.active, "match_mode": row.match_mode, "rules": rules})
+            categories.append({"id": row.pk, "name": row.name, "group_name": row.group_name, "description": row.description, "active": row.active, 'base_risk': row.base_risk, "match_mode": row.match_mode, "rules": rules})
     for row in Category.objects.filter(mode="builtin", pk__in=CONTEXT_CATEGORIES).order_by("pk"):
         rules = [{"kind": rule.kind, "title": rule.title, "enabled": rule.enabled, "risk": 0, "priority": rule.priority,
                   **{key: value for key, value in rule.config.items() if key != CONTEXT_MARKER}}

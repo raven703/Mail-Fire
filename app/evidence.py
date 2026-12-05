@@ -104,11 +104,14 @@ def unique_findings(findings):
                 continue
         prior = indexed[key]
         evidence = prior.setdefault("supporting_rules", [
-            {k: prior[k] for k in ("rule_id", "risk", "match_score", "source", "normalization", 'ml_engine', 'model_id', 'confidence') if k in prior}
+            {k: prior[k] for k in ("rule_id", "risk", "match_score", "source", "normalization", 'ml_engine', 'model_id', 'confidence', 'historical_rule', 'rule_version', 'risk_source', 'category_risk', 'threshold') if k in prior}
         ])
-        detail = {k: hit[k] for k in ("rule_id", "risk", "match_score", "source", "normalization", 'ml_engine', 'model_id', 'confidence') if k in hit}
+        detail = {k: hit[k] for k in ("rule_id", "risk", "match_score", "source", "normalization", 'ml_engine', 'model_id', 'confidence', 'historical_rule', 'rule_version', 'risk_source', 'category_risk', 'threshold') if k in hit}
         if detail not in evidence:
             evidence.append(detail)
+        for support in hit.get('supporting_rules', []):
+            if support not in evidence:
+                evidence.append(dict(support))
         if hit.get("context_matches"):
             contexts = prior.setdefault("context_matches", [])
             for context in hit["context_matches"]:

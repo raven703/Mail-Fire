@@ -34,7 +34,7 @@ def package():
     for p in source['policies']:
         policies.append(dict(id=identity('mice-ru4-policy/'+p['name']), name=p['name'], enabled=True,
                              shadow=False, archived=False, priority=p['priority'],
-                             conditions=canonical_conditions({k: p[k] for k in CONDITIONS})))
+                             conditions=canonical_conditions({k: p[k] for k in CONDITIONS if k in p})))
     return dict(schema='mice-detection-settings', version=2, categories=categories, rules=rules,
         policies=policies, models=models, settings={'detectors': {'ml': True}},
         managed_pack=dict(name='RU4', version=2,

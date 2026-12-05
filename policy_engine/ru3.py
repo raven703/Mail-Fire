@@ -140,7 +140,7 @@ def upgrade(*, backup_dir, apply=False):
         Category.objects.update_or_create(pk=spec["id"], defaults=fields)
     for spec in rules:
         CategoryRule.all_objects.update_or_create(pk=spec["id"], defaults={
-            **{k: v for k, v in spec.items() if k != "id"}, "deleted_at": None})
+            **{k: v for k, v in spec.items() if k != "id"}, "deleted_at": None, 'inherit_risk': False})
     for old, new in ALIASES.items():
         Category.objects.filter(pk=old).update(active=False)
         Category.objects.filter(pk=new).update(name="ИНН" if new == "INN" else "Телефон")

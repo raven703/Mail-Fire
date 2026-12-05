@@ -1,3 +1,4 @@
-<details class="dlp-disclosure"><summary>Другие решения политик ({{ decisions|length }})</summary>
-{% for row in decisions %}<article class="dlp-policy"><div class="dlp-policy-head"><strong>{{ row.name }}</strong><span class="badge {% if row.status == 'matched' %}dlp-positive{% elif row.status == 'error' %}ERROR{% elif row.status == 'unknown' or row.status == 'not_checked' %}WARNING{% else %}UNKNOWN{% endif %}">{{ row.status_label }}</span></div><p>{{ row.reason }}</p>{% if row.risk_filter_label %}<p class="muted">{{ row.risk_filter_label }}</p>{% endif %}</article>{% endfor %}
+<details class="dlp-disclosure">
+  <summary>Другие решения политик ({{ decisions|length }})</summary>
+  {% for row in decisions %}{% include 'records/_dlp_policy_hit.html' with row=row only %}{% endfor %}
 </details>

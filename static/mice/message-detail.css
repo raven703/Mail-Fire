@@ -21,8 +21,8 @@
 .viewer-toolbar .viewer-highlight{flex-direction:row}
 .viewer-toolbar select{min-height:38px}
 @media(max-width:640px){.message-attachments .policy-row{align-items:flex-start;flex-direction:column}.evidence-list{grid-template-columns:1fr}.viewer-toolbar{flex-wrap:wrap}}
-.detector-status.detector-enabled{color:#168044;background:#e6f5ec}.detector-status.detector-error{color:var(--high);background:var(--high-bg)}
-:root[data-theme="dark"] .detector-status.detector-enabled{color:#77dba0;background:#163d2a}
+:is(.detector-status.detector-enabled, .badge.dlp-positive){color:#168044;background:#e6f5ec}.detector-status.detector-error{color:var(--high);background:var(--high-bg)}
+:root[data-theme="dark"] :is(.detector-status.detector-enabled, .badge.dlp-positive){color:#77dba0;background:#163d2a}
 .detector-settings-button{display:inline-flex;align-items:center;justify-content:center;flex:0 0 34px;min-height:34px;width:34px;padding:0;font-size:22px;line-height:1}
 
 /* Presentation-only groups: one card per rule revision, each source retained. */
@@ -99,9 +99,7 @@
 
 /* DLP presentation: reuse existing theme tokens and detector-enabled colors.
    Risk and execution state are distinct; text labels never depend on color. */
-.badge.dlp-positive { color:#168044; background:#e6f5ec; }
-:root[data-theme="dark"] .badge.dlp-positive { color:#77dba0; background:#163d2a; }
-.dlp-results { display:grid; gap:12px; min-width:0; }
+.dlp-results { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; overflow-wrap:anywhere; }
 .dlp-results h2 { font-size:15px; margin:0 0 6px; }
 .dlp-results p { margin:6px 0; overflow-wrap:anywhere; }
 .dlp-overview { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:14px; padding:16px; border:1px solid var(--border); border-radius:10px; background:var(--card); }
@@ -110,13 +108,13 @@
 .dlp-kpis { grid-column:1/-1; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; border-top:1px solid var(--border); padding-top:12px; margin:0; }
 .dlp-kpis dt { font-size:12px; color:var(--muted); }
 .dlp-kpis dd { font-size:20px; font-weight:600; margin:4px 0 0; }
-.dlp-results .evidence-list { display:grid; grid-template-columns:1fr; margin:0; gap:12px; }
+.dlp-results .evidence-list { display:grid; grid-template-columns:minmax(0,1fr); margin:0; gap:12px; }
 .dlp-results .evidence-category { border:1px solid var(--border); border-radius:10px; padding:12px; min-width:0; }
 .dlp-category-head,.dlp-policy-head { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
 .dlp-results .evidence-card { margin:8px 0 0; border-left-color:var(--border); }
 .dlp-policy,.dlp-disclosure,.dlp-incident { border:1px solid var(--border); border-radius:10px; padding:12px; min-width:0; }
-.dlp-disclosure > summary { cursor:pointer; font-weight:600; }
-.dlp-disclosure[open] > summary { margin-bottom:10px; }
+:is(.dlp-disclosure, .dlp-category-rules) > summary { cursor:pointer; font-weight:600; }
+:is(.dlp-disclosure, .dlp-category-rules)[open] > summary { margin-bottom:10px; }
 .dlp-disclosure .dlp-policy { margin-top:8px; }
 .dlp-incident { display:flex; align-items:center; gap:12px; flex-wrap:wrap; text-decoration:none; }
 .dlp-incident > span:first-child { flex:1; min-width:120px; }
@@ -127,5 +125,6 @@
 .dlp-score-marker { position:absolute; top:-3px; bottom:-3px; border-left:2px solid var(--text); }
 .dlp-table-wrap { overflow-x:auto; }
 .dlp-table-wrap table { width:100%; }
+.dlp-category-risks { margin:8px 0; padding-inline-start:20px; }
 .dlp-prediction-details td { color:var(--muted); font-size:12px; }
 @media(max-width:640px) { .dlp-overview { grid-template-columns:1fr; } .dlp-risk-total { justify-items:start; } .dlp-kpis { grid-template-columns:1fr; } }

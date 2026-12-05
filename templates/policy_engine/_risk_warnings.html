@@ -1,0 +1,1 @@
+<section class="risk-warnings" data-risk-warnings role="status" aria-live="polite"{% if not risk_warnings %} hidden{% endif %}><h3>Проверка конфигурации</h3><div data-risk-warning-list>{% for warning in risk_warnings %}<p>{{ warning.policy }} {{ warning.category_id }}: {{ warning.message }}</p>{% endfor %}</div></section>

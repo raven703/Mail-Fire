@@ -125,7 +125,8 @@ class HorizonIntegrationTests(TestCase):
             self.execute(policy_job, evaluate)
         self.assertEqual(Incident.objects.filter(message=message).count(), 1)
         incident = Incident.objects.get(message=message)
-        self.assertEqual(incident.risk, 50)
+        # New rules inherit the category default (70), not the legacy rule's 50.
+        self.assertEqual(incident.risk, 70)
         self.assertIn("custom-horizon", {f["source"] for f in incident.findings})
 
     @patch.dict("os.environ", {"MICE_HORIZON_INFERENCE_ENABLED": "true"})

@@ -59,7 +59,7 @@ class MLSelectionTests(SimpleTestCase):
             return _hits(rule, category, '', [], {'cat': predictions})
         self.assertEqual(hits({'model_thresholds': True})[0]['threshold'], .4)
         self.assertFalse(hits({'min_confidence': .7}))
-        self.assertFalse(hits({}))
+        self.assertEqual(hits({})[0]['threshold_source'], 'model')
 
     def test_inactive_eligible_explicit_and_quality_gate(self):
         model = self.model(active=False)
@@ -100,13 +100,67 @@ class MLSelectionTests(SimpleTestCase):
     def test_explicit_form_defaults_to_model_threshold_and_rejects_bad_gate(self):
         model = self.model(active=False)
         sha = hashlib.sha256(model.artifact).hexdigest()
-        form = self.form({'model_sha256': sha}, model=model)
+        form = self.form({'model_sha256': sha, 'model_thresholds': 'on'}, model=model)
         with patch.object(CategoryRule, 'validate_unique'):
             self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.instance.config['min_confidence'], .4)
+        self.assertTrue(form.instance.config['model_thresholds'])
+        self.assertNotIn('min_confidence', form.instance.config)
         model.eligible = False
         self.assertFalse(self.form({'model_sha256': sha}, model=model).is_valid())
 
     def test_legacy_config_defaults_remain_unchanged(self):
-        self.assertEqual(validate_config('ml', {})['min_confidence'], .7)
+        self.assertTrue(validate_config('ml', {})['model_thresholds'])
         self.assertNotIn('min_confidence', validate_config('ml', {'model_thresholds': True}))
+
+    def test_bound_model_inherits_actual_threshold_and_provenance(self):
+        model = self.model()
+        rule = self.rule(.7)
+        rule['config'].update(model_thresholds=True)
+        with patch('app.ml_engines.infer_binary', return_value={
+                'category': 'cat', 'confidence': .6, 'threshold': .4, 'matched': True}):
+            predictions, errors = infer_models([model], 'body', rules=[rule])
+        self.assertFalse(errors)
+        self.assertEqual(predictions[0]['threshold'], .4)
+        self.assertEqual(predictions[0]['threshold_source'], 'model')
+        hit = _hits(SimpleNamespace(id=rule['id'], kind='ml', title='ML', risk=50, config=rule['config']),
+                    SimpleNamespace(id='cat', name='Category'), '', [], {'cat': predictions})[0]
+        self.assertEqual(hit['threshold'], .4)
+        self.assertEqual(hit['threshold_source'], 'model')
+
+    def test_override_below_model_cutoff_is_not_gated_twice(self):
+        rule = SimpleNamespace(id='auto', kind='ml', title='ML', risk=50, config={'min_confidence': .2})
+        hits = _hits(rule, SimpleNamespace(id='cat', name='Category'), '', [],
+                     {'cat': [{'confidence': .3, 'threshold': .4, 'matched': False}]})
+        self.assertEqual(hits[0]['threshold'], .2)
+        self.assertEqual(hits[0]['threshold_source'], 'rule')
+
+    def test_blank_override_requires_explicit_value(self):
+        self.assertFalse(self.form({}).is_valid())
+
+    def test_empty_document_does_not_infer_from_subject(self):
+        with patch('app.ml_engines.infer_binary') as infer:
+            self.assertEqual(infer_models([self.model()], ' \n ', rules=[self.rule(.7)], subject='nonempty'), ([], []))
+        infer.assert_not_called()
+
+    def test_nonempty_context_errors_are_not_suppressed(self):
+        with patch('app.ml_engines.infer_binary', side_effect=ValueError('bad context')):
+            predictions, errors = infer_models([self.model()], 'nonempty', rules=[self.rule(.7)])
+        self.assertFalse(predictions)
+        self.assertTrue(all(e['error'] == 'ValueError' for e in errors))
+
+    def test_explicit_inherited_form_renders_threshold_source(self):
+        from django.template.loader import render_to_string
+        model = self.model()
+        sha = hashlib.sha256(model.artifact).hexdigest()
+        form = self.form({'model_sha256': sha, 'model_thresholds': 'on'},
+                         CategoryRule(category_id='cat', kind='ml'), model)
+        html = render_to_string('policy_engine/_rule_editor.html', {'rule': form})
+        self.assertIn('Наследовать порог обученной модели', html)
+        self.assertIn('Источник: Модель', html)
+        self.assertIn('data-ml-effective-threshold', html)
+
+    def test_legacy_override_retains_only_its_cutoff(self):
+        self.assertEqual(validate_config('ml', {'min_confidence': .7})['min_confidence'], .7)
+        config = validate_config('ml', {'model_sha256': 'a'*64, 'model_thresholds': True, 'min_confidence': .7})
+        self.assertTrue(config['model_thresholds'])
+        self.assertNotIn('min_confidence', config)

@@ -63,6 +63,33 @@ class InferenceRoutingTests(SimpleTestCase):
     def test_llm_disabled_after_ml_dispatch_does_not_enqueue(self):
         self.check_ml_completion(False)
 
+    def test_empty_ocr_document_is_recorded_without_ml_error_or_subject_prediction(self):
+        from pipeline.inference import run
+        source = SimpleNamespace(pk='source', text='body', analysis={}, version='1')
+        message = MagicMock(pk='message', content_id='source')
+        job = SimpleNamespace(pk='job', token='token', kind='neural.infer', payload={
+            'message_id': 'message', 'content_id': 'source',
+            'snapshot': {'models': [], 'categories': []}})
+        with ExitStack() as stack:
+            stack.enter_context(patch('pipeline.inference.enabled', return_value=True))
+            stack.enter_context(patch('pipeline.inference.transaction.atomic', side_effect=nullcontext))
+            stack.enter_context(patch('pipeline.inference.locked_current'))
+            contents = stack.enter_context(patch('pipeline.inference.Content.objects'))
+            contents.get.return_value = source
+            contents.get_or_create.return_value = (SimpleNamespace(pk='new'), True)
+            messages = stack.enter_context(patch('pipeline.inference.Message.objects'))
+            messages.select_for_update.return_value.get.return_value = message
+            stack.enter_context(patch('pipeline.semantic_detection.documents', return_value=[('image', 'logo.png', '  ')]))
+            infer = stack.enter_context(patch('app.ml_runtime.infer_models'))
+            stack.enter_context(patch('policy_engine.service.request_evaluation'))
+            stack.enter_context(patch('pipeline.inference.finish'))
+            run(job)
+        infer.assert_not_called()
+        analysis = contents.get_or_create.call_args.kwargs['defaults']['analysis']
+        self.assertEqual(analysis['ml_skipped_documents'], [
+            {'document_id': 'image', 'filename': 'logo.png', 'reason': 'no_extracted_text'}])
+        self.assertEqual(analysis['engine_errors'], [])
+
     def test_original_any_all_category_semantics_with_ml(self):
         from app.categories import evaluate_groups
 
