@@ -55,7 +55,7 @@ class DetectionSettingsTests(SimpleTestCase):
     def test_form_exposes_model_and_all_context_controls(self):
         from policy_engine.rule_forms import StructuredRuleForm
         from records.models import CategoryRule
-        model = SimpleNamespace(name='B6000', pk='one', engine='setfit', eligible=True, category_id='custom-test', metrics={'artifact_sha256': 'a'*64})
+        model = SimpleNamespace(name='B6000', pk='one', engine='setfit', eligible=True, category_id='custom-test', artifact_sha256='a'*64, metrics={'artifact_sha256': 'a'*64})
         with patch('policy_engine.rule_forms.Reference.objects') as refs, patch('policy_engine.rule_forms.MLModel.objects') as models:
             refs.order_by.return_value.values_list.return_value = []
             models.defer.return_value.order_by.return_value = [model]
@@ -70,7 +70,10 @@ class DetectionSettingsTests(SimpleTestCase):
                    model_sha256='a'*64, fragments=[dict(start=2, end=10, tokens=12, score=.4, excerpt='<script>alert(1)</script>')])
         html = render_to_string('records/_evidence.html', {'findings': [hit]})
         self.assertIn('confirmation_required', html)
-        self.assertIn('Оценки и фрагменты ML', html)
+        self.assertIn('Фрагменты, оценённые моделью ML', html)
+        self.assertIn('2–10 · 12 токенов', html)
+        self.assertIn('Версия ML-модели', html)
+        self.assertIn('a' * 64, html)
         self.assertNotIn('<script>', html)
         self.assertIn('&lt;script&gt;', html)
 

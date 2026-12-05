@@ -8,10 +8,10 @@ TF-IDF remains the default engine in app.ml.
 import hashlib
 import io
 import os
+import shutil
 import tempfile
 import zipfile
 from contextlib import contextmanager
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -353,15 +353,15 @@ def _extract_parent(artifact, engine, category, folder):
             if item.filename.startswith("model/") and not item.is_dir():
                 target = folder / item.filename
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(archive.read(item))
+                with archive.open(item) as source, target.open('wb') as output:
+                    shutil.copyfileobj(source, output, length=1024 * 1024)
     path = folder / "model"
     if not (path / "config.json").is_file():
         raise ValueError("В исходной модели отсутствует config.json")
     return str(path)
 
 
-@lru_cache(maxsize=1)
-def _load_binary(digest, artifact):
+def _load_binary(artifact):
     import json
 
     _offline()
@@ -386,7 +386,8 @@ def _load_binary(digest, artifact):
             if item.filename.startswith("model/") and not item.is_dir():
                 dest = folder / item.filename
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(z.read(item))
+                with z.open(item) as source, dest.open('wb') as target:
+                    shutil.copyfileobj(source, target, length=1024 * 1024)
     path = str(folder / "model")
     if meta["engine"] == "setfit":
         from setfit import SetFitModel
@@ -406,10 +407,13 @@ def _load_binary(digest, artifact):
 
 
 def infer_binary(artifact, text, category, threshold, *, options=None, subject=""):
-    if len(artifact) > MAX_ARTIFACT:
-        raise ValueError("Модель превышает лимит")
-    digest = hashlib.sha256(artifact).hexdigest()
-    meta, model, tokenizer = _load_binary(digest, artifact)
+    from app.model_cache import cache
+    with cache.use(artifact, 'neural', _load_binary) as loaded:
+        return _infer_loaded(loaded, text, category, threshold, options=options, subject=subject)
+
+
+def _infer_loaded(loaded, text, category, threshold, *, options=None, subject=''):
+    meta, model, tokenizer = loaded
     if meta["category"] != category:
         raise ValueError("Модель относится к другой категории")
     extra = {}

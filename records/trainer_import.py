@@ -61,8 +61,8 @@ def import_models(source, selected=None, *, trusted=False, commit=False, name="M
             entries = [(m, archive.read(m["artifact"])) for m in manifest["models"] if m["id"] in selected]
     if idempotent:
         installed = {}
-        for row in MLModel.objects.all():
-            installed.setdefault(hashlib.sha256(bytes(row.artifact)).hexdigest(), []).append(row)
+        for row in MLModel.objects.defer('artifact').iterator(chunk_size=100):
+            installed.setdefault(row.artifact_sha256, []).append(row)
         pending = []
         for meta, raw in entries:
             existing = installed.get(hashlib.sha256(raw).hexdigest(), [])
@@ -90,7 +90,7 @@ def import_models(source, selected=None, *, trusted=False, commit=False, name="M
             from django.db import connection
             with connection.cursor() as cursor:
                 cursor.execute('LOCK TABLE ml_models IN SHARE ROW EXCLUSIVE MODE')
-            existing = {hashlib.sha256(bytes(row.artifact)).hexdigest() for row in MLModel.objects.all()}
+            existing = set(MLModel.objects.values_list('artifact_sha256', flat=True))
             entries = [(meta, raw) for meta, raw in entries if hashlib.sha256(raw).hexdigest() not in existing]
         return [MLModel.objects.create(engine=meta["engine"], category_id=meta["category_id"],
                 name=f"{name}: {meta['engine']} {meta['category_id'] or 'global'}", artifact=raw,

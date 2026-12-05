@@ -156,7 +156,7 @@ def train_job(job):
 def model_action(actor, model_id, action):
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(hashtext('ml-publication'))")
-    row = get_object_or_404(MLModel.objects.select_for_update(), pk=model_id)
+    row = get_object_or_404(MLModel.objects.select_for_update().defer('artifact'), pk=model_id)
     before = list(MLModel.objects.filter(category_id=row.category_id, engine=row.engine, active=True).values_list("pk", flat=True))
     if action in {"publish", "rollback"}:
         if not row.eligible:
@@ -222,7 +222,7 @@ def queue_training(actor, values):
             "category_id": category.pk if category else None,
             "min_f1": values["min_f1"], "snapshot_sha": snapshot_hash(rows),
             "include_added": values.get("include_added", False), "parent_model_id": parent.pk if parent else None,
-            "parent_artifact_sha256": hashlib.sha256(bytes(parent.artifact)).hexdigest() if parent else None,
+            "parent_artifact_sha256": parent.artifact_sha256 if parent else None,
         }, "training:" + uuid4().hex)
         Audit.objects.create(actor=actor.pk, action="model_training_requested", target=str(job.pk),
                              details={"parent_model_id": parent.pk if parent else None, "examples": len(rows)})

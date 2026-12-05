@@ -25,8 +25,7 @@ POLICY_FIELDS = ('id', 'name', 'enabled', 'shadow', 'archived', 'priority', 'con
 
 
 def model_identity(model):
-    raw = bytes(model.artifact)
-    sha = hashlib.sha256(raw).hexdigest()
+    sha = model.artifact_sha256
     stored = model.metrics.get('artifact_sha256')
     if stored and stored != sha:
         raise ValueError('Stored model checksum mismatch')
@@ -38,7 +37,7 @@ def model_identity(model):
 def export_settings():
     rules = list(CategoryRule.objects.order_by('pk').values(*RULE_FIELDS))
     hashes = {r['config']['model_sha256'] for r in rules if r['config'].get('model_sha256')}
-    models = [model_identity(m) for m in MLModel.objects.order_by('pk')]
+    models = [model_identity(m) for m in MLModel.objects.defer('artifact').order_by('pk')]
     identities = {m['sha256']: m for m in models}
     if hashes - identities.keys():
         raise ValueError('Settings reference missing models')
@@ -180,7 +179,7 @@ def inspect(pack, *, require_models=True):
             raise ValueError('Reference documents must be installed separately')
     if require_models:
         installed = {}
-        for row in MLModel.objects.all():
+        for row in MLModel.objects.defer('artifact').iterator(chunk_size=100):
             identity = model_identity(row)
             if not row.eligible:
                 continue
