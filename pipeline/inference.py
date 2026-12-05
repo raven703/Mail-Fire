@@ -13,6 +13,7 @@ from django.db.models import Q
 from pipeline.services import enqueue, finish, locked_current
 from records.models import Content, InferenceArtifact, Message, MLModel, Setting
 
+
 logger = logging.getLogger(__name__)
 
 
@@ -120,7 +121,11 @@ def run(job):
                                               eligible=metadata.get('eligible', True),
                                               artifact=ArtifactRef(metadata['sha256'], size)))
             from pipeline.semantic_detection import documents
+            analysis['ml_skipped_documents'] = []
             for identifier, filename, document_text in documents(source, job.payload['message_id']):
+                if not document_text.strip():
+                    analysis['ml_skipped_documents'].append({'document_id': identifier, 'filename': filename, 'reason': 'no_extracted_text'})
+                    continue
                 if snapshot.get('ml_rules'):
                     local, failures = infer_models(models, document_text, rules=snapshot['ml_rules'], subject=snapshot.get('subject', ''))
                 else:
@@ -158,7 +163,7 @@ def run(job):
                 finish(job.pk, job.token, {"superseded": True})
                 return
             # A sibling optional detector completed, not a new extraction.
-            analysis = {**current.analysis, **{k:v for k,v in analysis.items() if k in {'ml_predictions','inference_snapshot'}}}
+            analysis = {**current.analysis, **{k:v for k,v in analysis.items() if k in {'ml_predictions','inference_snapshot','ml_skipped_documents'}}}
             analysis['findings'] = list(current.analysis.get('findings', [])) + findings
             analysis['engine_errors'] = list(current.analysis.get('engine_errors', [])) + errors
         if engine == 'ml' and analysis.get('configuration_snapshot', {}).get('groups'):

@@ -170,24 +170,40 @@
       const updateML = () => {
         if (!mlModel) return;
         const explicit = Boolean(mlModel.value);
-        editor.querySelector('[data-ml-auto-thresholds]').hidden = explicit;
-        editor.querySelector('[data-ml-threshold]').hidden = !explicit && modelThresholds.checked;
+        editor.querySelector('[data-ml-threshold]').hidden = modelThresholds.checked;
+        mlThreshold.disabled = kind.value !== 'ml' || modelThresholds.checked;
+        const effective = editor.querySelector('[data-ml-effective-threshold]');
+        if (effective && explicit) {
+          const value = modelThresholds.checked ? JSON.parse(mlModel.dataset.modelThresholds || '{}')[mlModel.value] : mlThreshold.value;
+          effective.textContent = 'Фактический порог: ' + (value ?? 'неизвестен') + ' · Источник: ' + (modelThresholds.checked ? 'Модель' : 'Индивидуальное правило');
+        } else if (effective && !modelThresholds.checked) {
+          effective.textContent = 'Фактический порог: ' + mlThreshold.value + ' · Источник: Индивидуальное правило';
+        } else if (effective) {
+          effective.textContent = 'Источник: Модель · Пороги активных моделей: ' + (mlModel.dataset.activeThresholds || 'нет доступных моделей');
+        }
         editor.querySelector('[data-ml-context]').hidden = !explicit;
         editor.querySelector('[data-ml-context-options]').hidden = !splitting.checked;
       };
       if (mlModel) {
         mlModel.addEventListener('change', () => {
           const threshold = JSON.parse(mlModel.dataset.modelThresholds || '{}')[mlModel.value];
-          mlThreshold.value = threshold ?? '';
-          if (!mlModel.value) { modelThresholds.checked = true; splitting.checked = false; }
+          if (!mlThreshold.value) mlThreshold.value = threshold ?? '';
+          if (!mlModel.value) splitting.checked = false;
           updateML();
         });
         modelThresholds.addEventListener('change', updateML);
+        mlThreshold.addEventListener('input', updateML);
         splitting.addEventListener('change', updateML);
         updateML();
       }
       const update = () => {
-        editor.querySelectorAll('[data-rule-kind]').forEach(panel => panel.hidden = panel.dataset.ruleKind !== kind.value);
+        editor.querySelectorAll('[data-rule-kind]').forEach(panel => {
+          panel.hidden = panel.dataset.ruleKind !== kind.value;
+          // Hidden controls still participate in native constraint validation.
+          // Only the selected detector's settings belong in the submitted form.
+          panel.querySelectorAll('input, select, textarea').forEach(field => field.disabled = panel.hidden);
+        });
+        updateML();
         editor.querySelector('[data-flexible-terms]').hidden = mode.value !== 'flexible';
         const phrases = editor.querySelector('[data-rule-phrases]');
         phrases.hidden = mode.value === 'flexible' && !phrases.querySelector('textarea').value.trim() && !phrases.querySelector('.errorlist');
@@ -277,7 +293,7 @@
           const kinds = {keywords: 'Ключевые слова', regex: 'Регулярное выражение', reference: 'Эталонные документы', ml: 'Модель машинного обучения', horizon: 'Horizon Zero-shot', llm: 'Внешняя LLM'};
           const terms = [...editor.querySelectorAll('[data-term-row] input[name$="_text"]')].filter(input => input.value.trim()).length;
           details.querySelector('[data-rule-meta]').textContent = (kinds[value('kind')] || 'Тип не выбран') +
-            ' · Терминов: ' + terms + ' · Риск: ' + value('risk') +
+            ' · Терминов: ' + terms + ' · Риск ' + (editor.dataset.effectiveRisk ?? value('risk')) + ' · ' + (editor.querySelector('[data-inherit-risk]')?.checked ? 'Категория' : 'Индивидуальный') +
             (value('match_type') === 'flexible' ? ' · Порог: ' + value('min_score') + ' · Окно: ' + value('window') : '');
         });
         const tabs = group.closest('[data-category-tabs]');
@@ -509,7 +525,7 @@
         const categories = [...form.querySelectorAll('[name="categories"]:checked')].map(box => box.parentElement.querySelector('[data-picker-name]').textContent.trim());
         const mode = form.querySelector('[name="category_match"]:checked');
         summary.textContent = (categories.length ? categories.join(mode && mode.value === 'all' ? ' И ' : ' ИЛИ ') : 'Все категории') +
-          ' · Риск каждого срабатывания ≥ ' + form.elements.min_risk.value + ' · Число срабатываний ≥ ' + form.elements.min_count.value;
+          (form.querySelector('[name="risk_mode"]:checked')?.value === 'category' ? ' · Без фильтра по риску' : ' · Риск каждого срабатывания ≥ ' + form.elements.min_risk.value) + ' · Число срабатываний ≥ ' + form.elements.min_count.value;
       };
       form.addEventListener('input', update); form.addEventListener('change', update); update();
     });

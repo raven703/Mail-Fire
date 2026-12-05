@@ -54,12 +54,13 @@ def safe_regex(pattern):
 
 def _make_finding(category, rule, text, source, *, confidence=None):
     from app.advanced_detectors import finding
+    from app.risk import effective_risk
 
     found = finding(
         category.id,
         source,
         text[:500],
-        risk=rule.risk,
+        risk=effective_risk(rule, category),
         reason="Совпадение с пользовательским правилом: " + (rule.title or rule.kind),
     )
     found["rule_id"] = rule.id
@@ -69,6 +70,9 @@ def _make_finding(category, rule, text, source, *, confidence=None):
                                 "version": found["rule_version"]}
     found["historical_category"] = getattr(category, "name", category.id)
     found["confidence"] = confidence
+    found['category_risk'] = getattr(category, 'base_risk', None)
+    found['risk_source'] = 'category' if getattr(rule, 'inherit_risk', False) else 'individual'
+    found['historical_rule']['inherit_risk'] = getattr(rule, 'inherit_risk', False)
     return found
 
 
@@ -131,18 +135,23 @@ def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=N
                 )
         return result
     if rule.kind == "ml":
+        from app.ml_thresholds import effective_threshold
         prediction = ml_scores.get(category.id)
         predictions = prediction if isinstance(prediction, list) else [prediction] if prediction else []
         predictions = [p for p in predictions if
                        (not config.get('model_sha256') or p.get('model_sha256') == config['model_sha256'])
                        and (p.get('rule_id') == rule.id if config.get('model_sha256') else not p.get('rule_id'))]
-        return [dict(_make_finding(category, rule, "", "custom-ml", confidence=p["confidence"]),
+        output = []
+        for p in predictions:
+            threshold, source = effective_threshold(config, p)
+            if p['confidence'] < threshold:
+                continue
+            output.append(dict(_make_finding(category, rule, "", "custom-ml", confidence=p["confidence"]),
                      ml_engine=p.get("engine"), model_id=p.get("model_id"),
                      model_sha256=p.get('model_sha256'), fragments=p.get('fragments', []),
                      excerpt=max(p.get('fragments', []), key=lambda c: c['score'], default={}).get('excerpt', ''),
-                     threshold=p.get('threshold') if config.get('model_thresholds') else config.get('min_confidence', .7)) for p in predictions
-                if p["matched"] and (config.get('model_thresholds') or
-                                     p["confidence"] >= float(config.get("min_confidence", .7)))]
+                      threshold=threshold, threshold_source=source))
+        return output
     if rule.kind == "llm":
         prediction = ml_scores.get("llm:" + rule.id)
         if prediction and prediction["confidence"] >= float(config.get("min_confidence", .75)):

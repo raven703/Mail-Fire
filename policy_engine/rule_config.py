@@ -38,7 +38,10 @@ def validate_config(kind, config):
         return {"reference_ids": sorted(ids), "min_similarity": number("min_similarity", 0.8, 0.5, 1), "exclude_phrases": excludes}
     if kind == "ml":
         result = {"exclude_phrases": excludes}
-        if config.get('model_thresholds') is True and not config.get('model_sha256'):
+        from app.ml_thresholds import uses_model_threshold
+        if 'model_thresholds' in config and type(config['model_thresholds']) is not bool:
+            raise ValueError('model_thresholds должен быть логическим')
+        if uses_model_threshold(config):
             result['model_thresholds'] = True
         else:
             result['min_confidence'] = number("min_confidence", 0.7, 0, 1)

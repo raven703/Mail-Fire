@@ -12,11 +12,13 @@ def configuration():
         category = rule.category
         bucket = groups.setdefault(category.pk, {
             "category": {"id": category.pk, "name": category.name, "mode": category.mode,
-                         "match_mode": category.match_mode, "combination": category.combination},
+                         "match_mode": category.match_mode, "combination": category.combination,
+                         "base_risk": category.base_risk},
             "rules": [],
         })
         bucket["rules"].append({
             "id": rule.pk, "kind": rule.kind, "title": rule.title, "risk": rule.risk, "config": rule.config,
+            "inherit_risk": rule.inherit_risk,
             "version": str(rule.created_at.isoformat()),
         })
     return {

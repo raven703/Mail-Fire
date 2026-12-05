@@ -7,6 +7,49 @@ from records.models import CategoryRule
 
 
 class StructuredRuleTests(SimpleTestCase):
+    def test_ml_threshold_does_not_invalidate_hidden_llm_control(self):
+        from django.template.loader import render_to_string
+        from html.parser import HTMLParser
+
+        class Inputs(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.fields = {}
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag == 'input' and attrs.get('type') == 'number' and attrs.get('name'):
+                    self.fields[attrs['name']] = attrs
+
+        for threshold in (.002263581147417426, 0, .7):
+            with self.subTest(threshold=threshold):
+                with patch('policy_engine.rule_forms.Reference.objects') as refs, \
+                     patch('policy_engine.rule_forms.MLModel.objects') as models:
+                    refs.order_by.return_value.values_list.return_value = []
+                    models.defer.return_value.order_by.return_value = []
+                    form = StructuredRuleForm(instance=CategoryRule(
+                        kind='ml', enabled=False, config={'min_confidence': threshold}))
+                inputs = Inputs()
+                inputs.feed(render_to_string('policy_engine/_rule_editor.html', {'rule': form}))
+                self.assertEqual(float(inputs.fields['min_confidence']['value']), threshold)
+                self.assertEqual(float(inputs.fields['llm_threshold']['value']), .75)
+                for name, attrs in inputs.fields.items():
+                    if not attrs.get('value'):
+                        continue
+                    value = float(attrs['value'])
+                    if 'min' in attrs:
+                        self.assertGreaterEqual(value, float(attrs['min']), name)
+                    if 'max' in attrs:
+                        self.assertLessEqual(value, float(attrs['max']), name)
+
+    def test_llm_keeps_its_own_saved_threshold(self):
+        with patch('policy_engine.rule_forms.Reference.objects') as refs, \
+             patch('policy_engine.rule_forms.MLModel.objects') as models:
+            refs.order_by.return_value.values_list.return_value = []
+            models.defer.return_value.order_by.return_value = []
+            form = StructuredRuleForm(instance=CategoryRule(kind='llm', config={'min_confidence': .42}))
+        self.assertEqual(form['llm_threshold'].value(), .42)
+
     def test_ml_guidance_uses_plain_language(self):
         from django.template.loader import render_to_string
         html = render_to_string('policy_engine/_rule_editor.html', {'rule': self.form(kind='ml')})
@@ -25,7 +68,7 @@ class StructuredRuleTests(SimpleTestCase):
 
     def test_new_rule_offers_models_before_switching_kind_to_ml(self):
         from types import SimpleNamespace
-        model = SimpleNamespace(name='Imported RuBERT', engine='rubert', artifact_sha256='a' * 64,
+        model = SimpleNamespace(name='Imported RuBERT', engine='rubert',
                                 metrics={'artifact_sha256': 'a' * 64})
         with patch('policy_engine.rule_forms.Reference.objects') as refs, \
              patch('policy_engine.rule_forms.MLModel.objects') as models:

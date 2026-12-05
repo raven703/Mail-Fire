@@ -36,6 +36,7 @@ def policy_cards(rows):
     for row in rows:
         row.hits = counts.get(row.pk, 0)
         row.category_labels = [names.get(key, key) for key in row.conditions.get("categories", [])]
+        row.risk_filter_enabled = row.conditions.get('risk_filter_enabled', True)
     return {
         "active": sum(row.enabled and not row.archived and not row.shadow for row in rows),
         "shadow": sum(row.enabled and not row.archived and row.shadow for row in rows),
@@ -62,9 +63,12 @@ def catalog(request):
             "direction": request.POST.getlist("direction"),
             "category_match": request.POST.get("category_match", "any"),
             "senders": [s.strip() for s in request.POST.get("senders", "").split(",") if s.strip()],
+            'risk_filter_enabled': request.POST.get('risk_mode', 'minimum' if request.POST.get('id') else 'category') == 'minimum',
         }
         try:
             action = request.POST.get("action", "save")
+            if request.POST.get('risk_mode', 'category') not in {'category', 'minimum'}:
+                raise PolicyError('Неизвестный режим фильтра риска')
             nested_id = request.POST.get("nested_id")
             if action.startswith("edit_category:"):
                 nested_id = action.partition(":")[2]
@@ -118,6 +122,7 @@ def catalog(request):
         if row is None:
             return render(request, "identity/access.html", status=404)
         editing = {**public(row), **row.conditions}
+        editing['risk_filter_enabled'] = row.conditions.get('risk_filter_enabled', True)
     elif request.GET.get("new") and admin:
         editing = {
             "enabled": True,
@@ -127,6 +132,7 @@ def catalog(request):
             "category_match": "any",
             "categories": [],
             "direction": [],
+            'risk_filter_enabled': False,
         }
     rows = Policy.objects.order_by("priority", "name")
     if request.GET.get("archived") != "1":
@@ -143,6 +149,12 @@ def catalog(request):
         selected = editing.get("categories", [])
         widget = CategoryPicker(policy=True, edit_options=nested_form is None, selected=selected)
         picker = widget.render("categories", selected, attrs={"id": "policy-categories"})
+    from policy_engine.risk import risk_snapshot, configuration_warnings
+    risk_data = {'snapshot': risk_snapshot()}
+    try:
+        risk_warnings = configuration_warnings({**(editing or {}), 'min_risk': int((editing or {}).get('min_risk') or 0)}, risk_data['snapshot']) if editing else []
+    except (TypeError, ValueError):
+        risk_warnings = []
     return render(
         request,
         "policy_engine/catalog.html",
@@ -156,6 +168,7 @@ def catalog(request):
             "can_administer": admin,
             "history": history,
             "category_picker": picker,
+            'risk_policy_data': risk_data, 'risk_warnings': risk_warnings,
             "directions": [
                 ("INBOUND", "Входящая"),
                 ("OUTBOUND", "Исходящая"),

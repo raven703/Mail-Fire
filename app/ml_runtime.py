@@ -6,11 +6,16 @@ def infer_models(active, text, *, rules=(), subject=""):
 
     from app.ml import infer
     from app.ml_engines import infer_binary
+    from app.ml_thresholds import effective_threshold
 
     import copy
     import json
 
     predictions, errors, cache = [], [], {}
+    # No textual evidence: do not classify a logo from the email subject alone.
+    # Callers record the skipped document separately from actual engine errors.
+    if not text.strip():
+        return predictions, errors
 
     def raw(model, sha, options=None, subject=""):
         # Thresholds never change raw scores. Keep every computation input in
@@ -47,14 +52,18 @@ def infer_models(active, text, *, rules=(), subject=""):
                         if 'context' in config:
                             raise ValueError('TF-IDF does not support BERT fragmentation')
                         outputs = raw(model, sha, subject=subject)
-                        cutoff = float(config.get('min_confidence', .7))
-                        outputs = [{**p, 'threshold': cutoff, 'matched': p['confidence'] >= cutoff,
-                                    'uncertain': abs(p['confidence'] - cutoff) < .1} for p in outputs]
                     else:
                         outputs = raw(model, sha, config.get('context'), subject)
-                        cutoff = float(config.get('min_confidence', .7))
-                        outputs = [{**p, 'threshold': cutoff, 'matched': p['confidence'] >= cutoff,
-                                    'uncertain': abs(p['confidence'] - cutoff) < .1} for p in outputs]
+                    resolved = []
+                    for prediction in outputs:
+                        # Neural test/legacy predictions may omit the cutoff;
+                        # the frozen model metadata remains authoritative.
+                        base = {**prediction, 'threshold': prediction.get('threshold', model.metrics.get('threshold'))}
+                        cutoff, source = effective_threshold(config, base)
+                        resolved.append({**prediction, 'threshold': cutoff, 'threshold_source': source,
+                                         'matched': prediction['confidence'] >= cutoff,
+                                         'uncertain': abs(prediction['confidence'] - cutoff) < .1})
+                    outputs = resolved
                     predictions.extend({**p, 'rule_id': rule['id'], 'model_sha256': sha,
                         'model_id': model.id, 'engine': model.engine} for p in outputs)
                 except Exception as exc:
@@ -69,6 +78,7 @@ def infer_models(active, text, *, rules=(), subject=""):
                     predictions.append(
                         {
                             **prediction,
+                            'threshold_source': 'model',
                             "model_id": model.id,
                             "engine": "tfidf",
                             'model_sha256': sha,
@@ -76,7 +86,7 @@ def infer_models(active, text, *, rules=(), subject=""):
                     )
             elif model.engine in {"setfit", "rubert"} and model.category_id:
                 prediction = raw(model, sha, subject=subject)[0]
-                predictions.append({**prediction, "model_id": model.id, "engine": model.engine, 'model_sha256': sha})
+                predictions.append({**prediction, 'threshold_source': 'model', "model_id": model.id, "engine": model.engine, 'model_sha256': sha})
             else:
                 raise ValueError("Invalid ML model metadata")
         except Exception as exc:

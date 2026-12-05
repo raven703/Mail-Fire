@@ -46,6 +46,8 @@ class Evaluation(models.Model):
     policy_snapshot = models.JSONField()
     settings_snapshot = models.JSONField()
     hits = models.JSONField(default=list)
+    decisions = models.JSONField(default=list)
+    risk_findings = models.JSONField(default=list)
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:

@@ -4,6 +4,7 @@ ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 ARG SOURCE_REVISION
 LABEL org.opencontainers.image.revision=${SOURCE_REVISION}
+LABEL mice.deployment.strategy="main-source"
 USER root
 # Remove obsolete source files too, without touching .venv or model directories.
 RUN rm -rf /app/app /app/mice /app/identity /app/records /app/pipeline \

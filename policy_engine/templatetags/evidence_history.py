@@ -3,12 +3,12 @@ import json
 
 from django import template
 
-from policy_engine.models import AnalysisRevision
+from policy_engine.models import AnalysisRevision, Evaluation
 from policy_engine.evidence_presentation import (
     combination_display, configuration_labels, exact_excerpt_parts,
     highlighted_body, method_label, prediction_display, score_text,
 )
-from records.models import Attachment, CategoryRule, Content, Message, Setting
+from records.models import Attachment, CategoryRule, Content, Incident, Message, Setting
 
 register = template.Library()
 
@@ -70,11 +70,37 @@ def historical_findings(context, findings):
         row["combination_display"] = combination_display(row, labels)
         row["excerpt_parts"] = exact_excerpt_parts(row)
         row["excerpt_has_exact"] = any(part["marked"] for part in row["excerpt_parts"])
-        row["display_confidence"] = score_text(row.get("confidence"))
-        row["display_threshold"] = score_text(row.get("threshold"))
+        row["display_confidence"] = f"{row['confidence']:.4f}".replace('.', ',') if type(row.get('confidence')) in (int, float) else '—'
+        row["display_threshold"] = f"{row['threshold']:.4f}".replace('.', ',') if type(row.get('threshold')) in (int, float) else '—'
         row["method_title"] = method_label(row.get("ml_engine") or row.get("source"))
         result.append(row)
     return result
+
+
+@register.simple_tag(takes_context=True)
+def risk_diagnostics(context):
+    message = context.get('message')
+    request = context.get('request')
+    if message is None or request is None or not request.user.has_perm('identity.view_originals'):
+        return None
+    evaluation = Evaluation.objects.filter(analysis__message=message).order_by('-job__created_at', '-created_at').first()
+    if evaluation is None:
+        return {'pending': True}
+    # Never present an old content revision as the decision for a new analysis.
+    if evaluation.analysis.results.get('content_id') != message.content_id:
+        return {'pending': True}
+    from pipeline.models import WorkItem
+    if WorkItem.objects.filter(kind='policy.evaluate', payload__message_id=message.pk,
+                               created_at__gt=evaluation.job.created_at).exclude(status__in=['DONE', 'CANCELLED']).exists():
+        return {'pending': True}
+    incident = Incident.objects.filter(message=message).first()
+    rows = historical_findings(context, evaluation.risk_findings)
+    source_labels = {'category': 'Наследуется от категории', 'individual': 'Индивидуальный',
+                     'detector': 'Штатный риск детектора', 'stored': 'Сохранённый риск: нет точного происхождения'}
+    for row in rows:
+        row['risk_source_label'] = source_labels.get(row.get('risk_source'), 'Источник не сохранён')
+    return {'evaluation': evaluation, 'findings': rows, 'incident': incident,
+            'legacy': not evaluation.decisions, 'pending': False}
 
 def group_findings(findings, document_names=None):
     """Group only for display. Preserve every finding and historical rule revision."""

@@ -19,8 +19,8 @@ from records.operations import admin_access
 
 LIMIT = 4 * 1024 * 1024
 SETTING_KEYS = {'normalizer', 'detectors', 'semantic_detection', 'horizon_detection'}
-CATEGORY_FIELDS = ('id', 'name', 'group_name', 'description', 'mode', 'match_mode', 'active', 'combination', 'keywords')
-RULE_FIELDS = ('id', 'category_id', 'kind', 'title', 'enabled', 'risk', 'priority', 'config')
+CATEGORY_FIELDS = ('id', 'name', 'group_name', 'description', 'mode', 'match_mode', 'active', 'combination', 'keywords', 'base_risk', 'override_builtin_risk')
+RULE_FIELDS = ('id', 'category_id', 'kind', 'title', 'enabled', 'risk', 'priority', 'config', 'inherit_risk')
 POLICY_FIELDS = ('id', 'name', 'enabled', 'shadow', 'archived', 'priority', 'conditions')
 
 
@@ -81,7 +81,7 @@ def parse(raw):
         raise ValueError('Detector flags must be boolean')
     categories, rules, models = {}, {}, {}
     for cat in pack['categories']:
-        if set(cat) != set(CATEGORY_FIELDS) or not isinstance(cat['id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', cat['id']):
+        if set(cat) - set(CATEGORY_FIELDS) or set(CATEGORY_FIELDS) - {'base_risk', 'override_builtin_risk'} - set(cat) or not isinstance(cat['id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', cat['id']):
             raise ValueError('Invalid category fields/ID')
         if cat['id'] in categories or cat['mode'] not in {'custom', 'rules', 'ml', 'builtin'} or cat['match_mode'] not in {'any', 'all', 'priority'}:
             raise ValueError('Invalid or duplicate category')
@@ -91,6 +91,8 @@ def parse(raw):
             if not isinstance(cat[key], str) or len(cat[key]) > maximum or (key != 'description' and not cat[key].strip()):
                 raise ValueError('Invalid category text')
         categories[cat['id']] = cat
+        if type(cat.get('base_risk', 70)) is not int or not 0 <= cat.get('base_risk', 70) <= 100 or type(cat.get('override_builtin_risk', False)) is not bool:
+            raise ValueError('Invalid category risk')
     for model in pack['models']:
         if set(model) != {'sha256', 'engine', 'category_id', 'labels', 'format', 'versions'}:
             raise ValueError('Invalid model binding')
@@ -106,7 +108,7 @@ def parse(raw):
             raise ValueError('TF-IDF must be global')
         models[model['sha256']] = model
     for rule in pack['rules']:
-        if set(rule) != set(RULE_FIELDS) or not isinstance(rule['id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,36}', rule['id']):
+        if set(rule) - set(RULE_FIELDS) or set(RULE_FIELDS) - {'inherit_risk'} - set(rule) or not isinstance(rule['id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,36}', rule['id']):
             raise ValueError('Invalid rule fields/ID')
         if rule['id'] in rules or rule['category_id'] not in categories or not isinstance(rule['config'], dict):
             raise ValueError('Invalid/duplicate rule/category')
@@ -114,6 +116,8 @@ def parse(raw):
             raise ValueError('Invalid rule metadata')
         if not isinstance(rule['title'], str) or len(rule['title']) > 160:
             raise ValueError('Invalid rule title')
+        if type(rule.get('inherit_risk', False)) is not bool:
+            raise ValueError('Invalid risk inheritance')
         validate_config(rule['kind'], rule['config'])
         sha = rule['config'].get('model_sha256')
         if sha:
@@ -216,12 +220,13 @@ def apply_settings(pack, actor, *, stage_categories=False, overwrite=False):
             # Native rule behavior is deliberately immutable.
             if cat['match_mode'] != 'any' or cat['combination']:
                 raise ValueError('Native categories do not support custom combination')
+            Category.objects.filter(pk=cat['id']).update(base_risk=cat.get('base_risk', 70), override_builtin_risk=cat.get('override_builtin_risk', False))
             continue
         Category.objects.update_or_create(pk=cat['id'], defaults={k: v for k, v in cat.items() if k != 'id'})
     for rule in pack['rules']:
         if Category.objects.get(pk=rule['category_id']).mode == 'builtin' and not rule['config'].get('builtin_context'):
             raise ValueError('Native categories accept context annotations only')
-        CategoryRule.objects.update_or_create(pk=rule['id'], defaults={k: v for k, v in rule.items() if k != 'id'})
+        CategoryRule.objects.update_or_create(pk=rule['id'], defaults={**{k: v for k, v in rule.items() if k != 'id'}, 'inherit_risk': rule.get('inherit_risk', False)})
     from policy_engine.catalog_service import revision, validate
     for spec in pack.get('policies', []):
         row = Policy.objects.filter(pk=spec['id']).first()
