@@ -85,23 +85,43 @@ def copy_asset(source, target):
     run(['cp', '-a', '--', source, target])
 
 
+class RunningImageMismatch(ValueError):
+    def __init__(self, services):
+        self.services = sorted(services)
+        super().__init__('Running image differs from Compose tag: ' + ', '.join(self.services))
+
+
 def checked_images(config, containers):
     """Use exact local tags and verify they still identify the deployed images."""
     images = {}
     revisions = {}
-    for name, service in config['services'].items():
+    for service in config['services'].values():
         tag = service['image']
+        if tag in images:
+            continue
         image = inspect('image', tag)
         images[tag] = image['Id']
         revisions[tag] = (image['Config'].get('Labels') or {}).get('org.opencontainers.image.revision', '')
+    stale = set()
     for container in containers:
         name = container['Config']['Labels']['com.docker.compose.service']
         if name not in config['services']:
             raise ValueError('Unrecognized running service: ' + name)
         tag = config['services'][name]['image']
         if container['Image'] != images[tag]:
-            raise ValueError('Running image differs from Compose tag: ' + name)
+            stale.add(name)
+    if stale:
+        raise RunningImageMismatch(stale)
     return images, revisions
+
+
+def running_containers(project):
+    ids = capture(['docker', 'ps', '-q', '--filter',
+                   'label=com.docker.compose.project=' + project]).split()
+    if not ids:
+        return []
+    return [container for container in json.loads(capture(['docker', 'inspect', *ids]))
+            if container['State']['Running']]
 
 
 def check_source(working, config, revisions):
@@ -170,22 +190,39 @@ def export(args):
         config['services']['web']['mem_limit'] = 2 * 1024 ** 3
     environment = dict(line.split('=', 1) for line in capture(command + ['config', '--environment']).splitlines() if '=' in line)
     profiles = [x for x in environment.get('COMPOSE_PROFILES', '').split(',') if x]
-    containers = json.loads(capture(['docker', 'inspect'] + capture([
-        'docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=' + project]).split()))
-    running = [d for d in containers if d['State']['Running']]
-    active = {d['Config']['Labels']['com.docker.compose.service'] for d in running}
     if not web['State']['Running']:
         raise ValueError('Source web container must be running')
-    images, revisions = checked_images(config, running)
+    output = Path(args.output).resolve()
+    if output.exists():
+        raise ValueError('Refusing to overwrite archive: ' + str(output))
+    running = running_containers(project)
+    try:
+        images, revisions = checked_images(config, running)
+    except RunningImageMismatch as mismatch:
+        if not args.offer_image_update:
+            raise
+        print(mismatch, file=sys.stderr)
+        try:
+            answer = input('Recreate the listed services and continue export? [yes/NO] ').strip().lower()
+        except EOFError:
+            answer = ''
+        if answer not in ('y', 'yes'):
+            raise SystemExit('Export cancelled.') from None
+        run(command + ['--profile', '*', 'up', '--no-deps', '--no-build', '--pull', 'never',
+                       '--force-recreate', '--wait', '--wait-timeout', '300', *mismatch.services])
+        running = running_containers(project)
+        images, revisions = checked_images(config, running)
+        web_name = web['Name']
+        web = next((container for container in running if container['Name'] == web_name), None)
+        if web is None:
+            raise ValueError('Source web container must be running')
     if args.with_images:
         check_source(working, config, revisions)
+    active = {d['Config']['Labels']['com.docker.compose.service'] for d in running}
     for service in active:
         for profile in config['services'][service].get('profiles', []):
             if profile not in profiles:
                 profiles.append(profile)
-    output = Path(args.output).resolve()
-    if output.exists():
-        raise ValueError('Refusing to overwrite archive: ' + str(output))
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.mice-deployment-', dir=output.parent) as temp:
         stage = Path(temp)
@@ -679,6 +716,8 @@ def main():
     p.add_argument('--env', help='Source dotenv override (otherwise discovered from container labels)')
     p.add_argument('--output', default='MICE-deployment.tar.gz')
     p.add_argument('--with-images', action='store_true')
+    p.add_argument('--offer-image-update', action='store_true',
+                   help='Ask before recreating running services whose images differ from Compose')
     p = commands.add_parser('install')
     p.add_argument('--directory', default=str(HERE))
     p.add_argument('--project', default='mice')
