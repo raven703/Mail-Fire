@@ -1,0 +1,15 @@
+{% load dlp_ui %}
+<details class="incident-policy" {% if expand %}open{% endif %}>
+  <summary class="incident-policy-summary">
+    <span><strong>{{ hit.name|default:'Историческая политика' }}</strong><small>{{ hit.findings|length }} находок · {% if hit.active == True %}Сохранённое действующее совпадение{% else %}Историческое совпадение{% endif %}</small></span>
+    {% if hit.risk != None %}<span class="badge {{ hit.risk|dlp_risk_band }}">Риск {{ hit.risk }}/100</span>{% endif %}
+  </summary>
+  <div class="incident-policy-body">
+    <p class="muted">Версия политики: {{ hit.version|default:'—' }}</p>
+    {% if perms.identity.view_originals %}
+      {% if hit.findings %}
+        {% include 'records/_evidence.html' with findings=hit.findings risk_findings=hit.findings dlp=True incident_evidence=True previous_evidence=False %}
+      {% else %}<p class="muted">Доказательства для этой политики не сохранены.</p>{% endif %}
+    {% else %}<p class="muted">Для просмотра доказательств требуется доступ к оригиналам.</p>{% endif %}
+  </div>
+</details>
