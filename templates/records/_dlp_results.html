@@ -1,0 +1,29 @@
+{% load evidence_history dlp_ui %}
+{% dlp_overview message incidents processing as overview %}
+<div class="dlp-results">
+  <div class="dlp-overview">
+    <div><h2>Итог анализа</h2><p><span class="badge {{ processing.state }}">{{ processing.label }}</span> {% if processing.previous_evidence %}<span class="badge WARNING">Предыдущие результаты</span>{% endif %}</p>
+    {% if overview.active_policies %}<strong>Есть действующие срабатывания политик</strong>{% elif overview.incident_count %}<strong>Есть сохранённые инциденты</strong>{% else %}<strong>Связанных инцидентов нет</strong>{% endif %}</div>
+    {% if overview.incident_count %}<div class="dlp-risk-total"><small>Сохранённый риск инцидента{% if overview.incident_count > 1 %} (максимум){% endif %}</small><strong class="badge {{ overview.risk_band }}">{{ overview.risk }}/100</strong>{% if not overview.active_policies %}<small>Исторический риск</small>{% endif %}</div>{% endif %}
+    <dl class="dlp-kpis"><div><dt>Категорий с находками{% if processing.previous_evidence %} (предыдущий анализ){% endif %}</dt><dd>{% if perms.identity.view_originals %}{{ overview.category_count }}{% else %}—{% endif %}</dd></div><div><dt>Действующих политик с совпадениями</dt><dd>{{ overview.active_policies|length }}</dd></div><div><dt>Связанных инцидентов</dt><dd>{{ overview.incident_count }}</dd></div></dl>
+  </div>
+  {% if perms.identity.view_originals %}
+  <h2 class="section-divider">1. Категории и правила обнаружения</h2>
+  {% include 'records/_evidence.html' with findings=message.content.analysis.findings %}
+  <details class="dlp-disclosure"><summary>Другие сохранённые оценки ML</summary>
+    {% ml_prediction_rows message.content.analysis as predictions %}
+    <div class="dlp-table-wrap"><table class="ui-data-table"><thead><tr><th>Категория / правило</th><th>Метод / документ</th><th>Оценка / порог</th><th>Результат</th></tr></thead><tbody>
+    {% for prediction in predictions %}<tr><td><strong>{{ prediction.category_title }}</strong><small>{{ prediction.rule_title }}</small></td><td>{{ prediction.engine_title }}<small>{{ prediction.document_title }}</small></td><td>{% include 'records/_dlp_score.html' with score=prediction.confidence threshold=prediction.threshold score_text=prediction.score_text threshold_text=prediction.threshold_text only %}</td><td>{% if prediction.matched == True %}<span class="badge dlp-positive">Сработало</span>{% elif prediction.matched == False %}<span class="badge UNKNOWN">Не сработало</span>{% else %}<span class="badge WARNING">Нет результата</span>{% endif %}</td></tr>
+    <tr class="dlp-prediction-details"><td colspan="4"><details><summary>Подробности оценки</summary>{% if prediction.fragments %}<p class="muted">Оценка относится к фрагменту целиком.</p>{% for fragment in prediction.fragments %}<p>Оценка {{ fragment.score }}</p><blockquote>{{ fragment.excerpt }}</blockquote>{% endfor %}{% endif %}<p>Правило: {{ prediction.rule_id }} · Документ: {{ prediction.document_id }} · Модель: {{ prediction.model_id }} · SHA-256: {{ prediction.model_sha256 }}</p></details></td></tr>
+    {% empty %}<tr><td colspan="4">Сохранённых ML-оценок нет.</td></tr>{% endfor %}
+    </tbody></table></div>
+    <p class="muted">Отсутствие оценки не означает, что категория проверена и не обнаружена.</p>
+  </details>
+  {% else %}<p class="muted">Для просмотра обнаружений требуется доступ к оригиналам.</p>{% endif %}
+  <h2 class="section-divider">2. Решения политик</h2>
+  {% for row in overview.active_policies %}{% include 'records/_dlp_policy_hit.html' with row=row %}{% empty %}<p class="muted">Нет сохранённых действующих совпадений политик.</p>{% endfor %}
+  {% if overview.historical_policies %}<details class="dlp-disclosure"><summary>Исторические совпадения ({{ overview.historical_policies|length }})</summary>{% for row in overview.historical_policies %}{% include 'records/_dlp_policy_hit.html' with row=row %}{% endfor %}</details>{% endif %}
+  {% if dlp_policy_decisions %}{% include 'records/_dlp_policy_decisions.html' with decisions=dlp_policy_decisions %}{% else %}<p class="muted">Здесь показаны сохранённые совпадения. Решения по остальным политикам в этой версии данных недоступны.</p>{% endif %}
+  <h2 class="section-divider">3. Связанные инциденты</h2>
+  {% for row in incidents %}<a class="dlp-incident" href="{% url 'incident-detail' row.pk %}"><span><strong>{{ row.display_number|default:'Инцидент' }}</strong><small>{{ row.policy.name|default:'Историческая политика' }}</small></span><span class="badge {{ row.status }}">{{ row.status }}</span><strong>{{ row.risk }}/100</strong></a>{% empty %}<p class="empty">Нет связанных инцидентов</p>{% endfor %}
+</div>
