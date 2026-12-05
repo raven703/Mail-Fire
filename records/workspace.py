@@ -287,7 +287,23 @@ def incident_detail(request, incident_id):
             form.add_error(None, str(exc))
         else:
             return redirect("incident-detail", incident_id=row.pk)
+    from records.incident_presentation import incident_overview
+    from records.processing_status import attachment_reason, describe, latest_jobs
+    can_view_originals = request.user.has_perm("identity.view_originals")
+    processing = describe(row.message, latest_jobs([row.message]).get(row.message_id))
+    incident_attachments = []
+    if can_view_originals:
+        incident_attachments = list(Attachment.objects.filter(message_id=row.message_id).only(
+            "id", "name", "status", "details",
+        ).order_by("created_at", "pk"))
+        for attachment in incident_attachments:
+            attachment.processing_reason = attachment_reason(attachment)
+        Audit.objects.create(actor=request.user.pk, action="view_message", target=row.message_id)
     return render(request, "records/incident.html", {
+        "overview": incident_overview(row),
+        "processing": processing,
+        "reader_headers": message_reader_headers(row.message) if can_view_originals else {},
+        "incident_attachments": incident_attachments,
         "incident": row, "form": form, "editing": editing, "can_edit": can_edit,
         "claim_error": claim_error,
         "can_claim": can_edit and row.status in OPEN_STATUSES and row.assignee_ref_id in (None, request.user.pk) and not (row.assignee_ref_id == request.user.pk and row.status == "REVIEW"),
