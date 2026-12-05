@@ -70,7 +70,10 @@ class DetectionSettingsTests(SimpleTestCase):
                    model_sha256='a'*64, fragments=[dict(start=2, end=10, tokens=12, score=.4, excerpt='<script>alert(1)</script>')])
         html = render_to_string('records/_evidence.html', {'findings': [hit]})
         self.assertIn('confirmation_required', html)
-        self.assertIn('Оценки и фрагменты ML', html)
+        self.assertIn('Фрагменты, оценённые моделью ML', html)
+        self.assertIn('2–10 · 12 токенов', html)
+        self.assertIn('Версия ML-модели', html)
+        self.assertIn('a' * 64, html)
         self.assertNotIn('<script>', html)
         self.assertIn('&lt;script&gt;', html)
 

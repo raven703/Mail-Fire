@@ -34,12 +34,10 @@ def backfill(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    atomic = False
     dependencies = [('records', '0010_readreceipt')]
     operations = [
         migrations.AddField('mlmodel', 'artifact_sha256',
                             models.CharField(max_length=64, db_index=True, editable=False, default='')),
         migrations.AddField('mlmodel', 'artifact_size',
                             models.PositiveBigIntegerField(editable=False, default=0)),
-        migrations.RunPython(backfill, migrations.RunPython.noop),
     ]
