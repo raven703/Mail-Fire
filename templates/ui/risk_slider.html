@@ -1,0 +1,7 @@
+<div class="risk-control" data-risk-control{% if category_control %} data-category-risk{% endif %}>
+  <div class="risk-control-heading"><label for="{{ control_id }}">{{ label }}</label><strong data-risk-value>{{ value|default_if_none:70 }} / 100</strong></div>
+  <input id="{{ control_id }}" type="range" name="{{ name }}" min="0" max="100" step="1" value="{{ value|default_if_none:70 }}" aria-label="{{ label }}" data-risk-range>
+  <div class="risk-scale" aria-hidden="true"><span>0</span><span>40</span><span>70</span><span>100</span></div>
+  <div class="risk-control-details"><span data-risk-severity>Критичность: {% if value >= 70 %}Высокая{% elif value >= 40 %}Средняя{% else %}Низкая{% endif %}</span><label>Точное значение <input type="number" min="0" max="100" step="1" value="{{ value|default_if_none:70 }}" data-risk-number aria-label="{{ label }}: точное значение"></label></div>
+  {% if category_control %}<p class="muted">По умолчанию все новые правила категории наследуют этот риск.</p>{% endif %}
+</div>

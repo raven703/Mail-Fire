@@ -6,6 +6,12 @@ from records.models import CategoryRule, MLModel, Reference
 
 
 class StructuredRuleForm(forms.ModelForm):
+    risk = forms.IntegerField(required=False, min_value=0, max_value=100, initial=70)
+
+    def _get_validation_exclusions(self):
+        # IntegerField and clean() validate this scalar locally; avoid a SQL
+        # SELECT solely to revalidate its identical database CHECK constraint.
+        return super()._get_validation_exclusions() | {'risk'}
     phrases = forms.CharField(required=False, label="Ключевые фразы — по одной на строку", widget=forms.Textarea(attrs={"rows": 4}))
     exclude_phrases = forms.CharField(required=False, label="Исключающие фразы — по одной на строку", widget=forms.Textarea(attrs={"rows": 3}))
     match_type = forms.ChoiceField(required=False, initial="substring", label="Сопоставление", choices=[
@@ -44,12 +50,16 @@ class StructuredRuleForm(forms.ModelForm):
 
     class Meta:
         model = CategoryRule
-        fields = ["title", "kind", "risk", "priority", "enabled"]
+        fields = ["title", "kind", "risk", "inherit_risk", "priority", "enabled"]
         widgets = {"kind": forms.Select(choices=[("keywords", "Ключевые слова"), ("regex", "Безопасный Regex"),
                                                   ("reference", "Эталонные документы"), ("ml", "ML-модель"), ('horizon', 'Horizon Zero-shot'), ('llm', 'Внешняя LLM')])}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['inherit_risk'].label = 'Использовать базовый риск категории'
+        self.fields['inherit_risk'].widget.attrs['data-inherit-risk'] = ''
+        if self.is_bound and self.data.get(self.add_prefix('risk')) in (None, ''):
+            self.initial['risk'] = self.instance.risk
         self.fields["reference_ids"].choices = list(Reference.objects.order_by("name").values_list("pk", "name"))
         config = self.instance.config or {}
         import hashlib
@@ -96,6 +106,8 @@ class StructuredRuleForm(forms.ModelForm):
 
     def clean(self):
         values = super().clean()
+        if values.get('risk') is None:
+            values['risk'] = self.instance.risk
         if self.errors:
             return values
         kind = values.get("kind")
@@ -178,6 +190,7 @@ class BuiltinContextRuleForm(StructuredRuleForm):
         ]
         self.fields["risk"].widget = forms.HiddenInput()
         self.fields["risk"].initial = 0
+        self.fields['inherit_risk'].widget = forms.HiddenInput()
 
     def clean(self):
         from app.category_catalog import CONTEXT_KINDS, CONTEXT_MARKER
@@ -188,5 +201,6 @@ class BuiltinContextRuleForm(StructuredRuleForm):
             self.add_error("kind", "Для встроенных категорий доступны только текстовые правила контекста.")
             return values
         values["risk"] = 0
+        values['inherit_risk'] = False
         self.instance.config = {**self.instance.config, CONTEXT_MARKER: True}
         return values

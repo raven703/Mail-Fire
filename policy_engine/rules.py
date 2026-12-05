@@ -14,7 +14,8 @@ def policy_matches(findings, conditions):
     result = [
         f
         for f in unique_findings(findings)
-        if f["risk"] >= conditions.get("min_risk", 0) and (not requested or f["category"] in requested)
+        if (not conditions.get('risk_filter_enabled', True) or f["risk"] >= conditions.get("min_risk", 0))
+        and (not requested or f["category"] in requested)
     ]
     if evidence_count(result) < conditions.get("min_count", 1):
         return []

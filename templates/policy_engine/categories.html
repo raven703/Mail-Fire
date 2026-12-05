@@ -15,15 +15,16 @@
     <details class="ui-disclosure" open>
       <summary><strong>{{ group.grouper|default:'Без группы' }}</strong><span class="muted">Категорий: {{ group.list|length }}</span></summary>
       <div class="ui-table-scroll" role="region" aria-label="{{ group.grouper }}" tabindex="0">
-        <table class="ui-data-table ui-data-table-compact"><thead><tr><th>Название категории</th><th>Метод обнаружения</th><th>Правила</th><th>Логика</th><th>Статус</th><th>Действия</th></tr></thead><tbody>
+        <table class="ui-data-table ui-data-table-compact"><thead><tr><th>Название категории</th><th>Метод обнаружения</th><th>Правила</th><th>Базовый риск</th><th>Логика</th><th>Статус</th><th>Действия</th></tr></thead><tbody>
         {% for row in group.list %}
         <tr>
           <td><span title="{{ row.description|default:row.pk }}">{{ row.name }}</span></td>
           {% with count=rule_counts|lookup:row.pk %}<td>{% detection_method row count %}</td><td>{% if row.mode == 'builtin' %}<span title="Дополнительных правил контекста: {{ count }}">+{{ count }}</span>{% else %}{{ count }}{% endif %}</td>{% endwith %}
+          <td>{% if row.mode == 'builtin' and not row.override_builtin_risk %}Штатный риск детектора{% else %}{{ row.base_risk }} / 100{% endif %}</td>
           <td>{% if row.mode == "builtin" %}Встроенная{% else %}<span title="{{ row.match_mode|upper }} — {% if row.match_mode == 'all' %}все правила{% else %}любое правило{% endif %}">{{ row.match_mode|upper }}</span>{% endif %}</td>
           <td>{% if row.active %}{% include 'ui/badge.html' with text='Активна' %}{% else %}{% include 'ui/badge.html' with text='Архив' variant='CLOSED' %}{% endif %}</td>
           <td><div class="ui-row-actions">
-            {% if admin and row.mode != 'builtin' and row.mode != 'label' %}<a class="icon-control" href="{% url 'category-detail' row.pk %}?edit=1&amp;kind={{ kind|urlencode }}&amp;q={{ query|urlencode }}" aria-label="Правила и настройки · {{ row.name }}" title="Редактировать">{% include 'ui/icons/pencil.html' %}</a>{% endif %}
+            {% if admin and row.mode != 'label' %}<a class="icon-control" href="{% url 'category-detail' row.pk %}?edit=1&amp;kind={{ kind|urlencode }}&amp;q={{ query|urlencode }}" aria-label="Правила и настройки · {{ row.name }}" title="Редактировать">{% include 'ui/icons/pencil.html' %}</a>{% endif %}
             <button type="button" class="icon-control category-actions-trigger" popovertarget="category-actions-{{ forloop.parentloop.counter }}-{{ forloop.counter }}" aria-label="Действия · {{ row.name }}" title="Действия" data-category-actions-trigger>⋯</button>
             <div popover="auto" id="category-actions-{{ forloop.parentloop.counter }}-{{ forloop.counter }}" class="category-actions-popover" aria-label="Действия · {{ row.name }}">
               <a class="action-button category-actions-item" href="{% url 'category-detail' row.pk %}?kind={{ kind|urlencode }}&amp;q={{ query|urlencode }}">Просмотр и описание</a>

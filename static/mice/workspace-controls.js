@@ -277,7 +277,7 @@
           const kinds = {keywords: 'Ключевые слова', regex: 'Регулярное выражение', reference: 'Эталонные документы', ml: 'Модель машинного обучения', horizon: 'Horizon Zero-shot', llm: 'Внешняя LLM'};
           const terms = [...editor.querySelectorAll('[data-term-row] input[name$="_text"]')].filter(input => input.value.trim()).length;
           details.querySelector('[data-rule-meta]').textContent = (kinds[value('kind')] || 'Тип не выбран') +
-            ' · Терминов: ' + terms + ' · Риск: ' + value('risk') +
+            ' · Терминов: ' + terms + ' · Риск ' + (editor.dataset.effectiveRisk ?? value('risk')) + ' · ' + (editor.querySelector('[data-inherit-risk]')?.checked ? 'Категория' : 'Индивидуальный') +
             (value('match_type') === 'flexible' ? ' · Порог: ' + value('min_score') + ' · Окно: ' + value('window') : '');
         });
         const tabs = group.closest('[data-category-tabs]');
@@ -509,7 +509,7 @@
         const categories = [...form.querySelectorAll('[name="categories"]:checked')].map(box => box.parentElement.querySelector('[data-picker-name]').textContent.trim());
         const mode = form.querySelector('[name="category_match"]:checked');
         summary.textContent = (categories.length ? categories.join(mode && mode.value === 'all' ? ' И ' : ' ИЛИ ') : 'Все категории') +
-          ' · Риск каждого срабатывания ≥ ' + form.elements.min_risk.value + ' · Число срабатываний ≥ ' + form.elements.min_count.value;
+          (form.querySelector('[name="risk_mode"]:checked')?.value === 'category' ? ' · Без фильтра по риску' : ' · Риск каждого срабатывания ≥ ' + form.elements.min_risk.value) + ' · Число срабатываний ≥ ' + form.elements.min_count.value;
       };
       form.addEventListener('input', update); form.addEventListener('change', update); update();
     });

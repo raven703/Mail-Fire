@@ -41,6 +41,7 @@
     {% else %}<p class="muted">Требуется доступ к оригиналам.</p>{% endif %}
   </section>
   <section role="tabpanel" id="message-evidence" aria-labelledby="tab-evidence">
+    {% if perms.identity.view_originals %}{% include 'records/_risk_diagnostics.html' %}{% endif %}
     {% if perms.identity.view_originals %}{% include 'records/_evidence.html' with findings=message.content.analysis.findings %}{% endif %}
     {% if perms.identity.view_originals %}
     <details><summary>Оценки ML-детекторов, включая несрабатывания</summary>

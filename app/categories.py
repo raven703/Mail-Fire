@@ -54,12 +54,13 @@ def safe_regex(pattern):
 
 def _make_finding(category, rule, text, source, *, confidence=None):
     from app.advanced_detectors import finding
+    from app.risk import effective_risk
 
     found = finding(
         category.id,
         source,
         text[:500],
-        risk=rule.risk,
+        risk=effective_risk(rule, category),
         reason="Совпадение с пользовательским правилом: " + (rule.title or rule.kind),
     )
     found["rule_id"] = rule.id
@@ -69,6 +70,9 @@ def _make_finding(category, rule, text, source, *, confidence=None):
                                 "version": found["rule_version"]}
     found["historical_category"] = getattr(category, "name", category.id)
     found["confidence"] = confidence
+    found['category_risk'] = getattr(category, 'base_risk', None)
+    found['risk_source'] = 'category' if getattr(rule, 'inherit_risk', False) else 'individual'
+    found['historical_rule']['inherit_risk'] = getattr(rule, 'inherit_risk', False)
     return found
 
 
