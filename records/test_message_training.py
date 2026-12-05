@@ -1,5 +1,6 @@
 """Message labeling, permissions and real supervised training on isolated test data."""
 import hashlib
+from datetime import timedelta
 from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest import skipUnless
@@ -7,11 +8,12 @@ from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from identity.models import User
 from records.message_training import save_message_example
 from records.model_management import corpus, queue_training, snapshot_hash, train_job
-from records.models import Audit, Blob, Category, Content, Incident, Message, MLModel, TrainingExample
+from records.models import Audit, Blob, Category, Content, Incident, MailEvent, Message, MLModel, TrainingExample
 
 
 class MessageTrainingTests(TestCase):
@@ -69,6 +71,19 @@ class MessageTrainingTests(TestCase):
         self.assertNotContains(response, "04.12.2026 17:30:00")
         self.assertNotContains(response, 'class="message-reader"')
         self.assertContains(response, "Связанные инциденты (0)")
+
+    def test_linked_incident_scope_ignores_global_period_and_default_open_status(self):
+        old = timezone.now() - timedelta(days=40)
+        event = MailEvent.objects.create(message=self.message, source="smtp", source_key="reader-event")
+        related = Incident.objects.create(message=self.message, event=event, status="CLOSED",
+                                          findings=[], created_at=old)
+        other_blob = Blob.objects.create(sha="c" * 64, data=b"other", size=5)
+        other_message = Message.objects.create(original_sha_ref=other_blob, format="eml")
+        other_event = MailEvent.objects.create(message=other_message, source="smtp", source_key="other-event")
+        Incident.objects.create(message=other_message, event=other_event, status="NEW", findings=[])
+        response = self.client.get(reverse("incidents-page"), {"message_id": self.message.pk, "range": "24"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([row.pk for row in response.context["page"]], [related.pk])
 
     def test_post_saves_reviewed_labels_without_incident_or_policy_evaluation(self):
         with patch("records.workspace.request_evaluation") as evaluate:
