@@ -390,7 +390,7 @@ def message_detail(request, message_id):
         "reader_headers": message_reader_headers(row) if request.user.has_perm("identity.view_originals") else {},
         "history": Audit.objects.filter(target=row.pk).order_by("-created_at")[:100],
         "incidents": Incident.objects.filter(message=row).select_related("policy").only(
-            "id", "number", "risk", "status", "policy__name",
+            "id", "number", "risk", "status", "policy__name", "policy_hits",
         ).order_by("-created_at"),
         "error": error_text,
         "can_train": can_train,

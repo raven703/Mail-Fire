@@ -1,18 +1,10 @@
-{% load evidence_history %}{% risk_diagnostics as diagnostics %}
-{% if diagnostics %}<section class="evidence-category"><h2>Оценка риска и решения политик</h2>
-{% if diagnostics.pending %}<p role="status">Оценка политик для текущего анализа ещё не завершена. Отсутствие решения не означает отсутствие нарушения.</p>
-{% elif diagnostics.legacy %}<p class="muted">Для этой исторической оценки подробные причины не сохранялись. Выполните «Переоценить политики», чтобы получить диагностику без повторного запуска детекторов.</p>
-{% else %}<p class="muted">Оценка: {{ diagnostics.evaluation.created_at }}. Исходные обнаружения и прежние оценки сохранены.</p>
-{% if diagnostics.evaluation.settings_snapshot.reanalysis_required %}<p class="risk-information">После исходного анализа изменились правила обнаружения или комбинация детекторов. Здесь переоценены только ранее подтверждённые находки; для проверки новых условий требуется полный переанализ.</p>{% endif %}
-{% if diagnostics.incident %}<p>Сохранённый риск инцидента: {{ diagnostics.incident.risk }} / 100. Если текущих принятых находок нет, это исторический риск; инцидент и решение аналитика не закрываются автоматически.</p>{% endif %}
-{% for finding in diagnostics.findings %}<article class="evidence-card"><h3>{{ finding.historical_category|default:finding.category }} · {{ finding.historical_rule.title|default:finding.rule_id }}</h3><dl class="facts">
-{% if finding.confidence != None %}<div><dt>Уверенность ML / детектора</dt><dd>{{ finding.display_confidence }}</dd></div>{% endif %}
-{% if finding.threshold != None %}<div><dt>Порог уверенности</dt><dd>{{ finding.display_threshold }}</dd></div>{% endif %}
-<div><dt>Результат обнаружения</dt><dd>Сработало</dd></div>
-<div><dt>Риск категории</dt><dd>{{ finding.category_risk|default_if_none:'Не сохранён' }}</dd></div>
-<div><dt>Применённый риск</dt><dd>{{ finding.risk }} / 100</dd></div>
-<div><dt>Источник риска</dt><dd>{{ finding.risk_source_label }}</dd></div>
-<div><dt>Риск исходного обнаружения</dt><dd>{{ finding.original_risk }}</dd></div>
-</dl></article>{% endfor %}
-{% for decision in diagnostics.evaluation.decisions %}<article class="evidence-card"><h3>Политика: {{ decision.name }}</h3><dl class="facts"><div><dt>Фильтрация по риску</dt><dd>{% if decision.risk_filter_enabled %}Включена · минимум {{ decision.min_risk }}{% else %}Отключена{% endif %}</dd></div><div><dt>Результат политики</dt><dd>{% if decision.matched %}{% if diagnostics.incident %}Инцидент зарегистрирован{% else %}Находки приняты{% endif %}{% else %}Инцидент по этой политике не создан{% endif %}</dd></div><div><dt>Причина</dt><dd>{{ decision.reason }}</dd></div></dl></article>{% empty %}<p>Нет настроенных политик для регистрации инцидента.</p>{% endfor %}
-{% endif %}</section>{% endif %}
+{% if processing.previous_evidence or diagnostics.pending %}
+<p role="status">Оценка политик для текущего анализа ещё не завершена. Отсутствие решения не означает отсутствие нарушения.</p>
+{% elif diagnostics.legacy %}
+<p class="muted">Для этой исторической оценки подробные причины не сохранялись. Выполните «Переоценить политики», чтобы получить диагностику без повторного запуска детекторов.</p>
+{% elif diagnostics.evaluation %}
+<p class="muted">Оценка от {{ diagnostics.evaluation.created_at }}. Исходные обнаружения и прежние оценки сохранены.</p>
+{% if diagnostics.evaluation.settings_snapshot.reanalysis_required %}
+<p class="risk-information">После исходного анализа изменились правила обнаружения или комбинация детекторов. Здесь переоценены только ранее подтверждённые находки; для проверки новых условий требуется полный переанализ.</p>
+{% endif %}
+{% endif %}

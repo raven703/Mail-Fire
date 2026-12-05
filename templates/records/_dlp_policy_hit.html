@@ -1,0 +1,13 @@
+{% load dlp_ui %}
+<article class="dlp-policy">
+  <header class="dlp-policy-head"><strong>{{ row.name }}</strong>
+    <span class="badge {% if row.status == 'matched' %}dlp-positive{% elif row.status == 'error' %}ERROR{% elif row.status == 'unknown' or row.status == 'not_checked' %}WARNING{% else %}UNKNOWN{% endif %}">{{ row.status_label }}</span>
+  </header>
+  {% if row.reason %}<p>{{ row.reason }}</p>{% endif %}
+  {% if row.categories %}<p class="muted">Сохранённое основание: {{ row.categories|join:', ' }}</p>{% endif %}
+  {% if row.risk_filter_label %}<p class="muted">{{ row.risk_filter_label }}</p>{% endif %}
+  {% if row.risk != None or row.incident_id %}<p>
+    {% if row.risk != None %}<span class="badge {{ row.risk|dlp_risk_band }}">Риск {{ row.risk }}/100</span>{% endif %}
+    {% if row.incident_id %}<a href="{% url 'incident-detail' row.incident_id %}">Связанный инцидент</a>{% endif %}
+  </p>{% endif %}
+</article>

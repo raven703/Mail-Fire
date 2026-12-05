@@ -3,7 +3,9 @@ import json
 
 from django import template
 
+from app.evidence import ALIASES
 from policy_engine.models import AnalysisRevision, Evaluation
+from policy_engine.templatetags.dlp_ui import dlp_risk_band
 from policy_engine.evidence_presentation import (
     combination_display, configuration_labels, exact_excerpt_parts,
     highlighted_body, method_label, prediction_display, score_text,
@@ -148,10 +150,18 @@ def group_categories(groups):
 
 
 @register.simple_tag(takes_context=True)
-def category_findings(context, findings):
+def category_findings(context, findings, risk_findings=None):
     groups = group_categories(grouped_findings(context, findings))
+    risks = {}
+    for finding in risk_findings or []:
+        rows = risks.setdefault(finding.get("category"), {})
+        key = (finding.get("category_risk"), finding.get("risk"),
+               finding["risk_source_label"], finding.get("original_risk"))
+        rows[key] = {"category_risk": key[0], "applied": key[1],
+                     "source": key[2], "original": key[3], "band": dlp_risk_band(key[1])}
     for group in groups:
         group["method_labels"] = list(dict.fromkeys(method_label(method) for method in group["methods"]))
+        group["risk_rows"] = list(risks.get(ALIASES.get(group["category"], group["category"]), {}).values())
     return groups
 
 
