@@ -15,11 +15,10 @@
       <dl class="message-reader-headers">
         <dt>От</dt><dd>{{ reader_headers.from|default:'Не указан' }}</dd>
         {% if reader_headers.to %}<dt>Кому</dt><dd>{{ reader_headers.to }}</dd>{% else %}<dt>Адресаты</dt><dd>{{ message.recipients|join:', '|default:'Не указаны' }}</dd>{% endif %}
-        {% if reader_headers.cc %}<dt>Копия</dt><dd>{{ reader_headers.cc }}</dd>{% endif %}
-        {% if reader_headers.bcc %}<dt>Скрытая копия</dt><dd>{{ reader_headers.bcc }}</dd>{% endif %}
         <dt>Отправлено</dt><dd>{% if reader_headers.sent %}{{ reader_headers.sent }}{% elif reader_headers.date_invalid %}Дата в заголовке не распознана{% else %}Не указано в письме{% endif %}</dd>
-        <dt>Копия получена</dt><dd>{{ message.created_at|date:'d.m.Y H:i:s' }}</dd>
-        {% if attachments %}<dt>Вложения ({{ attachments|length }})</dt><dd><ul class="message-reader-attachments">{% for attachment in attachments %}<li>{{ attachment.name }}</li>{% endfor %}</ul></dd>{% endif %}
+        <dt>Получено</dt><dd>{{ message.created_at|date:'d.m.Y H:i:s' }}</dd>
+        {% if reader_headers.bcc %}<dt>Скрытая копия</dt><dd class="message-reader-wide">{{ reader_headers.bcc }}</dd>{% endif %}
+        {% if attachments %}<dt>Вложения ({{ attachments|length }})</dt><dd class="message-reader-wide"><ul class="message-reader-attachments">{% for attachment in attachments %}<li>{{ attachment.name }}</li>{% endfor %}</ul></dd>{% endif %}
       </dl>
       <h3 class="message-reader-body-label">Текст письма</h3>
       {% message_highlights message.content.text message.content.analysis as body_parts %}<pre class="mail-text message-reader-body">{% for part in body_parts %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% empty %}Содержимое ещё не извлечено{% endfor %}</pre>
