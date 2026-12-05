@@ -115,13 +115,15 @@ class CategoryForm(forms.ModelForm):
 
 
 class CategoryRuleSet(BaseModelFormSet):
+    require_enabled = True
+
     def clean(self):
         super().clean()
         if any(self.errors):
             return
         live = [form for form in self.forms if form.cleaned_data and not form.cleaned_data.get("DELETE")]
-        if not any(form.cleaned_data.get("enabled") for form in live):
-            raise forms.ValidationError("Добавьте хотя бы одно включённое правило или отмените удаление.")
+        if self.require_enabled and not any(form.cleaned_data.get("enabled") for form in live):
+            raise forms.ValidationError("Активной категории нужно хотя бы одно включённое правило. Включите правило или отключите категорию на вкладке «Основное».")
 
 
 CategoryRules = modelformset_factory(
@@ -258,6 +260,7 @@ def categories(request, category_id=None, rule_id=None):
             if data is not None:
                 form_valid = form.is_valid()
                 needs_rules = data.get("mode") in {"custom", "rules"}
+                rules_form.require_enabled = form.cleaned_data.get("active", True) if form_valid else True
                 rules_valid = rules_form.is_valid() if needs_rules else True
                 if form_valid and rules_valid and priority_rules_valid(form, rules_form if needs_rules else None):
                     row = save_category(request.user, form, rules_form if needs_rules else None)
