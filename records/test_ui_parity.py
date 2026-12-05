@@ -12,6 +12,29 @@ from records.ui_filters import filter_dates, pagination_query
 
 
 class NativeUIParityTests(SimpleTestCase):
+    def test_message_list_shows_first_three_recipients_and_total_count(self):
+        for count in (0, 1, 3, 4, 105):
+            addresses = [f"recipient{index}@example.test" for index in range(count)]
+            message = SimpleNamespace(pk="preview", sender="sender@example.test", recipients=addresses)
+            for originals in (True, False):
+                with self.subTest(count=count, originals=originals):
+                    html = render_to_string("records/messages.html", {
+                        "page": [message], "perms": {"identity": {"view_originals": originals}},
+                    })
+                    if originals:
+                        preview = html.split('<span class="table-secondary">', 1)[1].split('</span>', 1)[0]
+                        expected = ", ".join(addresses[:3])
+                        if count > 3:
+                            expected += f" (+{count})"
+                        self.assertEqual(preview, expected)
+                        for address in addresses[3:]:
+                            self.assertNotIn(address, html)
+                    else:
+                        self.assertNotIn("sender@example.test", html)
+                        for address in addresses:
+                            self.assertNotIn(address, html)
+                    self.assertEqual(message.recipients, addresses)
+
     def test_all_web_templates_compile(self):
         root = settings.BASE_DIR / "templates"
         for path in root.rglob("*.html"):
