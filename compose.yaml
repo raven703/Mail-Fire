@@ -5,8 +5,14 @@ x-resource-check:
   interval: 30s
   timeout: 5s
   retries: 3
+x-logging: &mice-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
 services:
   parser:
+    logging: *mice-logging
     image: mice-parser:${MICE_PARSER_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     command: &id001
     - python
@@ -49,6 +55,7 @@ services:
       retries: 12
     pull_policy: never
   ocr-parser:
+    logging: *mice-logging
     image: mice-ocr:${MICE_OCR_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     command: *id001
     environment:
@@ -69,6 +76,7 @@ services:
     healthcheck: *id005
     pull_policy: never
   ocr-surya:
+    logging: *mice-logging
     profiles:
     - ocr-surya
     image: mice-surya:${MICE_SURYA_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
@@ -109,6 +117,7 @@ services:
       retries: 12
     pull_policy: never
   ocr-surya-gateway:
+    logging: *mice-logging
     profiles:
     - ocr-surya
     image: mice-surya:${MICE_SURYA_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
@@ -148,6 +157,7 @@ services:
       retries: 12
     pull_policy: never
   converter:
+    logging: *mice-logging
     image: mice-converter:${MICE_IMAGE_REVISION:?set built Git revision}
     healthcheck:
       test:
@@ -173,6 +183,7 @@ services:
     restart: unless-stopped
     pull_policy: never
   db:
+    logging: *mice-logging
     image: mice-postgres:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
       POSTGRES_DB: mice
@@ -194,6 +205,7 @@ services:
       retries: 20
     pull_policy: never
   rabbitmq:
+    logging: *mice-logging
     image: mice-rabbitmq:${MICE_IMAGE_REVISION:?set built Git revision}
     hostname: ${MICE_RABBIT_HOSTNAME:-mice-rabbitmq}
     environment:
@@ -219,6 +231,7 @@ services:
     cpus: ${MICE_RABBIT_CPUS:-1}
     pull_policy: never
   migrate:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment: &id007
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -263,6 +276,7 @@ services:
         condition: service_healthy
     pull_policy: never
   publisher:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment: *id007
     command:
@@ -297,6 +311,7 @@ services:
     cpus: 0.5
     pull_policy: never
   smtp:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment: *id007
     command:
@@ -338,6 +353,7 @@ services:
     cpus: 0.5
     pull_policy: never
   directory-import:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment: *id007
     command:
@@ -378,6 +394,7 @@ services:
     cpus: 0.5
     pull_policy: never
   web:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -459,6 +476,7 @@ services:
       retries: 6
     pull_policy: never
   frontend:
+    logging: *mice-logging
     volumes:
     - resources:/mice-metrics
     - type: volume
@@ -492,6 +510,7 @@ services:
     cpus: 0.5
     pull_policy: never
   beat:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment: *id007
     command:
@@ -524,6 +543,7 @@ services:
     cpus: 0.5
     pull_policy: never
   ingestion:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -589,6 +609,7 @@ services:
     cpus: ${MICE_INGESTION_CPUS:-1}
     pull_policy: never
   analysis:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -649,6 +670,7 @@ services:
     cpus: ${MICE_ANALYSIS_CPUS:-1}
     pull_policy: never
   extraction:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -711,6 +733,7 @@ services:
     cpus: ${MICE_EXTRACTION_CPUS:-1}
     pull_policy: never
   ocr:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -773,6 +796,7 @@ services:
     cpus: ${MICE_OCR_CPUS:-2}
     pull_policy: never
   detection:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -835,6 +859,7 @@ services:
     cpus: ${MICE_DETECTION_CPUS:-1}
     pull_policy: never
   ml:
+    logging: *mice-logging
     image: mice-training:${MICE_TRAINING_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -896,6 +921,7 @@ services:
     cpus: ${MICE_ML_CPUS:-1}
     pull_policy: never
   llm:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -955,6 +981,7 @@ services:
     cpus: ${MICE_LLM_CPUS:-1}
     pull_policy: never
   policy:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -1013,6 +1040,7 @@ services:
     cpus: ${MICE_POLICY_CPUS:-1}
     pull_policy: never
   notifications:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -1071,6 +1099,7 @@ services:
     cpus: ${MICE_NOTIFICATIONS_CPUS:-1}
     pull_policy: never
   training:
+    logging: *mice-logging
     image: mice-training:${MICE_TRAINING_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -1133,6 +1162,7 @@ services:
     cpus: ${MICE_TRAINING_CPUS:-1}
     pull_policy: never
   semantic:
+    logging: *mice-logging
     image: mice-semantic:${MICE_SEMANTIC_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -1192,6 +1222,7 @@ services:
     cpus: ${MICE_SEMANTIC_CPUS:-2}
     pull_policy: never
   neural-training:
+    logging: *mice-logging
     image: mice-neural:${MICE_NEURAL_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -1261,6 +1292,7 @@ services:
     cpus: ${MICE_NEURAL_CPUS:-4}
     pull_policy: never
   neural:
+    logging: *mice-logging
     image: mice-neural:${MICE_NEURAL_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
@@ -1337,6 +1369,7 @@ services:
     cpus: ${MICE_NEURAL_CPUS:-4}
     pull_policy: never
   maintenance:
+    logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}

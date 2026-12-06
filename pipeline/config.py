@@ -2,6 +2,9 @@
 
 import os
 
+TECHNICAL_RETENTION_KIND = "maintenance.technical_retention"
+TECHNICAL_RETENTION_SCHEDULE = "9f644100-0000-4000-8000-000000000004"
+
 GROUPS = (
     "neural",
     "neural_training",

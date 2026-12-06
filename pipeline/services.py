@@ -238,6 +238,8 @@ def retry(job_id):
     job = WorkItem.objects.select_for_update().get(pk=job_id)
     if job.status not in {WorkItem.Status.DEAD, WorkItem.Status.CANCELLED}:
         raise ValueError("Only dead or cancelled jobs may be retried")
+    if not job.retryable:
+        raise ValueError("This maintenance run is terminal")
     if job.kind == "analysis.analyze":
         message = analysis_message(job)
         if message is None:

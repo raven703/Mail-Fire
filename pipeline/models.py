@@ -4,7 +4,7 @@ from django.db import models
 from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
 
-from pipeline.config import GROUPS
+from pipeline.config import GROUPS, TECHNICAL_RETENTION_KIND
 
 
 class WorkItem(models.Model):
@@ -35,10 +35,20 @@ class WorkItem(models.Model):
     error = models.CharField(max_length=160, blank=True)
     output = models.JSONField(default=dict)
 
+    @property
+    def retryable(self):
+        return self.status == self.Status.CANCELLED or (
+            self.status == self.Status.DEAD and self.kind != TECHNICAL_RETENTION_KIND
+        )
+
     class Meta:
         db_table = "mice_work_items"
         indexes = [
             models.Index(fields=["status", "deadline"]),
+            models.Index(fields=["finished_at", "id"], name="work_retention_finished_idx",
+                         condition=models.Q(status__in=["DONE", "DEAD"])),
+            models.Index(KeyTextTransform("message_id", "payload"), name="work_unresolved_mail_idx",
+                         condition=~models.Q(status="DONE")),
             models.Index(fields=["queue", "status", "created_at"]),
             models.Index(KeyTextTransform("message_id", "payload"), models.F("created_at").desc(), models.F("id").desc(),
                          name="work_message_analysis_idx", condition=models.Q(kind__in=["analysis.analyze", "ingestion.parse"])),
@@ -79,6 +89,8 @@ class Attempt(models.Model):
 
     class Meta:
         db_table = "mice_job_attempts"
+        indexes = [models.Index(fields=["job"], name="attempt_open_job_idx",
+                                condition=models.Q(finished_at__isnull=True))]
         constraints = [models.UniqueConstraint(fields=["job", "number"], name="attempt_number_unique")]
 
 

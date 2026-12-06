@@ -4,7 +4,7 @@ from celery import Celery
 from django.conf import settings
 from kombu import Exchange, Queue
 
-from pipeline.config import GROUPS
+from pipeline.config import GROUPS, TECHNICAL_RETENTION_SCHEDULE
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "mice.settings")
 app = Celery("mice")
@@ -73,6 +73,12 @@ app.conf.update(
             "task": "pipeline.periodic",
             "schedule": 3600.0,
             "args": ["9f644100-0000-4000-8000-000000000003"],
+            "options": {"queue": "maintenance", "routing_key": "maintenance"},
+        },
+        "technical-retention": {
+            "task": "pipeline.periodic",
+            "schedule": 60.0,
+            "args": [TECHNICAL_RETENTION_SCHEDULE],
             "options": {"queue": "maintenance", "routing_key": "maintenance"},
         },
         "resource-samples": {
