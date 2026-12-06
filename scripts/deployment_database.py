@@ -28,9 +28,9 @@ from records.detection_settings import apply_settings, export_settings, parse
 SETTINGS = {
     'normalizer', 'detectors', 'integrations', 'semantic_detection',
     'horizon_detection', 'ocr', 'retention', 'smtp_intake', 'llm_analyzer',
-    'performance_deployment', 'dlp_rulepack', 'dlp_ru4_managed',
+    'performance_deployment', 'dlp_rulepack', 'dlp_ru4_managed', 'technical_retention',
 }
-EPHEMERAL_SETTINGS = {'smtp_intake_status', 'dlp_ru2_history'}
+EPHEMERAL_SETTINGS = {'smtp_intake_status', 'dlp_ru2_history', 'technical_retention_result'}
 ORDER = ('records.blob', 'records.reference', 'records.category',
          'records.mlmodel', 'records.categoryrule', 'records.policy',
          'records.setting', 'records.semanticchunk', 'pipeline.periodicschedule')
@@ -59,7 +59,7 @@ def export(directory, production=False):
         keys = set(m.Setting.objects.values_list('pk', flat=True))
         unknown = {k for k in keys - SETTINGS - EPHEMERAL_SETTINGS if not k.startswith('ui:')}
         if unknown:
-            raise ValueError('Classify new settings before export: ' + ', '.join(sorted(unknown)))
+            raise ValueError('Для новых настроек не указан режим переноса: ' + ', '.join(sorted(unknown)))
         native = export_settings()
         parse(json.dumps(native))
         write_json(directory / 'detection-settings.json', native)

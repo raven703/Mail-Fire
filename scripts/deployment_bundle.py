@@ -529,7 +529,8 @@ def export(args, report):
             update_env(stage / '.env', env_changes)
         private_json(stage / 'compose.yaml', normalized)
         export_step(report, 'Снимок конфигурации БД',
-                    'Проверьте доступность PostgreSQL, подключение web к сети проекта и настройки подключения к БД.')
+                    'Сверьте сообщение выше. Для новых ключей определите режим переноса '
+                    'в scripts/deployment_database.py. При ошибке подключения проверьте PostgreSQL и сеть проекта.')
         database = stage / 'configuration'
         database.mkdir()
         environment_file = stage / '.snapshot.env'
