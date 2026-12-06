@@ -1,0 +1,5 @@
+{
+  "passport.eml": {"categories": ["RU_PASSPORT"], "incident": true},
+  "clean.msg": {"categories": [], "incident": false},
+  "subdir/contract.eml": {"incident": true}
+}
