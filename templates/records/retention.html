@@ -1,8 +1,9 @@
 {% extends 'records/settings_base.html' %}
 {% block settings_content %}
+{% include 'records/_technical_retention.html' %}
 {% if error %}<p class="settings-notice error" role="alert">{{ error }}</p>{% endif %}
 <section class="ui-panel settings-panel">
-  <header><div><h2>Сроки хранения данных</h2><p class="muted">Параметры автоматической очистки.</p></div></header>
+  <header><div><h2>Хранение писем, инцидентов и аудита</h2><p class="muted">Сроки бизнес-хранения.</p></div></header>
   <form method="post">
     {% csrf_token %}<input type="hidden" name="action" value="save">
     {% include 'records/_settings_fields.html' with form=form %}
@@ -17,7 +18,7 @@
     <form method="post">{% csrf_token %}<button name="action" value="preview">Предпросмотр кандидатов</button></form>
     <form method="post" class="settings-confirm">
       {% csrf_token %}<label>Подтверждение удаления<input name="confirm" placeholder="DELETE_EXPIRED"></label>
-      <button class="danger" name="action" value="cleanup">Удалить истёкшие письма и журналы</button>
+      {% include 'ui/button.html' with type='submit' variant='danger' name='action' value='cleanup' text='Удалить истёкшие письма и аудит' %}
     </form>
   </div>
   <div class="settings-operation">
@@ -36,7 +37,7 @@
     <table class="ui-data-table"><thead><tr><th>Задание</th><th>Статус</th><th>Кандидатов</th><th>Удалено</th><th>Пропущено</th></tr></thead><tbody>
     {% for job in jobs %}
     <tr><td><strong>{{ job.kind }}</strong><small class="settings-secondary">{{ job.pk }}</small>{% if job.error %}<small class="settings-secondary error">{{ job.error }}</small>{% endif %}</td><td><span class="badge {{ job.status }}">{{ job.status }}</span></td><td>{{ job.output.candidates|length }}</td><td>{{ job.output.deleted|length }}</td><td>{{ job.output.skipped }}</td></tr>
-    {% if job.output.expired_logs %}<tr><td colspan="5"><dl class="settings-facts settings-facts-small"><div><dt>Аудит</dt><dd>{{ job.output.expired_logs.audit_days.candidates }} кандидатов · {{ job.output.expired_logs.audit_days.deleted }} удалено</dd></div><div><dt>Диагностика</dt><dd>{{ job.output.expired_logs.logs_days.candidates }} кандидатов · {{ job.output.expired_logs.logs_days.deleted }} удалено</dd></div><div><dt>Метрики</dt><dd>{{ job.output.expired_logs.metrics_days.candidates }} кандидатов · {{ job.output.expired_logs.metrics_days.deleted }} удалено</dd></div></dl></td></tr>{% endif %}
+    {% if job.output.expired_logs %}<tr><td colspan="5"><dl class="settings-facts settings-facts-small"><div><dt>Аудит</dt><dd>{{ job.output.expired_logs.audit_days.candidates }} кандидатов · {{ job.output.expired_logs.audit_days.deleted }} удалено</dd></div>{% if job.output.expired_logs.logs_days %}<div><dt>Диагностика</dt><dd>{{ job.output.expired_logs.logs_days.candidates }} кандидатов · {{ job.output.expired_logs.logs_days.deleted }} удалено</dd></div>{% endif %}{% if job.output.expired_logs.metrics_days %}<div><dt>Метрики</dt><dd>{{ job.output.expired_logs.metrics_days.candidates }} кандидатов · {{ job.output.expired_logs.metrics_days.deleted }} удалено</dd></div>{% endif %}</dl></td></tr>{% endif %}
     {% empty %}<tr><td colspan="5" class="empty">Заданий нет</td></tr>{% endfor %}
     </tbody></table>
   </div>

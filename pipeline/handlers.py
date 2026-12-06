@@ -3,8 +3,9 @@
 from django.db import connection, transaction
 from django.utils import timezone
 
+from pipeline.config import TECHNICAL_RETENTION_KIND
 from pipeline.resource_history import latest_resource_samples
-from pipeline.resources import HISTORY_FOR, SERVICES, collect_probes, cpu_usage, memory_events
+from pipeline.resources import collect_probes, cpu_usage, memory_events
 from pipeline.services import finish, locked_current, recover
 from records.models import Metric
 
@@ -28,8 +29,6 @@ def sample_resources(job):
             memory_events(values, last.values if last else None)
             samples.append(Metric(service=service, created_at=recorded, values=values))
         Metric.objects.bulk_create(samples)
-        expired = Metric.objects.filter(service__in=SERVICES, created_at__lt=now - HISTORY_FOR)
-        expired.filter(pk__in=list(expired.order_by("created_at").values_list("pk", flat=True)[:1000])).delete()
         finish(job.pk, job.token, {"sampled": len(samples), "available": sorted(probes)})
 
 
@@ -42,6 +41,12 @@ def recover_deliveries(job):
 
 def cleanup_retention(job):
     from records.retention import cleanup
+
+    cleanup(job)
+
+
+def cleanup_technical_retention(job):
+    from records.technical_retention import cleanup
 
     cleanup(job)
 
@@ -167,6 +172,7 @@ handlers = {
     "training.model": ("training", train_model),
     "training.neural": ("neural_training", train_model),
     "maintenance.retention": ("maintenance", cleanup_retention),
+    TECHNICAL_RETENTION_KIND: ("maintenance", cleanup_technical_retention),
     "ingestion.bundle": ("ingestion", expand_bundle),
     "detection.detect": ("detection", detect_message),
     "ocr.complete": ("ocr", complete_ocr),

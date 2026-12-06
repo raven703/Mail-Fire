@@ -5,6 +5,7 @@ from django.shortcuts import redirect, render
 from uuid import UUID
 from django.views.decorators.http import require_GET, require_POST
 
+from pipeline.config import TECHNICAL_RETENTION_KIND
 from pipeline.models import WorkItem
 from pipeline.monitoring import database_snapshot, flow_snapshot, flow_summary, snapshot, stage_snapshot
 from pipeline.resource_history import resource_overview, service_series
@@ -95,7 +96,7 @@ def retry_dead(request):
     if error is not None:
         return error
     scope = request.POST.get("scope")
-    jobs = WorkItem.objects.filter(status=WorkItem.Status.DEAD)
+    jobs = WorkItem.objects.filter(status=WorkItem.Status.DEAD).exclude(kind=TECHNICAL_RETENTION_KIND)
     if scope == "selected":
         try:
             ids = {UUID(value) for value in request.POST.getlist("job_ids")}

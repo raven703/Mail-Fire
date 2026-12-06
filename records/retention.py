@@ -7,31 +7,31 @@ from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_http_methods, require_POST
 
-from pipeline.models import WorkItem
+from pipeline.config import TECHNICAL_RETENTION_KIND, TECHNICAL_RETENTION_SCHEDULE
+from pipeline.models import PeriodicSchedule, WorkItem
 from pipeline.services import enqueue, finish, locked_current
 from policy_engine.models import AnalysisRevision, Evaluation
 from records.models import (
     Attachment,
     Audit,
     Comment,
-    Diagnostic,
     ImportRecord,
     Incident,
     MailEvent,
     Message,
-    Metric,
     Outbox,
     SemanticChunk,
     Setting,
     TrainingExample,
 )
 from records.operations import admin_access
+from records import technical_retention
 
 DEFAULTS = {"ordinary_days": 30, "unconfirmed_days": 365, "confirmed_days": 365,
-            "audit_days": 365, "logs_days": 30, "metrics_days": 30, "paused": True}
-LOG_MODELS = (("audit_days", Audit), ("logs_days", Diagnostic), ("metrics_days", Metric))
+            "audit_days": 365, "paused": True}
 
 
 class RetentionForm(forms.Form):
@@ -39,8 +39,6 @@ class RetentionForm(forms.Form):
     unconfirmed_days = forms.IntegerField(min_value=1, max_value=36500, label="Неподтверждённые инциденты, дней")
     confirmed_days = forms.IntegerField(min_value=1, max_value=36500, label="Подтверждённые инциденты, дней")
     audit_days = forms.IntegerField(min_value=1, max_value=36500, label="Аудит, дней")
-    logs_days = forms.IntegerField(min_value=1, max_value=36500, label="Диагностика, дней")
-    metrics_days = forms.IntegerField(min_value=1, max_value=36500, label="Метрики, дней")
     paused = forms.BooleanField(required=False, label="Очистка приостановлена")
 
 
@@ -68,15 +66,13 @@ def message_jobs(message, events, revisions):
 def expire_logs(current, values, now, dry_run):
     output = current.output
     totals = {**output.get("expired_logs", {})}
-    for key, model in LOG_MODELS:
-        if key in totals:
-            continue
-        rows = model.objects.filter(created_at__lt=now - timedelta(days=values[key]))
+    if "audit_days" not in totals:
+        rows = Audit.objects.filter(created_at__lt=now - timedelta(days=values["audit_days"]))
         identifiers = list(rows.order_by("created_at", "pk").values_list("pk", flat=True)[:1000])
         deleted = 0
         if not dry_run:
             deleted, _ = rows.filter(pk__in=identifiers).delete()
-        totals[key] = {"candidates": len(identifiers), "deleted": deleted}
+        totals["audit_days"] = {"candidates": len(identifiers), "deleted": deleted}
     current.output = {**output, "expired_logs": totals}
     current.save(update_fields=["output"])
     return totals
@@ -150,15 +146,26 @@ def retention(request):
     error = admin_access(request)
     if error is not None:
         return error
-    values = config()
-    form = RetentionForm(request.POST if request.method == "POST" and request.POST.get("action") == "save" else None, initial=values)
+    action = request.POST.get("action") if request.method == "POST" else None
+    form = RetentionForm(request.POST if action == "save" else None, initial=config())
+    technical_form = technical_retention.TechnicalRetentionForm(
+        request.POST if action == "technical-save" else None, prefix="technical",
+        initial=technical_retention.configuration(),
+    )
     message = ""
     if request.method == "POST":
-        action = request.POST.get("action")
         if action == "save" and form.is_valid():
             with transaction.atomic():
                 Setting.objects.update_or_create(pk="retention", defaults={"value": form.cleaned_data})
                 Audit.objects.create(actor=request.user.pk, action="retention_config", target="retention", details=form.cleaned_data)
+            return redirect("retention-page")
+        if action == "technical-save" and technical_form.is_valid():
+            technical_retention.save_configuration(technical_form.cleaned_data, request.user.pk)
+            return redirect("retention-page")
+        if action == "technical-preview":
+            from uuid import uuid4
+
+            enqueue(TECHNICAL_RETENTION_KIND, {"dry_run": True}, f"technical-preview:{uuid4()}")
             return redirect("retention-page")
         if action in {"preview", "cleanup", "gc-preview", "gc-delete"}:
             if action in {"cleanup", "gc-delete"} and request.POST.get("confirm") != "DELETE_EXPIRED":
@@ -172,10 +179,20 @@ def retention(request):
                     job = enqueue(kind, {"dry_run": dry_run}, "retention:" + uuid4().hex)
                     Audit.objects.create(actor=request.user.pk, action="retention_request", target=str(job.pk), details={"dry_run": dry_run, "kind": kind})
                 return redirect("retention-page")
+    summaries = Setting.objects.filter(pk=technical_retention.RESULT_KEY).values_list("value", flat=True).first() or {}
+    technical_results = []
+    for key, label in (("last", "Последняя очистка"), ("preview", "Последний подсчёт")):
+        result = summaries.get(key)
+        if result:
+            technical_results.append({**result, "label": label, "finished_at": parse_datetime(result["finished_at"]),
+                                      "rows": [(name, result["totals"].get(kind)) for kind, name in technical_retention.TYPES]})
+    schedule = PeriodicSchedule.objects.filter(pk=TECHNICAL_RETENTION_SCHEDULE, enabled=True).first()
     return render(request, "records/retention.html", {
-        "form": form, "error": message,
+        "form": form, "error": message, "technical_form": technical_form, "technical_results": technical_results,
+        "technical_next_due": schedule.next_due if schedule else None,
+        "technical_latest": WorkItem.objects.filter(kind=TECHNICAL_RETENTION_KIND).order_by("-created_at", "-pk").first(),
         "jobs": WorkItem.objects.filter(kind__in=["maintenance.retention", "maintenance.gc"]).order_by("-created_at")[:20],
-    }, status=400 if message or form.is_bound else 200)
+    }, status=400 if message or form.is_bound or technical_form.is_bound else 200)
 
 
 @require_POST

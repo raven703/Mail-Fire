@@ -26,7 +26,6 @@ REMOTE_SERVICES = (
 SERVICES = (*FILE_SERVICES, *(name for name, _ in REMOTE_SERVICES), "maintenance")
 PROBE_LIMIT = 8192
 FRESH_FOR = timedelta(seconds=90)
-HISTORY_FOR = timedelta(days=7)
 SAMPLE_ROOT = Path("/mice-metrics/samples")
 PROBE_PATH = "/run/mice-resource-probe.sh"
 

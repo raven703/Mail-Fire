@@ -1,0 +1,34 @@
+<section class="ui-panel settings-panel" aria-labelledby="technical-retention-heading">
+  <header><h2 id="technical-retention-heading">Хранение и очистка технических данных</h2></header>
+  <form method="post">
+    {% csrf_token %}<input type="hidden" name="action" value="technical-save">
+    {% include 'records/_settings_fields.html' with form=technical_form %}
+    <div class="actions settings-actions">{% include 'ui/button.html' with type='submit' variant='primary' text='Сохранить технические сроки' %}</div>
+  </form>
+  <p class="muted settings-note">Повторно запускаемые задания и записи, на которые ссылаются рабочие процессы или аудит, сохраняются. Временные файлы удаляет владеющая ими служба после работы. Docker хранит до трёх файлов журнала по 10 МБ на контейнер с этой конфигурацией.</p>
+  <dl class="settings-facts settings-facts-small">
+    <div><dt>Следующий запуск</dt><dd>{{ technical_next_due|date:'d.m.Y H:i:s'|default:'Приостановлен' }}{% if technical_next_due %} UTC{% endif %}</dd></div>
+    {% if technical_latest %}<div><dt>Последнее задание</dt><dd>{{ technical_latest.get_status_display }}{% if technical_latest.error %} · {{ technical_latest.error }}{% endif %}{% if technical_latest.output.skipped == 'already_running' %} · Уже выполняется другая очистка{% elif technical_latest.output.skipped == 'disabled' %} · Автоматическая очистка приостановлена{% endif %}</dd></div>{% endif %}
+  </dl>
+  <form method="post">
+    {% csrf_token %}
+    {% include 'ui/button.html' with type='submit' name='action' value='technical-preview' text='Подсчитать без удаления' %}
+  </form>
+  {% for result in technical_results %}
+  <div class="settings-operation">
+    <h3>{{ result.label }}</h3>
+    <p>{{ result.finished_at|date:'d.m.Y H:i:s' }} UTC · {{ result.duration_ms }} мс</p>
+    {% if result.issue == 'time_limit' %}<p role="status">Достигнут лимит времени. Показаны результаты завершённых пакетов.</p>{% endif %}
+    {% if result.issue == 'configuration_changed' %}<p role="status">Настройки изменились. Прогон остановлен после завершённых пакетов.</p>{% endif %}
+    <div class="ui-table-scroll" role="region" aria-label="{{ result.label }}" tabindex="0">
+      <table class="ui-data-table">
+        <thead><tr><th>Тип данных</th><th>Кандидаты</th><th>Удалено</th></tr></thead>
+        <tbody>
+          {% for label, totals in result.rows %}<tr><th scope="row">{{ label }}</th><td>{{ totals.candidates }}</td><td>{{ totals.deleted }}</td></tr>{% endfor %}
+          <tr><th scope="row">Связанные попытки и отправки в очередь</th><td>—</td><td>{{ result.dependents.attempts }} и {{ result.dependents.dispatches }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endfor %}
+</section>
