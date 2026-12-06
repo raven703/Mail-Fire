@@ -22,6 +22,8 @@
 
 Отчёты summary.json и messages.csv появляются в каталоге прогона. CSV содержит
 отдельную строку на файл, summary.json — сводку и подробности по этапам.
+Слишком длинные строки заголовков EML сворачиваются по правилам SMTP с
+сохранением их значений. Длинные строки в теле письма выявляются до очистки.
 Ненулевой код выхода означает ошибку выполнения, частичный результат, тайм-аут
 или несовпадение с разметкой. SMTP-сессия открывается для каждого письма.
 """
@@ -54,6 +56,7 @@ ROOT = DIRECTORY.parent
 COMPOSE = ["docker", "compose", "--project-directory", str(ROOT), "-f", str(ROOT / "compose.yaml")]
 HELPER = DIRECTORY / "smtp_benchmark_db.py"
 MAIL_SUFFIXES = {".eml", ".msg"}
+SMTP_LINE_BYTES = 998  # RFC 5321 allows 1000 octets including CRLF.
 NON_WRITERS = {"db", "rabbitmq", "parser", "converter", "ocr-parser", "ocr-surya", "ocr-surya-gateway", "frontend"}
 DELAYED = {"web", "directory-import"}
 SENDER = "mice-check@benchmark.invalid"
@@ -156,6 +159,32 @@ def smtp_bytes(data):
     return data if data.endswith(b"\r\n") else data + b"\r\n"
 
 
+def fold_smtp_headers(data):
+    if not any(len(line) > SMTP_LINE_BYTES for line in data.split(b"\r\n")):
+        return data
+    headers, separator, body = data.partition(b"\r\n\r\n")
+    if not separator or any(len(line) > SMTP_LINE_BYTES for line in body.split(b"\r\n")):
+        raise ValueError(f"в теле письма есть строка длиннее {SMTP_LINE_BYTES} байт")
+
+    parser = BytesHeaderParser(policy=policy.default)
+    smtp_policy = policy.SMTP.clone(refold_source="all")
+    fields = re.split(rb"\r\n(?=[^ \t])", headers)
+    for index, field in enumerate(fields):
+        if all(len(line) <= SMTP_LINE_BYTES for line in field.split(b"\r\n")):
+            continue
+        original = parser.parsebytes(field + separator)
+        items = list(original.raw_items())
+        if len(items) != 1:
+            raise ValueError("не удалось разобрать длинный заголовок SMTP")
+        name, raw_value = items[0]
+        folded = smtp_policy.fold_binary(name, raw_value).removesuffix(b"\r\n")
+        if (any(len(line) > SMTP_LINE_BYTES for line in folded.split(b"\r\n"))
+                or str(parser.parsebytes(folded + separator)[name]) != str(original[name])):
+            raise ValueError(f"не удалось свернуть SMTP-заголовок {name} с сохранением значения")
+        fields[index] = folded
+    return b"\r\n".join(fields) + separator + body
+
+
 def prepare(files, folder, staging, max_bytes):
     rows = []
     for index, file in enumerate(files):
@@ -169,11 +198,12 @@ def prepare(files, folder, staging, max_bytes):
             if not any(header.get(key) for key in ("From", "To", "Subject", "Message-ID")):
                 raise ValueError("не распознано MIME-письмо")
             data = smtp_bytes(data)
-            if len(data) > max_bytes:
-                raise ValueError(f"{len(data)} байт превышают лимит SMTP {max_bytes} байт")
-            (staging / str(index)).write_bytes(data)
-            rows.append({"file": name, "format": file.suffix.lower()[1:], "bytes": len(data),
-                         "smtp_sha256": hashlib.sha256(data).hexdigest()})
+            wire = fold_smtp_headers(data)
+            if len(wire) > max_bytes:
+                raise ValueError(f"{len(wire)} байт превышают лимит SMTP {max_bytes} байт")
+            (staging / str(index)).write_bytes(wire)
+            rows.append({"file": name, "format": file.suffix.lower()[1:], "bytes": len(wire),
+                         "smtp_headers_refolded": wire != data, "smtp_sha256": hashlib.sha256(wire).hexdigest()})
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             raise ValueError(f"{name}: {exc}") from exc
     return rows
@@ -477,7 +507,11 @@ def main():
     try:
         lock_name = "mice-smtp-benchmark-" + hashlib.sha256(str(ROOT).encode()).hexdigest()[:16]
         lock = Path(tempfile.gettempdir()) / lock_name
-        with lock.open("a") as handle, tempfile.TemporaryDirectory(prefix="mice-smtp-benchmark-") as staging:
+        try:
+            lock.touch(mode=0o644, exist_ok=False)
+        except FileExistsError:
+            pass
+        with lock.open("rb") as handle, tempfile.TemporaryDirectory(prefix="mice-smtp-benchmark-") as staging:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
