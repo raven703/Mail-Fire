@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+cd "$(dirname "$(readlink -f "$0")")"
+
+REV=$(git rev-parse --short=12 HEAD)
+MANIFEST=".ml-performance/main-build-$REV/images.json"
+BACKUP="$HOME/mice-backups/deploy-$(date +%Y%m%d-%H%M%S)"
+
+exec 9>.ml-performance/deploy.lock
+flock -n 9 || {
+    echo "Другое развёртывание уже выполняется."
+    exit 1
+}
+
+START=$SECONDS
+
+echo "========================================"
+echo "Развёртывание MICE"
+echo "Git: $REV"
+echo "========================================"
+
+if [[ ! -f "$MANIFEST" ]]; then
+    echo "Нет результатов сборки. Выполни ./build.sh"
+    exit 1
+fi
+
+docker compose config --quiet
+
+# Проверяем PostgreSQL
+docker compose exec -T db sh -c \
+    'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+
+mkdir -p "$BACKUP"
+cp -a .env "$BACKUP/"
+cp -a compose.yaml "$BACKUP/"
+
+if [[ -f compose.override.yaml ]]; then
+    cp -a compose.override.yaml "$BACKUP/"
+fi
+
+# Сохраняем исходную конфигурацию сервисов
+docker compose config --format json > "$BACKUP/before.json"
+docker compose ps --status running --services > "$BACKUP/running.txt"
+
+# Подготавливаем новую конфигурацию .env
+python3 - "$MANIFEST" "$BACKUP/candidate.env" <<'PY'
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+rows = json.load(open(sys.argv[1]))
+updates = {}
+allowed = {
+    "runtime", "nginx", "parser", "ocr",
+    "surya", "semantic", "neural", "training"
+}
+
+for row in rows:
+    component = row["component"]
+    if component not in allowed:
+        raise SystemExit("Неизвестный компонент: " + component)
+
+    tag = row["tag"]
+
+    actual = subprocess.check_output(
+        ["docker", "image", "inspect", tag,
+         "--format", "{{.Id}}"], text=True
+    ).strip()
+
+    if actual != row["id"]:
+        raise SystemExit("Не совпадает ID образа: " + tag)
+
+    revision = tag.rsplit(":", 1)[1]
+    updates[f"MICE_{component.upper()}_REVISION"] = revision
+
+    if component == "runtime":
+        updates["MICE_WEB_REVISION"] = revision
+
+lines = pathlib.Path(".env").read_text().splitlines()
+result = []
+seen = set()
+
+for line in lines:
+    match = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)=", line)
+
+    if match and match[1] in updates:
+        key = match[1]
+        if key not in seen:
+            result.append(f"{key}={updates[key]}")
+            seen.add(key)
+    else:
+        result.append(line)
+
+for key, value in updates.items():
+    if key not in seen:
+        result.append(f"{key}={value}")
+
+pathlib.Path(sys.argv[2]).write_text(
+    "\n".join(result) + "\n"
+)
+PY
+
+# Проверяем новую конфигурацию до применения
+docker compose --env-file "$BACKUP/candidate.env" \
+    config --quiet
+
+docker compose --env-file "$BACKUP/candidate.env" \
+    config --format json > "$BACKUP/after.json"
+
+# Определяем изменённые работающие сервисы
+python3 - "$BACKUP" <<'PY' > "$BACKUP/affected.txt"
+import json
+import pathlib
+import sys
+import subprocess
+
+root = pathlib.Path(sys.argv[1])
+before = json.loads((root / "before.json").read_text())
+after = json.loads((root / "after.json").read_text())
+running = (root / "running.txt").read_text().splitlines()
+
+for service in running:
+    if service in ("db", "rabbitmq", "converter"):
+        continue
+
+    old = before["services"][service]
+    new = after["services"][service]
+
+    target = subprocess.check_output(
+        ["docker", "image", "inspect", new["image"],
+         "--format", "{{.Id}}"], text=True
+    ).strip()
+
+    containers = subprocess.check_output(
+        ["docker", "compose", "ps", "-q", service],
+        text=True
+    ).splitlines()
+
+    changed = old != new
+
+    for container in containers:
+        current = subprocess.check_output(
+            ["docker", "inspect", container,
+             "--format", "{{.Image}}"], text=True
+        ).strip()
+
+        if current != target:
+            changed = True
+
+    if changed:
+        print(service)
+PY
+
+mapfile -t SERVICES < "$BACKUP/affected.txt"
+
+if [[ ${#SERVICES[@]} -eq 0 ]] && \
+   cmp -s .env "$BACKUP/candidate.env"; then
+    echo "MICE уже использует актуальные образы."
+    exit 0
+fi
+
+echo
+echo "Будут обновлены:"
+printf '  %s\n' "${SERVICES[@]}"
+echo
+echo "Резервная копия: $BACKUP"
+
+read -r -p "Продолжить развёртывание? [y/N]: " ANSWER
+[[ "$ANSWER" =~ ^[yY]$ ]] || exit 0
+
+# Проверяем миграции новым Runtime
+echo "Проверка миграций..."
+
+docker compose --env-file "$BACKUP/candidate.env" \
+    run --rm --no-deps --pull never \
+    --entrypoint python web manage.py migrate --plan \
+    | tee "$BACKUP/migration-plan.txt"
+
+# Если нужны миграции, сохраняем БД
+if ! grep -Fq "No planned migration operations." \
+    "$BACKUP/migration-plan.txt"; then
+
+    echo "Необходимы миграции. Сохранение БД..."
+
+    docker compose exec -T db sh -c \
+        'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' \
+        > "$BACKUP/database.dump"
+
+    test -s "$BACKUP/database.dump"
+
+    docker compose exec -T db pg_restore -l \
+        < "$BACKUP/database.dump" \
+        > "$BACKUP/database.contents"
+
+    echo "Для изменения схемы требуется отдельное развёртывание."
+    echo "Резервная копия создана. Установка не изменена."
+    exit 2
+fi
+
+# Применяем новые ревизии
+install -m 600 "$BACKUP/candidate.env" .env
+
+docker compose config --quiet
+
+# Пересоздаём только изменённые сервисы
+for GROUP in \
+    "parser ocr-parser ocr-surya ocr-surya-gateway" \
+    "neural semantic ml" \
+    "web" \
+    "analysis beat detection extraction ingestion llm maintenance notifications ocr policy publisher smtp" \
+    "frontend"
+do
+    BATCH=()
+
+    for SERVICE in $GROUP; do
+        if grep -Fxq "$SERVICE" "$BACKUP/affected.txt"; then
+            BATCH+=("$SERVICE")
+        fi
+    done
+
+    if [[ ${#BATCH[@]} -gt 0 ]]; then
+        echo "Обновление: ${BATCH[*]}"
+
+        docker compose up -d \
+            --no-deps --no-build --pull never \
+            --wait --wait-timeout 300 \
+            "${BATCH[@]}"
+    fi
+done
+
+# Актуализируем завершённый контейнер миграций
+docker compose up \
+    --no-deps --no-build --pull never \
+    --exit-code-from migrate migrate
+
+echo "Проверка API..."
+curl -fsS --retry 10 --retry-delay 3 \
+    http://127.0.0.1:8080/api/health
+
+echo
+docker compose ps -a
+
+echo
+echo "========================================"
+echo "Развёртывание завершено."
+echo "Время: $((SECONDS-START)) секунд."
+echo "Резервная копия: $BACKUP"
+echo "========================================"
