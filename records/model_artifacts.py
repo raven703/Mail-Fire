@@ -33,3 +33,36 @@ def _save_model(model, database_alias, *args, **kwargs):
         if kwargs.get('update_fields') is not None:
             kwargs['update_fields'] = set(kwargs['update_fields']) | {'artifact_sha256', 'artifact_size', 'metrics'}
     return models.Model.save(model, *args, **kwargs)
+
+def repair_missing_artifacts(*, using='default', model_class=None, artifact_class=None):
+    """Restore immutable copies from published models, one binary at a time.
+
+    Historical model classes can be supplied by a data migration. Never change
+    a nonempty identity or overwrite an existing content-addressed artifact.
+    """
+    from records.models import MLModel, InferenceArtifact
+
+    Model = model_class if model_class is not None else MLModel
+    Artifact = artifact_class if artifact_class is not None else InferenceArtifact
+    repaired = 0
+    for pk in Model.objects.using(using).order_by('pk').values_list('pk', flat=True).iterator(chunk_size=1):
+        with transaction.atomic(using=using):
+            row = Model.objects.using(using).select_for_update().defer('artifact').get(pk=pk)
+            if (row.artifact_sha256 and row.artifact_size
+                    and Artifact.objects.using(using).filter(pk=row.artifact_sha256).exists()):
+                continue
+            raw = bytes(row.artifact)
+            digest, size = hashlib.sha256(raw).hexdigest(), len(raw)
+            if (not size or row.artifact_sha256 not in ('', digest)
+                    or row.artifact_size not in (0, size)
+                    or row.metrics.get('artifact_sha256') not in (None, '', digest)):
+                raise ValueError('Stored model checksum or size mismatch: ' + str(pk))
+            Artifact.objects.using(using).bulk_create(
+                [Artifact(sha256=digest, data=raw)], ignore_conflicts=True)
+            if row.artifact_sha256 != digest or row.artifact_size != size:
+                Model.objects.using(using).filter(pk=pk).update(
+                    artifact_sha256=digest, artifact_size=size,
+                    metrics={**row.metrics, 'artifact_sha256': digest})
+            repaired += 1
+            del raw, row
+    return repaired
