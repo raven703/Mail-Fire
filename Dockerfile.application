@@ -8,19 +8,10 @@ LABEL mice.deployment.strategy="main-source"
 USER root
 # Remove obsolete source files too, without touching .venv or model directories.
 RUN rm -rf /app/app /app/mice /app/identity /app/records /app/pipeline \
-    /app/policy_engine /app/templates /app/static /app/config /app/scripts
-COPY app /app/app
-COPY mice /app/mice
-COPY identity /app/identity
-COPY records /app/records
-COPY pipeline /app/pipeline
-COPY policy_engine /app/policy_engine
-COPY templates /app/templates
-COPY static /app/static
-COPY config /app/config
-COPY scripts /app/scripts
-COPY manage.py pyproject.toml requirements.*.lock /app/
-RUN printf '%s\n' "${SOURCE_REVISION}" > /app/.mice-build-revision && chmod 0444 /app/.mice-build-revision
+    /app/policy_engine /app/templates /app/static /app/config /app/scripts \
+    /app/manage.py /app/pyproject.toml /app/requirements.*.lock /app/.mice-build-revision
+# The source-only builder stages the committed application and revision marker.
+COPY .mice-source/app/ /app/
 COPY scripts/native_resource_probe.sh /run/mice-resource-probe.sh
 ARG RUNTIME_USER=10001:10001
 USER ${RUNTIME_USER}
