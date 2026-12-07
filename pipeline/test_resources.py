@@ -76,6 +76,13 @@ class ResourceProbeTests(SimpleTestCase):
         self.assertIn('OOM Kill: 1', html)
         self.assertIn('Docker health', html)
         self.assertIn('Работа и доступность неизвестны', html)
+        self.assertIn('data-resource-panel="cards"', html)
+        self.assertIn('data-resource-panel="table"', html)
+        self.assertIn('data-resource-sort', html)
+        self.assertIn('data-name="analysis"', html)
+        self.assertIn('href="#resource-analysis"', html)
+        self.assertEqual(html.count('id="resource-analysis"'), 1)
+        self.assertIn('data-name="smtp" data-cpu="" data-ram=""', html)
 
     def test_all_compose_service_names_are_covered(self):
         self.assertTrue({'ocr-surya', 'ocr-surya-gateway', 'smtp', 'migrate', 'neural-training'} <= set(SERVICES))
