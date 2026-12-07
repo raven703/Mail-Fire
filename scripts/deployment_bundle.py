@@ -50,6 +50,37 @@ def private_json(path, value):
     path.chmod(0o600)
 
 
+def write_compose_yaml(path, config):
+    """Emit portable YAML using stdlib; never write Compose's JSON output."""
+    def scalar(value):
+        if value is None:
+            return 'null'
+        if isinstance(value, bool):
+            return 'true' if value else 'false'
+        if isinstance(value, (int, float)):
+            return str(value)
+        return json.dumps(str(value), ensure_ascii=False)
+
+    def lines(value, indent=0):
+        prefix = ' ' * indent
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if isinstance(child, (dict, list)) and child:
+                    yield prefix + scalar(key) + ':'
+                    yield from lines(child, indent + 2)
+                else:
+                    yield prefix + scalar(key) + ': ' + ('{}' if child == {} else '[]' if child == [] else scalar(child))
+        else:
+            for child in value:
+                if isinstance(child, (dict, list)) and child:
+                    yield prefix + '-'
+                    yield from lines(child, indent + 2)
+                else:
+                    yield prefix + '- ' + ('{}' if child == {} else '[]' if child == [] else scalar(child))
+    path.write_text('\n'.join(lines(config)) + '\n')
+    path.chmod(0o600)
+
+
 def compose(directory, project, env=None):
     return ['docker', 'compose', '--ansi', 'never', '--project-directory', directory,
             '--env-file', env or directory / '.env', '-p', project, '-f', directory / 'compose.yaml']
@@ -351,7 +382,7 @@ def plan_export_assets(config, active, with_images):
 
 
 def portable_export_config(config, environment, with_images):
-    # Compose JSON is standard Compose YAML. Escape literal dollars first,
+    # Escape literal dollars before emitting portable block YAML,
     # then reintroduce ONLY explicit secret/project substitutions.
     secret_values = {k: v for k, v in environment.items()
                      if re.search(r'PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY', k) and v}
@@ -390,6 +421,14 @@ def portable_export_config(config, environment, with_images):
         aliases = {'POSTGRES_PASSWORD': 'MICE_DB_PASSWORD',
                    'RABBITMQ_DEFAULT_PASS': 'MICE_RABBIT_PASSWORD'}
         for name, service in normalized['services'].items():
+            image = service.get('image', '')
+            match = re.fullmatch(r'mice-([a-z]+):([0-9a-f]{12,64})', image)
+            if match:
+                variable = 'MICE_' + match[1].upper() + '_REVISION'
+                if variable in env_changes and env_changes[variable] != match[2]:
+                    raise ValueError('Разные ревизии одного компонента: ' + match[1])
+                env_changes[variable] = match[2]
+                service['image'] = 'mice-' + match[1] + ':${' + variable + '}'
             env_values = service.get('environment', {})
             original = config['services'][name].get('environment', {})
             for key in list(env_values):
@@ -524,9 +563,9 @@ def export(args, report):
     with tempfile.TemporaryDirectory(prefix='.mice-deployment-', dir=output.parent) as temp:
         stage = Path(temp)
         (stage / 'scripts').mkdir()
-        for filename in ('deployment_bundle.py', 'deployment_database.py'):
+        for filename in ('deployment_bundle.py', 'deployment_database.py', 'deployment_update.py'):
             shutil.copy2(HERE / 'scripts' / filename, stage / 'scripts' / filename)
-        for filename in ('install-deployment.sh', 'install.sh', 'transfer-install') if args.with_images else ('install-deployment.sh',):
+        for filename in ('install-deployment.sh', 'install.sh', 'transfer-install', 'update.sh', 'export-update.sh') if args.with_images else ('install-deployment.sh', 'update.sh', 'export-update.sh'):
             shutil.copy2(HERE / filename, stage / filename)
         documentation = 'PRODUCTION-TRANSFER.md' if args.with_images else 'DEPLOYMENT-TRANSFER.md'
         shutil.copy2(HERE / 'docs' / documentation, stage / 'README.md')
@@ -552,7 +591,9 @@ def export(args, report):
             for key in secret_values:
                 env_changes[key] = secrets.token_hex(32) if key in CORE_SECRETS else ''
             update_env(stage / '.env', env_changes)
-        private_json(stage / 'compose.yaml', normalized)
+        write_compose_yaml(stage / 'compose.yaml', normalized)
+        (stage / '.mice-update').mkdir(mode=0o700)
+        shutil.copy2(stage / 'compose.yaml', stage / '.mice-update/compose-base.yaml')
         export_step(report, 'Снимок конфигурации БД',
                     'Сверьте сообщение выше. Для новых ключей определите режим переноса '
                     'в scripts/deployment_database.py. При ошибке подключения проверьте PostgreSQL и сеть проекта.')

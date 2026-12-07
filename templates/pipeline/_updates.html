@@ -1,0 +1,18 @@
+<section aria-labelledby="system-update-title">
+  <h2 id="system-update-title">Обновление системы</h2>
+  <p>Применение подписанных офлайн-обновлений выполняется администратором через консоль. Docker Socket веб-сервису не предоставляется.</p>
+  <dl>
+    <dt>Установленный выпуск</dt><dd>{{ system_update.release|default:'Нет опубликованного манифеста' }}</dd>
+    <dt>Результат</dt><dd>{{ system_update.result|default:'Обновления не зарегистрированы' }}</dd>
+    <dt>Этап</dt><dd>{{ system_update.phase|default:'—' }}</dd>
+  </dl>
+  <a class="action-button" href="?tab=updates&amp;download=manifest">Экспорт манифеста статуса</a>
+  <h3>Версии компонентов</h3>
+  <table><thead><tr><th>Компонент</th><th>Ревизия</th></tr></thead><tbody>
+    {% for component, revision in system_update.components.items %}<tr><td>{{ component }}</td><td>{{ revision }}</td></tr>{% empty %}<tr><td colspan="2">Нет данных</td></tr>{% endfor %}
+  </tbody></table>
+  <h3>История обновлений</h3>
+  <table><thead><tr><th>Дата</th><th>Выпуск</th><th>Результат</th></tr></thead><tbody>
+    {% for item in system_update.history %}<tr><td>{{ item.at }}</td><td>{{ item.release }}</td><td>{{ item.result }}</td></tr>{% empty %}<tr><td colspan="3">Нет записей</td></tr>{% endfor %}
+  </tbody></table>
+</section>

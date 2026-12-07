@@ -10,11 +10,12 @@ from pipeline.models import WorkItem
 from pipeline.monitoring import database_snapshot, flow_snapshot, flow_summary, snapshot, stage_snapshot
 from pipeline.resource_history import resource_overview, service_series
 from pipeline.services import cancel, retry
-from records.models import Audit, Diagnostic
+from records.models import Audit, Diagnostic, Setting
 
 TABS = (
     ("queues", "Очереди"), ("jobs", "Задания"), ("flow", "Почтовый поток"),
     ("resources", "Ресурсы"), ("database", "PostgreSQL"),
+    ("updates", "Обновление системы"),
 )
 
 
@@ -45,6 +46,15 @@ def operations(request):
         tab = "queues"
     admin = request.user.has_perm("identity.administer")
     context = {"tab": tab, "tabs": TABS, "can_administer": admin}
+    if tab == 'updates':
+        error = denied(request, admin=True)
+        if error is not None:
+            return error
+        context['system_update'] = Setting.objects.filter(pk='ui:system-update').values_list('value', flat=True).first() or {}
+        if request.GET.get('download') == 'manifest':
+            response = JsonResponse(context['system_update'].get('inventory') or context['system_update'], json_dumps_params={'ensure_ascii': False})
+            response['Content-Disposition'] = 'attachment; filename="system-update-status.json"'
+            return response
     if tab == "queues":
         context.update(monitor=snapshot(), stages=stage_snapshot())
     elif tab == "flow":
