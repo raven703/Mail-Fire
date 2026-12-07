@@ -13,6 +13,7 @@ import subprocess
 import tarfile
 import tempfile
 import sys
+import time
 
 HERE = Path(__file__).resolve().parents[1]
 CORE_SECRETS = ('DJANGO_SECRET_KEY', 'MICE_DB_PASSWORD', 'MICE_RABBIT_PASSWORD', 'ADMIN_PASSWORD')
@@ -805,11 +806,113 @@ def prepare_temporary_storage(root=Path('/var/tmp/mice')):
             raise ValueError('Temporary storage requires at least 6 GiB free: ' + str(path))
 
 
+def installation_plan(config, profiles):
+    """Topological batches; preferred phases never override Compose dependencies."""
+    services = {name: spec for name, spec in config['services'].items()
+                if not spec.get('profiles') or '*' in profiles
+                or set(spec['profiles']) & set(profiles)}
+    ranks = {'db': 0, 'rabbitmq': 0, 'migrate': 1,
+             'parser': 2, 'ocr-parser': 2, 'ocr-surya': 2,
+             'ocr-surya-gateway': 2, 'converter': 2, 'ocr': 2,
+             'ml': 2, 'neural': 2, 'semantic': 2,
+             'web': 4, 'frontend': 5, 'smtp': 6, 'directory-import': 6}
+    pending = set(services)
+    batches = []
+    while pending:
+        ready = []
+        for name in sorted(pending):
+            dependencies = services[name].get('depends_on', {})
+            for dependency, spec in dependencies.items():
+                if dependency not in services and spec.get('required', True):
+                    raise ValueError('Сервис %s: обязательная зависимость %s выключена' % (name, dependency))
+            if not (set(dependencies) & pending):
+                ready.append(name)
+        if not ready:
+            raise ValueError('Циклические зависимости сервисов: ' + ', '.join(sorted(pending)))
+        rank = min(ranks.get(name, 3) for name in ready)
+        batch = [name for name in ready if ranks.get(name, 3) == rank]
+        batches.append(batch)
+        pending.difference_update(batch)
+    return services, batches
+
+
+def service_containers(project, service):
+    ids = capture(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=' + project,
+                   '--filter', 'label=com.docker.compose.service=' + service]).split()
+    containers = [inspect('container', cid) for cid in ids]
+    return [container for container in containers
+            if (container['Config'].get('Labels') or {}).get('com.docker.compose.oneoff', '').lower() != 'true']
+
+
+def service_problem(containers, completed=False):
+    if not containers:
+        return 'отсутствует: контейнер не создан'
+    for container in containers:
+        state = container['State']
+        status = state.get('Status', 'unknown')
+        if completed and status == 'exited' and state.get('ExitCode') == 0:
+            continue
+        health = state.get('Health', {})
+        if not completed and status == 'running' and not state.get('Restarting') and health.get('Status', 'healthy') == 'healthy':
+            continue
+        logs = health.get('Log') or []
+        reason = state.get('Error') or (logs[-1].get('Output', '').strip() if logs else '')
+        return '%s, health=%s, exit=%s, OOM=%s: %s' % (
+            status, health.get('Status', 'нет'), state.get('ExitCode'),
+            state.get('OOMKilled', False), reason or 'ожидание готовности / см. журналы сервиса')
+    return None
+
+
+def wait_services(project, names, timeout=300):
+    deadline = time.monotonic() + timeout
+    while True:
+        problems = {name: service_problem(service_containers(project, name), name == 'migrate')
+                    for name in names}
+        problems = {name: problem for name, problem in problems.items() if problem}
+        if not problems:
+            return
+        failed = any(any(word in problem for word in ('exited', 'dead', 'unhealthy', 'OOM=True'))
+                     for problem in problems.values())
+        if failed or time.monotonic() >= deadline:
+            for name in sorted(problems):
+                for container in service_containers(project, name):
+                    result = subprocess.run(['docker', 'logs', '--tail', '10', container['Id']],
+                                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    if result.stdout.strip():
+                        print('Последние сообщения сервиса %s:\n%s' % (name, result.stdout.strip()), flush=True)
+            raise ValueError('Ошибка готовности сервисов:\n' + '\n'.join(
+                '%s: %s' % item for item in sorted(problems.items())))
+        time.sleep(2)
+
+
+def start_services(base, project, names):
+    needed = [name for name in names
+              if service_problem(service_containers(project, name), name == 'migrate')]
+    if needed:
+        print('Запуск сервисов: ' + ', '.join(needed), flush=True)
+        try:
+            run(base + ['up', '-d', '--no-deps', '--no-recreate', '--no-build', '--pull', 'never', *needed])
+        except subprocess.CalledProcessError as error:
+            details = ['%s: %s' % (name, service_problem(service_containers(project, name), name == 'migrate')
+                                  or 'готов') for name in needed]
+            raise ValueError('Ошибка запуска (код %s):\n%s' % (error.returncode, '\n'.join(details))) from error
+    wait_services(project, names)
+    print('Готовы: ' + ', '.join(names), flush=True)
+
+
+def save_install_state(path, state):
+    temporary = path.with_suffix('.tmp')
+    private_json(temporary, state)
+    os.replace(str(temporary), str(path))
+
+
 def install(args):
     directory = Path(args.directory).resolve()
     if not re.fullmatch(r'[a-z0-9][a-z0-9_-]+', args.project):
         raise ValueError('Use a lowercase Compose project name (at least two characters)')
     if args.prepare:
+        if (directory / 'production-prepared').exists():
+            raise ValueError('Комплект уже подготовлен: используйте --resume, секреты сохранены')
         verify(directory)
         metadata = json.loads((directory / 'deployment.json').read_text())
         changes = {key: secrets.token_hex(32) for key in CORE_SECRETS}
@@ -845,7 +948,45 @@ def install(args):
         expected_revision = metadata.get('revisions', {}).get(image)
         if expected_revision and (actual['Config'].get('Labels') or {}).get('org.opencontainers.image.revision') != expected_revision:
             raise ValueError('Wrong image revision: ' + image)
-    require_empty_project(args.project, config)
+    state_path = directory / 'installation-state.json'
+    identity = {'project': args.project, 'env': digest(directory / '.env'),
+                'compose': digest(directory / 'compose.yaml'),
+                'payload': digest(directory / 'checksums.json')}
+    if getattr(args, 'resume', False):
+        if not state_path.is_file():
+            raise ValueError('Нет журнала установки: автоматическое продолжение небезопасно')
+        state = json.loads(state_path.read_text())
+        if state.get('identity') != identity:
+            raise ValueError('Проект, настройки или комплект изменились; продолжение запрещено')
+        if state.get('in_progress') == 'migrate':
+            containers = service_containers(args.project, 'migrate')
+            if not containers or any(c['State'].get('Status') not in ('running', 'exited')
+                                     or (c['State'].get('Status') == 'exited' and c['State'].get('ExitCode') != 0)
+                                     for c in containers):
+                raise ValueError('Сервис migrate: прерванная миграция требует проверки; автоматический повтор запрещён')
+            wait_services(args.project, ['migrate'])
+            state['done'].append('migrate')
+            state.pop('in_progress')
+            save_install_state(state_path, state)
+        if state.get('in_progress'):
+            raise ValueError('Прерван шаг %s: результат неизвестен; требуется проверка, повтор автоматически запрещён'
+                             % state['in_progress'])
+        print('Продолжение установки: секреты и завершённые шаги сохранены', flush=True)
+    else:
+        if state_path.exists():
+            raise ValueError('Установка уже начата; используйте --resume')
+        require_empty_project(args.project, config)
+        state = {'identity': identity, 'done': []}
+        save_install_state(state_path, state)
+    profiles = metadata.get('profiles', [])
+    for line in (directory / '.env').read_text().splitlines():
+        match = re.match(r'^\s*(?:export\s+)?COMPOSE_PROFILES\s*=\s*(.*?)\s*$', line)
+        if match:
+            profiles = [value.strip() for value in match[1].strip('\"\'').split(',') if value.strip()]
+    if 'COMPOSE_PROFILES' in os.environ:
+        profiles = os.environ['COMPOSE_PROFILES'].split(',')
+    services, batches = installation_plan(config, profiles)
+    active_base = base + [part for profile in profiles for part in ('--profile', profile)]
     validate_production_secrets(config)
     if config['services']['migrate'].get('pull_policy') != 'never':
         raise ValueError('Migration service must have pull_policy: never')
@@ -857,17 +998,43 @@ def install(args):
     run(['docker', 'run', '--rm', '--pull=never', '--network', 'none', '--user', '0',
          '-v', metrics + ':/mice-metrics', '--entrypoint', 'sh', config['services']['db']['image'],
          '-c', 'mkdir -p /mice-metrics/samples && chmod 1777 /mice-metrics/samples'])
-    run(base + ['up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '180', 'db'])
-    run(base + ['run', '--rm', '--no-deps', '-T',
-                'migrate', 'python', 'manage.py', 'migrate', '--noinput'])
-    run(base + ['run', '--rm', '--no-deps', '-T',
-                '--user', '0', '-v', str(directory) + ':/bundle:ro',
-                'migrate', 'python', '/bundle/scripts/deployment_database.py',
-                'restore-production' if metadata.get('includes_images') else 'restore', '/bundle/configuration'])
-    if metadata.get('includes_images'):
-        offer_smtp_gateways(base, directory, config, args.project, metadata.get('profiles', []))
-    run(base + ['up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '300'])
-    print('MICE restored. Administrator password is in the protected production .env.')
+    for index, batch in enumerate(batches, 1):
+        print('Этап %s/%s: %s' % (index, len(batches), ', '.join(batch)), flush=True)
+        if 'migrate' in batch and 'migrate' in state['done']:
+            problem = service_problem(service_containers(args.project, 'migrate'), completed=True)
+            if problem:
+                raise ValueError('Сервис migrate: %s; завершённая миграция не будет запущена повторно' % problem)
+        if 'migrate' in batch and 'migrate' not in state['done']:
+            state['in_progress'] = 'migrate'
+            save_install_state(state_path, state)
+        start_services(active_base, args.project, batch)
+        if 'migrate' in batch and 'migrate' not in state['done']:
+            state['done'].append('migrate')
+            state.pop('in_progress', None)
+            save_install_state(state_path, state)
+        if 'migrate' in batch and 'restore' not in state['done']:
+            state['in_progress'] = 'restore'
+            save_install_state(state_path, state)
+            try:
+                run(active_base + ['run', '--rm', '--no-deps', '-T', '--user', '0',
+                    '-v', str(directory) + ':/bundle:ro', 'migrate', 'python',
+                    '/bundle/scripts/deployment_database.py',
+                    'restore-production' if metadata.get('includes_images') else 'restore', '/bundle/configuration'])
+            except subprocess.CalledProcessError as error:
+                raise ValueError('Сервис migrate: ошибка восстановления настроек, код %s; автоматический повтор запрещён'
+                                 % error.returncode) from error
+            state['done'].append('restore')
+            state.pop('in_progress', None)
+            save_install_state(state_path, state)
+        if 'migrate' in batch and 'smtp-gateways' not in state['done']:
+            if metadata.get('includes_images'):
+                offer_smtp_gateways(active_base, directory, config, args.project, profiles)
+            state['done'].append('smtp-gateways')
+            save_install_state(state_path, state)
+    wait_services(args.project, sorted(services))
+    state['complete'] = True
+    save_install_state(state_path, state)
+    print('Установка MICE завершена: все включённые сервисы готовы, migrate завершён с кодом 0.')
 
 
 def production_allowed_hosts(domain):
@@ -900,6 +1067,10 @@ def install_production(args):
     directory = Path(args.directory).resolve()
     if os.geteuid() != 0:
         raise ValueError('Run installation as root')
+    if getattr(args, 'resume', False):
+        args.prepare = False
+        install(args)
+        return
     verify(directory)
     metadata = json.loads((directory / 'deployment.json').read_text())
     if not metadata.get('includes_images'):
@@ -942,6 +1113,7 @@ def main():
     p.add_argument('--directory', default=str(HERE))
     p.add_argument('--project', default='mice')
     p.add_argument('--prepare', action='store_true')
+    p.add_argument('--resume', action='store_true', help='Безопасно продолжить запуск по журналу установки')
     p.add_argument('--allow-landlock-fallback', action='store_true',
                    help='Explicitly approve reduced isolation if Landlock is unavailable (trusted synthetic tests only)')
     p.add_argument('--set', action='append', default=[], metavar='KEY=VALUE', help='Dotenv overrides during --prepare')
@@ -949,6 +1121,7 @@ def main():
     p.add_argument('--directory', default=str(HERE))
     p.add_argument('--project', default='mice')
     p.add_argument('--domain', help='Production DNS hostname without scheme or port')
+    p.add_argument('--resume', action='store_true', help='Продолжить подготовленную установку без повторного импорта')
     p.add_argument('--allow-landlock-fallback', action='store_true',
                    help='Explicitly approve reduced isolation if Landlock is unavailable (trusted synthetic tests only)')
     p.add_argument('--set', action='append', default=[], metavar='KEY=VALUE')

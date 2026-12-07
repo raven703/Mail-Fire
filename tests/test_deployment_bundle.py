@@ -6,6 +6,8 @@ import tarfile
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+import argparse
 
 SPEC = importlib.util.spec_from_file_location(
     'deployment_bundle', Path(__file__).resolve().parents[1] / 'scripts/deployment_bundle.py')
@@ -14,6 +16,117 @@ SPEC.loader.exec_module(bundle)
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_startup_plan_profiles_and_real_dependencies(self):
+        config = {'services': {
+            'db': {}, 'rabbitmq': {},
+            'migrate': {'depends_on': {'db': {}}},
+            'parser': {}, 'ocr-surya': {'profiles': ['ocr-surya']},
+            'ocr-surya-gateway': {'profiles': ['ocr-surya'], 'depends_on': {'ocr-surya': {}}},
+            'detection': {'depends_on': {'migrate': {}, 'rabbitmq': {}}},
+            'web': {'depends_on': {'detection': {}}},
+            'frontend': {'depends_on': {'web': {'condition': 'service_healthy'}}},
+            'smtp': {'profiles': ['smtp']}, 'training': {'profiles': ['training']}}}
+        services, batches = bundle.installation_plan(config, ['ocr-surya', 'smtp'])
+        self.assertNotIn('training', services)
+        positions = {name: index for index, batch in enumerate(batches) for name in batch}
+        self.assertEqual(batches[0], ['db', 'rabbitmq'])
+        for earlier, later in [('db', 'migrate'), ('migrate', 'parser'),
+                               ('ocr-surya', 'ocr-surya-gateway'), ('parser', 'detection'),
+                               ('detection', 'web'), ('web', 'frontend'), ('frontend', 'smtp')]:
+            self.assertLess(positions[earlier], positions[later])
+        config['services']['parser']['depends_on'] = {'web': {}}
+        _, batches = bundle.installation_plan(config, [])
+        positions = {n: i for i, batch in enumerate(batches) for n in batch}
+        self.assertLess(positions['web'], positions['parser'])
+
+    def test_startup_plan_rejects_cycles_and_inactive_required_dependencies(self):
+        with self.assertRaisesRegex(ValueError, 'выключена'):
+            bundle.installation_plan({'services': {'web': {'depends_on': {'ml': {}}},
+                                      'ml': {'profiles': ['ml']}}}, [])
+        with self.assertRaisesRegex(ValueError, 'Циклические'):
+            bundle.installation_plan({'services': {'a': {'depends_on': {'b': {}}},
+                                      'b': {'depends_on': {'a': {}}}}}, [])
+
+    def test_service_states_and_migrate_completion(self):
+        def container(status, **extra):
+            return {'State': dict(Status=status, ExitCode=0, **extra)}
+        self.assertIsNone(bundle.service_problem([container('running', Health={'Status': 'healthy'})]))
+        self.assertIsNone(bundle.service_problem([container('exited')], completed=True))
+        self.assertIn('exited', bundle.service_problem([container('exited')]))
+        self.assertIn('created', bundle.service_problem([container('created')]))
+        self.assertIn('отсутствует', bundle.service_problem([]))
+        failed = container('running', Health={'Status': 'unhealthy', 'Log': [{'Output': 'connection refused'}]})
+        self.assertIn('connection refused', bundle.service_problem([failed]))
+        failed['Id'] = 'test-container'
+        with patch.object(bundle, 'service_containers', return_value=[failed]), \
+             patch.object(bundle.subprocess, 'run', return_value=argparse.Namespace(stdout='connection refused')):
+            with self.assertRaisesRegex(ValueError, 'web:.*connection refused'):
+                bundle.wait_services('mice', ['web'], timeout=0)
+
+    def test_start_services_does_not_restart_ready_containers(self):
+        ready = [{'State': {'Status': 'running'}}]
+        with patch.object(bundle, 'service_containers', side_effect=lambda p, n: ready if n == 'db' else []), \
+             patch.object(bundle, 'wait_services') as wait, patch.object(bundle, 'run') as run:
+            bundle.start_services(['compose'], 'mice', ['db', 'web'])
+        command = run.call_args[0][0]
+        self.assertEqual(command[-1], 'web')
+        for flag in ('--no-deps', '--no-recreate', '--no-build'):
+            self.assertIn(flag, command)
+        wait.assert_called_once_with('mice', ['db', 'web'])
+
+    def test_created_container_prevents_success_and_reports_service(self):
+        with patch.object(bundle, 'service_containers', return_value=[{
+                'Id': 'created', 'State': {'Status': 'created', 'Error': 'start interrupted'}}]), \
+             patch.object(bundle.subprocess, 'run', return_value=argparse.Namespace(stdout='')):
+            with self.assertRaisesRegex(ValueError, 'detection: created.*start interrupted'):
+                bundle.wait_services('mice', ['detection'], timeout=0)
+
+    def test_production_resume_never_rotates_secrets_or_loads_images(self):
+        args = argparse.Namespace(directory='/bundle', project='mice', resume=True)
+        with patch.object(bundle.os, 'geteuid', return_value=0), \
+             patch.object(bundle, 'install') as install, patch.object(bundle, 'verify') as verify, \
+             patch.object(bundle, 'run') as run, patch.object(bundle, 'configure_production_domain') as domain:
+            bundle.install_production(args)
+        install.assert_called_once_with(args)
+        self.assertFalse(args.prepare)
+        verify.assert_not_called()
+        run.assert_not_called()
+        domain.assert_not_called()
+
+    def test_resume_skips_restore_and_migration_and_checks_all_services(self):
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name)
+            for filename in ('.env', 'compose.yaml', 'checksums.json'):
+                (directory / filename).write_text('{}')
+            (directory / 'production-prepared').write_text('mice\n')
+            (directory / 'deployment.json').write_text(json.dumps({'images': {}, 'profiles': []}))
+            identity = {'project': 'mice', 'env': bundle.digest(directory / '.env'),
+                        'compose': bundle.digest(directory / 'compose.yaml'),
+                        'payload': bundle.digest(directory / 'checksums.json')}
+            path = directory / 'installation-state.json'
+            bundle.save_install_state(path, {'identity': identity, 'done': ['migrate', 'restore', 'smtp-gateways']})
+            config = {'services': {'db': {'image': 'db'}, 'migrate': {'pull_policy': 'never',
+                       'depends_on': {'db': {}}}, 'web': {'depends_on': {'migrate': {}}}},
+                      'volumes': {'resources': {'name': 'metrics'}}}
+            args = argparse.Namespace(directory=name, project='mice', prepare=False, resume=True)
+            with patch.object(bundle, 'verify_payload'), patch.object(bundle.os, 'geteuid', return_value=0), \
+                 patch.object(bundle, 'capture', return_value=json.dumps(config)), \
+                 patch.object(bundle, 'validate_production_secrets'), patch.object(bundle, 'prepare_temporary_storage'), \
+                 patch.object(bundle, 'start_services') as start, patch.object(bundle, 'wait_services') as wait, \
+                 patch.object(bundle, 'service_containers', return_value=[{'State': {'Status': 'exited', 'ExitCode': 0}}]), \
+                 patch.object(bundle, 'require_empty_project') as empty, patch.object(bundle, 'run') as run:
+                bundle.install(args)
+                empty.assert_not_called()
+                self.assertEqual(start.call_count, 3)
+                self.assertFalse(any('restore' in str(call) or 'manage.py' in str(call) for call in run.call_args_list))
+                wait.assert_called_once_with('mice', ['db', 'migrate', 'web'])
+                state = json.loads(path.read_text())
+                self.assertTrue(state['complete'])
+                state['in_progress'] = 'restore'
+                bundle.save_install_state(path, state)
+                with self.assertRaisesRegex(ValueError, 'результат неизвестен'):
+                    bundle.install(args)
+
     def test_layer_depth_limits_and_diagnostics(self):
         bundle.check_layer_depth([('runtime', 100)], bundle.PORTABLE_LAYER_LIMIT, 'export')
         bundle.check_layer_depth([('runtime', 127)], bundle.OVERLAY2_SAFE_LAYER_LIMIT, 'install')
