@@ -30,6 +30,35 @@ class OfflineBuildTests(unittest.TestCase):
             'mice.source.sha256': SOURCE_SHA, build.REVISION_LABEL: REVISION,
         }, [self.tag])
 
+    def test_local_agent_rules_do_not_block_committed_source_build(self):
+        self.assertEqual(build.blocking_source_changes('AGENTS.md\ncompose.yaml'), [])
+        self.assertEqual(build.blocking_source_changes('AGENTS.md\nstatic/mice/app.js'),
+                         ['static/mice/app.js'])
+
+    def test_nginx_recovery_accepts_matching_legacy_release_only(self):
+        tag = f'mice-nginx:{REVISION[:12]}'
+        donor = image(RELEASE_ID, ['base', 'source'],
+                      {build.REVISION_LABEL: REVISION}, [tag])
+        donor['Config']['User'] = '101:101'
+        config = {'config': donor['Config'], 'architecture': 'amd64', 'os': 'linux',
+                  'rootfs': {'diff_ids': build.layers(donor)}}
+        self.assertIn('nginx', recovery.recoverable_components())
+        seed = recovery.seed_config('nginx', donor, copy.deepcopy(config), tag=tag)
+        self.assertEqual(seed['config']['User'], '101:101')
+        self.assertEqual(seed['config']['Labels']['mice.dependency.component'], 'nginx')
+        self.assertEqual(seed['config']['Labels']['mice.dependency.source'], RELEASE_ID)
+        self.assertNotIn(build.REVISION_LABEL, seed['config']['Labels'])
+        with self.assertRaisesRegex(ValueError, 'matching component'):
+            recovery.seed_config('nginx', donor, copy.deepcopy(config), tag='wrong:tag')
+        conflicting = copy.deepcopy(config)
+        conflicting['config']['Labels']['mice.component'] = 'runtime'
+        with self.assertRaisesRegex(ValueError, 'matching component'):
+            recovery.seed_config('nginx', donor, conflicting, tag=tag)
+        volumes = copy.deepcopy(config)
+        volumes['config']['Volumes'] = {'/data': {}}
+        with self.assertRaisesRegex(ValueError, 'declared volumes'):
+            recovery.seed_config('nginx', donor, volumes, tag=tag)
+
     def test_require_full_unique_seed_ids(self):
         self.assertEqual(build.parse_bases([f'runtime={SEED_ID}']), {'runtime': SEED_ID})
         for value in ('runtime=mice-runtime:previous', 'runtime=sha256:abc', 'other=' + SEED_ID):

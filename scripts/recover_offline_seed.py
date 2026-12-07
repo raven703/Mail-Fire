@@ -42,14 +42,28 @@ def archived_config(source, tag, image_id):
     return json.loads(raw)
 
 
-def seed_config(component, original, config):
+def recoverable_components():
+    return tuple(c for c in build.COMPONENTS
+                 if c == 'nginx' or build.recipe_for(c) == 'Dockerfile.application')
+
+
+def seed_config(component, original, config, tag=None):
     image_id = original['Id']
     if build.layers(original) != config['rootfs']['diff_ids']:
         raise ValueError('Archived config and local image have different filesystem layers')
     runtime = config['config']
     labels = runtime.get('Labels') or {}
     revision = labels.get(build.REVISION_LABEL, '')
-    if labels.get('mice.component') != component or not build.GIT_REVISION.fullmatch(revision):
+    # Older frontend releases predate mice.component labels. Accept only the
+    # explicitly selected, revision-tagged local Nginx release from the trusted
+    # Docker archive, with the expected frontend runtime user. Never accept a
+    # conflicting component label or an arbitrary unlabelled image.
+    legacy_nginx = (component == 'nginx' and 'mice.component' not in labels
+                    and tag == f'mice-nginx:{revision[:12]}'
+                    and tag in (original.get('RepoTags') or ())
+                    and runtime.get('User') == '101:101')
+    if (component not in recoverable_components() or not build.GIT_REVISION.fullmatch(revision)
+            or (labels.get('mice.component') != component and not legacy_nginx)):
         raise ValueError(f'{image_id} has no matching component and source revision')
     if runtime.get('Volumes'):
         raise ValueError('Recovery requires an image without declared volumes')
@@ -91,7 +105,7 @@ def write_seed(output, layer, config, tag):
 def recover(component, tag, original_archive, output):
     original = build.inspect_image(tag)
     image_id = original['Id']
-    config = seed_config(component, original, archived_config(original_archive, tag, image_id))
+    config = seed_config(component, original, archived_config(original_archive, tag, image_id), tag=tag)
     seed_tag = f'mice-offline-seed/{component}:recovered-{image_id[7:19]}'
     with tempfile.TemporaryDirectory(prefix='.mice-dependency-', dir=str(output.parent)) as temporary:
         stage = Path(temporary)
@@ -112,8 +126,7 @@ def recover(component, tag, original_archive, output):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('component', choices=tuple(c for c in build.COMPONENTS
-                                                   if build.recipe_for(c) == 'Dockerfile.application'))
+    parser.add_argument('component', choices=recoverable_components())
     parser.add_argument('image_tag', help='Exact existing application tag in the original docker save archive')
     parser.add_argument('original_archive', type=Path, help='Trusted original images.tar')
     parser.add_argument('--output', type=Path, required=True, help='New local seed archive')
