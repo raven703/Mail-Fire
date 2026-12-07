@@ -15,24 +15,24 @@ and its own deployment configuration before it can perform an offline update.
 1. Fetch and fast-forward `main`, preserving local deployment configuration.
 2. Compare running component source files with `main`. Do not rebuild system
    images or components whose relevant source files are already identical.
-3. Use the existing source-only builder, selecting only stale components and
-   supplying local image references for their installed dependency environment:
+3. Use the source-only builder for stale components. Supply the verified local
+   dependency seed ID for each component:
 
    ```sh
    python scripts/build_offline_images.py --output .ml-performance/main-build \
      --components runtime neural nginx \
-     --base runtime=LOCAL_RUNTIME_IMAGE \
-     --base neural=LOCAL_NEURAL_IMAGE \
-     --base nginx=LOCAL_NGINX_IMAGE
+     --base runtime=sha256:FULL_RUNTIME_SEED_ID \
+     --base neural=sha256:FULL_NEURAL_SEED_ID \
+     --base nginx=sha256:FULL_NGINX_SEED_ID
    ```
 
    Builds always use `--network=none --pull=false` and committed `git archive`
    input. Local `compose.yaml` changes are allowed but never enter the context.
-   The manifest records image IDs, dependency seed IDs and source digests.
-   Repeating the same inputs reuses matching images without rebuilding. Reuse
-   the original `seed` reference from the manifest, not the resulting image,
-   when checking the same build again. Keep one local dependency seed per
-   component for future offline builds; seed images are not application releases.
+   The manifest records image IDs, dependency seed IDs, layer counts, component
+   revisions and source digests. Repeating the same inputs reuses matching
+   images. Keep one verified seed per component and pass the `seed` ID from
+   the manifest to later builds. If a seed is missing, see the
+   [offline image compatibility runbook](OFFLINE-IMAGE-LAYER-COMPATIBILITY.md).
 
 4. Select the resulting image tags in the private compose configuration. Back up
    the DB, inspect `manage.py migrate --plan`, then run migration using the new

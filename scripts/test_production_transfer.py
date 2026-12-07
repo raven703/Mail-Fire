@@ -19,7 +19,7 @@ class ProductionTransferTests(unittest.TestCase):
         self.assertIn('MICE_WEB_MEMORY', bundle.PRODUCTION_OVERRIDES)
 
     def test_temporary_storage_permissions_and_free_space(self):
-        with tempfile.TemporaryDirectory(dir='/home/user/Mice') as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'mice'
             usage = argparse.Namespace(free=6 * 1024 ** 3)
             with patch.object(bundle.os, 'geteuid', return_value=0), \
@@ -40,7 +40,7 @@ class ProductionTransferTests(unittest.TestCase):
         with patch.object(bundle.os, 'geteuid', return_value=1000):
             with self.assertRaisesRegex(ValueError, 'as root'):
                 bundle.prepare_temporary_storage()
-        with tempfile.TemporaryDirectory(dir='/home/user/Mice') as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'mice'
             root.symlink_to(tmp, target_is_directory=True)
             with patch.object(bundle.os, 'geteuid', return_value=0):

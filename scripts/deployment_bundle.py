@@ -96,10 +96,31 @@ class RunningImageMismatch(ValueError):
         super().__init__('Образы запущенных контейнеров отличаются от Compose. Сервисы: ' + ', '.join(self.services))
 
 
+# Portable bundles target classic overlay2 as well as newer image stores.
+PORTABLE_LAYER_LIMIT = 100
+OVERLAY2_SAFE_LAYER_LIMIT = 127
+
+
+def check_layer_depth(rows, limit, context):
+    excessive = sorted((tag, count) for tag, count in rows if count > limit)
+    if excessive:
+        details = ', '.join(f'{tag}: {count}' for tag, count in excessive)
+        raise ValueError(f'{context}: превышен предел слоёв ({limit}): {details}. '
+                         'Пересоберите образы из стабильных локальных баз и повторите экспорт.')
+
+
+def archive_layer_depths(path):
+    with tarfile.open(str(path), 'r:') as archive:
+        manifest = json.load(archive.extractfile('manifest.json'))
+        return [(tag, len(entry['Layers'])) for entry in manifest
+                for tag in (entry.get('RepoTags') or [entry['Config']])]
+
+
 def checked_images(config, containers, sizes=None):
     """Use exact local tags and verify they still identify the deployed images."""
     images = {}
     revisions = {}
+    depths = []
     for service in config['services'].values():
         tag = service['image']
         if tag in images:
@@ -112,6 +133,9 @@ def checked_images(config, containers, sizes=None):
         revisions[tag] = (image['Config'].get('Labels') or {}).get('org.opencontainers.image.revision', '')
         if sizes is not None:
             sizes[image['Id']] = image['Size']
+            depths.append((tag, len(image['RootFS']['Layers'])))
+    if sizes is not None:
+        check_layer_depth(depths, PORTABLE_LAYER_LIMIT, 'Экспорт переносимого комплекта')
     stale = set()
     for container in containers:
         name = container['Config']['Labels']['com.docker.compose.service']
@@ -559,6 +583,8 @@ def export(args, report):
                         'Проверьте Docker, свободное место и доступность всех локальных тегов.')
             check_space(output.parent, export_size(stage) + 2 * image_bytes + reserve)
             run(['docker', 'save', '-o', stage / 'images.tar', *sorted(images)])
+            check_layer_depth(archive_layer_depths(stage / 'images.tar'), PORTABLE_LAYER_LIMIT,
+                              'Проверка сохранённого images.tar')
             # A mutable tag must not change while docker save is running.
             for tag, expected in images.items():
                 if inspect('image', tag)['Id'] != expected:
@@ -886,6 +912,11 @@ def install_production(args):
     require_empty_project(args.project, config)
     if (directory / 'production-prepared').exists():
         raise ValueError('Bundle already prepared; do not overwrite a partial installation')
+    # Check before changing credentials, writing the marker or loading any tags.
+    driver = capture(['docker', 'info', '--format', '{{.Driver}}']).strip()
+    if driver == 'overlay2':
+        check_layer_depth(archive_layer_depths(directory / 'images.tar'),
+                          OVERLAY2_SAFE_LAYER_LIMIT, 'Установка на Docker overlay2')
     prepare_temporary_storage()
     configure_production_domain(args)
     args.prepare = True
