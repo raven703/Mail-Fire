@@ -212,17 +212,21 @@ def reusable_image(component, seed, source_sha):
 
 def build_image(component, seed, recipe, revision, digest, context):
     seed_id = seed['Id']
-    # The containerd image store can use a locally registered manifest digest
-    # with BuildKit. Classic Docker IDs identify configs and need the local
-    # builder, which resolves a bare image ID without consulting a registry.
-    pinned = next((ref for ref in (seed.get('RepoDigests') or ()) if ref.endswith('@' + seed_id)), None)
-    options = ['--provenance=false'] if pinned else []
-    env = dict(os.environ, DOCKER_BUILDKIT='1' if pinned else '0')
-    temporary_tag = f'mice-offline-build/{component}:{context.name.lstrip(".")}'
+    # BuildKit resolves a local tag on the containerd store. Create a private
+    # alias from the validated ID so shared dependency tags can move safely.
+    # Classic Docker resolves a bare ID directly with the local builder.
+    use_buildkit = bool(seed.get('Descriptor'))
+    options = ['--provenance=false'] if use_buildkit else []
+    env = dict(os.environ, DOCKER_BUILDKIT='1' if use_buildkit else '0')
+    suffix = context.name.lstrip('.')
+    temporary_tag = f'mice-offline-build/{component}:{suffix}'
+    alias = f'localhost/mice-offline-seed/{component}:{suffix}' if use_buildkit else None
+    if alias:
+        subprocess.run(['docker', 'image', 'tag', seed_id, alias], check=True)
     try:
         subprocess.run([
             'docker', 'build', '--pull=false', '--network=none', *options,
-            '--build-arg', f'BASE_IMAGE={pinned or seed_id}',
+            '--build-arg', f'BASE_IMAGE={alias or seed_id}',
             '--build-arg', f'SOURCE_REVISION={revision}',
             '--label', f'mice.source.sha256={digest}',
             '--label', f'mice.component={component}',
@@ -235,7 +239,8 @@ def build_image(component, seed, recipe, revision, digest, context):
         subprocess.run(['docker', 'image', 'tag', image['Id'], tag], check=True)
         return image, tag
     finally:
-        subprocess.run(['docker', 'image', 'rm', temporary_tag], stdout=subprocess.DEVNULL,
+        tags = [temporary_tag, alias] if alias else [temporary_tag]
+        subprocess.run(['docker', 'image', 'rm', *tags], stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, check=False)
 
 
