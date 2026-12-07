@@ -181,6 +181,8 @@ def validate_result(component, image, seed, source_sha, revision):
         raise ValueError(f'{component}: {image["Id"]} does not extend the verified seed {seed["Id"]}')
     if len(chain) > PORTABLE_LAYER_LIMIT:
         raise ValueError(f'{component}: {image["Id"]} has {len(chain)} layers; limit is {PORTABLE_LAYER_LIMIT}')
+    if len(chain) - len(base) > RECIPE_LAYERS[recipe_for(component)]:
+        raise ValueError(f'{component}: {image["Id"]} adds more layers than its source-only recipe')
     user = image['Config'].get('User') or ''
     if component != 'rabbitmq' and user.partition(':')[0] in ('', 'root', '0'):
         raise ValueError(f'{component}: {image["Id"]} runs as root')
@@ -206,6 +208,35 @@ def reusable_image(component, seed, source_sha):
             continue
         return image, tag
     return None, None
+
+
+def build_image(component, seed, recipe, revision, digest, context):
+    seed_id = seed['Id']
+    # The containerd image store can use a locally registered manifest digest
+    # with BuildKit. Classic Docker IDs identify configs and need the local
+    # builder, which resolves a bare image ID without consulting a registry.
+    pinned = next((ref for ref in (seed.get('RepoDigests') or ()) if ref.endswith('@' + seed_id)), None)
+    options = ['--provenance=false'] if pinned else []
+    env = dict(os.environ, DOCKER_BUILDKIT='1' if pinned else '0')
+    temporary_tag = f'mice-offline-build/{component}:{context.name.lstrip(".")}'
+    try:
+        subprocess.run([
+            'docker', 'build', '--pull=false', '--network=none', *options,
+            '--build-arg', f'BASE_IMAGE={pinned or seed_id}',
+            '--build-arg', f'SOURCE_REVISION={revision}',
+            '--label', f'mice.source.sha256={digest}',
+            '--label', f'mice.component={component}',
+            '--label', f'mice.seed.id={seed_id}',
+            '-f', str(context / recipe), '-t', temporary_tag, str(context),
+        ], check=True, env=env)
+        image = inspect_image(temporary_tag)
+        validate_result(component, image, seed, digest, revision)
+        tag = f'mice-{component}:{revision[:12]}'
+        subprocess.run(['docker', 'image', 'tag', image['Id'], tag], check=True)
+        return image, tag
+    finally:
+        subprocess.run(['docker', 'image', 'rm', temporary_tag], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=False)
 
 
 def main():
@@ -260,21 +291,7 @@ def build(args, bases):
             if reused:
                 print(f'{component}: current, reused {tag} ({image["Id"]})', flush=True)
             else:
-                tag = f'mice-{component}:{revision[:12]}'
-                iidfile = context / '.mice-built-id'
-                subprocess.run([
-                    'docker', 'build', '--pull=false', '--network=none',
-                    '--build-arg', f'BASE_IMAGE={seed["Id"]}',
-                    '--build-arg', f'SOURCE_REVISION={revision}',
-                    '--label', f'mice.source.sha256={digest}',
-                    '--label', f'mice.component={component}',
-                    '--label', f'mice.seed.id={seed["Id"]}',
-                    '--iidfile', str(iidfile), '-f', str(context / recipe), temporary,
-                ], check=True)
-                image = inspect_image(iidfile.read_text().strip())
-                iidfile.unlink()
-                validate_result(component, image, seed, digest, revision)
-                subprocess.run(['docker', 'image', 'tag', image['Id'], tag], check=True)
+                image, tag = build_image(component, seed, recipe, revision, digest, context)
             images.append(dict(component=component, tag=tag, id=image['Id'],
                                size=image['Size'], layers=len(layers(image)), seed=seed['Id'],
                                source_revision=labels(image)[REVISION_LABEL],
