@@ -334,8 +334,8 @@ def publish_status(directory, project, state):
     """Only a redacted JSON value enters DB; web never gets Docker access."""
     public = {key: state.get(key) for key in ("release", "result", "phase", "history", "components", "inventory")}
     helper = ("import json; from records.models import Setting; "
-              "Setting.objects.update_or_create(key=ui:system-update, "
-              "defaults={value:json.loads(" + repr(json.dumps(public)) + ")})")
+              "Setting.objects.update_or_create(key='ui:system-update', "
+              "defaults={'value':json.loads(" + repr(json.dumps(public)) + ")})")
     bundle.run(bundle.compose(directory, project) + ["exec", "-T", "web", "python", "manage.py", "shell", "-c", helper])
 
 
@@ -349,6 +349,7 @@ def check_baseline(current, baseline):
 
 
 def preflight(directory, project, stage, manifest):
+    current = inventory(directory, project)
     check_baseline(current, manifest["baseline"])
     for relative in manifest['delta']['files']:
         path = directory / relative
