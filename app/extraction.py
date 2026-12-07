@@ -7,7 +7,59 @@ from bs4 import BeautifulSoup
 from app.config import settings
 
 
-def extract(data, name, depth=0, budget=None, *, use_ocr=True, force_ocr=False):
+def _archive_members(archive, budget):
+    for member in archive.infolist():
+        path = PurePosixPath(member.filename)
+        if (
+            path.is_absolute()
+            or ".." in path.parts
+            or member.external_attr >> 16 & 0o170000 == 0o120000
+        ):
+            raise ValueError("Unsafe archive path")
+        if member.is_dir():
+            continue
+        if member.flag_bits & 1:
+            yield member.filename, "", None
+            continue
+        if (
+            member.file_size > settings().max_expanded_bytes - budget[1]
+            or member.file_size > max(member.compress_size, 1) * 200
+        ):
+            raise ValueError("Archive expansion limit")
+        if budget[0] >= settings().max_objects:
+            raise ValueError("Archive object limit")
+        yield member.filename, "", archive.read(member)
+
+
+def _extract_children(children, depth, budget, use_ocr, force_ocr):
+    from app.advanced_detectors import static_scan
+
+    texts, states, findings, ocr_records = [], [], [], []
+    ocr_required = incomplete = False
+    for name, mime, data in children:
+        if data is None:
+            states.append("ENCRYPTED")
+            incomplete = True
+            continue
+        text, state, details = extract(data, name, depth + 1, budget, mime=mime,
+                                       use_ocr=use_ocr, force_ocr=force_ocr)
+        texts.append(text)
+        states.append(state)
+        findings.extend(static_scan(data, name)["findings"])
+        findings.extend(details.get("findings", []))
+        ocr_records.extend(details.get("ocr", []))
+        needs_ocr = state == "PARTIAL" and details.get("ocr_required") is True
+        ocr_required |= needs_ocr
+        incomplete |= state != "ANALYZED" and (not needs_ocr or bool(details.get("error")))
+    details = {"children": states, "ocr": ocr_records, "findings": findings}
+    if not use_ocr:
+        details["ocr_required"] = ocr_required
+    if incomplete:
+        details["error"] = "nested attachment extraction incomplete"
+    return "\n".join(texts), "PARTIAL" if incomplete or ocr_required else "ANALYZED", details
+
+
+def extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_ocr=False):
     budget = budget if budget is not None else [0, 0]
     budget[0] += 1
     budget[1] += len(data)
@@ -15,6 +67,14 @@ def extract(data, name, depth=0, budget=None, *, use_ocr=True, force_ocr=False):
         raise ValueError("Лимит извлечения")
     suffix = PurePosixPath(name.lower()).suffix
     try:
+        if suffix == ".eml" or mime == "message/rfc822":
+            from app.mail import parse_mail
+
+            if depth >= settings().max_archive_depth:
+                return "", "PARTIAL", {"error": "mail depth"}
+            mail = parse_mail(data)
+            text, status, details = _extract_children(mail["attachments"], depth, budget, use_ocr, force_ocr)
+            return "\n".join(filter(None, (mail["text"], text))), status, details
         if data.startswith(b"%PDF"):
             import pymupdf
 
@@ -47,7 +107,8 @@ def extract(data, name, depth=0, budget=None, *, use_ocr=True, force_ocr=False):
                         "ocr": ocr_pages,
                     },
                 )
-        if suffix in {".png", ".jpg", ".jpeg", ".tiff", ".tif", ".bmp", ".webp"}:
+        image_suffixes = {".png", ".jpg", ".jpeg", ".tiff", ".tif", ".bmp", ".webp", ".gif"}
+        if suffix in image_suffixes or data.startswith((b"GIF87a", b"GIF89a")):
             if not use_ocr or settings().ocr_backend == "disabled":
                 return "", "PARTIAL", {"ocr_required": True}
             from app.ocr import recognize
@@ -112,49 +173,8 @@ def extract(data, name, depth=0, budget=None, *, use_ocr=True, force_ocr=False):
         if zipfile.is_zipfile(io.BytesIO(data)):
             if depth >= settings().max_archive_depth:
                 return "", "PARTIAL", {"error": "archive depth"}
-            texts, states, findings, ocr_records = [], [], [], []
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
-                for member in archive.infolist():
-                    path = PurePosixPath(member.filename)
-                    if (
-                        path.is_absolute()
-                        or ".." in path.parts
-                        or member.external_attr >> 16 & 0o170000 == 0o120000
-                    ):
-                        raise ValueError("Unsafe archive path")
-                    if member.is_dir():
-                        continue
-                    if member.flag_bits & 1:
-                        states.append("ENCRYPTED")
-                        continue
-                    if (
-                        member.file_size > settings().max_expanded_bytes - budget[1]
-                        or member.file_size > max(member.compress_size, 1) * 200
-                    ):
-                        raise ValueError("Archive expansion limit")
-                    if budget[0] >= settings().max_objects:
-                        raise ValueError("Archive object limit")
-                    child = archive.read(member)
-                    from app.advanced_detectors import static_scan
-
-                    findings.extend(static_scan(child, member.filename)["findings"])
-                    child_text, state, child_details = extract(
-                        child, member.filename, depth + 1, budget, use_ocr=use_ocr, force_ocr=force_ocr
-                    )
-                    findings.extend(child_details.get("findings", []))
-                    ocr_records.extend(child_details.get("ocr", []))
-                    texts.append(child_text)
-                    states.append(state)
-            return (
-                "\n".join(texts),
-                "ANALYZED" if all(s == "ANALYZED" for s in states) else "PARTIAL",
-                {
-                    "children": states,
-                    "ocr": ocr_records,
-                    "findings": findings,
-                    **({"ocr_required": any(s == "PARTIAL" for s in states)} if not use_ocr else {}),
-                },
-            )
+                return _extract_children(_archive_members(archive, budget), depth, budget, use_ocr, force_ocr)
         if suffix in {
             ".txt",
             ".csv",

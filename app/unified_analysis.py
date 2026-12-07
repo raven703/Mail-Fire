@@ -27,11 +27,12 @@ def analyze_message(payload, ocr):
     budget = [0, 0]
     start = time.monotonic()
     for name, mime, data in raw:
-        text, status, details = extract(data, name, budget=budget, use_ocr=False)
+        text, status, details = extract(data, name, budget=budget, mime=mime, use_ocr=False)
         required = bool(details.get("ocr_required"))
         attempted = required and payload["ocr_enabled"]
         if attempted:
-            result = ocr(data, name)
+            ocr_name = name + ".eml" if mime == "message/rfc822" and not name.lower().endswith(".eml") else name
+            result = ocr(data, ocr_name)
             text, status, details = result["text"], result["status"], result["details"]
         details = {**details, **evidence(details, status, required=required,
                                         enabled=payload["ocr_enabled"], attempted=attempted)}

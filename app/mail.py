@@ -2,6 +2,7 @@ import hashlib
 import os
 import tempfile
 from email import policy
+from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import getaddresses
 
@@ -23,6 +24,17 @@ def format_of(data):
     if not any(message.get(h) for h in ("From", "To", "Subject", "Message-ID")):
         raise ValueError("Не распознан EML/MSG")
     return "eml"
+
+
+class _MailPart(EmailMessage):
+    def get_content_maintype(self):
+        if self.get_content_type() == "message/rfc822":
+            encoding = (self.get("Content-Transfer-Encoding") or "").strip().lower()
+            if encoding in {"base64", "quoted-printable"}:
+                # Let the MIME parser preserve the encoded part as a leaf so
+                # get_payload can decode it before we parse the enclosed mail.
+                return "application"
+        return super().get_content_maintype()
 
 
 def parse_mail(data):
@@ -55,19 +67,28 @@ def parse_mail(data):
                     text=msg.body or "",
                     attachments=attachments,
                 )
-    msg = BytesParser(policy=policy.default).parsebytes(data)
+    msg = BytesParser(_class=_MailPart, policy=policy.default).parsebytes(data)
     texts, attachments = [], []
-    for part in msg.walk():
+    parts = [msg]
+    while parts:
+        part = parts.pop()
+        mime = part.get_content_type()
+        if mime == "message/rfc822":
+            payload = (part.get_payload(0).as_bytes(policy=policy.SMTP) if part.is_multipart()
+                       else part.get_payload(decode=True) or b"")
+            attachments.append((part.get_filename() or "attached.eml", mime, payload))
+            continue
         if part.is_multipart():
+            parts.extend(reversed(part.get_payload()))
             continue
         payload = part.get_payload(decode=True) or b""
         if part.get_filename() or part.get_content_maintype() != "text":
-            attachments.append((part.get_filename() or "inline", part.get_content_type(), payload))
+            attachments.append((part.get_filename() or "inline", mime, payload))
         else:
             text = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
             texts.append(
                 BeautifulSoup(text, "html.parser").get_text(" ")
-                if part.get_content_type() == "text/html"
+                if mime == "text/html"
                 else text
             )
     return dict(
