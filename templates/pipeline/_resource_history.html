@@ -13,7 +13,7 @@
     <div class="resource-view-controls" hidden>
       <button type="button" data-resource-view="cards" aria-pressed="true">Карточки</button>
       <button type="button" data-resource-view="table" aria-pressed="false">Таблица</button>
-      <label>Сортировка <select data-resource-sort><option value="name">По имени</option><option value="cpu">CPU ↓</option><option value="ram">RAM ↓</option><option value="peak">Пик RAM ↓</option><option value="oom">OOM Kill ↓</option></select></label>
+      <label>Сортировка <select data-resource-sort><option value="name">По имени</option><option value="cpu">CPU ↓</option><option value="ram">RAM ↓</option><option value="peak">Пик RAM ↓</option><option value="oom">OOM Kill за историю ↓</option></select></label>
     </div>
   </div>
   <details class="resource-help" id="resource-help" data-resource-details>
@@ -30,12 +30,12 @@
       <article class="container-card resource-{{ item.severity }}{% if item.oom_warning %} container-oom{% endif %}">
         <header><div><strong>{{ item.service }}</strong><small class="muted resource-description">{{ item.name }}</small></div><span class="resource-state resource-state-{{ item.severity }}">{{ item.label }}</span></header>
         {% with sample=item.latest %}
-        {% if sample and item.state != 'stale' and item.state != 'completed' %}
+        {% if sample and item.state != 'stale' and item.state != 'missing' and item.state != 'completed' %}
         <div class="container-value"><span>CPU</span><strong>{{ sample.cpu|default_if_none:'—' }}{% if sample.cpu is not None %}%{% endif %}</strong></div>
         {% if sample.cpu is not None %}<progress class="cpu-meter {% if sample.cpu >= 95 %}meter-critical{% elif sample.cpu >= 85 %}meter-high{% elif sample.cpu >= 70 %}meter-warning{% endif %}" max="100" value="{{ sample.cpu_bar|stringformat:'.1f' }}" aria-label="CPU {{ item.service }}"></progress>{% endif %}
         <div class="container-value"><span>RAM</span><strong>{% if sample.ram_used is not None %}{{ sample.ram_used|filesizeformat }}{% else %}—{% endif %}{% if sample.ram_total is not None %} / {{ sample.ram_total|filesizeformat }}{% endif %}</strong></div>
         {% if sample.ram_percent is not None %}<progress class="ram-meter {% if sample.ram_percent >= 95 %}meter-critical{% elif sample.ram_percent >= 85 %}meter-high{% elif sample.ram_percent >= 70 %}meter-warning{% endif %}" max="100" value="{{ sample.ram_bar|stringformat:'.1f' }}" aria-label="RAM {{ item.service }}"></progress><small class="muted">{{ sample.ram_percent }}% от лимита</small>{% else %}<small class="muted">Лимит RAM неизвестен / не задан</small>{% endif %}
-        {% else %}<p class="muted">Текущая нагрузка неизвестна</p>{% endif %}
+        {% else %}<p class="muted">{% if not sample %}Нет замеров. Работа и доступность неизвестны.{% else %}Текущая нагрузка неизвестна{% endif %}</p>{% endif %}
         <div class="resource-card-footer">
           <span>Пик RAM <strong>{% if sample and sample.ram_peak is not None %}{{ sample.ram_peak|filesizeformat }}{% else %}—{% endif %}</strong></span>
           <span class="{% if item.oom_warning %}oom-alert{% endif %}">OOM / Kill <strong>{% if sample %}{{ sample.oom|default_if_none:'—' }} / {{ sample.oom_kill|default_if_none:'—' }}{% else %}— / —{% endif %}</strong></span>
@@ -51,11 +51,11 @@
         <thead><tr><th>Сервис</th><th>Состояние</th><th>CPU</th><th>RAM</th><th>Пик RAM</th><th>OOM / Kill</th><th>История</th></tr></thead>
         <tbody>
         {% for item in group.services %}{% with sample=item.latest %}
-          <tr data-name="{{ item.service }}" data-cpu="{% if sample and item.state != 'stale' and item.state != 'completed' and sample.cpu is not None %}{{ sample.cpu|stringformat:'f' }}{% endif %}" data-ram="{% if sample and item.state != 'stale' and item.state != 'completed' and sample.ram_used is not None %}{{ sample.ram_used|stringformat:'d' }}{% endif %}" data-peak="{% if sample and sample.ram_peak is not None %}{{ sample.ram_peak|stringformat:'d' }}{% endif %}" data-oom="{% if sample and sample.oom_kill_observed is not None %}{{ sample.oom_kill_observed|stringformat:'d' }}{% endif %}"{% if item.oom_warning %} class="container-oom"{% endif %}>
+          <tr data-name="{{ item.service }}" data-cpu="{% if sample and item.state != 'stale' and item.state != 'missing' and item.state != 'completed' and sample.cpu is not None %}{{ sample.cpu|stringformat:'f' }}{% endif %}" data-ram="{% if sample and item.state != 'stale' and item.state != 'missing' and item.state != 'completed' and sample.ram_used is not None %}{{ sample.ram_used|stringformat:'d' }}{% endif %}" data-peak="{% if sample and sample.ram_peak is not None %}{{ sample.ram_peak|stringformat:'d' }}{% endif %}" data-oom="{% if sample and sample.oom_kill_observed is not None %}{{ sample.oom_kill_observed|stringformat:'d' }}{% endif %}"{% if item.oom_warning %} class="container-oom"{% endif %}>
             <td><strong>{{ item.service }}</strong><small class="muted resource-description">{{ item.name }}</small></td>
             <td class="resource-state-{{ item.severity }}">{{ item.label }}{% if item.oom_warning %} · OOM{% endif %}</td>
-            <td>{% if sample and item.state != 'stale' and item.state != 'completed' and sample.cpu is not None %}{{ sample.cpu }}%{% else %}—{% endif %}</td>
-            <td>{% if sample and item.state != 'stale' and item.state != 'completed' and sample.ram_used is not None %}{{ sample.ram_used|filesizeformat }}{% if sample.ram_total is not None %} / {{ sample.ram_total|filesizeformat }}{% endif %}{% else %}—{% endif %}</td>
+            <td>{% if sample and item.state != 'stale' and item.state != 'missing' and item.state != 'completed' and sample.cpu is not None %}{{ sample.cpu }}%{% else %}—{% endif %}</td>
+            <td>{% if sample and item.state != 'stale' and item.state != 'missing' and item.state != 'completed' and sample.ram_used is not None %}{{ sample.ram_used|filesizeformat }}{% if sample.ram_total is not None %} / {{ sample.ram_total|filesizeformat }}{% endif %}{% else %}—{% endif %}</td>
             <td>{% if sample and sample.ram_peak is not None %}{{ sample.ram_peak|filesizeformat }}{% else %}—{% endif %}</td>
             <td>{% if sample %}{{ sample.oom|default_if_none:'—' }} / {{ sample.oom_kill|default_if_none:'—' }}{% else %}— / —{% endif %}</td>
             <td><a href="#resource-{{ item.service }}" data-resource-diagnostic aria-label="История {{ item.service }}">Открыть</a></td>
@@ -84,7 +84,7 @@
           {% if item.reason %}<p class="resource-reason">{{ item.reason }}</p>{% endif %}
           {% if item.latest %}
           <p class="muted">Последний замер: {{ item.latest.created_at|date:'d.m.Y H:i:s' }} · Источник: {{ item.latest.scope }} · Экземпляр: {{ item.latest.instance }}</p>
-          <p>Пик RAM: {% if item.latest.ram_peak is not None %}{{ item.latest.ram_peak|filesizeformat }}{% else %}—{% endif %} · OOM / Kill: {{ item.latest.oom|default_if_none:'—' }} / {{ item.latest.oom_kill|default_if_none:'—' }} · За историю: {{ item.latest.oom_observed|default_if_none:'—' }} / {{ item.latest.oom_kill_observed|default_if_none:'—' }}</p>
+          <p>Пик RAM: {% if item.latest.ram_peak is not None %}{{ item.latest.ram_peak|filesizeformat }}{% else %}—{% endif %} · OOM: {{ item.latest.oom|default_if_none:'—' }} · OOM Kill: {{ item.latest.oom_kill|default_if_none:'—' }} · За историю: {{ item.latest.oom_observed|default_if_none:'—' }} / {{ item.latest.oom_kill_observed|default_if_none:'—' }}</p>
           {% if item.latest.oom_last_at %}<p class="oom-alert">Последнее обнаружение OOM: {{ item.latest.oom_last_at|date:'d.m.Y H:i:s' }}</p>{% endif %}
           <div class="resource-metrics">
             <article><span>Загрузка CPU</span><strong>{% if item.latest.cpu is not None %}{{ item.latest.cpu }}%{% else %}Нет данных{% endif %}</strong><small>{% if item.latest.cpu_cores %}100% = квота {{ item.latest.cpu_cores|floatformat:2 }} ядра{% else %}Без квоты: 100% = одно ядро{% endif %}</small></article>
