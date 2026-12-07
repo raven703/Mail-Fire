@@ -1,6 +1,8 @@
 """Targeted stdlib tests; no Docker daemon or live database needed."""
 import importlib.util
 import json
+import io
+import tarfile
 from pathlib import Path
 import tempfile
 import unittest
@@ -12,6 +14,27 @@ SPEC.loader.exec_module(bundle)
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_layer_depth_limits_and_diagnostics(self):
+        bundle.check_layer_depth([('runtime', 100)], bundle.PORTABLE_LAYER_LIMIT, 'export')
+        bundle.check_layer_depth([('runtime', 127)], bundle.OVERLAY2_SAFE_LAYER_LIMIT, 'install')
+        with self.assertRaisesRegex(ValueError, 'runtime: 332'):
+            bundle.check_layer_depth([('runtime', 332)], bundle.PORTABLE_LAYER_LIMIT, 'export')
+        with self.assertRaisesRegex(ValueError, 'training: 146'):
+            bundle.check_layer_depth([('training', 146)], bundle.OVERLAY2_SAFE_LAYER_LIMIT, 'install')
+
+    def test_archive_depth_counts_manifest_layers_not_tags(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / 'images.tar'
+            manifest = [{'Config': 'config.json', 'RepoTags': ['runtime:a', 'runtime:b'],
+                         'Layers': ['layer1', 'layer2']}]
+            data = json.dumps(manifest).encode()
+            with tarfile.open(str(path), 'w') as archive:
+                info = tarfile.TarInfo('manifest.json')
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+            self.assertEqual(bundle.archive_layer_depths(path),
+                             [('runtime:a', 2), ('runtime:b', 2)])
+
     def test_rotate_dotenv_without_executing_shell_and_preserve_flags(self):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name) / '.env'
