@@ -257,12 +257,17 @@ def main():
         parser.exit(1, f'{error}\n')
 
 
+def blocking_source_changes(dirty):
+    # Local deployment settings and agent instructions are not COPY inputs.
+    return [name for name in dirty.splitlines() if name not in ('compose.yaml', 'AGENTS.md')]
+
+
 def build(args, bases):
     destination = args.output.resolve()
     destination.mkdir(parents=True, exist_ok=True)
     revision = output('git', 'rev-parse', 'HEAD')
     dirty = output('git', 'diff', 'HEAD', '--name-only')
-    if any(name != 'compose.yaml' for name in dirty.splitlines()):
+    if blocking_source_changes(dirty):
         raise SystemExit('Commit tracked source changes before building revision-labelled images')
     # Validate every seed before starting any build.
     seeds = {}
