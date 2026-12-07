@@ -13,8 +13,12 @@ python3 scripts/build_offline_images.py --output /home/user/mice-archives/curren
 docker compose -f /home/user/Mice/compose.yaml --env-file /home/user/Mice/.env up -d --no-build --pull never
 ```
 
-The local protected `mice-security-pr50-*` and `mice-offline-seed/*` images are
-dependency seeds; retain them. Builds use Git archive, not local secrets/models.
+Retain the protected local dependency seeds. The builder defaults to the
+documented PR50 IDs. For a recovered seed, pass its local ID with
+`--base COMPONENT=sha256:…` and keep the `seed` entry in `images.json` for the
+next update. See the [seed recovery runbook](OFFLINE-IMAGE-LAYER-COMPATIBILITY.md).
+The build context comes from Git archive. Deployment secrets and local models
+stay outside the context.
 All application sources, templates, static assets and resource-probe scripts
 are inside revision-labelled images. No source/static/config bind mounts are used.
 Static URLs carry SHA-256 content versions.
