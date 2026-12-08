@@ -157,48 +157,67 @@ PY
 
 mapfile -t SERVICES < "$BACKUP/affected.txt"
 
-if [[ ${#SERVICES[@]} -eq 0 ]] && \
+# Проверяем миграции новым Runtime даже при отсутствии изменённых образов.
+echo "Проверка миграций..."
+docker compose --env-file "$BACKUP/candidate.env" \
+    run --rm --no-deps -T --pull never \
+    --entrypoint python web manage.py migrate --plan \
+    | tee "$BACKUP/migration-plan.txt"
+
+NEEDS_MIGRATION=0
+if ! grep -Fq "No planned migration operations." "$BACKUP/migration-plan.txt"; then
+    NEEDS_MIGRATION=1
+fi
+
+if [[ $NEEDS_MIGRATION -eq 0 && ${#SERVICES[@]} -eq 0 ]] && \
    cmp -s .env "$BACKUP/candidate.env"; then
     echo "MICE уже использует актуальные образы."
     exit 0
 fi
 
-echo
-echo "Будут обновлены:"
-printf '  %s\n' "${SERVICES[@]}"
-echo
-echo "Резервная копия: $BACKUP"
+# При изменении схемы остановим все ранее работающие прикладные сервисы.
+# После миграции их нужно запустить, даже если их образы не изменились.
+if [[ $NEEDS_MIGRATION -eq 1 ]]; then
+    mapfile -t SERVICES < <(grep -vEx 'db|rabbitmq|converter|migrate' "$BACKUP/running.txt" || true)
+    printf '%s\n' "${SERVICES[@]}" > "$BACKUP/affected.txt"
+fi
 
+echo
+echo "Будут обновлены/перезапущены:"
+printf '  %s\n' "${SERVICES[@]}"
+echo "Резервная копия: $BACKUP"
+if [[ $NEEDS_MIGRATION -eq 1 ]]; then
+    echo "Необходима миграция БД. Прикладные сервисы будут временно остановлены."
+    echo "Будет создана полная резервная копия целевой БД."
+fi
 read -r -p "Продолжить развёртывание? [y/N]: " ANSWER
 [[ "$ANSWER" =~ ^[yY]$ ]] || exit 0
 
-# Проверяем миграции новым Runtime
-echo "Проверка миграций..."
+# Не запускаем автоматически старый код после неизвестного результата миграции.
+trap 'echo "Ошибка развёртывания. Резервная копия: $BACKUP. Проверьте состояние сервисов и миграций; автоматический откат БД не выполняется." >&2' ERR
 
-docker compose --env-file "$BACKUP/candidate.env" \
-    run --rm --no-deps --pull never \
-    --entrypoint python web manage.py migrate --plan \
-    | tee "$BACKUP/migration-plan.txt"
-
-# Если нужны миграции, сохраняем БД
-if ! grep -Fq "No planned migration operations." \
-    "$BACKUP/migration-plan.txt"; then
-
-    echo "Необходимы миграции. Сохранение БД..."
-
+if [[ $NEEDS_MIGRATION -eq 1 ]]; then
+    echo "Остановка прикладных сервисов..."
+    if [[ ${#SERVICES[@]} -gt 0 ]]; then
+        docker compose stop -t 60 "${SERVICES[@]}"
+    fi
+    echo "Сохранение БД..."
     docker compose exec -T db sh -c \
         'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' \
         > "$BACKUP/database.dump"
-
     test -s "$BACKUP/database.dump"
-
     docker compose exec -T db pg_restore -l \
-        < "$BACKUP/database.dump" \
-        > "$BACKUP/database.contents"
-
-    echo "Для изменения схемы требуется отдельное развёртывание."
-    echo "Резервная копия создана. Установка не изменена."
-    exit 2
+        < "$BACKUP/database.dump" > "$BACKUP/database.contents"
+    # Read the full archive, not just its table of contents.
+    docker compose exec -T db pg_restore -f /dev/null \
+        < "$BACKUP/database.dump"
+    echo "Резервная копия проверена. Применение миграций..."
+    docker compose --env-file "$BACKUP/candidate.env" up \
+        --no-deps --no-build --pull never --force-recreate \
+        --exit-code-from migrate migrate
+    docker compose --env-file "$BACKUP/candidate.env" \
+        run --rm --no-deps -T --pull never \
+        --entrypoint python web manage.py migrate --check
 fi
 
 # Применяем новые ревизии
@@ -211,7 +230,7 @@ for GROUP in \
     "parser ocr-parser ocr-surya ocr-surya-gateway" \
     "neural semantic ml" \
     "web" \
-    "analysis beat detection extraction ingestion llm maintenance notifications ocr policy publisher smtp" \
+    "analysis beat detection extraction ingestion llm maintenance notifications ocr policy publisher smtp directory-import" \
     "frontend"
 do
     BATCH=()
@@ -225,17 +244,20 @@ do
     if [[ ${#BATCH[@]} -gt 0 ]]; then
         echo "Обновление: ${BATCH[*]}"
 
-        docker compose up -d \
-            --no-deps --no-build --pull never \
-            --wait --wait-timeout 300 \
-            "${BATCH[@]}"
+        for SERVICE in "${BATCH[@]}"; do
+            docker compose up -d \
+                --no-deps --no-build --pull never \
+                --wait --wait-timeout 300 "$SERVICE"
+        done
     fi
 done
 
-# Актуализируем завершённый контейнер миграций
-docker compose up \
-    --no-deps --no-build --pull never \
-    --exit-code-from migrate migrate
+# Актуализируем завершённый контейнер миграций, если миграция ещё не выполнялась.
+if [[ $NEEDS_MIGRATION -eq 0 ]]; then
+    docker compose up \
+        --no-deps --no-build --pull never \
+        --exit-code-from migrate migrate
+fi
 
 echo "Проверка API..."
 curl -fsS --retry 10 --retry-delay 3 \
