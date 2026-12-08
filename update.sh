@@ -44,11 +44,14 @@ def check_rows(rows):
         raise ValueError("Требуется полный набор восьми прикладных образов")
     result = {}
     for row in rows:
-        c = row["component"]
-        tag = row["tag"]
-        if (c not in COMPONENTS or c in result or
+        if not isinstance(row, dict):
+            raise ValueError("Некорректная запись манифеста")
+        c = row.get("component")
+        tag = row.get("tag")
+        image_id = row.get("id")
+        if (c not in COMPONENTS or c in result or not isinstance(tag, str) or
                 not re.fullmatch("mice-" + c + ":[0-9a-f]{12}", tag)
-                or not ID.fullmatch(row["id"])):
+                or not isinstance(image_id, str) or not ID.fullmatch(image_id)):
             raise ValueError("Некорректный образ: " + str(tag))
         result[c] = {"component": c, "tag": tag, "id": row["id"]}
     return result
@@ -61,8 +64,11 @@ def verify_image(row):
         raise ValueError("Требуется linux/amd64: " + row["tag"])
     if len(info["RootFS"]["Layers"]) > 100:
         raise ValueError("Превышен лимит слоёв: " + row["tag"])
-    if (info["Config"].get("Labels") or {}).get("mice.component") != row["component"]:
+    labels = info["Config"].get("Labels") or {}
+    if labels.get("mice.component") != row["component"]:
         raise ValueError("Не совпадает компонент образа: " + row["tag"])
+    if not labels.get("org.opencontainers.image.revision", "").startswith(row["tag"].rsplit(":", 1)[1]):
+        raise ValueError("Не совпадает ревизия образа: " + row["tag"])
 
 def verify_saved(path, rows):
     expected = {r["tag"]: r["id"] for r in rows.values()}
@@ -195,7 +201,8 @@ def service_states(base, service):
     ids = capture(*base, "ps", "-a", "-q", service).splitlines()
     if not ids:
         return []
-    return [c["State"] for c in json.loads(capture("docker", "inspect", *ids))]
+    return [c["State"] for c in json.loads(capture("docker", "inspect", *ids))
+            if (c["Config"].get("Labels") or {}).get("com.docker.compose.oneoff", "").lower() != "true"]
 
 def health(base, service):
     print("Запуск: " + service, flush=True)
@@ -244,9 +251,10 @@ def check_migration_direction(base):
         "known=set(e.loader.disk_migrations); "
         "known.update(x for m in e.loader.disk_migrations.values() for x in m.replaces); "
         "unknown=set(e.loader.applied_migrations)-known; "
-        "assert not unknown, 'Unknown applied migrations: '+repr(sorted(unknown)); "
-        "assert not any(back for _,back in e.migration_plan(e.loader.graph.leaf_nodes())), "
-        "'Backward migrations are not supported'"
+        "import sys; "
+        "sys.exit('Unknown applied migrations: '+repr(sorted(unknown))) if unknown else None; "
+        "sys.exit('Backward migrations are not supported') if "
+        "any(back for _,back in e.migration_plan(e.loader.graph.leaf_nodes())) else None"
     )
     run(*base, "run", "--rm", "-T", "--no-deps", "--pull", "never",
         "--entrypoint", "python", "web", "manage.py", "shell", "-c", code)
@@ -367,7 +375,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, OSError, EOFError, subprocess.CalledProcessError, tarfile.TarError) as error:
+    except (ValueError, KeyError, TypeError, OSError, EOFError, subprocess.CalledProcessError, tarfile.TarError) as error:
         print("Ошибка обновления: " + str(error), file=sys.stderr)
         print("Если обновление началось, проверьте .mice-update/in-progress и резервную копию. Автоматический откат БД не выполняется.", file=sys.stderr)
         sys.exit(1)
