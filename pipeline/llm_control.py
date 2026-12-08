@@ -11,7 +11,7 @@ from app.text_normalizer import DEFAULTS as NORMALIZER_DEFAULTS
 from pipeline.models import WorkItem
 from pipeline.resources import service_state
 from pipeline.services import enqueue, finish
-from records.models import CategoryRule, Metric, Setting
+from records.models import Category, CategoryRule, Metric, Setting
 
 
 def configuration():
@@ -24,17 +24,19 @@ def connection_options(values):
 
 
 def rule_specs(config):
+    from pipeline.evidence import without_grouped
     return [{"id": rule["id"], "category": bucket["category"]["name"],
              "criterion": rule["config"]["criterion"]}
-            for bucket in config.get("groups", [])
+            for bucket in without_grouped(config).get("groups", [])
             if bucket.get("category", {}).get("mode") in {"custom", "rules", "ml"}
             for rule in bucket["rules"]
             if rule["kind"] == "llm" and rule.get("enabled", True)]
 
 
 def has_rules(config):
+    from pipeline.evidence import without_grouped
     return any(rule["kind"] == "llm" and rule.get("enabled", True)
-               for bucket in config.get("groups", [])
+               for bucket in without_grouped(config).get("groups", [])
                if bucket.get("category", {}).get("mode") in {"custom", "rules", "ml"}
                for rule in bucket["rules"])
 
@@ -80,6 +82,9 @@ def readiness(options=None):
     gate = deployment_allowed()
     count = CategoryRule.objects.filter(kind="llm", enabled=True, category__active=True,
                                        category__mode__in=["custom", "rules", "ml"]).count()
+    arbitration = sum(1 for combination in Category.objects.filter(active=True, combination__has_key="groups")
+                      .values_list("combination", flat=True)
+                      for group in combination["groups"] if group.get("llm"))
     label = ("Отключён" if not options.get("enabled") else
              "Запрещён развёртыванием" if not gate else
              "Настройка не завершена" if not configured(options) else
@@ -87,7 +92,7 @@ def readiness(options=None):
              "Нет активных правил LLM" if not count else "Включён")
     return {"label": label, "gate": gate, "worker": worker, "worker_ready": worker in {"ready", "running"},
             "configured": configured(options), "probe": probe, "rule_count": count,
-            "endpoint_ready": endpoint_ready(options)}
+            "endpoint_ready": endpoint_ready(options), "arbitration_count": arbitration}
 
 
 @transaction.atomic

@@ -303,7 +303,16 @@ def incident_detail(request, incident_id):
         for attachment in incident_attachments:
             attachment.processing_reason = attachment_reason(attachment)
         Audit.objects.create(actor=request.user.pk, action="view_message", target=row.message_id)
+    from policy_engine.models import Evaluation
+    risk_history = [{"date": entry.created_at,
+                     "risk": max((hit["risk"] for hit in entry.hits), default=0),
+                     "reasons": [{"policy": hit["name"], "risk": hit["risk"],
+                                  "reason": hit["findings"][0].get("reason") if hit.get("findings") else ""}
+                                 for hit in entry.hits]}
+                    for entry in Evaluation.objects.filter(analysis__message_id=row.message_id)
+                    .only("created_at", "hits").order_by("-created_at")[:20]]
     return render(request, "records/incident.html", {
+        "risk_history": risk_history,
         "overview": incident_overview(row),
         "policy_evaluation_current": bool(evaluation and evaluation.decisions),
         "processing": processing,

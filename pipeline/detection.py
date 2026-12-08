@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from django.conf import settings
 from django.db import transaction
 
-from pipeline.evidence import configuration
+from pipeline.evidence import configuration, without_grouped
 from pipeline.models import WorkItem
 from pipeline.parser_client import call
 from pipeline.services import finish, locked_current
@@ -32,7 +32,7 @@ def detect(job):
         {"id": row.pk, "text": row.text} for row in attachments
     ]
     result = call("detection_evidence", json.dumps({
-        "text": text, "configuration": config,
+        "text": text, "configuration": without_grouped(config),
         "documents": documents,
         "attachments": [{"id": row.pk, "name": row.name, "text": row.text, "status": row.status} for row in attachments],
     }).encode())

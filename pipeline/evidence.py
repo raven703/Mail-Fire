@@ -27,3 +27,7 @@ def configuration():
         "groups": list(groups.values()),
         "references": list(Reference.objects.values("id", "text", "fingerprint")),
     }
+
+def without_grouped(config):
+    from app.rule_groups import grouped
+    return {**config, "groups": [bucket for bucket in config.get("groups", []) if not grouped(bucket)]}

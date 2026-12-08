@@ -17,7 +17,7 @@
 </section>
 <section class="ui-panel settings-panel">
   <header><div><h2>Подключение и лимиты</h2><p class="muted">Критерии, пороги и риск задаются в правилах категорий, а не здесь.</p></div><a class="action-button" href="{% url 'categories-page' %}">Категории данных</a></header>
-  <p class="muted">Активных правил LLM: {{ state.rule_count }}.</p>
+  <p class="muted">Активных правил LLM: {{ state.rule_count }}. Групп с решением спорных случаев: {{ state.arbitration_count }}.</p>
   <form method="post">{% csrf_token %}<input type="hidden" name="action" value="save">
     {% include 'records/_settings_fields.html' with form=form %}
     <div class="actions settings-actions"><button class="primary" type="submit">Сохранить</button></div>

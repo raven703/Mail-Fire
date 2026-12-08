@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from django.conf import settings
 from django.db import transaction
 
-from pipeline.evidence import configuration
+from pipeline.evidence import configuration, without_grouped
 from pipeline.parser_client import call
 from pipeline.services import finish, locked_current
 from records.models import Address, Attachment, Blob, Content, Message
@@ -60,7 +60,7 @@ def analyze(job):
     ocr = ocr_configuration()
     result = call("analyze_message", json.dumps({
         "original": base64.b64encode(original).decode(),
-        "configuration": config,
+        "configuration": without_grouped(config),
         "ocr_enabled": ocr["enabled"], "ocr_provider": ocr["provider"],
     }).encode())
     parsed, rows, evidence = validate(result)

@@ -157,7 +157,27 @@ def analyze_message(job):
     analyze(job)
 
 
+
+def detect_grouped(job):
+    from pipeline.grouped_detection import run
+    run(job)
+
+
+def adjudicate_grouped(job):
+    from pipeline.grouped_detection import adjudicate
+    adjudicate(job)
+
+
+def prepare_grouped_trial(job):
+    from policy_engine.group_pages import prepare_trial
+    prepare_trial(job)
+
+
 handlers = {
+    "analysis.grouped": ("analysis", detect_grouped),
+    "neural.grouped": ("neural", detect_grouped),
+    "llm.grouped": ("llm", adjudicate_grouped),
+    "analysis.group_trial": ("analysis", prepare_grouped_trial),
     'models.import': ('neural', import_models),
     'horizon.infer': ('neural', infer_horizon),
     "analysis.analyze": ("analysis", analyze_message),

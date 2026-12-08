@@ -96,7 +96,7 @@ class CategoryForm(forms.ModelForm):
         values = super().clean()
         if values.get('base_risk') is None:
             values['base_risk'] = self.instance.base_risk
-        if values.get('match_mode') == 'priority':
+        if values.get('match_mode') == 'priority' and not self.instance.combination.get("groups"):
             for key in ('leader', 'supporter', 'upper', 'lower', 'support_threshold'):
                 if key not in self.errors and values.get(key) in (None, ''):
                     self.add_error(key, "Обязательное поле для приоритетного обнаружения.")
@@ -149,7 +149,7 @@ def category_rules(data, category=None, *, prefix="rules"):
 
 
 def priority_rules_valid(form, rules):
-    if form.cleaned_data.get("match_mode") != "priority" or rules is None:
+    if form.instance.combination.get("groups") or form.cleaned_data.get("match_mode") != "priority" or rules is None:
         return True
     selected = {f.instance.pk for f in rules.forms
                 if f.cleaned_data.get("enabled") and not f.cleaned_data.get("DELETE")}
@@ -165,6 +165,9 @@ def save_category(actor, form, rules):
     row = form.save(commit=False)
     if row.pk:
         current = Category.objects.select_for_update().get(pk=row.pk)
+        if current.combination.get("groups"):
+            row.combination = current.combination
+            row.match_mode = current.match_mode
         if current.mode in {"builtin", "label"}:
             raise ValueError("Системные категории нельзя изменять")
     else:

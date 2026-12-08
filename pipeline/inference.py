@@ -23,6 +23,14 @@ def enabled(engine):
 
 
 def route(message, key, *, after_semantic=False, after_horizon=False):
+    from app.rule_groups import grouped
+    from pipeline.evidence import without_grouped
+    snapshot_config = message.content.analysis.get("configuration_snapshot", {}) if message.content_id else {}
+    grouped_categories = [bucket["category"]["id"] for bucket in snapshot_config.get("groups", []) if grouped(bucket)]
+    if not after_semantic and not after_horizon and grouped_categories:
+        from pipeline.grouped_detection import worker_kind
+        enqueue(worker_kind(snapshot_config), {"message_id": message.pk, "content_id": message.content_id},
+                "grouped:" + key, max_attempts=1)
     if not after_horizon and not after_semantic and enabled('horizon'):
         from pipeline.horizon_detection import schedule
         job = schedule(message, key)
@@ -41,7 +49,7 @@ def route(message, key, *, after_semantic=False, after_horizon=False):
             request_evaluation(message.pk, "before-semantic:" + key)
             return job
     from pipeline.llm_control import active as llm_active, has_rules
-    config = message.content.analysis.get('configuration_snapshot', {}) if getattr(message, 'content', None) else {}
+    config = without_grouped(snapshot_config)
     llm_requested = has_rules(config) and llm_active()
     ml_requested = enabled("ml") and config.get("settings", {}).get("detectors", {}).get("ml", True)
     kind = "ml.infer" if ml_requested else "llm.infer" if llm_requested else None
@@ -55,7 +63,8 @@ def route(message, key, *, after_semantic=False, after_horizon=False):
         if ml_requested:
             started = time.monotonic()
             candidates = MLModel.objects.filter(
-                Q(active=True) | Q(eligible=True, artifact_sha256__in=selected_hashes)).defer('artifact')
+                (Q(active=True) & ~Q(category_id__in=grouped_categories)) |
+                Q(eligible=True, artifact_sha256__in=selected_hashes)).defer('artifact')
             for row in candidates.order_by("pk").iterator(chunk_size=100):
                 sha = row.artifact_sha256
                 model_snapshots.append({"id": row.pk, "engine": row.engine, "category_id": row.category_id, 'active': row.active,
@@ -174,7 +183,7 @@ def run(job):
             custom, _, _ = evaluate_documents(documents(source, message.pk), analysis['configuration_snapshot'], predictions,
                 cached=cached, references=analysis.get('findings', []),
                 llm_cached=analysis.get('llm_detection', {}).get('predictions', {}))
-            analysis['findings'] = unique_findings([f for f in analysis['findings'] if not f.get('source','').startswith('custom-')] + custom)
+            analysis['findings'] = unique_findings([f for f in analysis['findings'] if f.get('detection_group') or not f.get('source','').startswith('custom-')] + custom)
         content, _ = Content.objects.get_or_create(
             normalized_sha=hashlib.sha256((str(job.pk) + "\0" + source.pk).encode()).hexdigest(),
             defaults={"text": source.text, "analysis": analysis, "version": source.version},

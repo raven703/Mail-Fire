@@ -1,0 +1,12 @@
+{% for step in trace %}
+  <details>
+    <summary>{{ step.document }} · {{ step.group }} · {% if step.coverage == 'incomplete' %}неполная проверка{% elif step.coverage == 'targeted' %}проверка фрагментов{% else %}полная проверка{% endif %}</summary>
+    {% for window in step.windows %}
+      <p>Символы {{ window.start }}–{{ window.end }} · {% if window.state == 'detected' or window.state == 'incident' %}обнаружено{% elif window.state == 'confirmed' or window.state == 'llm_confirmed' %}подтверждено{% elif window.state == 'review' or window.state == 'disputed' %}требуется проверка{% elif window.state == 'incomplete' %}неполная проверка{% elif window.state == 'diagnostic' %}диагностический сигнал{% else %}не обнаружено{% endif %}</p>
+      {% if window.first_line %}<p>Строка извлечённого текста {{ window.first_line }}</p>{% endif %}
+      {% if window.excerpt %}<blockquote>{{ window.excerpt }}</blockquote>{% endif %}
+      <ul>{% for rule in window.rules %}<li>{{ rule.title }} · оценка {{ rule.score|default_if_none:"недоступна" }} · порог {{ rule.threshold|default_if_none:"—" }}</li>{% endfor %}</ul>
+      {% if window.llm %}<p>LLM {% if window.llm.model %}{{ window.llm.model }} · {{ window.llm.score }} / {{ window.llm.threshold }}{% else %}недоступна{% endif %}</p>{% if window.llm.reason %}<p>{{ window.llm.reason }}</p>{% endif %}{% endif %}
+    {% empty %}<p>Фрагменты для модели не выбраны.</p>{% endfor %}
+  </details>
+{% empty %}<p>Нет доступного текста для проверки.</p>{% endfor %}

@@ -1,0 +1,398 @@
+"""Grouped detection on the neural worker, with optional LLM adjudication."""
+import hashlib
+from functools import partial
+from pathlib import PurePath
+from types import SimpleNamespace
+
+from django.db import transaction
+
+from app.categories import _hits, _make_finding
+from app.horizon import analyze_document, chunks, score_pairs
+from app.rule_groups import OFFICE_CATEGORY, grouped
+from pipeline.inference import enabled
+from pipeline.llm_detection import same_generation
+from pipeline.semantic_detection import documents
+from pipeline.services import enqueue, finish, locked_current
+from records.models import Category, CategoryRule, Content, Message, MLModel
+
+OFFICE_EXTENSIONS = {".xls", ".xlsx", ".xlsm", ".csv", ".doc", ".docx", ".odt"}
+MAX_TEXT = 250_000
+MAX_WINDOWS = 24
+MAX_DISPUTES = 8
+EXACT = {"keywords", "regex", "reference"}
+
+
+def priority_result(group, scores):
+    leader, support = (scores.get(group[key]) for key in ("leader", "supporter"))
+    if leader is not None and support is not None and leader >= group["lower"] and support >= group["support_threshold"]:
+        return "confirmed"
+    if (leader is not None and leader >= group["lower"]) or (support is not None and support >= group["support_threshold"]):
+        if group["llm"] and leader is not None and support is not None:
+            return "disputed"
+        strong = (leader is not None and leader >= group["upper"]) or (
+            support is not None and support >= group["support_threshold"])
+        if (leader is None or support is None) and (group["llm"] or not strong):
+            return "review"
+        return group["strong_action"] if strong else "diagnostic"
+    return "incomplete" if leader is None or support is None else "negative"
+
+
+def worker_kind(config):
+    flags = config.get("settings", {}).get("detectors", {})
+    return "neural.grouped" if any(
+        rule["kind"] in {"ml", "horizon"} and enabled(rule["kind"]) and flags.get(rule["kind"], True)
+        for bucket in config["groups"] if grouped(bucket) for rule in bucket["rules"]
+    ) else "analysis.grouped"
+
+
+def ml_models(buckets):
+    from app.model_cache import ArtifactRef
+    bindings = {r["config"]["model_sha256"] for b in buckets for r in b["rules"]
+                if r["kind"] == "ml" and r["config"].get("model_sha256")}
+    from django.db.models import Q
+    uses_global = any(r["kind"] == "ml" and not r["config"].get("model_sha256")
+                      for b in buckets for r in b["rules"])
+    selection = Q(artifact_sha256__in=bindings)
+    if uses_global:
+        selection |= Q(active=True, engine="tfidf", category_id__isnull=True)
+    rows = MLModel.objects.filter(selection, eligible=True).defer("artifact").order_by("created_at", "pk")
+    return {(row.artifact_sha256 if row.artifact_sha256 in bindings else None): SimpleNamespace(
+            id=row.pk, engine=row.engine, metrics=row.metrics, active=row.engine == "tfidf" and row.active,
+            eligible=True, category_id=row.category_id,
+            artifact=ArtifactRef(row.artifact_sha256, row.artifact_size)) for row in rows}
+
+
+def local_prediction(rule, text, category, models, settings):
+    from app.ml_runtime import infer_models
+    flags = settings.get("detectors", {})
+    if not flags.get(rule.kind, True):
+        return None
+    if rule.kind == "ml" and enabled("ml"):
+        model = models.get(rule.config.get("model_sha256"))
+        if model:
+            config = dict(rule.config)
+            if not config.get("model_sha256"):
+                from app.ml_thresholds import effective_threshold
+                predictions, _ = infer_models([model], text)
+                prediction = next((p for p in predictions if p["category"] == category.id), None)
+                if prediction is not None:
+                    threshold, source = effective_threshold(config, prediction)
+                    return {**prediction, "threshold": threshold, "threshold_source": source}
+                return None
+            if model.engine in {"rubert", "setfit"} and "context" not in config:
+                config["context"] = {"text_mode": "windows", "context_size": 512, "overlap": .25}
+            predictions, _ = infer_models([model], text, rules=[{**vars(rule), "config": config}])
+            return next(iter(predictions), None)
+    if rule.kind == "horizon" and enabled("horizon"):
+        predictions, errors = analyze_document(text, [rule], scorer=partial(
+            score_pairs, device=settings.get("horizon_detection", {}).get("device", "cpu")))
+        if not errors:
+            return predictions.get(rule.id)
+    return None
+
+
+def analyze(parts, config, references=()):
+    from app.evidence import map_finding, normalization_safe_regex, normalized_variant
+    from app.text_match import CompiledRuleSet, PreparedDocument, excluded
+    buckets = [bucket for bucket in config["groups"] if grouped(bucket)]
+    models = ml_models(buckets)
+    findings, trace, disputes = [], [], []
+    settings = config["settings"]
+    flags = settings.get("detectors", {})
+    compiled = CompiledRuleSet()
+    window_budget = MAX_WINDOWS
+    for identifier, filename, original in parts:
+        if not original.strip():
+            continue
+        text = original[:MAX_TEXT]
+        prepared = PreparedDocument(text)
+        normalizer = settings.get("normalizer", {})
+        variant = normalized_variant(text, normalizer.get("sensitivity", "medium")) if (
+            normalizer.get("enabled") and flags.get("normalizer", True)) else None
+        variant_prepared = PreparedDocument(variant[0]) if variant else None
+        local_refs = [{**hit, "reference_id": hit.get("reference_id", hit.get("rule_id"))} for hit in references
+                      if hit.get("document_id") == identifier and hit.get("source") in {"fingerprint", "custom-reference"}]
+        for bucket in buckets:
+            category = SimpleNamespace(**bucket["category"])
+            rules = {row["id"]: SimpleNamespace(**row) for row in bucket["rules"]}
+            exact = {}
+            for rule in rules.values():
+                if rule.kind not in EXACT or not flags.get(rule.kind, True):
+                    continue
+                hits = _hits(rule, category, text, local_refs, {}, prepared=prepared, compiled=compiled)
+                if variant and (rule.kind == "keywords" or rule.kind == "regex" and normalization_safe_regex(rule.config.get("pattern", ""))):
+                    for hit in _hits(rule, category, variant[0], local_refs, {}, prepared=variant_prepared, compiled=compiled):
+                        mapped = map_finding(hit, text, variant[1], variant[2])
+                        if not excluded(text, mapped["start"], mapped["end"], rule.config.get("exclude_phrases", [])):
+                            hits.append(mapped)
+                exact[rule.id] = hits
+            office = category.id == OFFICE_CATEGORY and len(text) > 4000 and PurePath(filename.lower()).suffix in OFFICE_EXTENSIONS
+            candidates = {}
+            if office:
+                for hit in (item for rows in exact.values() for item in rows):
+                    if hit["end"] > hit["start"]:
+                        start = max(0, hit["start"] - 200)
+                        line = text.rfind("\n", start, hit["start"])
+                        start = line + 1 if line >= 0 else start
+                        end = min(len(text), max(hit["end"] + 200, start + 600), start + 900)
+                        line = text.rfind("\n", hit["end"], end)
+                        candidates[start] = text[start:line if line > hit["end"] else end]
+            else:
+                candidates = dict(chunks(text))
+            predictions = {}
+            for group in category.combination["groups"]:
+                members = [rules[key] for key in group["rules"] if key in rules]
+                if not members:
+                    continue
+                exact_only = all(rule.kind in EXACT for rule in members)
+                spans = [(0, text)] if exact_only else list(candidates.items())
+                coverage = "incomplete" if len(original) > len(text) or not exact_only and len(spans) > window_budget else (
+                    "targeted" if office and not exact_only else "full")
+                step = {"category": category.id, "category_name": category.name, "group": group["title"],
+                        "document_id": identifier, "document": filename or ("Тема" if identifier == "subject" else "Тело письма"),
+                        "coverage": coverage, "chars": len(original), "windows": []}
+                trace.append(step)
+                selected_spans = spans if exact_only else spans[:window_budget]
+                if not exact_only:
+                    window_budget -= len(selected_spans)
+                for start, fragment in selected_spans:
+                    end = start + len(fragment)
+                    scores, evidence, thresholds = {}, {}, {}
+                    for rule in members:
+                        if rule.id in exact:
+                            hits = exact[rule.id] if exact_only else [hit for hit in exact[rule.id]
+                                if hit["start"] < end and hit["end"] > start]
+                            scores[rule.id], thresholds[rule.id] = float(bool(hits)), 1
+                            evidence[rule.id] = hits
+                        elif rule.kind in {"ml", "horizon"}:
+                            key = (rule.id, start)
+                            if key not in predictions:
+                                predictions[key] = local_prediction(rule, fragment, category, models, settings)
+                            prediction = predictions[key]
+                            if prediction is not None:
+                                scores[rule.id] = prediction["confidence"]
+                                thresholds[rule.id] = prediction.get("threshold", rule.config.get("threshold", .5))
+                                source = "custom-" + rule.kind
+                                evidence[rule.id] = [{**_make_finding(category, rule, fragment, source,
+                                    confidence=scores[rule.id]), "start": start, "end": end,
+                                    **{k: prediction[k] for k in ("model_id", "model_sha256", "horizon_score")
+                                       if k in prediction}}]
+                    matched = {key for key, value in scores.items() if value >= thresholds[key]}
+                    if group["mode"] == "priority":
+                        state = priority_result(group, scores)
+                        matched = {key for key, threshold in ((group["leader"], group["lower"]),
+                                   (group["supporter"], group["support_threshold"])) if scores.get(key, -1) >= threshold}
+                    elif matched and (group["mode"] == "any" or len(matched) == len(members)):
+                        state = "detected" if exact_only else "confirmed"
+                    else:
+                        state = "incomplete" if len(scores) != len(members) else "negative"
+                    if state == "incomplete" or len(scores) != len(members):
+                        step["coverage"] = "incomplete"
+                    observed = (next(iter(hit for key in matched for hit in evidence.get(key, [])), None)
+                                if exact_only else None)
+                    observation = {"start": observed["start"] if observed else start,
+                                   "end": observed["end"] if observed else end, "state": state,
+                                   "excerpt": (observed.get("excerpt", "") if observed else fragment[:500])
+                                              if not exact_only or observed else "",
+                                   "first_line": text.count("\n", 0, start) + 1 if office else None,
+                                   "rules": [{"title": rule.title or rule.kind, "score": scores.get(rule.id),
+                                              "threshold": thresholds.get(rule.id)} for rule in members]}
+                    step["windows"].append(observation)
+                    accepted = [{**hit, "document_id": identifier, "filename": filename,
+                                 "detection_group": group["title"], "confirmation": state}
+                                for key in matched for hit in evidence.get(key, [])]
+                    if state in {"confirmed", "incident", "detected"}:
+                        findings.extend(accepted)
+                    elif state == "disputed":
+                        if len(disputes) < MAX_DISPUTES:
+                            disputes.append({"category": category.id, "group": group, "document_id": identifier,
+                                "start": start, "end": end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1]})
+                        else:
+                            observation["state"] = "review"
+    decided = {hit["category"] for hit in findings}
+    for dispute in disputes:
+        if dispute["category"] in decided:
+            a, b = dispute["trace"]
+            trace[a]["windows"][b]["state"] = "diagnostic"
+    return {"trace": trace, "findings": findings,
+            "disputes": [item for item in disputes if item["category"] not in decided]}
+
+
+def trial_result(job, result):
+    from policy_engine.rules import classify_direction
+    from policy_engine.risk import policy_decision
+    trial = job.payload["trial"]
+    direction = classify_direction(trial["sender"], trial["recipients"], trial["internal_domains"])
+    evaluations = [policy_decision(policy, result["findings"], direction, trial["sender"]) for policy in trial["policies"]]
+    result["decision"] = {"incident": any(matches for matches, _ in evaluations),
+                          "risk": max((hit["risk"] for matches, _ in evaluations for hit in matches), default=0),
+                          "review": review_needed(result),
+                          "policies": [detail for _, detail in evaluations]}
+    result.pop("findings", None)
+    current = locked_current(job.pk, job.token)
+    current.payload = {key: value for key, value in current.payload.items() if key not in {"parts", "references"}}
+    current.save(update_fields=["payload"])
+    finish(job.pk, job.token, result)
+
+
+def review_needed(result):
+    return any(window["state"] in {"review", "disputed"} for step in result["trace"] for window in step["windows"])
+
+
+@transaction.atomic
+def persist(job, result, *, terminal=False):
+    if not terminal:
+        locked_current(job.pk, job.token)
+    if "trial" in job.payload:
+        if not terminal:
+            trial_result(job, result)
+        return
+    source = Content.objects.get(pk=job.payload["content_id"])
+    message = Message.objects.select_for_update().filter(pk=job.payload["message_id"]).first()
+    if not message or not same_generation(message, source):
+        if not terminal:
+            finish(job.pk, job.token, {"superseded": True})
+        return
+    current = message.content
+    analysis = dict(current.analysis)
+    from app.evidence import unique_findings
+    analysis["findings"] = unique_findings([hit for hit in analysis["findings"] if not hit.get("detection_group")] + result["findings"])
+    analysis["grouped_detection"] = {"trace": result["trace"], "needs_review": review_needed(result),
+                                     "pending_llm": bool(result["disputes"])}
+    errors = [e for e in analysis.get("engine_errors", []) if e["engine"] != "grouped"]
+    partial = any(step["coverage"] == "incomplete" for step in result["trace"])
+    if partial:
+        errors.append({"engine": "grouped", "error": "incomplete_detection"})
+        message.status = "PARTIAL"
+    analysis["engine_errors"] = errors
+    content, _ = Content.objects.get_or_create(
+        normalized_sha=hashlib.sha256(("grouped:" + str(job.pk) + ":" + current.pk).encode()).hexdigest(),
+        defaults={"text": current.text, "analysis": analysis, "version": current.version})
+    message.content = content
+    message.save(update_fields=["content", "status"])
+    from policy_engine.service import request_evaluation
+    request_evaluation(message.pk, "grouped:" + str(job.pk))
+    if not terminal:
+        finish(job.pk, job.token, {"content_id": content.pk, "needs_review": review_needed(result)})
+
+
+def read_inputs(job):
+    if "trial" in job.payload:
+        return job.payload["parts"], job.payload["configuration"], job.payload.get("references", [])
+    source = Content.objects.get(pk=job.payload["content_id"])
+    message = Message.objects.select_related("content").get(pk=job.payload["message_id"])
+    if not same_generation(message, source):
+        return None
+    return [("subject", "", message.subject), *documents(source, message.pk)], source.analysis["configuration_snapshot"], source.analysis["findings"]
+
+
+def run(job):
+    inputs = read_inputs(job)
+    if inputs is None:
+        finish(job.pk, job.token, {"superseded": True})
+        return
+    parts, config, references = inputs
+    result = analyze(parts, config, references)
+    from pipeline.llm_control import active, configuration
+    options = configuration() if result["disputes"] else {}
+    llm_allowed = result["disputes"] and active(options) and (
+        "trial" not in job.payload or job.payload["trial"]["allow_llm"])
+    if llm_allowed:
+        with transaction.atomic():
+            locked_current(job.pk, job.token)
+            from pipeline.llm_control import fingerprint
+            next_job = enqueue("llm.grouped", {**job.payload, "group_job": str(job.pk),
+                               "configuration_fingerprint": fingerprint(options)}, "group-llm:" + str(job.pk), max_attempts=1)
+            if "trial" in job.payload:
+                current = locked_current(job.pk, job.token)
+                current.payload = {key: value for key, value in current.payload.items()
+                                   if key not in {"parts", "references"}}
+                current.save(update_fields=["payload"])
+            finish(job.pk, job.token, {"next_job": str(next_job.pk), "group_result": result})
+    else:
+        for dispute in result.pop("disputes"):
+            a, b = dispute["trace"]
+            step = result["trace"][a]
+            step["coverage"] = "incomplete"
+            step["windows"][b].update(state="review", llm={"status": "unavailable"})
+        persist(job, {**result, "disputes": []})
+
+
+def adjudicate(job):
+    from app.llm_analyzer import score_rules
+    from pipeline.llm_control import configuration, current_matches, fingerprint
+    from pipeline.models import WorkItem
+    result = WorkItem.objects.get(pk=job.payload["group_job"], kind__in=("neural.grouped", "analysis.grouped"), status="DONE").output["group_result"]
+    inputs = read_inputs(job)
+    if inputs is None:
+        finish(job.pk, job.token, {"superseded": True})
+        return
+    parts, config, _ = inputs
+    texts = {identifier: text for identifier, _, text in parts}
+    subject, body = texts.get("subject", ""), texts.get("body", "")
+    options = configuration()
+    buckets = {b["category"]["id"]: b for b in config["groups"] if grouped(b)}
+    from app.text_normalizer import DEFAULTS
+    from time import monotonic
+    from pipeline.config import limits
+    deadline = monotonic() + min(240, limits("llm")["soft"] - 5)
+    for index, dispute in enumerate(result.pop("disputes")):
+        a, b = dispute["trace"]
+        observation = result["trace"][a]["windows"][b]
+        observation["state"] = "review"
+        bucket = buckets[dispute["category"]]
+        category = bucket["category"]
+        group = dispute["group"]
+        current = Category.objects.filter(pk=category["id"], active=True).first()
+        frozen = {r["id"]: (r["kind"], r["config"]) for r in bucket["rules"] if r["id"] in group["rules"]}
+        live = {r.pk: (r.kind, r.config) for r in CategoryRule.objects.filter(
+            category=current, enabled=True, pk__in=group["rules"])} if current else {}
+        if (not current or live != frozen or len(live) != len(group["rules"]) or deadline - monotonic() < 2
+                or ("trial" not in job.payload and current.combination != category["combination"])
+                or fingerprint(options) != job.payload["configuration_fingerprint"] or not current_matches(options)
+                or ("trial" in job.payload and not job.payload["trial"]["allow_llm"])):
+            result["trace"][a]["coverage"] = "incomplete"
+            observation["llm"] = {"status": "unavailable"}
+            continue
+        if "trial" not in job.payload and read_inputs(job) is None:
+            finish(job.pk, job.token, {"superseded": True})
+            return
+        identifier = str(index)
+        text = texts[dispute["document_id"]]
+        context = text[max(0, dispute["start"]-200):dispute["end"]+200]
+        limit = options["max_chars"]
+        payload = subject[:limit // 8] + "\n" + context[:limit // 2] + "\n" + body
+        request_options = options | {"timeout_seconds": min(options["timeout_seconds"],
+                                                               max(2, int(deadline - monotonic())))}
+        predictions, errors = score_rules(payload, [{"id": identifier, "category": category["name"],
+            "criterion": group["llm_criterion"]}], request_options, DEFAULTS | {"enabled": False})
+        prediction = predictions.get(identifier)
+        if errors or prediction is None:
+            result["trace"][a]["coverage"] = "incomplete"
+            observation["llm"] = {"status": "unavailable"}
+            continue
+        agreed = prediction["confidence"] >= group["llm_threshold"]
+        observation["state"] = "llm_confirmed" if agreed else "llm_rejected"
+        observation["llm"] = {"status": observation["state"], "score": prediction["confidence"],
+                              "threshold": group["llm_threshold"], "model": prediction["model"],
+                              "reason": prediction.get("reason", "")}
+        if agreed:
+            result["findings"].extend({**hit, "confirmation": "llm_confirmed", "adjudication": observation["llm"]}
+                                      for hit in dispute["hits"])
+    persist(job, {**result, "disputes": []})
+
+
+def terminal_failure(job):
+    if "trial" in job.payload:
+        return
+    backup = {}
+    if job.kind == "llm.grouped":
+        from pipeline.models import WorkItem
+        backup = WorkItem.objects.filter(pk=job.payload["group_job"]).values_list("output", flat=True).first() or {}
+    result = backup.get("group_result", {"trace": [{"coverage": "incomplete", "windows": [
+        {"state": "review"}], "document": "Письмо", "group": "Группы правил"}], "findings": []})
+    for item in result.pop("disputes", []):
+        a, b = item["trace"]
+        result["trace"][a]["coverage"] = "incomplete"
+        result["trace"][a]["windows"][b].update(state="review", llm={"status": "unavailable"})
+    persist(job, {**result, "disputes": []}, terminal=True)

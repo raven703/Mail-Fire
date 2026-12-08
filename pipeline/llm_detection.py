@@ -100,7 +100,8 @@ def persist(job, source, parts, predictions, errors, *, terminal=False):
                  analysis.get("horizon_detection", {}).get("checks", [])}
         custom, _, _ = evaluate_documents(parts, config, analysis.get("ml_predictions", []),
             cached=cache, references=analysis.get("findings", []), llm_cached=predictions)
-        affected = {b["category"]["id"] for b in config.get("groups", [])
+        from pipeline.evidence import without_grouped
+        affected = {b["category"]["id"] for b in without_grouped(config).get("groups", [])
                     if any(r["kind"] == "llm" for r in b["rules"])}
         analysis["findings"] = unique_findings([f for f in analysis.get("findings", [])
             if not (f.get("category") in affected and f.get("source", "").startswith("custom-"))]

@@ -1,0 +1,34 @@
+{% extends "identity/base.html" %}
+{% load versioned_static %}
+{% block body %}
+<main class="management">
+  <header class="ui-page-header">
+    <h1>Группы правил · {{ category.name }}</h1>
+    <a class="action-button" href="{% url 'category-detail' category.pk %}?edit=1">К настройкам категории</a>
+  </header>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  <form method="post" enctype="multipart/form-data" id="rule-group-editor">
+    {% csrf_token %}
+    <input type="hidden" name="groups">
+    <p>Категория срабатывает при обнаружении в любой группе.</p>
+    {% if has_direct_llm %}<p>Для перехода на группы замените прямое правило LLM решением спорных случаев в приоритетной группе.</p>{% endif %}
+    {% if category.pk == 'pack-ru2-explosive-threat' %}<p>Большие офисные вложения проверяются точными правилами. Модели получают найденные фрагменты с контекстом.</p>{% endif %}
+    <div data-groups></div>
+    <button type="button" data-add-group>Добавить группу</button>
+    <button class="primary" name="action" value="save">Сохранить группы</button>
+    {% if perms.identity.view_originals %}
+    <fieldset>
+      <legend>Проверить черновик на письме</legend>
+      <label>Письмо из списка <select name="message"><option value="">Выберите письмо</option>{% for row in messages %}<option value="{{ row.pk }}"{% if row.pk == selected_message %} selected{% endif %}>{{ row.subject|default:'Без темы' }} · {{ row.pk }}</option>{% endfor %}</select></label>
+      <label>Идентификатор другого письма <input name="message_id" maxlength="36"></label>
+      <label>Или загрузите письмо <input name="mail" type="file" accept=".eml"></label>
+      <label><input name="allow_llm" type="checkbox"> Разрешить передачу текста пробного письма настроенной LLM при спорном результате</label>
+      <button name="action" value="trial">Запустить пробный прогон</button>
+    </fieldset>
+    {% endif %}
+  </form>
+  {{ initial_groups|json_script:"initial-rule-groups" }}
+  {{ rules|json_script:"available-group-rules" }}
+</main>
+<script src="{% versioned_static 'mice/rule_groups.js' %}" defer></script>
+{% endblock %}

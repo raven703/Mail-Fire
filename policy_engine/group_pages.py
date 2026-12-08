@@ -1,0 +1,149 @@
+"""Category group editor and a dry-run route on the existing worker queues."""
+import base64
+import json
+from uuid import uuid4
+
+from django.conf import settings
+from django.db import transaction
+from django.http import HttpResponseForbidden
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_http_methods
+
+from app.rule_groups import validate_groups
+from pipeline.evidence import configuration
+from pipeline.models import WorkItem
+from pipeline.services import enqueue, finish, locked_current
+from records.models import Audit, Category, CategoryRule, Message, Policy
+
+
+def draft_config(category, groups):
+    config = configuration()
+    bucket = next((b for b in config["groups"] if b["category"]["id"] == category.pk), None)
+    if bucket is None:
+        raise ValueError("Для прогона включите категорию и хотя бы одно правило.")
+    bucket["category"]["combination"] = {"groups": groups}
+    return {**config, "groups": [bucket]}
+
+
+def trial_settings(request):
+    return {"owner": str(request.user.pk), "allow_llm": request.POST.get("allow_llm") == "on",
+            "internal_domains": settings.MICE_INTERNAL_DOMAINS,
+            "policies": list(Policy.objects.order_by("priority", "id").values(
+                "id", "name", "enabled", "archived", "shadow", "conditions"))}
+
+
+def prepare_trial(job):
+    from pipeline.analysis import validate
+    from pipeline.grouped_detection import worker_kind
+    from pipeline.parser_client import call
+    from records.ocr_settings import configuration as ocr_configuration
+
+    config = job.payload["configuration"]
+    ocr = ocr_configuration()
+    result = call("analyze_message", json.dumps({
+        "original": job.payload["upload"], "configuration": {**config, "groups": []},
+        "ocr_enabled": ocr["enabled"], "ocr_provider": ocr["provider"],
+    }).encode())
+    parsed, rows, evidence = validate(result)
+    trial = {**job.payload["trial"], "sender": parsed["sender"], "recipients": parsed["recipients"],
+             "extraction": [{"document": row["name"], "status": row["status"]} for row in rows]}
+    parts = [["subject", "", parsed["subject"]], ["body", "", parsed["text"]]]
+    parts.extend([row["id"], row["name"], row["text"]] for row in rows)
+    with transaction.atomic():
+        current = locked_current(job.pk, job.token)
+        following = enqueue(worker_kind(config), {"configuration": config, "trial": trial,
+                            "parts": parts, "references": evidence["findings"]}, "trial:" + str(job.pk), max_attempts=1)
+        current.payload = {key: value for key, value in current.payload.items() if key != "upload"}
+        current.save(update_fields=["payload"])
+        finish(job.pk, job.token, {"next_job": str(following.pk)})
+
+
+def start_trial(request, category, groups):
+    trial, config = trial_settings(request), draft_config(category, groups)
+    trial["category_id"] = category.pk
+    upload = request.FILES.get("mail")
+    identifier = (request.POST.get("message_id") or request.POST.get("message", "")).strip()
+    if bool(upload) == bool(identifier):
+        raise ValueError("Выберите письмо или загрузите один файл.")
+    key = "category-trial:" + uuid4().hex
+    if upload:
+        if not upload.name.lower().endswith(".eml") or not 0 < upload.size <= settings.MICE_MAX_MESSAGE_BYTES:
+            raise ValueError("Выберите непустой файл .eml в пределах лимита входящих писем.")
+        return enqueue("analysis.group_trial", {"configuration": config, "trial": trial,
+                       "upload": base64.b64encode(upload.read()).decode()}, key, max_attempts=1)
+    from pipeline.grouped_detection import worker_kind
+    from pipeline.semantic_detection import documents
+    message = get_object_or_404(Message.objects.select_related("content"), pk=identifier)
+    if not message.content_id or message.status not in {"ANALYZED", "PARTIAL"}:
+        raise ValueError("У письма ещё нет сохранённого анализа.")
+    from records.models import Incident
+    incident = Incident.objects.filter(message=message).only("risk").first()
+    trial.update(sender=message.sender, recipients=message.recipients,
+                 baseline={"incident": incident is not None, "risk": incident.risk if incident else 0})
+    from records.models import Attachment
+    trial["extraction"] = [{"document": item.name, "status": item.status}
+                           for item in Attachment.objects.filter(message=message)]
+    return enqueue(worker_kind(config), {"configuration": config, "trial": trial,
+                   "parts": [("subject", "", message.subject), *documents(message.content, message.pk)],
+                   "references": message.content.analysis["findings"]}, key, max_attempts=1)
+
+
+@require_http_methods(["GET", "POST"])
+def group_editor(request, category_id):
+    if not request.user.has_perm("identity.administer"):
+        return HttpResponseForbidden("Недостаточно прав")
+    category = get_object_or_404(Category, pk=category_id, mode__in=("custom", "rules", "ml"))
+    rules = list(CategoryRule.objects.filter(category=category).order_by("priority", "pk"))
+    allowed = {rule.pk for rule in rules if rule.kind != "llm"}
+    initial = category.combination.get("groups")
+    if initial is None:
+        group = {"title": "Правила категории", "mode": category.match_mode,
+                 "rules": [r.pk for r in rules if r.pk in allowed]}
+        if category.match_mode == "priority":
+            group.update(category.combination, strong_action="incident", llm=False, llm_threshold=.75)
+        initial = [group]
+    error = ""
+    if request.method == "POST":
+        try:
+            submitted = json.loads(request.POST.get("groups", ""))
+            groups = validate_groups(submitted, allowed)
+            initial = groups
+            enabled = {r.pk for r in rules if r.enabled}
+            if enabled - {identifier for group in groups for identifier in group["rules"]}:
+                raise ValueError("Распределите все включённые правила. Для внешней LLM используйте решение спорных случаев в группе.")
+            if request.POST.get("action") == "trial":
+                if not request.user.has_perm("identity.view_originals"):
+                    return HttpResponseForbidden("Недостаточно прав")
+                trial = start_trial(request, category, groups)
+                return redirect("category-group-trial", category_id=category.pk, job_id=trial.pk)
+            with transaction.atomic():
+                category = Category.objects.select_for_update().get(pk=category.pk)
+                category.match_mode = "any"
+                category.combination = {"groups": groups}
+                category.save(update_fields=["match_mode", "combination"])
+                Audit.objects.create(actor=request.user.pk, action="category_groups_update", target=category.pk)
+            return redirect("category-groups", category_id=category.pk)
+        except (ValueError, KeyError) as exc:
+            error = str(exc)
+    return render(request, "policy_engine/group_editor.html", {
+        "category": category, "initial_groups": initial, "error": error,
+        "rules": [{"id": r.pk, "title": r.title or r.kind, "kind": r.kind, "enabled": r.enabled}
+                  for r in rules if r.pk in allowed],
+        "messages": Message.objects.filter(status__in=("ANALYZED", "PARTIAL")).only("id", "subject").order_by("-created_at")[:50]
+                    if request.user.has_perm("identity.view_originals") else (),
+        "selected_message": request.GET.get("message", ""),
+        "has_direct_llm": any(rule.kind == "llm" and rule.enabled for rule in rules),
+    }, status=400 if error else 200)
+
+
+@require_http_methods(["GET"])
+def group_trial(request, category_id, job_id):
+    if not (request.user.has_perm("identity.administer") and request.user.has_perm("identity.view_originals")):
+        return HttpResponseForbidden("Недостаточно прав")
+    job = get_object_or_404(WorkItem, pk=job_id, payload__trial__category_id=category_id,
+                           payload__trial__owner=str(request.user.pk))
+    if job.output.get("next_job"):
+        return redirect("category-group-trial", category_id=category_id, job_id=job.output["next_job"])
+    return render(request, "policy_engine/group_trial.html", {"category_id": category_id, "job": job,
+                  "output": job.output, "extraction": job.payload["trial"].get("extraction", []),
+                  "baseline": job.payload["trial"].get("baseline")})

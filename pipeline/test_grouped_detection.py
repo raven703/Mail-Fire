@@ -1,0 +1,101 @@
+from unittest.mock import patch
+
+from django.test import SimpleTestCase, TestCase
+
+from app.rule_groups import OFFICE_CATEGORY, validate_groups
+from pipeline.grouped_detection import analyze, priority_result
+
+
+class GroupedDetectionTests(SimpleTestCase):
+    def group(self, **overrides):
+        return {"title": "Models", "mode": "priority", "rules": ["h", "m"],
+                "leader": "h", "supporter": "m", "upper": .85, "lower": .55,
+                "support_threshold": .65, "strong_action": "review", "llm": True,
+                "llm_threshold": .75, "llm_criterion": "Does the evidence meet the category?",
+                **overrides}
+
+    def config(self, *groups):
+        rule_data = [("h", "horizon", {}), ("m", "ml", {}),
+                     ("e", "keywords", {"phrases": ["marker"], "match_type": "word"})]
+        return {"groups": [{"category": {"id": OFFICE_CATEGORY, "name": "Category", "base_risk": 95,
+                                       "combination": {"groups": groups}},
+                            "rules": [{"id": key, "title": key, "kind": kind, "risk": 95, "config": config}
+                                      for key, kind, config in rule_data]}], "settings": {}}
+
+    def test_strong_signal_and_optional_final_decision(self):
+        group = validate_groups([self.group()], {"h", "m"})[0]
+        self.assertEqual(priority_result(group, {"h": .2, "m": .9}), "disputed")
+        self.assertEqual(priority_result(group, {"m": .9}), "review")
+        self.assertEqual(priority_result(group, {"h": .85, "m": .8}), "confirmed")
+        self.assertEqual(priority_result(group | {"llm": False, "strong_action": "incident"},
+                                         {"h": .2, "m": .9}), "incident")
+        self.assertEqual(priority_result(group | {"llm": False, "strong_action": "diagnostic"},
+                                         {"h": .2, "m": .9}), "diagnostic")
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction")
+    def test_large_table_uses_only_candidate_windows_and_keeps_exact_finding(self, predict, _):
+        predict.side_effect = lambda rule, *args: {"confidence": {"h": .2, "m": .9}[rule.id]}
+        exact = {"title": "Exact", "mode": "any", "rules": ["e"]}
+        config = self.config(exact, self.group())
+        normal = analyze([("table", "table.xlsx", "normal row\n" * 1000)], config)
+        self.assertEqual(normal["trace"][1]["coverage"], "targeted")
+        self.assertEqual(normal["trace"][1]["windows"], [])
+        predict.assert_not_called()
+        hit = analyze([("table", "table.xlsx", "normal row\n" * 1000 + "marker")], config)
+        self.assertEqual(predict.call_count, 2)
+        self.assertEqual(hit["findings"][0]["confirmation"], "detected")
+        self.assertEqual(hit["disputes"], [])
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction")
+    def test_scores_from_different_documents_do_not_confirm_each_other(self, predict, _):
+        predict.side_effect = lambda rule, text, *a: {
+            "confidence": .95 if (rule.id, text) in {("h", "one"), ("m", "two")} else .1}
+        result = analyze([("body", "", "one"), ("attachment", "x.docx", "two")],
+                         self.config(self.group()))
+        self.assertEqual(len(result["disputes"]), 2)
+        self.assertEqual(result["findings"], [])
+
+
+class GroupedTrialTests(TestCase):
+    def test_configured_llm_can_accept_or_reject_a_dispute_without_updating_mail(self):
+        from pipeline.grouped_detection import adjudicate, run
+        from pipeline.models import WorkItem
+        from pipeline.services import claim, enqueue
+        from records.models import Category, CategoryRule, Incident, Message
+
+        group = GroupedDetectionTests().group()
+        Category.objects.create(pk=OFFICE_CATEGORY, name="Threat", mode="custom",
+                                combination={"groups": [group]})
+        for key, kind in (("h", "horizon"), ("m", "ml")):
+            CategoryRule.objects.create(pk=key, category_id=OFFICE_CATEGORY, title=key, kind=kind)
+        config = GroupedDetectionTests().config(group)
+        policy = {"id": "test", "name": "Threat", "enabled": True, "archived": False,
+                  "shadow": False, "conditions": {"categories": [OFFICE_CATEGORY]}}
+        options = {"enabled": True, "max_chars": 8000, "timeout_seconds": 30}
+        for score, expected in ((.9, True), (.1, False), (None, False)):
+            with self.subTest(score=score):
+                first = enqueue("neural.grouped", {"configuration": config,
+                    "trial": {"allow_llm": True, "sender": "", "recipients": [],
+                              "internal_domains": "", "policies": [policy]},
+                    "parts": [["body", "", "Synthetic benchmark content"]]}, f"test-trial:{score}")
+                with (patch("pipeline.grouped_detection.ml_models", return_value={}),
+                      patch("pipeline.grouped_detection.local_prediction", side_effect=lambda r, *a: {
+                          "confidence": .2 if r.id == "h" else .9}),
+                      patch("pipeline.llm_control.configuration", return_value=options),
+                      patch("pipeline.llm_control.active", return_value=True),
+                      patch("pipeline.llm_control.current_matches", return_value=True),
+                      patch("app.llm_analyzer.score_rules", return_value=(
+                          {"0": {"confidence": score, "model": "configured"}} if score is not None else {},
+                          [] if score is not None else ["llm_unavailable"]))):
+                    run(claim(first.pk, "test"))
+                    first.refresh_from_db()
+                    final = WorkItem.objects.get(pk=first.output["next_job"])
+                    adjudicate(claim(final.pk, "test"))
+                    final.refresh_from_db()
+                self.assertEqual(final.output["decision"]["incident"], expected)
+                self.assertEqual(final.output["decision"]["review"], score is None)
+                self.assertNotIn("parts", final.payload)
+        self.assertFalse(Incident.objects.exists())
+        self.assertFalse(Message.objects.exists())

@@ -11,7 +11,7 @@
           {% if processing.reason %}<p role="status" class="muted">{{ processing.reason }}</p>{% endif %}
           {% if processing.previous_evidence %}<p role="status" class="muted">Новый анализ не завершён. Ниже показаны сохранённые основания инцидента.</p>{% endif %}
         </div>
-        <div class="dlp-risk-total"><small>Сохранённый риск инцидента</small><strong class="badge {{ severity }}">{{ incident.risk }}/100</strong>{% if overview.historical %}<small>Может включать исторические основания</small>{% endif %}</div>
+        <div class="dlp-risk-total"><small>Текущий риск инцидента</small><strong class="badge {{ severity }}">{{ incident.risk }}/100</strong></div>
         <dl class="dlp-kpis"><div><dt>Политики (сохранённые)</dt><dd>{{ incident.policy_hits|length }}</dd></div><div><dt>Категории в доказательствах</dt><dd>{% if perms.identity.view_originals %}{{ overview.category_count }}{% else %}—{% endif %}</dd></div><div><dt>Уникальные находки</dt><dd>{% if perms.identity.view_originals %}{{ overview.finding_count }}{% else %}—{% endif %}</dd></div></dl>
       </div>
       {% if perms.identity.view_originals and not policy_evaluation_current and not processing.previous_evidence and overview.active %}
@@ -22,6 +22,11 @@
       {% for hit in overview.active %}{% include 'records/_incident_policy_evidence.html' with expand=forloop.first %}{% empty %}<p class="muted">Нет сохранённых действующих совпадений политик.</p>{% endfor %}
       {% if overview.historical %}<details class="dlp-disclosure"><summary>Исторические совпадения ({{ overview.historical|length }})</summary>{% for hit in overview.historical %}{% include 'records/_incident_policy_evidence.html' with expand=False %}{% endfor %}</details>{% endif %}
       {% if perms.identity.view_originals and overview.unmatched %}<details class="dlp-disclosure"><summary>Другие сохранённые доказательства ({{ overview.unmatched|length }})</summary><p class="muted">Связь с конкретной политикой не сохранена.</p>{% include 'records/_evidence.html' with findings=overview.unmatched dlp=True incident_evidence=True %}</details>{% endif %}
+      {% if risk_history %}<details class="dlp-disclosure"><summary>История оценок риска</summary>
+        {% for item in risk_history %}<p>{{ item.date|date:"d.m.Y H:i:s" }} · {{ item.risk }}/100</p>
+          {% for hit in item.reasons %}<p>{{ hit.policy }} · {{ hit.risk }}{% if perms.identity.view_originals and hit.reason %} · {{ hit.reason }}{% endif %}</p>{% endfor %}
+        {% endfor %}
+      </details>{% endif %}
       <h2 class="section-divider">Сведения о письме</h2>
       {% include 'records/_incident_mail_context.html' %}
     </div>
