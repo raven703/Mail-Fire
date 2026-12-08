@@ -1,0 +1,299 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+exec python3 - "$@" <<'PY'
+import argparse
+import copy
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+COMPONENTS = ("runtime", "nginx", "parser", "ocr", "surya", "semantic", "neural", "training")
+PROTECTED = {"db", "rabbitmq", "converter"}
+ID = re.compile(r"sha256:[0-9a-f]{64}")
+REV = re.compile(r"[0-9a-f]{12}")
+FILES = {"manifest.json", "images.tar"}
+
+def run(*args, **kwargs):
+    return subprocess.run([str(x) for x in args], check=True, **kwargs)
+
+def capture(*args):
+    return subprocess.check_output([str(x) for x in args], text=True).strip()
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def inspect(tag):
+    return json.loads(capture("docker", "image", "inspect", tag))[0]
+
+def check_rows(rows):
+    if not isinstance(rows, list) or len(rows) != len(COMPONENTS):
+        raise ValueError("Требуется полный набор восьми прикладных образов")
+    result = {}
+    for row in rows:
+        c = row["component"]
+        tag = row["tag"]
+        if (c not in COMPONENTS or c in result or
+                not re.fullmatch("mice-" + c + ":[0-9a-f]{12}", tag)
+                or not ID.fullmatch(row["id"])):
+            raise ValueError("Некорректный образ: " + str(tag))
+        result[c] = {"component": c, "tag": tag, "id": row["id"]}
+    return result
+
+def verify_image(row):
+    info = inspect(row["tag"])
+    if info["Id"] != row["id"]:
+        raise ValueError("Не совпадает ID образа: " + row["tag"])
+    if info.get("Os") != "linux" or info.get("Architecture") != "amd64":
+        raise ValueError("Требуется linux/amd64: " + row["tag"])
+    if len(info["RootFS"]["Layers"]) > 100:
+        raise ValueError("Превышен лимит слоёв: " + row["tag"])
+    if (info["Config"].get("Labels") or {}).get("mice.component") != row["component"]:
+        raise ValueError("Не совпадает компонент образа: " + row["tag"])
+
+def verify_saved(path, rows):
+    expected = {r["tag"]: r["id"] for r in rows.values()}
+    actual = {}
+    with tarfile.open(str(path), "r:") as archive:
+        manifest = json.load(archive.extractfile("manifest.json"))
+        for entry in manifest:
+            if len(entry["Layers"]) > 100:
+                raise ValueError("Превышен лимит слоёв в images.tar")
+            config = archive.extractfile(entry["Config"]).read()
+            image_id = "sha256:" + hashlib.sha256(config).hexdigest()
+            for tag in entry.get("RepoTags") or []:
+                if tag.startswith("docker.io/library/"):
+                    tag = tag[len("docker.io/library/"):]
+                elif tag.startswith("docker.io/"):
+                    tag = tag[len("docker.io/"):]
+                if tag in actual:
+                    raise ValueError("Повторяющийся тег: " + tag)
+                actual[tag] = image_id
+    if actual != expected:
+        raise ValueError("Содержимое images.tar не соответствует манифесту")
+
+def prepare(output):
+    rev = capture("git", "rev-parse", "--short=12", "HEAD")
+    if not REV.fullmatch(rev):
+        raise ValueError("Неизвестная ревизия Git")
+    source = Path(".ml-performance/main-build-" + rev + "/images.json")
+    rows = check_rows(json.loads(source.read_text()))
+    for row in rows.values():
+        verify_image(row)
+    dest = Path(output or ("MICE-update-" + rev + ".tar.gz")).resolve()
+    if dest.exists():
+        raise ValueError("Архив уже существует: " + str(dest))
+    with tempfile.TemporaryDirectory(prefix=".mice-update-", dir=str(dest.parent)) as tmp:
+        tmp = Path(tmp)
+        images = tmp / "images.tar"
+        run("docker", "save", "-o", images, *[r["tag"] for r in rows.values()])
+        verify_saved(images, rows)
+        for row in rows.values():
+            verify_image(row)
+        manifest = {"version": 1, "revision": rev, "images": list(rows.values()),
+                    "images_sha256": digest(images)}
+        (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        part = tmp / "package.tar.gz"
+        with tarfile.open(str(part), "w:gz") as archive:
+            for name in sorted(FILES):
+                archive.add(str(tmp / name), arcname=name, recursive=False)
+        # Atomic publication without overwriting an existing archive.
+        os.link(str(part), str(dest))
+    print("Архив обновления: " + str(dest))
+    print("SHA256: " + digest(dest))
+    print("Перенесите архив и update.sh на целевой хост.")
+
+def unpack(package, directory):
+    seen = set()
+    with tarfile.open(str(package), "r:gz") as archive:
+        for member in archive:
+            if member.name not in FILES or member.name in seen or not member.isfile():
+                raise ValueError("Недопустимый файл в архиве: " + member.name)
+            seen.add(member.name)
+            with archive.extractfile(member) as source, (directory / member.name).open("wb") as target:
+                shutil.copyfileobj(source, target, 1024 * 1024)
+    if seen != FILES:
+        raise ValueError("Неполный архив обновления")
+    manifest = json.loads((directory / "manifest.json").read_text())
+    if manifest["version"] != 1 or not REV.fullmatch(manifest["revision"]):
+        raise ValueError("Неподдерживаемый формат обновления")
+    rows = check_rows(manifest["images"])
+    if digest(directory / "images.tar") != manifest["images_sha256"]:
+        raise ValueError("Повреждён images.tar")
+    verify_saved(directory / "images.tar", rows)
+    return rows
+
+def compose(config=None, env=None):
+    base = ["docker", "compose", "--ansi", "never", "--project-directory", str(Path.cwd()),
+            "--env-file", str(env or ".env"), "-f", str(config or "compose.yaml")]
+    if Path("compose.override.yaml").is_file():
+        base += ["-f", "compose.override.yaml"]
+    return base
+
+def resolved(base):
+    return json.loads(capture(*base, "--profile", "*", "config", "--format", "json"))
+
+def component(image):
+    match = re.fullmatch(r"mice-([a-z]+):[0-9a-f]{12}", image)
+    return match[1] if match and match[1] in COMPONENTS else None
+
+def candidate_files(old, rows, directory):
+    # The production exporter writes Compose JSON; retain every non-image field.
+    source = Path("compose.yaml").read_text()
+    try:
+        doc = json.loads(source)
+    except ValueError:
+        # Source checkout YAML uses revision variables. Do not rewrite YAML
+        # or guess its syntax: the effective-config check below is mandatory.
+        pass
+    else:
+        for name, spec in doc["services"].items():
+            c = component(old["services"][name]["image"])
+            if c and name not in PROTECTED and component(spec.get("image", "")) == c:
+                spec["image"] = rows[c]["tag"]
+        source = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+    config = directory / "candidate.compose.yaml"
+    config.write_text(source)
+    updates = {"MICE_" + c.upper() + "_REVISION": row["tag"].rsplit(":", 1)[1]
+               for c, row in rows.items()}
+    updates["MICE_WEB_REVISION"] = updates["MICE_RUNTIME_REVISION"]
+    lines = []
+    for line in Path(".env").read_text().splitlines():
+        match = re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+        if not match or match[1] not in updates:
+            lines.append(line)
+    lines += [key + "=" + value for key, value in updates.items()]
+    env = directory / "candidate.env"
+    env.write_text("\n".join(lines) + "\n")
+    return config, env
+
+def verify_config(old, new, rows):
+    expected = copy.deepcopy(old)
+    for name, spec in expected["services"].items():
+        c = component(spec["image"])
+        if c and name not in PROTECTED:
+            spec["image"] = rows[c]["tag"]
+    if new != expected:
+        raise ValueError("Новая конфигурация меняет не только прикладные образы. Обновление запрещено.")
+
+def health(base, service):
+    run(*base, "up", "-d", "--no-deps", "--no-build", "--pull", "never",
+        "--wait", "--wait-timeout", "300", service)
+
+def apply(package, yes):
+    if not Path(".env").is_file() or not Path("compose.yaml").is_file():
+        raise ValueError("Запустите update.sh из каталога существующей установки MICE")
+    state = Path(".mice-update")
+    state.mkdir(exist_ok=True, mode=0o700)
+    with (state / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        pending = state / "in-progress"
+        if pending.exists():
+            raise ValueError("Предыдущее обновление не завершено: " + pending.read_text())
+        with tempfile.TemporaryDirectory(prefix="payload-", dir=str(state)) as tmp:
+            directory = Path(tmp).resolve()
+            rows = unpack(package, directory)
+            base = compose()
+            old = resolved(base)
+            cfg, env = candidate_files(old, rows, directory)
+            candidate = compose(cfg, env)
+            verify_config(old, resolved(candidate), rows)
+            # Do not silently overwrite an existing image tag.
+            local = set(capture("docker", "image", "ls", "--format", "{{.Repository}}:{{.Tag}}").splitlines())
+            for row in rows.values():
+                if row["tag"] in local and inspect(row["tag"])["Id"] != row["id"]:
+                    raise ValueError("Конфликт локального тега: " + row["tag"])
+            run(*base, "exec", "-T", "db", "sh", "-c",
+                'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"')
+            running = set(capture(*base, "ps", "--status", "running", "--services").splitlines())
+            if not {"db", "rabbitmq", "web", "frontend"} <= running:
+                raise ValueError("Требуется работающая установка MICE")
+            app = sorted(running - PROTECTED - {"migrate"})
+            if any(name not in old["services"] or not component(old["services"][name]["image"]) for name in app):
+                raise ValueError("Обнаружены неподдерживаемые работающие сервисы")
+            print("Обновление существующей БД, без импорта данных из WSL.")
+            print("Будут временно остановлены: " + ", ".join(app))
+            if not yes and input("Продолжить? [y/N]: ").strip().lower() not in ("y", "yes", "да"):
+                return
+            run("docker", "load", "-i", directory / "images.tar")
+            for row in rows.values():
+                verify_image(row)
+            backup = Path(tempfile.mkdtemp(prefix="backup-", dir=str(state))).resolve()
+            for name in (".env", "compose.yaml", "compose.override.yaml"):
+                if Path(name).is_file():
+                    shutil.copy2(name, str(backup / name))
+            shutil.copy2(str(cfg), str(backup / "candidate.compose.yaml"))
+            shutil.copy2(str(env), str(backup / "candidate.env"))
+            (backup / "running.json").write_text(json.dumps(app))
+            pending.write_text(str(backup) + "\n")
+            print("Резервная копия: " + str(backup), flush=True)
+            # First stop ingress, then workers and the rest of the application.
+            for name in [n for n in ("frontend", "smtp", "directory-import", "web") if n in app] + [n for n in app if n not in ("frontend", "smtp", "directory-import", "web")]:
+                run(*base, "stop", "-t", "60", name)
+            with (backup / "database.dump").open("wb") as dump:
+                run(*base, "exec", "-T", "db", "sh", "-c",
+                    'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc', stdout=dump)
+            if not (backup / "database.dump").stat().st_size:
+                raise ValueError("Пустая резервная копия")
+            with (backup / "database.dump").open("rb") as dump:
+                run(*base, "exec", "-T", "db", "pg_restore", "-f", "/dev/null", stdin=dump)
+            (backup / "database.sha256").write_text(digest(backup / "database.dump") + "\n")
+            run(*candidate, "up", "--no-deps", "--no-build", "--pull", "never",
+                "--force-recreate", "--exit-code-from", "migrate", "migrate")
+            run(*candidate, "run", "--rm", "-T", "--no-deps", "--pull", "never",
+                "--entrypoint", "python", "web", "manage.py", "migrate", "--check")
+            # Preserve the original Compose topology and dotenv settings.
+            for src, dst in ((cfg, Path("compose.yaml")), (env, Path(".env"))):
+                fd, temp = tempfile.mkstemp(prefix=".mice-config-", dir=".")
+                os.close(fd)
+                shutil.copy2(str(src), temp)
+                os.chmod(temp, 0o600)
+                os.replace(temp, str(dst))
+            verify_config(old, resolved(base), rows)
+            # Start each service in dependency order, serially on Astra.
+            waiting = set(app)
+            while waiting:
+                ready = [n for n in sorted(waiting) if not
+                         (set(old["services"][n].get("depends_on", {})) & waiting)]
+                if not ready:
+                    raise ValueError("Циклические зависимости")
+                for name in ready:
+                    health(base, name)
+                    waiting.remove(name)
+            run(*base, "exec", "-T", "web", "python", "-c",
+                "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=10).read()")
+            pending.unlink()
+            print("Обновление завершено. БД и настройки сохранены. Резервная копия: " + str(backup))
+
+def main():
+    parser = argparse.ArgumentParser(description="Офлайн-обновление прикладных образов MICE")
+    parser.add_argument("archive", nargs="?")
+    parser.add_argument("--prepare", action="store_true")
+    parser.add_argument("--output")
+    parser.add_argument("--yes", action="store_true")
+    args = parser.parse_args()
+    if args.prepare:
+        prepare(args.output)
+    elif args.archive:
+        apply(Path(args.archive).resolve(), args.yes)
+    else:
+        parser.error("Укажите архив обновления")
+try:
+    main()
+except (ValueError, KeyError, OSError, subprocess.CalledProcessError, tarfile.TarError) as error:
+    print("Ошибка обновления: " + str(error), file=sys.stderr)
+    print("Если обновление началось, проверьте .mice-update/in-progress и резервную копию. Автоматический откат БД не выполняется.", file=sys.stderr)
+    sys.exit(1)
+PY
