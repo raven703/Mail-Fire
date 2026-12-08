@@ -30,10 +30,19 @@ class OfflineBuildTests(unittest.TestCase):
             'mice.source.sha256': SOURCE_SHA, build.REVISION_LABEL: REVISION,
         }, [self.tag])
 
-    def test_local_agent_rules_do_not_block_committed_source_build(self):
-        self.assertEqual(build.blocking_source_changes('AGENTS.md\ncompose.yaml'), [])
-        self.assertEqual(build.blocking_source_changes('AGENTS.md\nstatic/mice/app.js'),
-                         ['static/mice/app.js'])
+    @patch.object(build, 'output')
+    def test_release_requires_published_clean_main(self, git):
+        git.side_effect = ['feature']
+        with self.assertRaisesRegex(SystemExit, 'require main'):
+            build.release_revision()
+        git.side_effect = ['main', '', REVISION, 'b' * 40]
+        with self.assertRaisesRegex(SystemExit, 'current GitHub main'):
+            build.release_revision()
+        git.side_effect = ['main', '', REVISION, REVISION, '?? draft.txt']
+        with self.assertRaisesRegex(SystemExit, 'clean working tree'):
+            build.release_revision()
+        git.side_effect = ['main', '', REVISION, REVISION, '']
+        self.assertEqual(build.release_revision(), REVISION)
 
     def test_nginx_recovery_accepts_matching_legacy_release_only(self):
         tag = f'mice-nginx:{REVISION[:12]}'

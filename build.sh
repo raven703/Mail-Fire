@@ -8,9 +8,9 @@ if [[ "$(git symbolic-ref --quiet --short HEAD)" != main ]]; then
     echo "Ошибка: сборка разрешена только из main." >&2
     exit 1
 fi
-if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
-    echo "Ошибка: есть незакоммиченные изменения отслеживаемых файлов." >&2
-    git status --short --untracked-files=no
+if [[ -n "$(git status --porcelain)" ]]; then
+    echo "Ошибка: есть рабочее дерево содержит незакоммиченные изменения." >&2
+    git status --short
     exit 1
 fi
 git fetch origin main

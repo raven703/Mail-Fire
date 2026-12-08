@@ -19,11 +19,6 @@ class OfflineUpdateTests(unittest.TestCase):
             {"component": c, "tag": "mice-" + c + ":123456789abc",
              "id": "sha256:" + "a" * 64} for c in NS["COMPONENTS"]])
 
-    def test_version_order(self):
-        self.assertLess(NS["version_key"]("2026.12.08.9"), NS["version_key"]("2026.12.08.10"))
-        with self.assertRaises(ValueError):
-            NS["version_key"]("2026.02.30.1")
-
     def test_incomplete_images(self):
         with self.assertRaises(ValueError):
             NS["check_rows"]([])
@@ -130,10 +125,6 @@ class OfflineUpdateTests(unittest.TestCase):
                 commands = []
                 started = []
                 def fake_capture(*args):
-                    if "exec" in args and "cat" in args:
-                        return "2026.12.08.1"
-                    if "exec" in args and "python" in args:
-                        return ""
                     if "ls" in args:
                         return ""
                     if "ps" in args:
@@ -149,8 +140,7 @@ class OfflineUpdateTests(unittest.TestCase):
                     if "--exit-code-from" in args and fail:
                         raise ValueError("migration failed")
                 with patch.dict(NS, {
-                        "unpack": lambda *args: (rows, "2026.12.08.1"), "capture": fake_capture,
-                        "image_version": lambda *args: "2026.12.08.1",
+                        "unpack": lambda *args: rows, "capture": fake_capture,
                         "resolved": fake_resolved, "run": fake_run,
                         "verify_image": lambda *args: None,
                         "database_identity": lambda *args: ("db-id", "target_postgres"),

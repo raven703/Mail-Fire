@@ -453,7 +453,11 @@ def export(args, report):
         config['services']['web']['mem_limit'] = 2 * 1024 ** 3
     environment = dict(line.split('=', 1) for line in capture(command + ['config', '--environment']).splitlines() if '=' in line)
     profiles = [x for x in environment.get('COMPOSE_PROFILES', '').split(',') if x]
-    output = Path(args.output).resolve()
+    archive_name = 'MICE-deployment.tar.gz'
+    if not args.output and (working / 'VERSION').is_file():
+        version = (working / 'VERSION').read_text(encoding='utf-8').strip()
+        archive_name = f'MICE-deployment-{version}.tar.gz'
+    output = Path(args.output or archive_name).resolve()
     export_step(report, 'Путь для архива', 'Проверьте путь --output и права на запись.')
     if output.exists():
         raise ValueError(f'Архив {output} уже существует. Укажите новый путь через --output.')
@@ -490,16 +494,10 @@ def export(args, report):
         if web is None:
             raise ValueError(f'Контейнер {web_name} не работает после обновления. Проверьте состояние web.')
         updated = mismatch.services
-    release = None
     if args.with_images:
         export_step(report, 'Сверка исходников Git с ревизиями образов web и frontend',
                     'Проверьте доступность Git, рабочее дерево и ревизии локальных образов.')
         check_source(working, config, revisions)
-        release = capture(['git', '-c', 'safe.directory=' + str(working), '-C', working, 'show', 'HEAD:VERSION']).strip()
-        actual = capture(['docker', 'exec', web['Id'], 'cat', '/app/VERSION']).strip()
-        if actual != release:
-            raise ValueError('Версия работающего Web не соответствует VERSION. Выполните build.sh и deploy.sh.')
-        print('Версия MICE: ' + release, flush=True)
     active = {d['Config']['Labels']['com.docker.compose.service'] for d in running}
     for service in active:
         for profile in config['services'][service].get('profiles', []):
@@ -579,7 +577,7 @@ def export(args, report):
         environment_file.unlink()
         export_step(report, 'Запись метаданных комплекта', 'Проверьте права на запись и свободное место.')
         private_json(stage / 'deployment.json', {
-            'version': 1, 'source_project': project, 'profiles': profiles, 'release': release,
+            'version': 1, 'source_project': project, 'profiles': profiles,
             'images': images, 'revisions': revisions, 'includes_images': args.with_images,
             'secret_keys': sorted(secret_values),
             'empty_mounts': empty_mounts,
@@ -1063,11 +1061,6 @@ def install(args):
             state['done'].append('smtp-gateways')
             save_install_state(state_path, state)
     wait_services(args.project, sorted(services))
-    if metadata.get('release'):
-        actual = capture(active_base + ['exec', '-T', 'web', 'cat', '/app/VERSION']).strip()
-        if actual != metadata['release']:
-            raise ValueError('Версия установленного Web не соответствует архиву')
-        print('Версия MICE: ' + actual, flush=True)
     state['complete'] = True
     save_install_state(state_path, state)
     print('Установка MICE завершена: все включённые сервисы готовы, migrate завершён с кодом 0.')
@@ -1164,7 +1157,7 @@ def main():
     p = commands.add_parser('export', description='Проверка и упаковка переносимого комплекта MICE.')
     p.add_argument('--container', default='mice-web-1', help='Работающий контейнер web (по умолчанию mice-web-1)')
     p.add_argument('--env', help='Путь к исходному .env (по умолчанию определяется по контейнеру)')
-    p.add_argument('--output', default='MICE-deployment.tar.gz', help='Путь для выходного архива')
+    p.add_argument('--output', help='Путь для выходного архива')
     p.add_argument('--with-images', action='store_true', help='Включить образы в архив')
     p.add_argument('--check-only', action='store_true', help='Выполнить предварительные проверки без создания архива и обновления контейнеров')
     p.add_argument('--offer-image-update', action='store_true',

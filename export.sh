@@ -7,4 +7,4 @@ if ! command -v python3 >/dev/null 2>&1; then
     exit 1
 fi
 VERSION=$(git -c safe.directory="$HERE" -C "$HERE" show HEAD:VERSION)
-    exec python3 "$HERE/scripts/deployment_bundle.py" export --with-images --offer-image-update --output "MICE-production-$VERSION.tar.gz" "$@"
+exec python3 "$HERE/scripts/deployment_bundle.py" export --with-images --offer-image-update --output "MICE-production-$VERSION.tar.gz" "$@"

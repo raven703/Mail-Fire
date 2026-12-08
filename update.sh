@@ -91,19 +91,6 @@ def verify_saved(path, rows):
     if actual != expected:
         raise ValueError("Содержимое images.tar не соответствует манифесту")
 
-def version_key(value):
-    from datetime import date
-    if not re.fullmatch(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*", value):
-        raise ValueError("Некорректная версия MICE: " + value)
-    y, m, d, n = map(int, value.split("."))
-    date(y, m, d)
-    return y, m, d, n
-
-def image_version(image):
-    return capture("docker", "run", "--rm", "--pull=never", "--network=none",
-                   "--read-only", "--cap-drop", "ALL", "--entrypoint", "cat",
-                   image, "/app/VERSION")
-
 def prepare(output):
     rev = capture("git", "rev-parse", "--short=12", "HEAD")
     if not REV.fullmatch(rev):
@@ -115,9 +102,6 @@ def prepare(output):
     for row in rows.values():
         verify_image(row)
     version = capture("git", "show", "HEAD:VERSION")
-    version_key(version)
-    if image_version(rows["runtime"]["tag"]) != version:
-        raise ValueError("Версия runtime не совпадает с VERSION")
     dest = Path(output or ("MICE-update-" + version + ".tar.gz")).resolve()
     if dest.exists():
         raise ValueError("Архив уже существует: " + str(dest))
@@ -128,7 +112,7 @@ def prepare(output):
         verify_saved(images, rows)
         for row in rows.values():
             verify_image(row)
-        manifest = {"version": 2, "release": version, "revision": rev, "images": list(rows.values()),
+        manifest = {"version": 1, "revision": rev, "images": list(rows.values()),
                     "images_sha256": digest(images)}
         (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         part = tmp / "package.tar.gz"
@@ -153,14 +137,13 @@ def unpack(package, directory):
     if seen != FILES:
         raise ValueError("Неполный архив обновления")
     manifest = json.loads((directory / "manifest.json").read_text())
-    if manifest["version"] != 2 or not REV.fullmatch(manifest["revision"]):
+    if manifest["version"] != 1 or not REV.fullmatch(manifest["revision"]):
         raise ValueError("Неподдерживаемый формат обновления")
     rows = check_rows(manifest["images"])
     if digest(directory / "images.tar") != manifest["images_sha256"]:
         raise ValueError("Повреждён images.tar")
     verify_saved(directory / "images.tar", rows)
-    version_key(manifest["release"])
-    return rows, manifest["release"]
+    return rows
 
 def compose(config=None, env=None):
     base = ["docker", "compose", "--ansi", "never", "--project-directory", str(Path.cwd()),
@@ -291,13 +274,8 @@ def apply(package, yes):
             raise ValueError("Предыдущее обновление не завершено: " + pending.read_text())
         with tempfile.TemporaryDirectory(prefix="payload-", dir=str(state)) as tmp:
             directory = Path(tmp).resolve()
-            rows, version = unpack(package, directory)
+            rows = unpack(package, directory)
             base = compose()
-            current = capture(*base, "exec", "-T", "web", "python", "-c",
-                              "from pathlib import Path; p=Path('/app/VERSION'); print(p.read_text().strip() if p.exists() else '')")
-            if current and version_key(version) < version_key(current):
-                raise ValueError("Понижение версии запрещено: " + current + " -> " + version)
-            print("Версия MICE: " + (current or "без номера") + " -> " + version)
             old = resolved(base)
             cfg, env = candidate_files(old, rows, directory)
             candidate = compose(cfg, env)
@@ -327,8 +305,6 @@ def apply(package, yes):
             run("docker", "load", "-i", directory / "images.tar")
             for row in rows.values():
                 verify_image(row)
-            if image_version(rows["runtime"]["tag"]) != version:
-                raise ValueError("Версия runtime не совпадает с архивом")
             check_migration_direction(candidate)
             backup = Path(tempfile.mkdtemp(prefix="backup-", dir=str(state))).resolve()
             for name in (".env", "compose.yaml", "compose.override.yaml"):
@@ -381,8 +357,6 @@ def apply(package, yes):
                 "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=10).read()")
             if database_identity(base, old) != db_identity:
                 raise ValueError("Контейнер или том PostgreSQL изменился")
-            if capture(*base, "exec", "-T", "web", "cat", "/app/VERSION") != version:
-                raise ValueError("Работающий Web не соответствует версии обновления")
             pending.unlink()
             print("Обновление завершено. БД и настройки сохранены. Резервная копия: " + str(backup))
 
