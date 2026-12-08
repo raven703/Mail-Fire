@@ -886,17 +886,42 @@ def wait_services(project, names, timeout=300):
 
 
 def start_services(base, project, names):
-    needed = [name for name in names
-              if service_problem(service_containers(project, name), name == 'migrate')]
-    if needed:
-        print('Запуск сервисов: ' + ', '.join(needed), flush=True)
-        try:
-            run(base + ['up', '-d', '--no-deps', '--no-recreate', '--no-build', '--pull', 'never', *needed])
-        except subprocess.CalledProcessError as error:
-            details = ['%s: %s' % (name, service_problem(service_containers(project, name), name == 'migrate')
-                                  or 'готов') for name in needed]
-            raise ValueError('Ошибка запуска (код %s):\n%s' % (error.returncode, '\n'.join(details))) from error
-    wait_services(project, names)
+    # Astra's Docker audit/scanner can fail concurrent starts with an empty
+    # daemon error. Keep installation serial on all platforms.
+    for name in names:
+        completed = name == 'migrate'
+        for attempt in range(1, 4):
+            containers = service_containers(project, name)
+            if not service_problem(containers, completed):
+                break
+            if containers and all(c['State'].get('Status') == 'running'
+                                  and not c['State'].get('Restarting') for c in containers):
+                break  # Already started; wait below, never restart for health.
+            if completed and containers and any(
+                    c['State'].get('Status') != 'created' for c in containers):
+                break  # Never automatically rerun a migration that may have executed.
+            print('Запуск сервиса %s (попытка %s/3)' % (name, attempt), flush=True)
+            try:
+                run(base + ['up', '-d', '--no-deps', '--no-recreate',
+                            '--no-build', '--pull', 'never', name])
+                break
+            except subprocess.CalledProcessError as error:
+                containers = service_containers(project, name)
+                problem = service_problem(containers, completed) or 'готов'
+                print('Ошибка запуска %s (код %s): %s' %
+                      (name, error.returncode, problem), flush=True)
+                for container in containers:
+                    state = container['State']
+                    print('Docker state %s: %s' % (container['Id'],
+                          json.dumps(state, ensure_ascii=False)), flush=True)
+                # Retry only failures before execution, not application crashes.
+                if (attempt == 3 or completed or
+                        any(c['State'].get('Status') not in ('created', 'running')
+                            for c in containers)):
+                    raise ValueError('Ошибка запуска %s (код %s): %s' %
+                                     (name, error.returncode, problem)) from error
+                time.sleep(5)
+        wait_services(project, [name])
     print('Готовы: ' + ', '.join(names), flush=True)
 
 
