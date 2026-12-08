@@ -165,8 +165,24 @@ def write_shared(base, record, path, clear_pending=False):
             "f=os.fdopen(fd,'w'); f.write(sys.stdin.read()); f.close(); "
             "os.chmod(p,0o644); os.replace(p,sys.argv[1]); "
             "os.unlink(sys.argv[2]) if len(sys.argv)>2 and os.path.exists(sys.argv[2]) else None")
-    subprocess.run([*map(str, base), "exec", "-T", "--user", "0", "web", "python", "-c", code,
-                    path, *([PENDING] if clear_pending else [])],
+    config = compose_config(base)
+    volume = config["volumes"]["resources"]["name"]
+    # Confirm the existing web container actually mounts this named volume.
+    ids = capture(*base, "ps", "-q", "web").splitlines()
+    if len(ids) != 1:
+        raise ValueError("Expected one running web container")
+    web = json.loads(capture("docker", "inspect", ids[0]))[0]
+    if not any(m["Type"] == "volume" and m["Name"] == volume
+               and m["Destination"] == "/mice-metrics" for m in web["Mounts"]):
+        raise ValueError("Web metrics volume does not match Compose")
+    capture("docker", "volume", "inspect", volume)
+    # A short-lived host-side helper writes the record, not the web process.
+    # This works even when the hardened web container has no DAC capabilities.
+    subprocess.run(["docker", "run", "--rm", "-i", "--pull=never", "--network=none",
+                    "--read-only", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE",
+                    "--security-opt", "no-new-privileges:true", "--user", "0",
+                    "-v", volume + ":/mice-metrics", "--entrypoint", "python", web["Image"],
+                    "-c", code, path, *([PENDING] if clear_pending else [])],
                    input=json.dumps(record, ensure_ascii=False) + "\n", text=True, check=True)
 
 
