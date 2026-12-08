@@ -1087,6 +1087,29 @@ def configure_production_domain(args):
         args.set.append('DJANGO_ALLOWED_HOSTS=' + production_allowed_hosts(domain))
 
 
+def configure_production_bindings(args):
+    """Choose published IPv4 addresses before preparing production .env."""
+    overrides = dict(item.split('=', 1) for item in args.set)
+    for key, label, port in (
+            ('MICE_FRONTEND_HOST', 'Web frontend', '8080'),
+            ('MICE_SMTP_PUBLISHED_HOST', 'SMTP', '12525')):
+        if key in overrides:
+            address = overrides[key]
+        elif sys.stdin.isatty():
+            if key == 'MICE_SMTP_PUBLISHED_HOST':
+                print('SMTP: restrict access to trusted senders at the network firewall.', flush=True)
+            address = input('%s bind IPv4 address (port %s; 0.0.0.0 = all interfaces, '
+                            'Enter = 127.0.0.1): ' % (label, port)).strip() or '127.0.0.1'
+        else:
+            continue  # Preserve existing noninteractive behaviour.
+        try:
+            ipaddress.IPv4Address(address)
+        except ValueError:
+            raise ValueError('%s: invalid IPv4 bind address: %s' % (key, address))
+        if key not in overrides:
+            args.set.append(key + '=' + address)
+
+
 def install_production(args):
     """One invocation; reuse the existing clean configuration-only restore."""
     directory = Path(args.directory).resolve()
@@ -1115,6 +1138,7 @@ def install_production(args):
                           OVERLAY2_SAFE_LAYER_LIMIT, 'Установка на Docker overlay2')
     prepare_temporary_storage()
     configure_production_domain(args)
+    configure_production_bindings(args)
     args.prepare = True
     install(args)
     run(['docker', 'load', '-i', directory / 'images.tar'])
