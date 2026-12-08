@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 077
-exec python3 - "$@" <<'PY'
+exec python3 /dev/fd/3 "$@" 3<<'PY'
 import argparse
 import copy
 import fcntl
@@ -220,6 +220,10 @@ def apply(package, yes):
             running = set(capture(*base, "ps", "--status", "running", "--services").splitlines())
             if not {"db", "rabbitmq", "web", "frontend"} <= running:
                 raise ValueError("Требуется работающая установка MICE")
+            if "migrate" in running:
+                raise ValueError("Миграция уже выполняется; обновление запрещено")
+            if any(component(old["services"][n]["image"]) != "runtime" for n in ("web", "migrate")):
+                raise ValueError("Неподдерживаемые образы web/migrate")
             app = sorted(running - PROTECTED - {"migrate"})
             if any(name not in old["services"] or not component(old["services"][name]["image"]) for name in app):
                 raise ValueError("Обнаружены неподдерживаемые работающие сервисы")
@@ -290,10 +294,11 @@ def main():
         apply(Path(args.archive).resolve(), args.yes)
     else:
         parser.error("Укажите архив обновления")
-try:
-    main()
-except (ValueError, KeyError, OSError, subprocess.CalledProcessError, tarfile.TarError) as error:
-    print("Ошибка обновления: " + str(error), file=sys.stderr)
-    print("Если обновление началось, проверьте .mice-update/in-progress и резервную копию. Автоматический откат БД не выполняется.", file=sys.stderr)
-    sys.exit(1)
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, KeyError, OSError, EOFError, subprocess.CalledProcessError, tarfile.TarError) as error:
+        print("Ошибка обновления: " + str(error), file=sys.stderr)
+        print("Если обновление началось, проверьте .mice-update/in-progress и резервную копию. Автоматический откат БД не выполняется.", file=sys.stderr)
+        sys.exit(1)
 PY
