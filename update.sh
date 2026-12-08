@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 COMPONENTS = ("runtime", "nginx", "parser", "ocr", "surya", "semantic", "neural", "training")
 PROTECTED = {"db", "rabbitmq", "converter"}
@@ -89,6 +90,8 @@ def prepare(output):
     if not REV.fullmatch(rev):
         raise ValueError("Неизвестная ревизия Git")
     source = Path(".ml-performance/main-build-" + rev + "/images.json")
+    if not source.is_file():
+        raise ValueError("Нет актуального манифеста сборки. Выполните ./build.sh")
     rows = check_rows(json.loads(source.read_text()))
     for row in rows.values():
         verify_image(row)
@@ -188,9 +191,67 @@ def verify_config(old, new, rows):
     if new != expected:
         raise ValueError("Новая конфигурация меняет не только прикладные образы. Обновление запрещено.")
 
+def service_states(base, service):
+    ids = capture(*base, "ps", "-a", "-q", service).splitlines()
+    if not ids:
+        return []
+    return [c["State"] for c in json.loads(capture("docker", "inspect", *ids))]
+
 def health(base, service):
-    run(*base, "up", "-d", "--no-deps", "--no-build", "--pull", "never",
-        "--wait", "--wait-timeout", "300", service)
+    print("Запуск: " + service, flush=True)
+    for attempt in range(3):
+        try:
+            run(*base, "up", "-d", "--no-deps", "--no-build", "--pull", "never", service)
+            break
+        except subprocess.CalledProcessError:
+            states = service_states(base, service)
+            # Retry a daemon failure only before application execution.
+            if attempt == 2 or not states or any(s["Status"] != "created" for s in states):
+                raise
+            time.sleep(5)
+    deadline = time.monotonic() + 300
+    while True:
+        states = service_states(base, service)
+        if states and all(s["Status"] == "running" and not s.get("Restarting")
+                          and s.get("Health", {}).get("Status", "healthy") == "healthy"
+                          for s in states):
+            return
+        if any(s["Status"] in ("dead", "exited", "restarting")
+               or s.get("OOMKilled")
+               or s.get("Health", {}).get("Status") == "unhealthy" for s in states):
+            raise ValueError("Ошибка запуска " + service + ": " + json.dumps(states))
+        if time.monotonic() >= deadline:
+            raise ValueError("Таймаут готовности " + service + ": " + json.dumps(states))
+        time.sleep(2)
+
+def database_identity(base, config):
+    ids = capture(*base, "ps", "-q", "db").splitlines()
+    if len(ids) != 1:
+        raise ValueError("Ожидался один работающий контейнер PostgreSQL")
+    db = json.loads(capture("docker", "inspect", ids[0]))[0]
+    expected = config["volumes"]["postgres"]["name"]
+    mounts = [m for m in db["Mounts"] if m["Destination"] == "/var/lib/postgresql/data"]
+    if len(mounts) != 1 or mounts[0]["Type"] != "volume" or mounts[0]["Name"] != expected:
+        raise ValueError("Том PostgreSQL не соответствует целевой конфигурации")
+    return (db["Id"], expected)
+
+def check_migration_direction(base):
+    # Reject known schema downgrades before stopping the live application.
+    code = (
+        "from django.db import connection; "
+        "from django.db.migrations.executor import MigrationExecutor; "
+        "e=MigrationExecutor(connection); "
+        "known=set(e.loader.disk_migrations); "
+        "known.update(x for m in e.loader.disk_migrations.values() for x in m.replaces); "
+        "unknown=set(e.loader.applied_migrations)-known; "
+        "assert not unknown, 'Unknown applied migrations: '+repr(sorted(unknown)); "
+        "assert not any(back for _,back in e.migration_plan(e.loader.graph.leaf_nodes())), "
+        "'Backward migrations are not supported'"
+    )
+    run(*base, "run", "--rm", "-T", "--no-deps", "--pull", "never",
+        "--entrypoint", "python", "web", "manage.py", "shell", "-c", code)
+    run(*base, "run", "--rm", "-T", "--no-deps", "--pull", "never",
+        "--entrypoint", "python", "web", "manage.py", "migrate", "--plan")
 
 def apply(package, yes):
     if not Path(".env").is_file() or not Path("compose.yaml").is_file():
@@ -224,6 +285,7 @@ def apply(package, yes):
                 raise ValueError("Миграция уже выполняется; обновление запрещено")
             if any(component(old["services"][n]["image"]) != "runtime" for n in ("web", "migrate")):
                 raise ValueError("Неподдерживаемые образы web/migrate")
+            db_identity = database_identity(base, old)
             app = sorted(running - PROTECTED - {"migrate"})
             if any(name not in old["services"] or not component(old["services"][name]["image"]) for name in app):
                 raise ValueError("Обнаружены неподдерживаемые работающие сервисы")
@@ -234,6 +296,7 @@ def apply(package, yes):
             run("docker", "load", "-i", directory / "images.tar")
             for row in rows.values():
                 verify_image(row)
+            check_migration_direction(candidate)
             backup = Path(tempfile.mkdtemp(prefix="backup-", dir=str(state))).resolve()
             for name in (".env", "compose.yaml", "compose.override.yaml"):
                 if Path(name).is_file():
@@ -241,6 +304,7 @@ def apply(package, yes):
             shutil.copy2(str(cfg), str(backup / "candidate.compose.yaml"))
             shutil.copy2(str(env), str(backup / "candidate.env"))
             (backup / "running.json").write_text(json.dumps(app))
+            (backup / "database-identity.json").write_text(json.dumps(db_identity))
             pending.write_text(str(backup) + "\n")
             print("Резервная копия: " + str(backup), flush=True)
             # First stop ingress, then workers and the rest of the application.
@@ -260,12 +324,16 @@ def apply(package, yes):
                 "--entrypoint", "python", "web", "manage.py", "migrate", "--check")
             # Preserve the original Compose topology and dotenv settings.
             for src, dst in ((cfg, Path("compose.yaml")), (env, Path(".env"))):
+                if src.read_bytes() == dst.read_bytes():
+                    continue
                 fd, temp = tempfile.mkstemp(prefix=".mice-config-", dir=".")
                 os.close(fd)
                 shutil.copy2(str(src), temp)
                 os.chmod(temp, 0o600)
                 os.replace(temp, str(dst))
             verify_config(old, resolved(base), rows)
+            if database_identity(base, old) != db_identity:
+                raise ValueError("Контейнер или том PostgreSQL изменился")
             # Start each service in dependency order, serially on Astra.
             waiting = set(app)
             while waiting:
@@ -278,6 +346,8 @@ def apply(package, yes):
                     waiting.remove(name)
             run(*base, "exec", "-T", "web", "python", "-c",
                 "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=10).read()")
+            if database_identity(base, old) != db_identity:
+                raise ValueError("Контейнер или том PostgreSQL изменился")
             pending.unlink()
             print("Обновление завершено. БД и настройки сохранены. Резервная копия: " + str(backup))
 
