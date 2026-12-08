@@ -526,7 +526,7 @@ def export(args, report):
         (stage / 'scripts').mkdir()
         for filename in ('deployment_bundle.py', 'deployment_database.py'):
             shutil.copy2(HERE / 'scripts' / filename, stage / 'scripts' / filename)
-        for filename in ('install-deployment.sh', 'install.sh', 'transfer-install') if args.with_images else ('install-deployment.sh',):
+        for filename in ('install-deployment.sh', 'install.sh', 'transfer-install', 'update.sh') if args.with_images else ('install-deployment.sh',):
             shutil.copy2(HERE / filename, stage / filename)
         documentation = 'PRODUCTION-TRANSFER.md' if args.with_images else 'DEPLOYMENT-TRANSFER.md'
         shutil.copy2(HERE / 'docs' / documentation, stage / 'README.md')
