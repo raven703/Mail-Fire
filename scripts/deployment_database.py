@@ -22,6 +22,7 @@ from django.core.management.color import no_style
 from django.db import connection, transaction
 from django.utils import timezone
 from records import models as m
+from records.model_artifacts import repair_missing_artifacts
 from identity.models import User
 from records.detection_settings import apply_settings, export_settings, parse
 
@@ -105,8 +106,13 @@ def export(directory, production=False):
                     if label == 'records.mlmodel':
                         row.dataset_id = None  # Training corpora are deliberately not transferred.
                         actual = hashlib.sha256(bytes(row.artifact)).hexdigest()
-                        if row.metrics.get('artifact_sha256', actual) != actual:
-                            raise ValueError('Model checksum mismatch: ' + str(row.pk))
+                        if (row.metrics.get('artifact_sha256', actual) != actual
+                                or row.artifact_sha256 != actual
+                                or row.artifact_size != len(row.artifact)):
+                            raise ValueError('Model checksum or size mismatch: ' + str(row.pk))
+                        if not m.InferenceArtifact.objects.filter(pk=actual).exists():
+                            raise ValueError('Missing model artifact: ' + str(row.pk)
+                                             + '; run repair_model_artifacts before export')
                     if label == 'pipeline.periodicschedule':
                         row.next_due = timezone.now()  # No inherited scheduler backlog.
                     if label == 'records.blob':
@@ -168,6 +174,12 @@ def restore(directory, production=False):
         for label in ('records.category', 'records.mlmodel', 'records.categoryrule',
                       'records.policy', 'records.setting'):
             load_rows(directory, label)
+        # Fixture deserialization bypasses MLModel.save(). Rebuild the derived
+        # immutable store after the final publication restore, in this transaction.
+        repair_missing_artifacts()
+        expected_artifacts = set(m.MLModel.objects.values_list('artifact_sha256', flat=True))
+        if set(m.InferenceArtifact.objects.values_list('pk', flat=True)) != expected_artifacts:
+            raise ValueError('Restored model artifact identities do not match publication')
         reset_models = [apps.get_model(label) for label in order]
         with connection.cursor() as cursor:
             for sql in connection.ops.sequence_reset_sql(no_style(), reset_models):
@@ -196,8 +208,8 @@ def restore(directory, production=False):
             if actual != count:
                 raise ValueError('Restored row count mismatch: ' + label)
         for label in FORBIDDEN:
-            # Only a NEW installation audit entry is produced by the native importer.
-            if label != 'records.audit' and apps.get_model(label).objects.exists():
+            # Only new audit entries and verified derived model artifacts are allowed.
+            if label not in ('records.audit', 'records.inferenceartifact') and apps.get_model(label).objects.exists():
                 raise ValueError('Unexpected operational data: ' + label)
     print('Configuration, references and model publication restored; operational DB is clean.')
 
