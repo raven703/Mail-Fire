@@ -6,16 +6,82 @@ cd "$(dirname "$(readlink -f "$0")")"
 MANIFEST=".ml-performance/stable-seeds.json"
 REV=$(git rev-parse --short=12 HEAD)
 
-if [[ ! -f "$MANIFEST" ]]; then
-    echo "Ошибка: отсутствует манифест стабильных баз."
-    exit 1
-fi
-
 if [[ $# -gt 0 ]]; then
     COMPONENTS=("$@")
 else
     COMPONENTS=(runtime nginx parser ocr surya semantic neural training)
 fi
+
+# Recover only from explicitly designated local dependency seeds.
+# Reuse the same provenance and layer/lock checks as the offline builder.
+python3 - "$MANIFEST" "${COMPONENTS[@]}" <<'PY'
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from scripts import build_offline_images as builder
+
+path = Path(sys.argv[1])
+requested = list(dict.fromkeys(sys.argv[2:]))
+unknown = set(requested) - set(builder.COMPONENTS)
+if unknown:
+    sys.exit("Неизвестные компоненты: " + ", ".join(sorted(unknown)))
+
+try:
+    rows = json.loads(path.read_text()) if path.exists() else []
+    if not isinstance(rows, list) or any(
+            not isinstance(row, dict) or row.get("component") not in builder.COMPONENTS
+            or not isinstance(row.get("seed"), str)
+            or not builder.IMAGE_ID.fullmatch(row["seed"]) for row in rows):
+        raise ValueError("Некорректный манифест стабильных баз: " + str(path))
+    known = {row["component"]: row for row in rows}
+    if len(known) != len(rows):
+        raise ValueError("Повторяющиеся компоненты в манифесте: " + str(path))
+    missing = [component for component in requested if component not in known]
+    if missing:
+        print("Восстановление манифеста стабильных баз...", flush=True)
+        catalog = {row["image"]: row["id"] for row in json.loads(
+            (builder.ROOT / "docs/security-ubuntu26-images.json").read_text())}
+        revision = builder.output("git", "rev-parse", "HEAD")
+        # Existing pinned IDs are never silently replaced.
+        for component in missing:
+            problems = []
+            for tag in ("protected", "verified-layer-prefix"):
+                reference = "mice-offline-seed/{}:{}".format(component, tag)
+                try:
+                    seed = builder.inspect_image(reference)
+                    builder.validate_seed(component, seed,
+                                          builder.pr50_seed(component, catalog), revision)
+                    if seed.get("Os") != "linux" or seed.get("Architecture") != "amd64":
+                        raise ValueError("Требуется linux/amd64")
+                except (ValueError, subprocess.CalledProcessError) as error:
+                    problems.append("{}: {}".format(reference, error))
+                    continue
+                rows.append({"component": component, "seed": seed["Id"]})
+                print("  {}: OK ({})".format(component, reference), flush=True)
+                break
+            else:
+                raise ValueError("Нет проверенной локальной базы для {}:\n{}".format(
+                    component, "\n".join(problems)))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", dir=str(path.parent),
+                                             prefix=".stable-seeds-", delete=False) as stream:
+                temporary = Path(stream.name)
+                json.dump(rows, stream, indent=2)
+                stream.write("\n")
+            os.replace(str(temporary), str(path))
+        finally:
+            if temporary is not None and temporary.exists():
+                temporary.unlink()
+        print("Манифест сохранён: " + str(path), flush=True)
+except (ValueError, OSError, KeyError) as error:
+    sys.exit("Ошибка: " + str(error))
+PY
 
 BASES=()
 
