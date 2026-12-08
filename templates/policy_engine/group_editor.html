@@ -1,6 +1,7 @@
 {% extends "identity/base.html" %}
 {% load versioned_static %}
 {% block body %}
+<link rel="stylesheet" href="{% versioned_static 'mice/rule_groups.css' %}">
 <main class="management">
   <header class="ui-page-header">
     <h1>Группы правил · {{ category.name }}</h1>
@@ -10,12 +11,17 @@
   <form method="post" enctype="multipart/form-data" id="rule-group-editor">
     {% csrf_token %}
     <input type="hidden" name="groups">
+    <p>Перетаскивайте карточки за ручку ⠿. Правила можно переносить между группами, а группы — переставлять или объединять.</p>
     <p>Категория срабатывает при обнаружении в любой группе.</p>
     {% if has_direct_llm %}<p>Для перехода на группы замените прямое правило LLM решением спорных случаев в приоритетной группе.</p>{% endif %}
     {% if category.pk == 'pack-ru2-explosive-threat' %}<p>Большие офисные вложения проверяются точными правилами. Модели получают найденные фрагменты с контекстом.</p>{% endif %}
+    <div class="group-board-actions">
+      <button type="button" data-add-group>Добавить группу</button>
+      <button class="primary" name="action" value="save">Сохранить группы</button>
+      <span data-group-status role="status"></span>
+    </div>
+    <section class="group-board-card group-merge-panel" data-group-merge hidden></section>
     <div data-groups></div>
-    <button type="button" data-add-group>Добавить группу</button>
-    <button class="primary" name="action" value="save">Сохранить группы</button>
     {% if perms.identity.view_originals %}
     <fieldset>
       <legend>Проверить черновик на письме</legend>
