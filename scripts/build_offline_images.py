@@ -53,7 +53,7 @@ def recipe_for(component):
 
 
 def application_inputs(context):
-    return [*SOURCE_DIRS, 'manage.py', 'pyproject.toml',
+    return [*SOURCE_DIRS, 'manage.py', 'pyproject.toml', 'VERSION',
             *sorted(p.name for p in context.glob('requirements.*.lock'))]
 
 
@@ -257,18 +257,22 @@ def main():
         parser.exit(1, f'{error}\n')
 
 
-def blocking_source_changes(dirty):
-    # Local deployment settings and agent instructions are not COPY inputs.
-    return [name for name in dirty.splitlines() if name not in ('compose.yaml', 'AGENTS.md')]
+def release_revision():
+    if output('git', 'rev-parse', '--abbrev-ref', 'HEAD') != 'main':
+        raise SystemExit('Release builds require main')
+    output('git', 'fetch', 'origin', 'main')
+    revision = output('git', 'rev-parse', 'HEAD')
+    if revision != output('git', 'rev-parse', 'FETCH_HEAD'):
+        raise SystemExit('Release builds require current GitHub main')
+    if output('git', 'status', '--porcelain'):
+        raise SystemExit('Release builds require a clean working tree')
+    return revision
 
 
 def build(args, bases):
+    revision = release_revision()
     destination = args.output.resolve()
     destination.mkdir(parents=True, exist_ok=True)
-    revision = output('git', 'rev-parse', 'HEAD')
-    dirty = output('git', 'diff', 'HEAD', '--name-only')
-    if blocking_source_changes(dirty):
-        raise SystemExit('Commit tracked source changes before building revision-labelled images')
     # Validate every seed before starting any build.
     seeds = {}
     catalog = {row['image']: row['id'] for row in

@@ -170,7 +170,7 @@ def check_source(working, config, revisions):
     for service, paths in (
         ('web', ['app', 'mice', 'identity', 'records', 'pipeline', 'policy_engine',
                  'templates', 'static', 'config', 'manage.py', 'pyproject.toml',
-                 'scripts/native_resource_probe.sh']),
+                 'scripts/native_resource_probe.sh', 'VERSION']),
         ('frontend', ['static', 'config/nginx.django.conf']),
     ):
         tag = config['services'][service]['image']
@@ -453,7 +453,11 @@ def export(args, report):
         config['services']['web']['mem_limit'] = 2 * 1024 ** 3
     environment = dict(line.split('=', 1) for line in capture(command + ['config', '--environment']).splitlines() if '=' in line)
     profiles = [x for x in environment.get('COMPOSE_PROFILES', '').split(',') if x]
-    output = Path(args.output).resolve()
+    archive_name = 'MICE-deployment.tar.gz'
+    if not args.output and (working / 'VERSION').is_file():
+        version = (working / 'VERSION').read_text(encoding='utf-8').strip()
+        archive_name = f'MICE-deployment-{version}.tar.gz'
+    output = Path(args.output or archive_name).resolve()
     export_step(report, 'Путь для архива', 'Проверьте путь --output и права на запись.')
     if output.exists():
         raise ValueError(f'Архив {output} уже существует. Укажите новый путь через --output.')
@@ -1153,7 +1157,7 @@ def main():
     p = commands.add_parser('export', description='Проверка и упаковка переносимого комплекта MICE.')
     p.add_argument('--container', default='mice-web-1', help='Работающий контейнер web (по умолчанию mice-web-1)')
     p.add_argument('--env', help='Путь к исходному .env (по умолчанию определяется по контейнеру)')
-    p.add_argument('--output', default='MICE-deployment.tar.gz', help='Путь для выходного архива')
+    p.add_argument('--output', help='Путь для выходного архива')
     p.add_argument('--with-images', action='store_true', help='Включить образы в архив')
     p.add_argument('--check-only', action='store_true', help='Выполнить предварительные проверки без создания архива и обновления контейнеров')
     p.add_argument('--offer-image-update', action='store_true',

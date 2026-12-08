@@ -30,6 +30,7 @@ START=$SECONDS
 echo "========================================"
 echo "Развёртывание MICE"
 echo "Git: $REV"
+echo "Версия MICE: $(git show HEAD:VERSION)"
 echo "========================================"
 
 if [[ ! -f "$MANIFEST" ]]; then
@@ -182,6 +183,7 @@ fi
 
 if [[ $NEEDS_MIGRATION -eq 0 && ${#SERVICES[@]} -eq 0 ]] && \
    cmp -s .env "$BACKUP/candidate.env"; then
+    [[ "$(docker compose exec -T web cat /app/VERSION)" == "$(git show HEAD:VERSION)" ]] || { echo "Версия Web не соответствует VERSION" >&2; exit 1; }
     echo "MICE уже использует актуальные образы."
     exit 0
 fi
@@ -279,6 +281,14 @@ if [[ $NEEDS_MIGRATION -eq 0 ]]; then
     docker compose up \
         --no-deps --no-build --pull never \
         --exit-code-from migrate migrate
+fi
+
+echo "Проверка версии работающего Web..."
+EXPECTED_VERSION=$(git show HEAD:VERSION)
+ACTUAL_VERSION=$(docker compose exec -T web cat /app/VERSION)
+if [[ "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]]; then
+    echo "Ошибка: Web $ACTUAL_VERSION, ожидалась версия $EXPECTED_VERSION" >&2
+    exit 1
 fi
 
 echo "Проверка API..."

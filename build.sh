@@ -3,6 +3,23 @@ set -Eeuo pipefail
 
 cd "$(dirname "$(readlink -f "$0")")"
 
+# Release builds are allowed only from the current published main.
+if [[ "$(git symbolic-ref --quiet --short HEAD)" != main ]]; then
+    echo "Ошибка: сборка разрешена только из main." >&2
+    exit 1
+fi
+if [[ -n "$(git status --porcelain)" ]]; then
+    echo "Ошибка: есть рабочее дерево содержит незакоммиченные изменения." >&2
+    git status --short
+    exit 1
+fi
+git fetch origin main
+if [[ "$(git rev-parse HEAD)" != "$(git rev-parse FETCH_HEAD)" ]]; then
+    echo "Ошибка: HEAD не совпадает с GitHub main. Сначала синхронизируйте код." >&2
+    exit 1
+fi
+echo "Версия MICE: $(git show HEAD:VERSION)"
+
 MANIFEST=".ml-performance/stable-seeds.json"
 REV=$(git rev-parse --short=12 HEAD)
 

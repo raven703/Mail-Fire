@@ -9,7 +9,7 @@ USER root
 # Remove obsolete source files too, without touching .venv or model directories.
 RUN rm -rf /app/app /app/mice /app/identity /app/records /app/pipeline \
     /app/policy_engine /app/templates /app/static /app/config /app/scripts \
-    /app/manage.py /app/pyproject.toml /app/requirements.*.lock /app/.mice-build-revision
+    /app/manage.py /app/pyproject.toml /app/requirements.*.lock /app/.mice-build-revision /app/VERSION
 # The source-only builder stages the committed application and revision marker.
 COPY .mice-source/app/ /app/
 COPY scripts/native_resource_probe.sh /run/mice-resource-probe.sh

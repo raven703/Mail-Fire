@@ -101,7 +101,8 @@ def prepare(output):
     rows = check_rows(json.loads(source.read_text()))
     for row in rows.values():
         verify_image(row)
-    dest = Path(output or ("MICE-update-" + rev + ".tar.gz")).resolve()
+    version = capture("git", "show", "HEAD:VERSION")
+    dest = Path(output or ("MICE-update-" + version + ".tar.gz")).resolve()
     if dest.exists():
         raise ValueError("Архив уже существует: " + str(dest))
     with tempfile.TemporaryDirectory(prefix=".mice-update-", dir=str(dest.parent)) as tmp:

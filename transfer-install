@@ -7,7 +7,8 @@ ACTION="${1:-help}"
 if (($#)); then shift; fi
 case "$ACTION" in
   export)
-    exec python3 "$HERE/scripts/deployment_bundle.py" export --with-images --output MICE-production.tar.gz "$@"
+    VERSION=$(git -c safe.directory="$HERE" -C "$HERE" show HEAD:VERSION)
+    exec python3 "$HERE/scripts/deployment_bundle.py" export --with-images --output "MICE-production-$VERSION.tar.gz" "$@"
     ;;
   install)
     exec bash "$HERE/install.sh" "$@"
