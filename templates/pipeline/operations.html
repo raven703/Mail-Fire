@@ -10,6 +10,30 @@
   </nav>
   {% if messages %}{% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}{% endif %}
   <div id="monitor-live"{% if tab == 'queues' or tab == 'resources' %} hx-get="?tab={{ tab }}" hx-trigger="every 30s" hx-target="this" hx-select="#monitor-live" hx-swap="outerHTML"{% endif %}>
+    <section aria-labelledby="release-heading">
+      <header><h2 id="release-heading">Версия системы</h2></header>
+      {% if release_status.version %}
+        <h3>MICE {{ release_status.version }}</h3>
+        <p>Git-ревизия релиза: <code>{{ release_status.revision }}</code> · Web: <code>{{ release_status.runtime_revision|default:'неизвестна' }}</code></p>
+        {% if release_status.state == 'verified' %}
+        <p>Релиз подтверждён при последней проверке Docker.</p>
+        {% else %}
+        <p class="warning" role="status">Web или компоненты не соответствуют последнему подтверждённому релизу.</p>
+        {% endif %}
+        <p class="muted">Последняя проверка: {{ release_status.verified_at|default:'неизвестно' }}. Состояние компонентов — снимок на момент проверки, не непрерывный мониторинг Docker.</p>
+        <details><summary>Компоненты релиза</summary>
+          <table><thead><tr><th>Компонент</th><th>Образ</th><th>Сервисы</th><th>Результат проверки</th></tr></thead><tbody>
+          {% for item in release_status.components %}
+          <tr><td>{{ item.name }}</td><td><code>{{ item.tag }}</code></td><td>{{ item.count }}</td><td>{% if item.status == 'match' %}Соответствует релизу{% elif item.status == 'disabled' %}Не включён{% else %}Не соответствует{% endif %}</td></tr>
+          {% endfor %}
+          </tbody></table>
+        </details>
+      {% else %}
+        <p>Версия установки не зарегистрирована.</p>
+        <p>Ревизия Web: <code>{{ release_status.runtime_revision|default:'неизвестна' }}</code></p>
+        <p class="muted">Для регистрации выполните штатное развёртывание или обновление с манифестом релиза.</p>
+      {% endif %}
+    </section>
     {% if monitor.parser_degradation.total %}
     <section aria-label="Деградация parser">
       <h2>Деградация parser: {{ monitor.parser_degradation.total }} заданий</h2>
