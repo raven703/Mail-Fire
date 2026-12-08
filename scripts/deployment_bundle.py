@@ -15,6 +15,11 @@ import tempfile
 import sys
 import time
 
+try:
+    from . import release_version
+except ImportError:
+    import release_version
+
 HERE = Path(__file__).resolve().parents[1]
 CORE_SECRETS = ('DJANGO_SECRET_KEY', 'MICE_DB_PASSWORD', 'MICE_RABBIT_PASSWORD', 'ADMIN_PASSWORD')
 LANDLOCK_ENV = 'MICE_LANDLOCK_ALLOW_FALLBACK'
@@ -490,10 +495,24 @@ def export(args, report):
         if web is None:
             raise ValueError(f'Контейнер {web_name} не работает после обновления. Проверьте состояние web.')
         updated = mismatch.services
+    release = None
     if args.with_images:
         export_step(report, 'Сверка исходников Git с ревизиями образов web и frontend',
                     'Проверьте доступность Git, рабочее дерево и ревизии локальных образов.')
         check_source(working, config, revisions)
+        head = capture(['git', '-c', 'safe.directory=' + str(working), '-C', working, 'rev-parse', 'HEAD']).strip()
+        release = release_version.require_complete(release_version.read(
+            working / '.ml-performance' / ('main-build-' + head[:12]) / 'release.json'))
+        if release['revision'] != head:
+            raise ValueError('Манифест релиза не соответствует HEAD')
+        release_version.verify_config(release, config)
+        installed = release_version.installed(command)
+        if not installed or installed['release'] != release['release'] or installed['revision'] != head or installed['images'] != release['images']:
+            raise ValueError('Релиз не подтверждён: выполните ./deploy.sh перед экспортом')
+        services = release_version.inspect_services(command, release, release_version.compose_config(command))
+        if any(row['status'] != 'match' for row in services):
+            raise ValueError('Не все включённые сервисы соответствуют релизу')
+        print('Версия MICE: ' + release['release'], flush=True)
     active = {d['Config']['Labels']['com.docker.compose.service'] for d in running}
     for service in active:
         for profile in config['services'][service].get('profiles', []):
@@ -524,7 +543,7 @@ def export(args, report):
     with tempfile.TemporaryDirectory(prefix='.mice-deployment-', dir=output.parent) as temp:
         stage = Path(temp)
         (stage / 'scripts').mkdir()
-        for filename in ('deployment_bundle.py', 'deployment_database.py'):
+        for filename in ('deployment_bundle.py', 'deployment_database.py', 'release_version.py'):
             shutil.copy2(HERE / 'scripts' / filename, stage / 'scripts' / filename)
         for filename in ('install-deployment.sh', 'install.sh', 'transfer-install', 'update.sh') if args.with_images else ('install-deployment.sh',):
             shutil.copy2(HERE / filename, stage / filename)
@@ -574,6 +593,7 @@ def export(args, report):
         export_step(report, 'Запись метаданных комплекта', 'Проверьте права на запись и свободное место.')
         private_json(stage / 'deployment.json', {
             'version': 1, 'source_project': project, 'profiles': profiles,
+            'release': release,
             'images': images, 'revisions': revisions, 'includes_images': args.with_images,
             'secret_keys': sorted(secret_values),
             'empty_mounts': empty_mounts,
@@ -1057,6 +1077,8 @@ def install(args):
             state['done'].append('smtp-gateways')
             save_install_state(state_path, state)
     wait_services(args.project, sorted(services))
+    if metadata.get('release'):
+        release_version.publish(active_base, metadata['release'])
     state['complete'] = True
     save_install_state(state_path, state)
     print('Установка MICE завершена: все включённые сервисы готовы, migrate завершён с кодом 0.')
