@@ -15,7 +15,7 @@ import threading
 import time
 
 logger = logging.getLogger(__name__)
-MAX_ARTIFACT = 600 * 1024 * 1024
+from app.model_limits import MAX_ARTIFACT
 
 
 class ModelArtifactMissing(ValueError):
