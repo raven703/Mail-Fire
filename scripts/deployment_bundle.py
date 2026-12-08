@@ -18,7 +18,10 @@ import time
 try:
     from . import release_version
 except ImportError:
-    import release_version
+    try:
+        from scripts import release_version
+    except ImportError:
+        import release_version
 
 HERE = Path(__file__).resolve().parents[1]
 CORE_SECRETS = ('DJANGO_SECRET_KEY', 'MICE_DB_PASSWORD', 'MICE_RABBIT_PASSWORD', 'ADMIN_PASSWORD')
@@ -507,6 +510,8 @@ def export(args, report):
             raise ValueError('Манифест релиза не соответствует HEAD')
         release_version.verify_config(release, config)
         installed = release_version.installed(command)
+        if release_version.read_shared(command, release_version.PENDING):
+            raise ValueError('Развёртывание релиза не завершено: выполните ./deploy.sh')
         if not installed or installed['release'] != release['release'] or installed['revision'] != head or installed['images'] != release['images']:
             raise ValueError('Релиз не подтверждён: выполните ./deploy.sh перед экспортом')
         services = release_version.inspect_services(command, release, release_version.compose_config(command))
