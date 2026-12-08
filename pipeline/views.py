@@ -5,6 +5,7 @@ from django.shortcuts import redirect, render
 from uuid import UUID
 from django.views.decorators.http import require_GET, require_POST
 
+from pipeline.release_status import release_status
 from pipeline.config import TECHNICAL_RETENTION_KIND
 from pipeline.models import WorkItem
 from pipeline.monitoring import database_snapshot, flow_snapshot, flow_summary, snapshot, stage_snapshot
@@ -44,7 +45,8 @@ def operations(request):
     if tab not in dict(TABS):
         tab = "queues"
     admin = request.user.has_perm("identity.administer")
-    context = {"tab": tab, "tabs": TABS, "can_administer": admin}
+    context = {"tab": tab, "tabs": TABS, "can_administer": admin,
+               "release_status": release_status()}
     if tab == "queues":
         context.update(monitor=snapshot(), stages=stage_snapshot())
     elif tab == "flow":
