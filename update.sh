@@ -23,6 +23,12 @@ ID = re.compile(r"sha256:[0-9a-f]{64}")
 REV = re.compile(r"[0-9a-f]{12}")
 FILES = {"manifest.json", "images.tar"}
 
+# Embedded copy of the shared release helper keeps update.sh self-contained on old hosts.
+# tests/test_release_version.py checks that this copy matches the repository helper.
+import types
+release_version = types.ModuleType("release_version")
+exec(compile("\"\"\"Calendar release manifests and verified installation records (Python 3.7+).\"\"\"\nimport argparse\nfrom datetime import date\nimport json\nimport os\nfrom pathlib import Path\nimport re\nimport subprocess\nimport tempfile\n\nCOMPONENTS = (\"runtime\", \"nginx\", \"parser\", \"ocr\", \"surya\", \"semantic\", \"neural\", \"training\")\nRECORD = \"/mice-metrics/installed-release.json\"\nREVISION = re.compile(r\"[0-9a-f]{40,64}\")\nIMAGE_ID = re.compile(r\"sha256:[0-9a-f]{64}\")\n\n\ndef version_key(value):\n    if not isinstance(value, str) or not re.fullmatch(r\"[0-9]{4}\\.[0-9]{2}\\.[0-9]{2}\\.[1-9][0-9]*\", value):\n        raise ValueError(\"Invalid calendar release version\")\n    y, m, d, n = map(int, value.split(\".\"))\n    date(y, m, d)\n    return y, m, d, n\n\n\ndef validate(record):\n    version_key(record[\"release\"])\n    if not REVISION.fullmatch(record[\"revision\"]):\n        raise ValueError(\"Invalid release Git revision\")\n    rows = record[\"images\"]\n    if not isinstance(rows, list) or not rows:\n        raise ValueError(\"Empty release image manifest\")\n    seen = set()\n    for row in rows:\n        component = row[\"component\"]\n        if component not in COMPONENTS or component in seen:\n            raise ValueError(\"Unknown or duplicate release component\")\n        seen.add(component)\n        if not re.fullmatch(\"mice-\" + component + \":[0-9a-f]{12}\", row[\"tag\"]):\n            raise ValueError(\"Invalid release image tag\")\n        if not IMAGE_ID.fullmatch(row[\"id\"]):\n            raise ValueError(\"Invalid release image ID\")\n    return record\n\n\ndef require_complete(record):\n    validate(record)\n    if {r[\"component\"] for r in record[\"images\"]} != set(COMPONENTS):\n        raise ValueError(\"A complete release requires all eight application images; run ./build.sh\")\n    return record\n\n\ndef read(path):\n    return validate(json.loads(Path(path).read_text()))\n\n\ndef capture(*args):\n    return subprocess.check_output([str(a) for a in args], text=True).strip()\n\n\ndef build_record(path, revision, version, rows):\n    record = validate({\"release\": version.strip(), \"revision\": revision.strip(),\n                       \"images\": [{k: row[k] for k in (\"component\", \"tag\", \"id\")} for row in rows\n                                  if row[\"component\"] in COMPONENTS]})\n    atomic_json(path, record)\n    return record\n\n\ndef atomic_json(path, record):\n    path = Path(path)\n    with tempfile.NamedTemporaryFile(mode=\"w\", dir=str(path.parent), delete=False) as f:\n        name = f.name\n        try:\n            json.dump(record, f, ensure_ascii=False, indent=2)\n            f.write(\"\\n\")\n            f.flush()\n            os.fsync(f.fileno())\n            os.chmod(name, 0o600)\n            os.replace(name, str(path))\n        finally:\n            if os.path.exists(name):\n                os.unlink(name)\n\n\ndef check_upgrade(previous, candidate):\n    require_complete(candidate)\n    if previous is None:\n        return\n    require_complete(previous)\n    if version_key(candidate[\"release\"]) < version_key(previous[\"release\"]):\n        raise ValueError(\"Release downgrade is forbidden\")\n    if candidate[\"release\"] == previous[\"release\"] and candidate[\"revision\"] != previous[\"revision\"]:\n        raise ValueError(\"Different Git revision uses the installed release number; increase VERSION\")\n\n\ndef compose_config(base, all_profiles=False):\n    return json.loads(capture(*base, *([\"--profile\", \"*\"] if all_profiles else []),\n                              \"config\", \"--format\", \"json\"))\n\n\ndef component_for(tag):\n    match = re.fullmatch(r\"mice-([a-z]+):[0-9a-f]{12}\", tag)\n    return match[1] if match and match[1] in COMPONENTS else None\n\n\ndef verify_config(record, config):\n    require_complete(record)\n    expected = {r[\"component\"]: r for r in record[\"images\"]}\n    for name, spec in config[\"services\"].items():\n        tag = spec[\"image\"]\n        component = component_for(tag)\n        if component and expected[component][\"tag\"] != tag:\n            raise ValueError(\"Service \" + name + \" does not match the release image tag\")\n    for row in expected.values():\n        actual = capture(\"docker\", \"image\", \"inspect\", row[\"tag\"], \"--format\", \"{{.Id}}\")\n        if actual != row[\"id\"]:\n            raise ValueError(\"Release image ID mismatch: \" + row[\"tag\"])\n\n\ndef inspect_services(base, record, config):\n    \"\"\"Snapshot exact Docker IDs, without giving web access to the Docker socket.\"\"\"\n    expected = {r[\"component\"]: r for r in record[\"images\"]}\n    services = []\n    for name, spec in sorted(config[\"services\"].items()):\n        component = component_for(spec[\"image\"])\n        if not component:\n            continue\n        row = expected[component]\n        ids = capture(*base, \"ps\", \"-a\", \"-q\", name).splitlines()\n        containers = json.loads(capture(\"docker\", \"inspect\", *ids)) if ids else []\n        containers = [c for c in containers if\n                      (c[\"Config\"].get(\"Labels\") or {}).get(\"com.docker.compose.oneoff\", \"\").lower() != \"true\"]\n        active = [c for c in containers if c[\"State\"][\"Running\"] or name == \"migrate\"]\n        actual = sorted({c[\"Image\"] for c in active})\n        good = bool(active) and actual == [row[\"id\"]] and all(\n            (c[\"State\"][\"Status\"] == \"exited\" and c[\"State\"][\"ExitCode\"] == 0) if name == \"migrate\"\n            else c[\"State\"][\"Running\"] and c[\"State\"].get(\"Health\", {}).get(\"Status\", \"healthy\") == \"healthy\"\n            for c in active)\n        services.append({\"service\": name, \"component\": component, \"tag\": row[\"tag\"],\n                         \"expected_id\": row[\"id\"], \"actual_ids\": actual,\n                         \"status\": \"match\" if good else \"mismatch\" if active else \"not_running\"})\n    return services\n\n\ndef installed(base):\n    result = subprocess.run([*map(str, base), \"exec\", \"-T\", \"web\", \"python\", \"-c\",\n                             \"from pathlib import Path; p=Path('/mice-metrics/installed-release.json'); \"\n                             \"print(p.read_text() if p.exists() else '')\"],\n                            stdout=subprocess.PIPE, text=True, check=True)\n    return validate(json.loads(result.stdout)) if result.stdout.strip() else None\n\n\ndef publish(base, record):\n    verify_config(record, compose_config(base, all_profiles=True))\n    services = inspect_services(base, record, compose_config(base))\n    mismatches = [s[\"service\"] for s in services if s[\"status\"] != \"match\"]\n    if mismatches:\n        raise ValueError(\"Release not confirmed; services not ready or mismatched: \" + \", \".join(mismatches))\n    snapshot = dict(record, services=services)\n    # A host-side Docker inspection is authoritative only at this instant.\n    from datetime import datetime, timezone\n    snapshot[\"verified_at\"] = datetime.now(timezone.utc).isoformat()\n    code = (\"import os,sys,tempfile; \"\n            \"fd,p=tempfile.mkstemp(prefix='.release-',dir='/mice-metrics'); \"\n            \"f=os.fdopen(fd,'w'); f.write(sys.stdin.read()); f.close(); \"\n            \"os.chmod(p,0o644); os.replace(p,'/mice-metrics/installed-release.json')\")\n    subprocess.run([*map(str, base), \"exec\", \"-T\", \"--user\", \"0\", \"web\", \"python\", \"-c\", code],\n                   input=json.dumps(snapshot, ensure_ascii=False) + \"\\n\", text=True, check=True)\n    print(\"MICE \" + record[\"release\"] + \" (\" + record[\"revision\"][:12] + \") — проверено\")\n\n\ndef main():\n    parser = argparse.ArgumentParser(description=__doc__)\n    parser.add_argument(\"action\", choices=(\"build\", \"check\", \"publish\", \"show\"))\n    parser.add_argument(\"manifest\", nargs=\"?\")\n    args = parser.parse_args()\n    base = [\"docker\", \"compose\"]\n    if args.action == \"build\":\n        revision = capture(\"git\", \"rev-parse\", \"HEAD\")\n        version = capture(\"git\", \"show\", \"HEAD:VERSION\")\n        path = Path(args.manifest)\n        build_record(path.parent / \"release.json\", revision, version, json.loads(path.read_text()))\n    elif args.action == \"show\":\n        print(json.dumps(installed(base), ensure_ascii=False, indent=2))\n    else:\n        record = require_complete(read(args.manifest))\n        if args.action == \"check\":\n            check_upgrade(installed(base), record)\n        else:\n            publish(base, record)\n\n\nif __name__ == \"__main__\":\n    try:\n        main()\n    except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:\n        raise SystemExit(\"Ошибка версии MICE: \" + str(error))\n", "release_version.py", "exec"), release_version.__dict__)
+
 def run(*args, **kwargs):
     return subprocess.run([str(x) for x in args], check=True, **kwargs)
 
@@ -99,9 +105,14 @@ def prepare(output):
     if not source.is_file():
         raise ValueError("Нет актуального манифеста сборки. Выполните ./build.sh")
     rows = check_rows(json.loads(source.read_text()))
+    release = release_version.require_complete(release_version.read(source.parent / "release.json"))
+    if release["revision"] != capture("git", "rev-parse", "HEAD") or release["release"] != capture("git", "show", "HEAD:VERSION"):
+        raise ValueError("Манифест релиза не соответствует HEAD")
+    if check_rows(release["images"]) != rows:
+        raise ValueError("Манифесты сборки и релиза различаются")
     for row in rows.values():
         verify_image(row)
-    dest = Path(output or ("MICE-update-" + rev + ".tar.gz")).resolve()
+    dest = Path(output or ("MICE-update-" + release["release"] + ".tar.gz")).resolve()
     if dest.exists():
         raise ValueError("Архив уже существует: " + str(dest))
     with tempfile.TemporaryDirectory(prefix=".mice-update-", dir=str(dest.parent)) as tmp:
@@ -111,7 +122,7 @@ def prepare(output):
         verify_saved(images, rows)
         for row in rows.values():
             verify_image(row)
-        manifest = {"version": 1, "revision": rev, "images": list(rows.values()),
+        manifest = {"version": 2, "revision": rev, "release": release, "images": list(rows.values()),
                     "images_sha256": digest(images)}
         (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         part = tmp / "package.tar.gz"
@@ -136,13 +147,16 @@ def unpack(package, directory):
     if seen != FILES:
         raise ValueError("Неполный архив обновления")
     manifest = json.loads((directory / "manifest.json").read_text())
-    if manifest["version"] != 1 or not REV.fullmatch(manifest["revision"]):
+    if manifest["version"] != 2 or not REV.fullmatch(manifest["revision"]):
         raise ValueError("Неподдерживаемый формат обновления")
     rows = check_rows(manifest["images"])
+    release = release_version.require_complete(manifest["release"])
+    if release["revision"][:12] != manifest["revision"] or check_rows(release["images"]) != rows:
+        raise ValueError("Манифест релиза не соответствует образам")
     if digest(directory / "images.tar") != manifest["images_sha256"]:
         raise ValueError("Повреждён images.tar")
     verify_saved(directory / "images.tar", rows)
-    return rows
+    return rows, release
 
 def compose(config=None, env=None):
     base = ["docker", "compose", "--ansi", "never", "--project-directory", str(Path.cwd()),
@@ -273,8 +287,11 @@ def apply(package, yes):
             raise ValueError("Предыдущее обновление не завершено: " + pending.read_text())
         with tempfile.TemporaryDirectory(prefix="payload-", dir=str(state)) as tmp:
             directory = Path(tmp).resolve()
-            rows = unpack(package, directory)
+            rows, release = unpack(package, directory)
             base = compose()
+            previous = release_version.installed(base)
+            release_version.check_upgrade(previous, release)
+            print("Версия: " + (previous["release"] if previous else "без номера") + " -> " + release["release"])
             old = resolved(base)
             cfg, env = candidate_files(old, rows, directory)
             candidate = compose(cfg, env)
@@ -312,6 +329,8 @@ def apply(package, yes):
             shutil.copy2(str(cfg), str(backup / "candidate.compose.yaml"))
             shutil.copy2(str(env), str(backup / "candidate.env"))
             (backup / "running.json").write_text(json.dumps(app))
+            (backup / "previous-release.json").write_text(json.dumps(previous))
+            (backup / "target-release.json").write_text(json.dumps(release))
             (backup / "database-identity.json").write_text(json.dumps(db_identity))
             pending.write_text(str(backup) + "\n")
             print("Резервная копия: " + str(backup), flush=True)
@@ -356,6 +375,7 @@ def apply(package, yes):
                 "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=10).read()")
             if database_identity(base, old) != db_identity:
                 raise ValueError("Контейнер или том PostgreSQL изменился")
+            release_version.publish(base, release)
             pending.unlink()
             print("Обновление завершено. БД и настройки сохранены. Резервная копия: " + str(backup))
 
