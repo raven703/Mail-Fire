@@ -10,6 +10,11 @@
   </nav>
   {% if messages %}{% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}{% endif %}
   <div id="monitor-live"{% if tab == 'queues' or tab == 'resources' %} hx-get="?tab={{ tab }}" hx-trigger="every 30s" hx-target="this" hx-select="#monitor-live" hx-swap="outerHTML"{% endif %}>
+    <section aria-label="Версия системы">
+      <header><h2>Версия системы</h2></header>
+      <p><strong>MICE {{ product_version }}</strong> · Git Web: <code>{{ runtime_revision }}</code></p>
+      <p class="muted">Версия непосредственно из работающего образа Web. Ревизии остальных образов доступны в Docker Compose.</p>
+    </section>
     {% if monitor.parser_degradation.total %}
     <section aria-label="Деградация parser">
       <h2>Деградация parser: {{ monitor.parser_degradation.total }} заданий</h2>
