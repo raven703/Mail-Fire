@@ -141,7 +141,8 @@ class OfflineUpdateTests(unittest.TestCase):
                     if "--exit-code-from" in args and fail:
                         raise ValueError("migration failed")
                 with patch.object(NS["release_version"], "installed", return_value=None), \
-                        patch.object(NS["release_version"], "publish"), patch.dict(NS, {
+                        patch.object(NS["release_version"], "publish"), \
+                        patch.object(NS["release_version"], "mark_pending"), patch.dict(NS, {
                         "unpack": lambda *args: (rows, release), "capture": fake_capture,
                         "resolved": fake_resolved, "run": fake_run,
                         "verify_image": lambda *args: None,
