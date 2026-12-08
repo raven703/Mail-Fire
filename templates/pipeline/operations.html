@@ -2,7 +2,7 @@
 {% block body %}
 <main class="system-status">
   <header class="ui-page-header">
-    <div><h1>Состояние системы</h1><p class="muted">Очереди, нагрузка и хранение данных</p></div>
+    <div><h1>Состояние системы <strong>MICE {{ product_version }}</strong></h1><p class="muted">Очереди, нагрузка и хранение данных</p></div>
     <div class="system-refresh"><a class="action-button" href="?tab={{ tab }}&amp;queue={{ request.GET.queue|urlencode }}&amp;status={{ request.GET.status|urlencode }}">Обновить</a></div>
   </header>
   <nav class="tabs" aria-label="Разделы диагностики">
@@ -10,10 +10,6 @@
   </nav>
   {% if messages %}{% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}{% endif %}
   <div id="monitor-live"{% if tab == 'queues' or tab == 'resources' %} hx-get="?tab={{ tab }}" hx-trigger="every 30s" hx-target="this" hx-select="#monitor-live" hx-swap="outerHTML"{% endif %}>
-    <section aria-label="Версия системы">
-      <header><h2>Версия системы</h2></header>
-      <p><strong>MICE {{ product_version }}</strong></p>
-    </section>
     {% if monitor.parser_degradation.total %}
     <section aria-label="Деградация parser">
       <h2>Деградация parser: {{ monitor.parser_degradation.total }} заданий</h2>
