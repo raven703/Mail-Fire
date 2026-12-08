@@ -122,6 +122,7 @@ class OfflineUpdateTests(unittest.TestCase):
                     "volumes": {"postgres": {"name": "target_postgres"}}}
                 Path("compose.yaml").write_text(json.dumps(old))
                 Path(".env").write_text("MICE_DB_PASSWORD='local'\n")
+                release = {"release": "2026.12.08.1", "revision": "a" * 40, "images": list(rows.values())}
                 commands = []
                 started = []
                 def fake_capture(*args):
@@ -139,8 +140,9 @@ class OfflineUpdateTests(unittest.TestCase):
                         kwargs["stdout"].write(b"fake-dump")
                     if "--exit-code-from" in args and fail:
                         raise ValueError("migration failed")
-                with patch.dict(NS, {
-                        "unpack": lambda *args: rows, "capture": fake_capture,
+                with patch.object(NS["release_version"], "installed", return_value=None), \
+                        patch.object(NS["release_version"], "publish"), patch.dict(NS, {
+                        "unpack": lambda *args: (rows, release), "capture": fake_capture,
                         "resolved": fake_resolved, "run": fake_run,
                         "verify_image": lambda *args: None,
                         "database_identity": lambda *args: ("db-id", "target_postgres"),
