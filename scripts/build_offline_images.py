@@ -265,7 +265,12 @@ def blocking_source_changes(dirty):
 def build(args, bases):
     destination = args.output.resolve()
     destination.mkdir(parents=True, exist_ok=True)
+    if output('git', 'rev-parse', '--abbrev-ref', 'HEAD') != 'main':
+        raise SystemExit('Release builds require main')
+    output('git', 'fetch', 'origin', 'main')
     revision = output('git', 'rev-parse', 'HEAD')
+    if revision != output('git', 'rev-parse', 'FETCH_HEAD'):
+        raise SystemExit('Release builds require current GitHub main')
     dirty = output('git', 'diff', 'HEAD', '--name-only')
     if blocking_source_changes(dirty):
         raise SystemExit('Commit tracked source changes before building revision-labelled images')
