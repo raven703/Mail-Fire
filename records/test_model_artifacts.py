@@ -80,3 +80,39 @@ class ModelArtifactTests(TestCase):
             sql = query['sql']
             self.assertNotIn('"ml_models"."artifact"', sql)
             self.assertNotIn('inference_artifacts', sql)
+
+    def test_repair_after_raw_fixture_restore_is_idempotent(self):
+        from django.core import serializers
+        from records.model_artifacts import repair_missing_artifacts
+
+        model = MLModel.objects.create(name='transfer', artifact=b'transferred',
+                                       metrics={}, active=True, eligible=True)
+        pk, sha = model.pk, model.artifact_sha256
+        fixture = serializers.serialize('json', [model])
+        model.delete()
+        InferenceArtifact.objects.all().delete()
+        for obj in serializers.deserialize('json', fixture):
+            obj.save()
+        self.assertFalse(InferenceArtifact.objects.exists())
+        self.assertEqual(repair_missing_artifacts(), 1)
+        self.assertEqual(repair_missing_artifacts(), 0)
+        restored = MLModel.objects.get(pk=pk)
+        self.assertTrue(restored.active and restored.eligible)
+        self.assertEqual(restored.artifact_sha256, sha)
+        self.assertEqual(bytes(InferenceArtifact.objects.get(pk=sha).data), b'transferred')
+
+    def test_repair_rejects_mismatched_identity(self):
+        from records.model_artifacts import repair_missing_artifacts
+
+        model = MLModel.objects.create(name='bad', artifact=b'original', metrics={})
+        InferenceArtifact.objects.all().delete()
+        MLModel.objects.filter(pk=model.pk).update(artifact=b'changed')
+        with self.assertRaisesRegex(ValueError, 'checksum or size mismatch'):
+            repair_missing_artifacts()
+        self.assertFalse(InferenceArtifact.objects.exists())
+
+    def test_missing_snapshot_artifact_has_specific_error(self):
+        from app.model_cache import ArtifactRef, ModelArtifactMissing
+
+        with self.assertRaises(ModelArtifactMissing):
+            ArtifactRef('a' * 64, 10).read()
