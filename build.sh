@@ -85,6 +85,7 @@ PY
 
 BASES=()
 
+echo "Версия MICE: $(git show HEAD:VERSION)"
 echo "Ревизия: $REV"
 echo "Проверка стабильных баз..."
 
@@ -109,6 +110,8 @@ python3 scripts/build_offline_images.py \
     --output ".ml-performance/main-build-$REV" \
     --components "${COMPONENTS[@]}" \
     "${BASES[@]}"
+
+python3 scripts/release_version.py build ".ml-performance/main-build-$REV/images.json"
 
 echo
 echo "Сборка завершена за $((SECONDS-START)) секунд."
