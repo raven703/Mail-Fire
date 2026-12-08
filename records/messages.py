@@ -36,7 +36,9 @@ def messages(request):
     if direction or source and source not in {"eml", "msg"}:
         rows = rows.filter(pk__in=events.values("message_id"))
     query, status = request.GET.get("q", "").strip()[:500], request.GET.get("status", "")
-    if status == "INCOMPLETE":
+    if status == "GROUP_REVIEW":
+        rows = rows.filter(content__analysis__grouped_detection__needs_review=True)
+    elif status == "INCOMPLETE":
         rows = rows.filter(status__in=["PARTIAL", "FAILED"])
     elif status in {"PENDING", "ANALYZED", "PARTIAL", "FAILED"}:
         rows = rows.filter(status=status)

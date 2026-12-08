@@ -127,7 +127,12 @@ def parse(raw):
                 raise ValueError('TF-IDF cannot use BERT context')
         rules[rule['id']] = rule
     for cat in categories.values():
-        if cat['match_mode'] == 'priority':
+        if 'groups' in cat['combination']:
+            from app.rule_groups import validate_groups
+            if cat['mode'] == 'builtin' or cat['match_mode'] != 'any':
+                raise ValueError('Invalid grouped category')
+            validate_groups(cat['combination']['groups'], {r['id'] for r in rules.values() if r['category_id'] == cat['id']})
+        elif cat['match_mode'] == 'priority':
             validate_combination(cat['combination'], [r['id'] for r in rules.values() if r['category_id'] == cat['id'] and r['enabled']])
     if pack['version'] == 2:
         from app.detector_catalog import DETECTORS

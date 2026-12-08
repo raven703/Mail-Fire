@@ -59,6 +59,15 @@ def analysis_message(job):
 
 
 def sync_terminal_analysis(job):
+    if job.payload.get("trial"):
+        private_keys = {"upload", "parts", "references"}
+        job.payload = {key: value for key, value in job.payload.items() if key not in private_keys}
+        job.save(update_fields=["payload"])
+        return
+    if job.kind in ("analysis.grouped", "neural.grouped", "llm.grouped"):
+        from pipeline.grouped_detection import terminal_failure
+        terminal_failure(job)
+        return
     if job.kind == 'llm.infer':
         from pipeline.llm_detection import terminal_failure
         terminal_failure(job)

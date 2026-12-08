@@ -15,6 +15,8 @@ def schedule(message, key):
     config = message.content.analysis.get("configuration_snapshot", {})
     if not config.get("settings", {}).get("detectors", {}).get("horizon", False):
         return None
+    from pipeline.evidence import without_grouped
+    config = without_grouped(config)
     if not any(r["kind"] == "horizon" for b in config.get("groups", []) for r in b["rules"]):
         return None
     return enqueue(
@@ -32,9 +34,10 @@ def evaluate_documents(parts, config, ml_predictions=(), *, cached=None, referen
 
     device = config.get("settings", {}).get("horizon_detection", {}).get("device", "cpu")
 
+    from pipeline.evidence import without_grouped
     groups = [
         {"category": SimpleNamespace(**b["category"]), "rules": [SimpleNamespace(**r) for r in b["rules"]]}
-        for b in config.get("groups", [])
+        for b in without_grouped(config).get("groups", [])
     ]
     rules = [r for b in groups for r in b["rules"] if r.kind == "horizon"]
     findings, errors, checks = [], [], []

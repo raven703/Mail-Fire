@@ -156,6 +156,12 @@ def evaluate(job):
         return
     config = payload["settings"]
     evidence = analysis.results
+    from app.rule_groups import grouped
+    saved_analysis = evidence["analysis"]
+    if (any(grouped(bucket) for bucket in saved_analysis.get("configuration_snapshot", {}).get("groups", []))
+            and "grouped_detection" not in saved_analysis):
+        finish(job.pk, job.token, {"evaluation_complete": False, "awaiting_grouped_detection": True})
+        return
     from app.evidence import ALIASES
     direction = classify_direction(evidence["sender"], evidence["recipients"], config["internal_domains"])
     events = list(MailEvent.objects.filter(message=message, pk__in=config["event_ids"]).order_by("id"))
@@ -226,15 +232,20 @@ def evaluate(job):
     incident = Incident.objects.select_for_update().filter(message=message).first()
     if matched or incident:
         prior = {str(hit.get("policy_id")): dict(hit) for hit in incident.policy_hits} if incident else {}
+        trace = saved_analysis.get("grouped_detection", {}).get("trace", [])
+        incomplete = {step.get("category") for step in trace if step["coverage"] == "incomplete"}
+        unknown_category = None in incomplete
         for hit in prior.values():
-            hit["active"] = False
+            if not (hit.get("active") and (unknown_category or any(
+                    f.get("category") in incomplete for f in hit.get("findings", [])))):
+                hit["active"] = False
         prior.update({hit["policy_id"]: hit for hit in matched})
         history, combined = list(prior.values()), []
         for hit in history:
             for finding in hit.get("findings", []):
                 if finding not in combined:
                     combined.append(finding)
-        risk = max((hit.get("risk", 0) for hit in history), default=0)
+        risk = max((hit["risk"] for hit in history if hit.get("active")), default=0)
         if incident:
             incident.policy_hits, incident.findings, incident.risk = history, combined, risk
             incident.save(update_fields=["policy_hits", "findings", "risk"])
@@ -250,11 +261,6 @@ def evaluate(job):
                 risk=risk,
             )
             enqueue_notifications(incident)
-    elif incident:
-        # No current matches: retain historical risk/evidence and analyst state,
-        # but do not continue advertising yesterday's hits as currently active.
-        incident.policy_hits = [{**hit, 'active': False} for hit in incident.policy_hits]
-        incident.save(update_fields=['policy_hits'])
     Evaluation.objects.create(
         job=job,
         analysis=analysis,

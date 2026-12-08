@@ -153,6 +153,10 @@ class RiskDatabaseTests(TestCase):
         evaluate(claim(job.pk, 'test'))
         second = Evaluation.objects.get(job=job)
         self.assertEqual(second.hits, [])
+        incident.refresh_from_db()
+        self.assertEqual(incident.risk, 0)
+        self.assertEqual(incident.policy_hits[0]['risk'], 95)
+        self.assertFalse(incident.policy_hits[0]['active'])
         self.assertIn('20', second.decisions[0]['reason'])
         self.assertIn('78', second.decisions[0]['reason'])
         policy.conditions['risk_filter_enabled'] = False
@@ -166,9 +170,10 @@ class RiskDatabaseTests(TestCase):
         self.assertEqual(message.content.analysis, original)
         first.refresh_from_db()
         self.assertEqual(first.risk_findings[0]['risk'], 95)
-        response = self.client.get('/messages/' + message.pk + '/')
-        self.assertContains(response, 'Фильтрация по риску')
-        self.assertContains(response, 'Наследуется от категории')
+        response = self.client.get('/incidents/' + incident.pk + '/')
+        self.assertContains(response, 'История оценок риска')
+        self.assertContains(response, '95/100')
+        self.assertContains(response, '20/100')
 
     def test_warning_only_when_enabled_and_ui_has_sliders(self):
         from policy_engine.risk import configuration_warnings

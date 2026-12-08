@@ -1,0 +1,29 @@
+{% extends "identity/base.html" %}
+{% block body %}
+<main class="management">
+  <header class="ui-page-header">
+    <h1>Пробный прогон</h1>
+    <a class="action-button" href="{% url 'category-groups' category_id %}">К группам</a>
+  </header>
+  {% if job.status == 'PENDING' or job.status == 'RUNNING' %}
+    <p role="status">Прогон выполняется.</p>
+    <div hx-get="{{ request.path }}" hx-trigger="every 3s" hx-select="main" hx-target="closest main" hx-swap="outerHTML"><a class="action-button" href="{{ request.path }}">Обновить</a></div>
+  {% elif job.status != 'DONE' %}
+    <p role="alert">Прогон завершился с ошибкой. {{ job.error }}</p>
+  {% elif output.superseded %}
+    <p role="status">Письмо изменилось во время прогона.</p>
+  {% else %}
+    <details open><summary>1. Разбор письма</summary>
+      {% for item in extraction %}<p>{{ item.document }} · {{ item.status }}</p>{% empty %}<p>Вложений нет.</p>{% endfor %}
+    </details>
+    <details><summary>2. Маршрут и детекторы</summary>
+      {% include "policy_engine/_group_trace.html" with trace=output.trace %}
+    </details>
+    <details><summary>3. Политики и итог</summary>
+      {% if baseline %}<p>Сохранённая оценка · инцидент {{ baseline.incident|yesno:"да,нет" }}, риск {{ baseline.risk }}.</p>{% endif %}
+      <p>Черновик · инцидент {{ output.decision.incident|yesno:"да,нет" }}. Риск · {{ output.decision.risk }}. Ручная проверка · {{ output.decision.review|yesno:"да,нет" }}.</p>
+      {% for policy in output.decision.policies %}<p>{{ policy.name }} · {{ policy.reason }}</p>{% endfor %}
+    </details>
+  {% endif %}
+</main>
+{% endblock %}
