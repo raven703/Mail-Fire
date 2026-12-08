@@ -12,6 +12,7 @@
   <div id="monitor-live"{% if tab == 'queues' or tab == 'resources' %} hx-get="?tab={{ tab }}" hx-trigger="every 30s" hx-target="this" hx-select="#monitor-live" hx-swap="outerHTML"{% endif %}>
     <section aria-labelledby="release-heading">
       <header><h2 id="release-heading">Версия системы</h2></header>
+      {% if release_status.pending %}<p class="warning" role="status">Развёртывание {{ release_status.pending_version|default:"нового релиза" }} не завершено. Последняя зарегистрированная версия может отличаться от работающих образов.</p>{% endif %}
       {% if release_status.version %}
         <h3>MICE {{ release_status.version }}</h3>
         <p>Git-ревизия релиза: <code>{{ release_status.revision }}</code> · Web: <code>{{ release_status.runtime_revision|default:'неизвестна' }}</code></p>
