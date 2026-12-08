@@ -1,3 +1,5 @@
+from pathlib import Path
+from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
 from django.http import JsonResponse
@@ -45,6 +47,11 @@ def operations(request):
         tab = "queues"
     admin = request.user.has_perm("identity.administer")
     context = {"tab": tab, "tabs": TABS, "can_administer": admin}
+    for key, filename in (("product_version", "VERSION"), ("runtime_revision", ".mice-build-revision")):
+        try:
+            context[key] = (Path(settings.BASE_DIR) / filename).read_text().strip()[:64]
+        except OSError:
+            context[key] = "неизвестна"
     if tab == "queues":
         context.update(monitor=snapshot(), stages=stage_snapshot())
     elif tab == "flow":
