@@ -170,7 +170,7 @@ def check_source(working, config, revisions):
     for service, paths in (
         ('web', ['app', 'mice', 'identity', 'records', 'pipeline', 'policy_engine',
                  'templates', 'static', 'config', 'manage.py', 'pyproject.toml',
-                 'scripts/native_resource_probe.sh']),
+                 'scripts/native_resource_probe.sh', 'VERSION']),
         ('frontend', ['static', 'config/nginx.django.conf']),
     ):
         tag = config['services'][service]['image']
@@ -490,10 +490,16 @@ def export(args, report):
         if web is None:
             raise ValueError(f'Контейнер {web_name} не работает после обновления. Проверьте состояние web.')
         updated = mismatch.services
+    release = None
     if args.with_images:
         export_step(report, 'Сверка исходников Git с ревизиями образов web и frontend',
                     'Проверьте доступность Git, рабочее дерево и ревизии локальных образов.')
         check_source(working, config, revisions)
+        release = capture(['git', '-c', 'safe.directory=' + str(working), '-C', working, 'show', 'HEAD:VERSION']).strip()
+        actual = capture(['docker', 'exec', web['Id'], 'cat', '/app/VERSION']).strip()
+        if actual != release:
+            raise ValueError('Версия работающего Web не соответствует VERSION. Выполните build.sh и deploy.sh.')
+        print('Версия MICE: ' + release, flush=True)
     active = {d['Config']['Labels']['com.docker.compose.service'] for d in running}
     for service in active:
         for profile in config['services'][service].get('profiles', []):
@@ -573,7 +579,7 @@ def export(args, report):
         environment_file.unlink()
         export_step(report, 'Запись метаданных комплекта', 'Проверьте права на запись и свободное место.')
         private_json(stage / 'deployment.json', {
-            'version': 1, 'source_project': project, 'profiles': profiles,
+            'version': 1, 'source_project': project, 'profiles': profiles, 'release': release,
             'images': images, 'revisions': revisions, 'includes_images': args.with_images,
             'secret_keys': sorted(secret_values),
             'empty_mounts': empty_mounts,
@@ -1057,6 +1063,11 @@ def install(args):
             state['done'].append('smtp-gateways')
             save_install_state(state_path, state)
     wait_services(args.project, sorted(services))
+    if metadata.get('release'):
+        actual = capture(active_base + ['exec', '-T', 'web', 'cat', '/app/VERSION']).strip()
+        if actual != metadata['release']:
+            raise ValueError('Версия установленного Web не соответствует архиву')
+        print('Версия MICE: ' + actual, flush=True)
     state['complete'] = True
     save_install_state(state_path, state)
     print('Установка MICE завершена: все включённые сервисы готовы, migrate завершён с кодом 0.')
