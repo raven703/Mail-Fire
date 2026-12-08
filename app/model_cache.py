@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 MAX_ARTIFACT = 600 * 1024 * 1024
 
 
+class ModelArtifactMissing(ValueError):
+    """The immutable artifact referenced by an inference snapshot is absent."""
+
+
 @dataclass(frozen=True)
 class ArtifactRef:
     sha256: str
@@ -27,7 +31,11 @@ class ArtifactRef:
         # Called only by the inference worker on a decoded-cache miss.
         from records.models import InferenceArtifact
         started = time.monotonic()
-        raw = InferenceArtifact.objects.values_list('data', flat=True).get(pk=self.sha256)
+        try:
+            raw = InferenceArtifact.objects.values_list('data', flat=True).get(pk=self.sha256)
+        except InferenceArtifact.DoesNotExist as exc:
+            logger.error('Missing inference artifact sha256=%s; run repair_model_artifacts', self.sha256)
+            raise ModelArtifactMissing('Missing inference artifact: ' + self.sha256) from exc
         raw = bytes(raw)
         if len(raw) > MAX_ARTIFACT:
             raise ValueError('Model exceeds artifact size limit')
