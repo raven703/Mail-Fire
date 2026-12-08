@@ -1,0 +1,184 @@
+.group-board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  align-items: start;
+  gap: 16px;
+  margin-block: 16px 24px;
+}
+
+.group-board-card {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+
+.group-board-card h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.group-card-heading,
+.group-rule-title,
+.group-board-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.group-board-actions {
+  flex-wrap: wrap;
+  margin-block: 8px;
+}
+
+.group-mode-tag {
+  margin-inline-start: auto;
+  padding: 3px 7px;
+  border-radius: 5px;
+  color: var(--accent);
+  background: var(--selected);
+  font-size: .8rem;
+  font-weight: 650;
+}
+
+.group-grip {
+  flex: none;
+  padding: 2px 6px;
+  color: var(--muted);
+  cursor: grab;
+  font-size: 1.4rem;
+  line-height: 1;
+  user-select: none;
+}
+
+.group-grip:hover {
+  color: var(--accent);
+  background: var(--selected);
+  border-radius: 6px;
+}
+
+.group-grip:active {
+  cursor: grabbing;
+}
+
+.group-rule-list {
+  display: grid;
+  gap: 7px;
+  margin-block: 12px;
+}
+
+.group-rule-list:empty {
+  margin: 0;
+}
+
+.group-rule-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  column-gap: 8px;
+  row-gap: 5px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+}
+
+.group-rule-title {
+  flex: 1 1 135px;
+  align-items: start;
+  min-width: 0;
+}
+
+.group-rule-actions {
+  margin-inline-start: auto;
+}
+
+.group-rule-actions[open] {
+  flex-basis: 100%;
+}
+
+.group-rule-actions summary,
+.group-card-settings summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.group-card-settings {
+  margin-top: 12px;
+}
+
+.group-card-settings[open] > summary {
+  margin-bottom: 10px;
+}
+
+.group-card-settings label,
+.group-merge-panel label,
+.group-rule-actions label {
+  display: block;
+  margin-block: 7px;
+}
+
+.group-card-settings label > :is(select, input:not([type="checkbox"]), textarea),
+.group-merge-panel label > select,
+.group-rule-actions label > select {
+  display: block;
+  width: 100%;
+}
+
+.group-card-settings label > input[type="checkbox"] {
+  margin-inline-start: 6px;
+}
+
+.group-drop-position,
+.group-rule-drop,
+.group-merge-drop {
+  padding: 8px;
+  border: 1px dashed var(--border);
+  border-radius: 7px;
+  color: var(--muted);
+  text-align: center;
+  font-size: .85rem;
+}
+
+.group-drop-position,
+.group-merge-drop {
+  display: none;
+}
+
+.group-drop-position {
+  margin-bottom: 6px;
+}
+
+.group-drop-end {
+  grid-column: 1 / -1;
+}
+
+.group-board-pool {
+  background: var(--bg);
+}
+
+[data-dragging="group"] :is(.group-drop-position, .group-merge-drop) {
+  display: block;
+}
+
+[data-dragging="group"] .group-merge-drop {
+  margin-top: 8px;
+}
+
+[data-dragging="rule"] .group-rule-drop,
+.group-drop-active {
+  border-color: var(--accent);
+  background: var(--selected);
+}
+
+.group-merge-panel:not([hidden]) {
+  margin-block: 14px;
+  border-color: var(--accent);
+}
+
+.group-merge-panel[hidden],
+.group-settings-grid[hidden] {
+  display: none;
+}
