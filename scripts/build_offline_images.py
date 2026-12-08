@@ -53,7 +53,7 @@ def recipe_for(component):
 
 
 def application_inputs(context):
-    return [*SOURCE_DIRS, 'manage.py', 'pyproject.toml',
+    return [*SOURCE_DIRS, 'manage.py', 'pyproject.toml', 'VERSION',
             *sorted(p.name for p in context.glob('requirements.*.lock'))]
 
 
