@@ -10,6 +10,7 @@ import tempfile
 
 COMPONENTS = ("runtime", "nginx", "parser", "ocr", "surya", "semantic", "neural", "training")
 RECORD = "/mice-metrics/installed-release.json"
+PENDING = "/mice-metrics/pending-release.json"
 REVISION = re.compile(r"[0-9a-f]{40,64}")
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 
@@ -105,10 +106,15 @@ def component_for(tag):
 def verify_config(record, config):
     require_complete(record)
     expected = {r["component"]: r for r in record["images"]}
+    required = {"web": "runtime", "migrate": "runtime", "frontend": "nginx"}
+    for name, component in required.items():
+        if config["services"].get(name, {}).get("image") != expected[component]["tag"]:
+            raise ValueError("Service " + name + " does not match the release image tag")
     for name, spec in config["services"].items():
         tag = spec["image"]
         component = component_for(tag)
-        if component and expected[component]["tag"] != tag:
+        if (component and expected[component]["tag"] != tag) or (not component and any(
+                tag.startswith("mice-" + c + ":") for c in COMPONENTS)):
             raise ValueError("Service " + name + " does not match the release image tag")
     for row in expected.values():
         actual = capture("docker", "image", "inspect", row["tag"], "--format", "{{.Id}}")
@@ -141,12 +147,32 @@ def inspect_services(base, record, config):
     return services
 
 
-def installed(base):
+def read_shared(base, path):
     result = subprocess.run([*map(str, base), "exec", "-T", "web", "python", "-c",
-                             "from pathlib import Path; p=Path('/mice-metrics/installed-release.json'); "
-                             "print(p.read_text() if p.exists() else '')"],
+                             "from pathlib import Path; import sys; p=Path(sys.argv[1]); "
+                             "print(p.read_text() if p.exists() else '')", path],
                             stdout=subprocess.PIPE, text=True, check=True)
     return validate(json.loads(result.stdout)) if result.stdout.strip() else None
+
+
+def installed(base):
+    return read_shared(base, RECORD)
+
+
+def write_shared(base, record, path, clear_pending=False):
+    code = ("import os,sys,tempfile; "
+            "fd,p=tempfile.mkstemp(prefix='.release-',dir='/mice-metrics'); "
+            "f=os.fdopen(fd,'w'); f.write(sys.stdin.read()); f.close(); "
+            "os.chmod(p,0o644); os.replace(p,sys.argv[1]); "
+            "os.unlink(sys.argv[2]) if len(sys.argv)>2 and os.path.exists(sys.argv[2]) else None")
+    subprocess.run([*map(str, base), "exec", "-T", "--user", "0", "web", "python", "-c", code,
+                    path, *([PENDING] if clear_pending else [])],
+                   input=json.dumps(record, ensure_ascii=False) + "\n", text=True, check=True)
+
+
+def mark_pending(base, record):
+    require_complete(record)
+    write_shared(base, record, PENDING)
 
 
 def publish(base, record):
@@ -159,18 +185,13 @@ def publish(base, record):
     # A host-side Docker inspection is authoritative only at this instant.
     from datetime import datetime, timezone
     snapshot["verified_at"] = datetime.now(timezone.utc).isoformat()
-    code = ("import os,sys,tempfile; "
-            "fd,p=tempfile.mkstemp(prefix='.release-',dir='/mice-metrics'); "
-            "f=os.fdopen(fd,'w'); f.write(sys.stdin.read()); f.close(); "
-            "os.chmod(p,0o644); os.replace(p,'/mice-metrics/installed-release.json')")
-    subprocess.run([*map(str, base), "exec", "-T", "--user", "0", "web", "python", "-c", code],
-                   input=json.dumps(snapshot, ensure_ascii=False) + "\n", text=True, check=True)
+    write_shared(base, snapshot, RECORD, clear_pending=True)
     print("MICE " + record["release"] + " (" + record["revision"][:12] + ") — проверено")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("build", "check", "publish", "show"))
+    parser.add_argument("action", choices=("build", "check", "pending", "publish", "show"))
     parser.add_argument("manifest", nargs="?")
     args = parser.parse_args()
     base = ["docker", "compose"]
@@ -180,11 +201,19 @@ def main():
         path = Path(args.manifest)
         build_record(path.parent / "release.json", revision, version, json.loads(path.read_text()))
     elif args.action == "show":
-        print(json.dumps(installed(base), ensure_ascii=False, indent=2))
+        record = installed(base)
+        pending = read_shared(base, PENDING)
+        if record:
+            record = dict(record, current_services=inspect_services(base, record, compose_config(base)))
+        print(json.dumps({"installed": record, "pending": pending}, ensure_ascii=False, indent=2))
     else:
         record = require_complete(read(args.manifest))
+        if record["revision"] != capture("git", "rev-parse", "HEAD") or record["release"] != capture("git", "show", "HEAD:VERSION"):
+            raise ValueError("Release manifest is not for current HEAD")
         if args.action == "check":
             check_upgrade(installed(base), record)
+        elif args.action == "pending":
+            mark_pending(base, record)
         else:
             publish(base, record)
 
