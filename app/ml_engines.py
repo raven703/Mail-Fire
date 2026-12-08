@@ -19,7 +19,7 @@ from sklearn.metrics import precision_recall_fscore_support
 from sklearn.model_selection import train_test_split
 
 SUPPORTED = {"tfidf", "setfit", "rubert"}
-MAX_ARTIFACT = 600 * 1024 * 1024
+from app.model_limits import MAX_ARTIFACT
 
 
 @contextmanager
@@ -123,14 +123,16 @@ def _binary_data(examples, category_id, seed=42, parent_metrics=None):
 def _bundle(folder, engine, category):
     import json
 
+    files = [item for item in Path(folder).rglob("*") if item.is_file()]
+    if len(files) > 299 or sum(item.stat().st_size for item in files) + 4096 > MAX_ARTIFACT:
+        raise ValueError("Превышен лимит распакованной модели")
     result = io.BytesIO()
     with zipfile.ZipFile(result, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as z:
         z.writestr("manifest.json", json.dumps({"engine": engine, "category": category, "format": 1}))
-        for item in Path(folder).rglob("*"):
-            if item.is_file():
-                z.write(item, arcname="model/" + item.relative_to(folder).as_posix())
+        for item in files:
+            z.write(item, arcname="model/" + item.relative_to(folder).as_posix())
     if result.tell() > MAX_ARTIFACT:
-        raise ValueError("Обученная модель превышает лимит 600 МиБ")
+        raise ValueError(f"Обученная модель превышает лимит {MAX_ARTIFACT // (1024 * 1024)} МиБ")
     return result.getvalue()
 
 
@@ -161,7 +163,7 @@ def _scores(engine, model, texts, tokenizer=None):
 
 def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size=8,
                  epochs=None, max_steps=None, show_progress=False, seed=42,
-                 parent_artifact=None, parent_metrics=None):
+                 parent_artifact=None, parent_metrics=None, preserve_output=None):
     """Train using native artifact formats; CPU remains the server default."""
     if engine not in {"setfit", "rubert"}:
         raise ValueError("Неизвестный нейросетевой движок")
@@ -267,7 +269,7 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
                 data_seed=seed,
                 output_dir=str(Path(tmp) / "output"),
                 num_train_epochs=epochs if epochs is not None else 2,
-                max_steps=max_steps if max_steps is not None else 150,
+                max_steps=max_steps if max_steps is not None else (-1 if epochs is not None else 150),
                 per_device_train_batch_size=batch_size,
                 save_strategy="no",
                 eval_strategy="no",
@@ -291,7 +293,7 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
             "seed": seed,
             "batch_size": batch_size,
             "epochs": epochs if epochs is not None else (1 if engine == "setfit" else 2),
-            "max_steps": max_steps if max_steps is not None else (120 if engine == "setfit" else 150),
+            "max_steps": max_steps if max_steps is not None else (120 if engine == "setfit" else (-1 if epochs is not None else 150)),
         }
         from app.ml import group_hash
         from app.ml_split import split_history
@@ -327,6 +329,8 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
                 }
             }
         eligible = all(metrics[split][category]["f1"] >= min_f1 for split in ("validation", "test"))
+        if preserve_output is not None:
+            preserve_output(output, metrics, eligible)
         artifact = _bundle(output, engine, category)
         return artifact, metrics, eligible
 
