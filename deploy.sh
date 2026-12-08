@@ -6,6 +6,7 @@ cd "$(dirname "$(readlink -f "$0")")"
 
 REV=$(git rev-parse --short=12 HEAD)
 MANIFEST=".ml-performance/main-build-$REV/images.json"
+RELEASE_MANIFEST=".ml-performance/main-build-$REV/release.json"
 BACKUP="$HOME/mice-backups/deploy-$(date +%Y%m%d-%H%M%S)"
 
 exec 9>.ml-performance/deploy.lock
@@ -37,6 +38,7 @@ if [[ ! -f "$MANIFEST" ]]; then
     exit 1
 fi
 
+python3 scripts/release_version.py check "$RELEASE_MANIFEST"
 docker compose config --quiet
 
 # Проверяем PostgreSQL
@@ -182,6 +184,7 @@ fi
 
 if [[ $NEEDS_MIGRATION -eq 0 && ${#SERVICES[@]} -eq 0 ]] && \
    cmp -s .env "$BACKUP/candidate.env"; then
+    python3 scripts/release_version.py publish "$RELEASE_MANIFEST"
     echo "MICE уже использует актуальные образы."
     exit 0
 fi
@@ -287,6 +290,7 @@ curl -fsS --retry 10 --retry-delay 3 \
 
 echo
 docker compose ps -a
+python3 scripts/release_version.py publish "$RELEASE_MANIFEST"
 
 echo
 echo "========================================"
