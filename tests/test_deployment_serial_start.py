@@ -64,5 +64,40 @@ class SerialStartupTests(unittest.TestCase):
         wait.assert_not_called()
 
 
+class ProductionBindingTests(unittest.TestCase):
+    def test_interactive_all_interfaces(self):
+        from argparse import Namespace
+        args = Namespace(set=[])
+        with patch.object(bundle.sys.stdin, "isatty", return_value=True), \
+                patch("builtins.input", side_effect=["0.0.0.0", "0.0.0.0"]):
+            bundle.configure_production_bindings(args)
+        self.assertEqual(args.set, ["MICE_FRONTEND_HOST=0.0.0.0",
+                                    "MICE_SMTP_PUBLISHED_HOST=0.0.0.0"])
+
+    def test_safe_defaults(self):
+        from argparse import Namespace
+        args = Namespace(set=[])
+        with patch.object(bundle.sys.stdin, "isatty", return_value=True), \
+                patch("builtins.input", side_effect=["", ""]):
+            bundle.configure_production_bindings(args)
+        self.assertEqual(args.set, ["MICE_FRONTEND_HOST=127.0.0.1",
+                                    "MICE_SMTP_PUBLISHED_HOST=127.0.0.1"])
+
+    def test_noninteractive_overrides(self):
+        from argparse import Namespace
+        args = Namespace(set=["MICE_FRONTEND_HOST=192.168.1.10"])
+        with patch.object(bundle.sys.stdin, "isatty", return_value=False), \
+                patch("builtins.input") as prompt:
+            bundle.configure_production_bindings(args)
+        prompt.assert_not_called()
+        self.assertEqual(args.set, ["MICE_FRONTEND_HOST=192.168.1.10"])
+
+    def test_invalid_address(self):
+        from argparse import Namespace
+        args = Namespace(set=["MICE_FRONTEND_HOST=999.0.0.1"])
+        with self.assertRaises(ValueError):
+            bundle.configure_production_bindings(args)
+
+
 if __name__ == "__main__":
     unittest.main()
