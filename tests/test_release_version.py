@@ -82,6 +82,25 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(write.call_args[1]["clear_pending"])
             self.assertIn("verified_at", write.call_args[0][1])
 
+    def test_service_snapshot_compares_exact_ids(self):
+        data = manifest()
+        config = {"services": {"web": {"image": "mice-runtime:123456789abc"},
+                               "migrate": {"image": "mice-runtime:123456789abc"}}}
+        web = {"Image": data["images"][0]["id"], "Config": {"Labels": {}},
+               "State": {"Running": True, "Status": "running", "Health": {"Status": "healthy"}}}
+        migration = {"Image": data["images"][0]["id"], "Config": {"Labels": {}},
+                     "State": {"Running": False, "Status": "exited", "ExitCode": 0}}
+        def capture(*args):
+            if args[0] == "docker" and args[1] == "inspect":
+                return json.dumps([web if args[-1] == "web-id" else migration])
+            return args[-1] + "-id"
+        with patch.object(release, "capture", side_effect=capture):
+            rows = release.inspect_services(["docker", "compose"], data, config)
+            self.assertTrue(all(row["status"] == "match" for row in rows))
+            web["Image"] = "sha256:" + "c" * 64
+            rows = release.inspect_services(["docker", "compose"], data, config)
+            self.assertEqual(next(row for row in rows if row["service"] == "web")["status"], "mismatch")
+
     def test_embedded_helper_matches_source(self):
         script = (ROOT / "update.sh").read_text()
         line = next(line for line in script.splitlines() if line.startswith("exec(compile("))
