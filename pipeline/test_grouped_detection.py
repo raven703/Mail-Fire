@@ -3,7 +3,7 @@ from unittest.mock import patch
 from django.test import SimpleTestCase, TestCase
 
 from app.rule_groups import OFFICE_CATEGORY, validate_groups, validate_threat_groups, threat_groups
-from pipeline.grouped_detection import analyze, priority_result
+from pipeline.grouped_detection import analyze, priority_result, filter_ocr_text
 
 
 class GroupedDetectionTests(SimpleTestCase):
@@ -60,8 +60,33 @@ class GroupedDetectionTests(SimpleTestCase):
     def test_large_attachment_without_keyword_still_checked(self, predict, _):
         predict.return_value = {"confidence": .1}
         result = analyze([("table", "table.xlsx", "normal row\n" * 1000)], self.config(self.group()))
-        self.assertTrue(predict.called)
+        self.assertEqual(predict.call_count, 4)  # two windows, two models
         self.assertEqual(result["findings"], [])
+        neural = next(step for step in result["trace"] if step.get("role") == "neural")
+        self.assertEqual(neural["coverage"], "targeted")
+        self.assertEqual(neural["windows_selected"], 2)
+        self.assertGreater(neural["windows_total"], 2)
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction")
+    def test_low_confidence_ocr_is_never_passed_to_model(self, predict, _):
+        config = self.config(self.group())
+        config["attachment_ocr"] = {"scan": {"ocr": [{"engine": "rapidocr", "blocks": [
+            {"text": "garbled", "confidence": .2}, {"text": "readable", "confidence": .95}]}]}}
+        predict.return_value = {"confidence": .1}
+        result = analyze([("scan", "scan.png", "garbled\nreadable")], config)
+        self.assertTrue(predict.called)
+        self.assertTrue(all("garbled" not in call.args[1] for call in predict.call_args_list))
+        self.assertEqual(result["findings"], [])
+        self.assertTrue(any(step.get("ocr", {}).get("skipped") == 1 for step in result["trace"]))
+
+    def test_ocr_preserves_native_text_and_empty_scan(self):
+        details = {"ocr": [{"engine": "tesseract", "blocks": [
+            {"text": "bad", "confidence": .2}, {"text": "good", "confidence": .9}]}]}
+        filtered, stats = filter_ocr_text("native\nbad good", details)
+        self.assertEqual(filtered, "native\n    good")
+        self.assertEqual(stats["skipped"], 1)
+        self.assertEqual(filter_ocr_text("", {"ocr": [{"blocks": []}]})[0], "")
 
     def test_requires_active_neural_rule_and_configured_arbitrator(self):
         rows = [{"id": "e", "kind": "keywords", "enabled": True}]
