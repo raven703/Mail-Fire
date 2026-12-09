@@ -236,13 +236,16 @@ def evaluate(job):
     incomplete = (analysis.message_status != "ANALYZED" or
                   any(step.get("coverage") == "incomplete" for step in trace) or
                   bool(saved_analysis.get("grouped_detection", {}).get("needs_review")))
+    retained_findings = []
     if incident:
+        previous_assessment = previous.settings_snapshot.get("incident_assessment", {}) if previous else {}
+        prior_findings = list(incident.findings or []) + previous_assessment.get("retained_findings", [])
         # A previous threat in an attachment cannot be cleared solely by
         # sampling different windows of that attachment.
         for step in trace:
             if step.get("coverage") != "targeted":
                 continue
-            for finding in incident.findings or []:
+            for finding in prior_findings:
                 if finding.get("category") != step.get("category"):
                     continue
                 if finding.get("document_id") != step.get("document_id") and finding.get("filename") != step.get("document"):
@@ -254,6 +257,8 @@ def evaluate(job):
                         and w.get("rules") and all(r.get("score") is not None for r in w["rules"])
                         for w in step.get("windows", []))):
                     incomplete = True
+        if incomplete:
+            retained_findings = [f for i, f in enumerate(prior_findings) if f not in prior_findings[:i]]
     calculated_risk = max((hit["risk"] for hit in matched), default=0)
     previous_risk = incident.risk if incident else None
     # Incomplete evidence must not lower a previously registered risk.
@@ -261,6 +266,7 @@ def evaluate(job):
     assessment = {
         "risk": risk, "calculated_risk": calculated_risk, "previous_risk": previous_risk,
         "incomplete": incomplete, "retained": incomplete and risk > calculated_risk,
+        "retained_findings": retained_findings if incomplete and risk > calculated_risk else [],
         "operation": ("reevaluation" if previous and previous.analysis_id == analysis.pk else
                       "reanalysis" if previous or incident else "initial"),
     }
