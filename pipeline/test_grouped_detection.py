@@ -16,7 +16,7 @@ class GroupedDetectionTests(SimpleTestCase):
 
     def config(self, *groups):
         rule_data = [("h", "horizon", {}), ("m", "ml", {}),
-                     ("e", "keywords", {"phrases": ["marker"], "match_type": "word"})]
+                     ("e", "keywords", {"phrases": ["marker", "взрыв"], "match_type": "word"})]
         return {"groups": [{"category": {"id": OFFICE_CATEGORY, "name": "Category", "base_risk": 95,
                                        "combination": {"groups": groups}},
                             "rules": [{"id": key, "title": key, "kind": kind, "risk": 95, "config": config}
@@ -38,7 +38,7 @@ class GroupedDetectionTests(SimpleTestCase):
         exact = {"title": "Exact", "mode": "any", "rules": ["e"]}
         config = self.config(exact, self.group())
         predict.return_value = {"confidence": .1}
-        negative = analyze([("body", "", "marker at a children's celebration")], config)
+        negative = analyze([("body", "", "взрыв бомбы конфетти на детском празднике")], config)
         self.assertEqual(negative["findings"], [])
         self.assertEqual(negative["trace"][0]["windows"][0]["state"], "diagnostic")
         self.assertEqual(predict.call_count, 2)
@@ -126,3 +126,43 @@ class GroupedTrialTests(TestCase):
                 self.assertNotIn("parts", final.payload)
         self.assertFalse(Incident.objects.exists())
         self.assertFalse(Message.objects.exists())
+
+
+    def test_direct_llm_only_uses_existing_worker_and_can_detect(self):
+        from pipeline.grouped_detection import adjudicate, run
+        from pipeline.models import WorkItem
+        from pipeline.services import claim, enqueue
+        from records.models import Category, CategoryRule
+        rule_config = {"criterion": "Synthetic detection criterion", "min_confidence": .75}
+        rule = {"id": "l", "title": "LLM", "kind": "llm", "risk": 95, "config": rule_config}
+        groups = threat_groups({}, [rule])
+        category = {"id": OFFICE_CATEGORY, "name": "Threat", "base_risk": 95,
+                    "combination": {"groups": groups}}
+        Category.objects.create(pk=OFFICE_CATEGORY, name="Threat", mode="custom",
+                                combination=category["combination"])
+        CategoryRule.objects.create(pk="l", category_id=OFFICE_CATEGORY, title="LLM",
+                                    kind="llm", config=rule_config)
+        config = {"groups": [{"category": category, "rules": [rule]}], "settings": {}}
+        policy = {"id": "test", "name": "Threat", "enabled": True, "archived": False,
+                  "shadow": False, "conditions": {"categories": [OFFICE_CATEGORY]}}
+        options = {"enabled": True, "max_chars": 8000, "timeout_seconds": 30, "model": "configured"}
+        for score in (.9, .1, None):
+            with self.subTest(score=score):
+                first = enqueue("analysis.grouped", {"configuration": config,
+                    "trial": {"allow_llm": True, "sender": "", "recipients": [],
+                              "internal_domains": "", "policies": [policy]},
+                    "parts": [["body", "", "Synthetic benchmark content"]]}, f"direct-trial:{score}")
+                with (patch("pipeline.grouped_detection.ml_models", return_value={}),
+                      patch("pipeline.llm_control.configuration", return_value=options),
+                      patch("pipeline.llm_control.active", return_value=True),
+                      patch("pipeline.llm_control.current_matches", return_value=True),
+                      patch("app.llm_analyzer.score_rules", return_value=(
+                          {"l": {"confidence": score, "model": "configured"}} if score is not None else {},
+                          [] if score is not None else ["llm_unavailable"]))):
+                    run(claim(first.pk, "test"))
+                    first.refresh_from_db()
+                    final = WorkItem.objects.get(pk=first.output["next_job"])
+                    adjudicate(claim(final.pk, "test"))
+                    final.refresh_from_db()
+                self.assertEqual(final.output["decision"]["incident"], score == .9)
+                self.assertEqual(final.output["decision"]["review"], score is None)
