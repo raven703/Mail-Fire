@@ -42,7 +42,7 @@ class MessageTrainingTests(TestCase):
         response = self.client.get(self.url + "?training=1")
         self.assertContains(response, 'class="editor-dialog editor-dialog-wide"')
         self.assertContains(response, 'name="action" value="training_example"')
-        self.assertContains(response, "Разметка проверена аналитиком")
+        self.assertContains(response, "Использовать для обучения")
         self.assertTrue(response.context["training_form"]["approved"].value())
 
     def test_reader_shows_headers_and_linked_incident_action(self):
@@ -168,6 +168,7 @@ class MessageTrainingTests(TestCase):
         url = reverse("models-page") + "?tab=examples&approval=pending&source=message"
         response = self.client.get(url)
         self.assertEqual(response.context["example_counts"]["pending"], 1)
+        self.assertContains(response, "Ожидает подтверждения")
         self.assertContains(response, "Изменить разметку")
         response = self.client.post(url, {"action": "approve_examples", "example_ids": [row.pk]})
         self.assertEqual(response.status_code, 302)
