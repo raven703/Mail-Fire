@@ -13,13 +13,13 @@
   </section>
   {% if dataset %}
   <section class="ml-dataset-review">
-    <header><div><h2>Проверка разметки</h2><strong>{{ dataset.name }}</strong> · {{ approved_count }} подтверждено из {{ total }}</div><a class="action-button" href="{% url 'datasets-page' %}">Закрыть</a></header>
+    <header><div><h2>Проверка разметки</h2><strong>{{ dataset.name }}</strong> · {{ approved_count }} допущено к обучению из {{ total }}</div><a class="action-button" href="{% url 'datasets-page' %}">Закрыть</a></header>
     {% if dataset.description %}<p>{{ dataset.description }}</p>{% endif %}
-    {% if stats %}<details><summary>Статистика по меткам</summary><div class="ui-table-scroll" role="region" aria-label="Таблица данных" tabindex="0"><table class="ui-data-table"><thead><tr><th>Метка</th><th>Всего</th><th>Подтверждено</th></tr></thead><tbody>{% for label, counts in stats %}<tr><td>{{ label }}</td><td>{{ counts.total }}</td><td>{{ counts.approved }}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
+    {% if stats %}<details><summary>Статистика по меткам</summary><div class="ui-table-scroll" role="region" aria-label="Таблица данных" tabindex="0"><table class="ui-data-table"><thead><tr><th>Метка</th><th>Всего</th><th>Допущено к обучению</th></tr></thead><tbody>{% for label, counts in stats %}<tr><td>{{ label }}</td><td>{{ counts.total }}</td><td>{{ counts.approved }}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
     {% for sample in examples %}
     <article class="ml-example">
       <p class="ml-example-text">{{ sample.preview|truncatechars:300 }}</p>
-      <p class="muted">Метки: {{ sample.labels|join:', ' }} · {{ sample.approved|yesno:'Подтверждено,Требует проверки' }}</p>
+      <p class="muted">Метки: {{ sample.labels|join:', ' }} · {{ sample.approved|yesno:'Допущено к обучению,Ожидает подтверждения' }}</p>
       <div class="actions"><a class="action-button" href="?page={{ examples.number }}&amp;edit={{ sample.pk|urlencode }}">Изменить и проверить разметку</a>
       {% if admin %}<form method="post" hx-confirm="Удалить обучающий пример?">{% csrf_token %}<input type="hidden" name="example_id" value="{{ sample.pk }}"><button name="action" value="delete_example">Удалить</button></form>{% endif %}</div>
     </article>
