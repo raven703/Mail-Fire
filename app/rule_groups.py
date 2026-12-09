@@ -88,7 +88,7 @@ def validate_threat_groups(value, rules, model):
     expected = threat_groups({}, rules)
     for group, target in zip(value, expected):
         if (not isinstance(group.get("rules"), list) or any(not isinstance(i, str) for i in group["rules"])
-                or set(group["rules"]) != set(target["rules"])):
+                or len(group["rules"]) != len(set(group["rules"])) or set(group["rules"]) != set(target["rules"])):
             raise ValueError("Тип правила не соответствует этапу анализа.")
     active = {r["id"] for r in rules if r["kind"] in NEURAL_KINDS and r.get("enabled", True)}
     if not active:
@@ -114,6 +114,6 @@ def threat_rule_error(combination, rows):
     if any(r.get("enabled") and r["kind"] not in CONTEXT_KINDS | NEURAL_KINDS for r in rows):
         return "Допустимы только правила подготовки контекста и нейросетевого обнаружения."
     group = threat_groups(combination, rows)[1]
-    if group["mode"] == "priority" and active != {group.get("leader"), group.get("supporter")}:
+    if group["mode"] == "priority" and (len(active) != 2 or active != {group.get("leader"), group.get("supporter")}):
         return "Сначала измените ведущий и подтверждающий детекторы или выберите OR в настройках обнаружения."
     return ""
