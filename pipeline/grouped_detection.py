@@ -283,9 +283,17 @@ def trial_result(job, result):
     trial = job.payload["trial"]
     direction = classify_direction(trial["sender"], trial["recipients"], trial["internal_domains"])
     evaluations = [policy_decision(policy, result["findings"], direction, trial["sender"]) for policy in trial["policies"]]
-    result["decision"] = {"incident": any(matches for matches, _ in evaluations),
+    from policy_engine.trial_presentation import extraction_incomplete
+    from django.utils import timezone
+    from django.utils.dateparse import parse_datetime
+    submitted_at = parse_datetime(trial.get("submitted_at", ""))
+    if submitted_at is not None and timezone.is_aware(submitted_at):
+        result["elapsed_ms"] = round((timezone.now() - submitted_at).total_seconds() * 1000, 2)
+    incomplete = (extraction_incomplete(trial.get("extraction", [])) or
+                  any(step.get("coverage") != "full" for step in result["trace"]) or review_needed(result))
+    result["decision"] = {"complete": not incomplete, "incident": any(matches for matches, _ in evaluations),
                           "risk": max((hit["risk"] for matches, _ in evaluations for hit in matches), default=0),
-                          "review": review_needed(result),
+                          "review": incomplete,
                           "policies": [detail for _, detail in evaluations]}
     result.pop("findings", None)
     current = locked_current(job.pk, job.token)
@@ -324,7 +332,7 @@ def persist(job, result, *, terminal=False):
     analysis["grouped_detection"] = {"trace": result["trace"], "needs_review": review_needed(result),
                                      "pending_llm": bool(result["disputes"])}
     errors = [e for e in analysis.get("engine_errors", []) if e["engine"] != "grouped"]
-    partial = any(step["coverage"] == "incomplete" for step in result["trace"])
+    partial = any(step["coverage"] == "incomplete" for step in result["trace"]) or review_needed(result)
     if partial:
         errors.append({"engine": "grouped", "error": "incomplete_detection"})
         message.status = "PARTIAL"
