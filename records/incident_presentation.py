@@ -56,6 +56,8 @@ def assessment_history(entries):
             "operation": assessment.get("operation", ""),
             "reanalysis_required": entry.settings_snapshot.get("reanalysis_required", False),
             "legacy_findings": assessment.get("legacy_findings", []),
+            "policy_hits": entry.hits,
+            "legacy_policy_hits": assessment.get("legacy_policy_hits", []),
             "reasons": [{"policy": hit["name"], "risk": hit["risk"],
                          "reason": hit["findings"][0].get("reason") if hit.get("findings") else ""}
                         for hit in entry.hits],
