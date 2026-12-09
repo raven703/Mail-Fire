@@ -11,7 +11,7 @@
         <details class="diagnostic-window">
           <summary>{{ item.document }} · {{ item.start|default_if_none:'—' }}–{{ item.end|default_if_none:'—' }} · {{ item.state_label }}</summary>
           {% if item.llm.model %}<p>Модель: <strong>{{ item.llm.model }}</strong></p>{% endif %}
-          {% if item.llm.status == 'unavailable' %}<p class="muted">LLM недоступна или проверка не разрешена.</p>{% else %}
+          {% if item.llm.status == 'skipped' %}<p class="muted">Арбитраж пропущен: LLM не подключена, отключена или проверка не разрешена. Расхождение детекторов требует ручной проверки.</p>{% elif item.llm.status == 'unavailable' %}<p class="muted">LLM недоступна или проверка не разрешена.</p>{% else %}
             <p>Оценка: {{ item.llm.score|floatformat:4 }} · Порог: {{ item.llm.threshold|floatformat:4 }}{% if item.llm.duration_ms != None %} · {{ item.llm.duration_ms|floatformat:2 }} мс{% endif %}</p>
             {% if item.llm.criterion %}<p>Критерий: {{ item.llm.criterion }}</p>{% endif %}
             {% if item.llm.reason %}<p>Обоснование: {{ item.llm.reason }}</p>{% endif %}
