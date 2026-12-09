@@ -116,3 +116,17 @@
 .category-rule-form[hidden], .category-rule-form[data-deleted] { display:none !important; }
 .category-rule-form [data-delete-rule] { color:var(--high); }
 .category-rule-form > summary [data-undo-rule] { font-size:12px; min-height:32px; }
+
+/* Wider category editor, not other dialogs. One scrollable tab panel. */
+.editor-dialog.category-editor-expanded { width:min(1120px,calc(100vw - 32px)); max-width:1120px; }
+.category-section { display:grid; gap:8px; margin:0 0 16px; }
+.category-section h3 { margin:0; font-size:14px; font-weight:650; }
+.category-section .ui-form-grid { gap:8px 14px; }
+.category-section .ui-form-grid label { margin:0; }
+.category-section .ui-field-description textarea { min-height:56px; height:64px; resize:vertical; }
+.category-risk-section { border-top:1px solid var(--border); padding-top:12px; }
+.category-inherit, .category-group-toggle { display:flex; align-items:center; gap:6px; margin:4px 0; }
+.category-compact-help { margin:4px 0 8px; font-size:12px; }
+.category-section[hidden], [data-group-editor][hidden] { display:none !important; }
+.editor-dialog-body > [data-category-tabs] > [role="tabpanel"] { flex:1 1 auto; }
+@media(max-width:650px){ .editor-dialog.category-editor-expanded { width:calc(100vw - 12px); } .editor-dialog-body > [data-category-tabs] > .tabs { flex-wrap:wrap; padding-inline:12px; } .category-section.ui-form-grid { grid-template-columns:1fr; } }
