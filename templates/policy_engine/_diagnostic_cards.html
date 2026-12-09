@@ -3,7 +3,7 @@
   <summary class="diagnostic-heading">
     <span class="diagnostic-icon" aria-hidden="true">{% if section.role == 'context' %}⌕{% elif section.role == 'neural' %}◎{% elif section.role == 'arbitration' %}⚖{% else %}▤{% endif %}</span>
     <span><strong>{{ section.title }}</strong><small>{{ section.hint }}</small></span>
-    <span class="diagnostic-status">{% if section.incomplete or section.review %}<span class="badge MEDIUM">Требуется проверка</span>{% elif section.targeted %}<span class="badge MEDIUM">Выборочная проверка</span>{% elif section.role == 'arbitration' %}{{ section.arbitration|length }} решений{% elif section.role == 'context' %}{{ section.matches }} совпадений{% elif section.positive %}<span class="badge HIGH">Обнаружено</span>{% else %}Нет обнаружений{% endif %}</span>
+    <span class="diagnostic-status">{% if section.incomplete or section.review %}<span class="badge MEDIUM">Требуется проверка</span>{% elif section.targeted %}<span class="badge MEDIUM">Выборочная проверка</span>{% elif section.role == 'arbitration' %}{% if section.arbitration %}{{ section.arbitration|length }} решений{% else %}Не потребовался{% endif %}{% elif section.role == 'context' %}{{ section.matches }} совпадений{% elif section.positive %}<span class="badge HIGH">Обнаружено</span>{% else %}Нет обнаружений{% endif %}</span>
   </summary>
   <div class="diagnostic-content">
     {% if section.role == 'arbitration' %}
@@ -26,6 +26,7 @@
       {% for step in section.steps %}
         <details class="diagnostic-source">
           <summary><strong>{{ step.document }}</strong> · {% if step.coverage == 'incomplete' %}Неполная проверка{% elif step.coverage == 'targeted' %}Выборочная проверка{% else %}Полная проверка{% endif %}{% if step.chars != None %} · {{ step.chars }} симв.{% endif %}</summary>
+          {% if step.ocr %}<p>OCR: принято блоков {{ step.ocr.accepted }}, исключено {{ step.ocr.skipped }}{% if step.ocr.reason == 'ocr_empty' %} · Текст не распознан{% elif step.ocr.reason == 'ocr_low_confidence' %} · Низкая уверенность{% elif step.ocr.reason == 'ocr_alignment_unknown' %} · Невозможно отделить OCR от исходного текста{% endif %}.</p>{% endif %}
           {% if step.mode and section.role != 'context' %}<p class="muted">Режим: {% if step.mode == 'priority' %}Приоритетный{% elif step.mode == 'all' %}AND{% else %}OR{% endif %}</p>{% endif %}
           {% for window in step.windows %}
             <details class="diagnostic-window">
@@ -48,7 +49,7 @@
                 </div>
               {% empty %}<p class="muted">Оценки недоступны.</p>{% endfor %}
             </details>
-          {% empty %}<p class="muted">Фрагменты не проверены.</p>{% endfor %}
+          {% empty %}<p class="muted">Нет пригодных фрагментов для моделей.</p>{% endfor %}
         </details>
       {% endfor %}
     {% endif %}
