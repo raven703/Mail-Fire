@@ -2,10 +2,13 @@
 {% include 'ui/risk_slider.html' with name=form.base_risk.html_name control_id=form.base_risk.auto_id value=form.base_risk.value label='Базовый риск категории' category_control=True %}{{ form.base_risk.errors }}
 <p class="risk-information">Уверенность детектора определяет факт обнаружения. Риск задаёт серьёзность нарушения; политика определяет регистрацию инцидента.</p>
 <label>{{ form.inherit_all }} {{ form.inherit_all.label }}</label><p class="muted">Заменить индивидуальные настройки всех живых правил этой категории при сохранении. Выключенные правила останутся выключенными.</p>
-{% if form.instance.pk and form.instance.mode != 'builtin' %}<a class="action-button" hx-boost="false" href="{% url 'category-groups' form.instance.pk %}">Группы правил</a>{% endif %}
+{% if form.instance.pk and form.instance.mode != 'builtin' %}<a class="action-button" hx-boost="false" href="{% url 'category-groups' form.instance.pk %}">{% if form.instance.pk == "pack-ru2-explosive-threat" %}Настроить обнаружение{% else %}Группы правил{% endif %}</a>{% endif %}
 <div class="ui-form-grid">
   {% include 'ui/field.html' with field=form.name label='Название категории' field_class='ui-span-full' %}
   {% include 'ui/field.html' with field=form.group_name label='Группа' %}
+  {% if form.instance.pk == "pack-ru2-explosive-threat" %}
+  <input type="hidden" name="{{ form.match_mode.html_name }}" value="any">
+  {% else %}
   {% include 'ui/field.html' with field=form.match_mode label='Объединение результатов обнаружения' %}
   <fieldset class="priority-settings ui-span-full" data-priority-fields{% if form.match_mode.value != 'priority' %} hidden{% endif %}>
     <legend>Приоритетное обнаружение</legend>
@@ -21,6 +24,7 @@
     <p class="muted priority-help">Все поля обязательны. Пороги от 0 до 1.</p>
     <p class="muted" data-priority-warning role="status" hidden></p>
   </fieldset>
+  {% endif %}
   {% include 'ui/field.html' with field=form.description label='Описание' field_class='ui-span-full ui-field-description' %}
   {% include 'ui/field.html' with field=form.mode label='Режим обнаружения' %}
   {% if form.confirm_distinct %}<label>{{ form.confirm_distinct }} {{ form.confirm_distinct.label }}{{ form.confirm_distinct.errors }}</label>{% endif %}
