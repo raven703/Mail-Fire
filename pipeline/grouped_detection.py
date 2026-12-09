@@ -3,6 +3,7 @@ import hashlib
 from functools import partial
 from pathlib import PurePath
 from types import SimpleNamespace
+from time import monotonic
 
 from django.db import transaction
 
@@ -57,7 +58,7 @@ def ml_models(buckets):
         selection |= Q(active=True, engine="tfidf", category_id__isnull=True)
     rows = MLModel.objects.filter(selection, eligible=True).defer("artifact").order_by("created_at", "pk")
     return {(row.artifact_sha256 if row.artifact_sha256 in bindings else None): SimpleNamespace(
-            id=row.pk, engine=row.engine, metrics=row.metrics, active=row.engine == "tfidf" and row.active,
+            id=row.pk, name=row.name, engine=row.engine, metrics=row.metrics, active=row.engine == "tfidf" and row.active,
             eligible=True, category_id=row.category_id,
             artifact=ArtifactRef(row.artifact_sha256, row.artifact_size)) for row in rows}
 
@@ -94,6 +95,7 @@ def local_prediction(rule, text, category, models, settings):
 def analyze(parts, config, references=()):
     from app.evidence import map_finding, normalization_safe_regex, normalized_variant
     from app.text_match import CompiledRuleSet, PreparedDocument, excluded
+    started = monotonic()
     buckets = [bucket for bucket in config["groups"] if grouped(bucket)]
     models = ml_models(buckets)
     findings, trace, disputes = [], [], []
@@ -118,10 +120,11 @@ def analyze(parts, config, references=()):
             rules = {row["id"]: SimpleNamespace(**row) for row in bucket["rules"]}
             threat = category.id == OFFICE_CATEGORY
             groups = threat_groups(category.combination, bucket["rules"]) if threat else category.combination["groups"]
-            exact = {}
+            exact, exact_times = {}, {}
             for rule in rules.values():
                 if rule.kind not in EXACT or (threat and rule.kind not in {"keywords", "regex"}) or not flags.get(rule.kind, True):
                     continue
+                tick = monotonic()
                 hits = _hits(rule, category, text, local_refs, {}, prepared=prepared, compiled=compiled)
                 if variant and (rule.kind == "keywords" or rule.kind == "regex" and normalization_safe_regex(rule.config.get("pattern", ""))):
                     for hit in _hits(rule, category, variant[0], local_refs, {}, prepared=variant_prepared, compiled=compiled):
@@ -129,6 +132,7 @@ def analyze(parts, config, references=()):
                         if not excluded(text, mapped["start"], mapped["end"], rule.config.get("exclude_phrases", [])):
                             hits.append(mapped)
                 exact[rule.id] = hits
+                exact_times[rule.id] = round((monotonic() - tick) * 1000, 2)
             office = category.id == OFFICE_CATEGORY and len(text) > 4000 and PurePath(filename.lower()).suffix in OFFICE_EXTENSIONS
             candidates = dict(chunks(text))
             if threat:
@@ -137,19 +141,19 @@ def analyze(parts, config, references=()):
                 hits = [hit for rows in exact.values() for hit in rows]
                 candidates = dict(sorted(candidates.items(), key=lambda item: not any(
                     hit["start"] < item[0] + len(item[1]) and hit["end"] > item[0] for hit in hits)))
-            predictions = {}
+            predictions, prediction_times = {}, {}
             for group in groups:
                 members = [rules[key] for key in group["rules"] if key in rules]
                 if not members:
                     if threat and group.get("role") == "neural":
                         trace.append({"category": category.id, "category_name": category.name,
-                            "group": group["title"], "document_id": identifier, "document": filename or "Письмо",
+                            "group": group["title"], "role": group.get("role"), "mode": group["mode"], "document_id": identifier, "document": filename or "Письмо",
                             "coverage": "incomplete", "chars": len(original), "windows": [{"state": "review"}]})
                     continue
                 context_only = threat and group.get("role") == "context"
                 if threat and group["mode"] == "priority" and (
                         len(members) != 2 or {r.id for r in members} != {group.get("leader"), group.get("supporter")}):
-                    trace.append({"category": category.id, "group": group["title"], "document_id": identifier,
+                    trace.append({"category": category.id, "group": group["title"], "role": group.get("role"), "mode": group["mode"], "document_id": identifier,
                         "document": filename or "Письмо", "coverage": "incomplete", "windows": [{"state": "review"}]})
                     continue
                 budget = threat_budget if threat else window_budget
@@ -158,7 +162,9 @@ def analyze(parts, config, references=()):
                 coverage = "incomplete" if len(original) > len(text) or not exact_only and len(spans) > budget else "full"
                 step = {"category": category.id, "category_name": category.name, "group": group["title"],
                         "document_id": identifier, "document": filename or ("Тема" if identifier == "subject" else "Тело письма"),
-                        "coverage": coverage, "chars": len(original), "windows": []}
+                        "coverage": coverage, "chars": len(original), "windows": [],
+                        "role": group.get("role") or ("exact" if exact_only else "neural"), "mode": group["mode"],
+                        "windows_total": len(spans), "windows_selected": min(len(spans), budget) if not exact_only else len(spans)}
                 trace.append(step)
                 selected_spans = spans if exact_only else spans[:budget]
                 if not exact_only:
@@ -170,18 +176,29 @@ def analyze(parts, config, references=()):
                     step["windows"].append({"state": "review"})
                 for start, fragment in selected_spans:
                     end = start + len(fragment)
-                    scores, evidence, thresholds = {}, {}, {}
+                    scores, evidence, thresholds, details = {}, {}, {}, {}
                     for rule in members:
                         if rule.id in exact:
                             hits = exact[rule.id] if exact_only else [hit for hit in exact[rule.id]
                                 if hit["start"] < end and hit["end"] > start]
                             scores[rule.id], thresholds[rule.id] = float(bool(hits)), 1
                             evidence[rule.id] = hits
+                            details[rule.id] = {"duration_ms": exact_times[rule.id] if exact_only else None,
+                                "match_count": len(hits), "matches": [{"start": h["start"], "end": h["end"],
+                                "excerpt": h.get("excerpt", "")[:500]} for h in hits[:10]]}
                         elif rule.kind in {"ml", "horizon"}:
                             key = (rule.id, start)
                             if key not in predictions:
+                                tick = monotonic()
                                 predictions[key] = local_prediction(rule, fragment, category, models, settings)
+                                prediction_times[key] = round((monotonic() - tick) * 1000, 2)
                             prediction = predictions[key]
+                            model = models.get(rule.config.get("model_sha256")) if rule.kind == "ml" else None
+                            details[rule.id] = {"duration_ms": prediction_times[key],
+                                "model": getattr(model, "name", "") if model else ("Horizon" if rule.kind == "horizon" else ""),
+                                "model_sha256": (prediction or {}).get("model_sha256") or rule.config.get("model_sha256", ""),
+                                "model_id": (prediction or {}).get("model_id") or getattr(model, "id", ""),
+                                "engine": getattr(model, "engine", rule.kind)}
                             if prediction is not None:
                                 scores[rule.id] = prediction["confidence"]
                                 thresholds[rule.id] = prediction.get("threshold", rule.config.get("threshold", .5))
@@ -210,9 +227,17 @@ def analyze(parts, config, references=()):
                                    "end": observed["end"] if observed else end, "state": state,
                                    "excerpt": (observed.get("excerpt", "") if observed else fragment[:500])
                                               if not exact_only or observed else "",
+                                   "input_excerpt": fragment if not exact_only else "",
                                    "first_line": text.count("\n", 0, start) + 1 if office else None,
-                                   "rules": [{"title": rule.title or rule.kind, "score": scores.get(rule.id),
-                                              "threshold": thresholds.get(rule.id)} for rule in members]}
+                                   "rules": [{"id": rule.id, "title": rule.title or rule.kind, "kind": rule.kind,
+                                              "score": scores.get(rule.id),
+                                              "threshold": (group["lower"] if rule.id == group.get("leader") else
+                                                  group["support_threshold"] if rule.id == group.get("supporter") else
+                                                  thresholds.get(rule.id)) if group["mode"] == "priority" else thresholds.get(rule.id),
+                                              "upper": group["upper"] if group["mode"] == "priority" and rule.id == group.get("leader") else None,
+                                              "role": "Ведущий" if group["mode"] == "priority" and rule.id == group.get("leader") else
+                                                  "Подтверждающий" if group["mode"] == "priority" and rule.id == group.get("supporter") else "",
+                                              **details.get(rule.id, {})} for rule in members]}
                     step["windows"].append(observation)
                     accepted = [{**hit, "document_id": identifier, "filename": filename,
                                  "detection_group": group["title"], "confirmation": state}
@@ -242,13 +267,13 @@ def analyze(parts, config, references=()):
         if bucket["category"]["id"] == OFFICE_CATEGORY and not any(
                 step["category"] == OFFICE_CATEGORY and step["group"] == "Нейросетевое обнаружение" for step in trace):
             trace.append({"category": OFFICE_CATEGORY, "group": "Нейросетевое обнаружение",
-                          "document": "Письмо", "coverage": "incomplete", "windows": [{"state": "review"}]})
+                          "document": "Письмо", "role": "neural", "coverage": "incomplete", "windows": [{"state": "review"}]})
     decided = {hit["category"] for hit in findings}
     for dispute in disputes:
         if dispute["category"] in decided and not dispute.get("direct"):
             a, b = dispute["trace"]
             trace[a]["windows"][b]["state"] = "diagnostic"
-    return {"trace": trace, "findings": findings,
+    return {"trace": trace, "findings": findings, "analysis_ms": round((monotonic() - started) * 1000, 2),
             "disputes": [item for item in disputes if item.get("direct") or item["category"] not in decided]}
 
 
@@ -374,7 +399,8 @@ def adjudicate(job):
     from app.text_normalizer import DEFAULTS
     from time import monotonic
     from pipeline.config import limits
-    deadline = monotonic() + min(240, limits("llm")["soft"] - 5)
+    llm_started = monotonic()
+    deadline = llm_started + min(240, limits("llm")["soft"] - 5)
     for index, dispute in enumerate(result.pop("disputes")):
         a, b = dispute["trace"]
         observation = result["trace"][a]["windows"][b]
@@ -420,8 +446,14 @@ def adjudicate(job):
                     break
                 batch_options = request_options | {"timeout_seconds": min(options["timeout_seconds"],
                     max(2, int(deadline - monotonic())))}
+                tick = monotonic()
                 batch, failures = score_rules(fragment, specs[offset:offset + BATCH_SIZE], batch_options,
                                               norm_defaults | {"enabled": False})
+                duration = round((monotonic() - tick) * 1000, 2)
+                for item in observation["rules"]:
+                    if item.get("id") in {spec["id"] for spec in specs[offset:offset + BATCH_SIZE]}:
+                        item.update(batch_duration_ms=duration, model=options.get("model", ""),
+                                    input_excerpt=fragment[:options["max_chars"]])
                 predictions.update(batch)
                 errors.extend(failures)
             if errors:
@@ -440,7 +472,9 @@ def adjudicate(job):
                     "end": dispute["end"], "model": prediction["model"]}]
             for row, item in zip([r for key in group["rules"] for r in bucket["rules"] if r["id"] == key],
                                  observation["rules"]):
-                item.update(score=scores.get(row["id"]), threshold=thresholds.get(row["id"]))
+                item.update(score=scores.get(row["id"]), threshold=(group["lower"] if row["id"] == group.get("leader") else
+                    group["support_threshold"] if row["id"] == group.get("supporter") else thresholds.get(row["id"]))
+                    if group["mode"] == "priority" else thresholds.get(row["id"]))
             if group["mode"] == "priority":
                 state = priority_result(group, scores)
                 matched = {key for key, threshold in ((group["leader"], group["lower"]),
@@ -467,6 +501,7 @@ def adjudicate(job):
             observation["llm"] = {"status": "unavailable"}
             continue
         request_options["timeout_seconds"] = min(options["timeout_seconds"], max(2, int(deadline - monotonic())))
+        tick = monotonic()
         predictions, errors = score_rules(payload, [{"id": identifier, "category": category["name"],
             "criterion": group["llm_criterion"]}], request_options, DEFAULTS | {"enabled": False})
         prediction = predictions.get(identifier)
@@ -478,10 +513,14 @@ def adjudicate(job):
         observation["state"] = "llm_confirmed" if agreed else "llm_rejected"
         observation["llm"] = {"status": observation["state"], "score": prediction["confidence"],
                               "threshold": group["llm_threshold"], "model": prediction["model"],
-                              "reason": prediction.get("reason", "")}
+                              "reason": prediction.get("reason", ""), "criterion": group["llm_criterion"],
+                              "duration_ms": round((monotonic() - tick) * 1000, 2),
+                              "input_excerpt": payload[:min(limit, 2000)], "input_chars": min(len(payload), limit),
+                              "preview_truncated": min(len(payload), limit) > 2000}
         if agreed:
             result["findings"].extend({**hit, "confirmation": "llm_confirmed", "adjudication": observation["llm"]}
                                       for hit in dispute["hits"])
+    result["llm_ms"] = round((monotonic() - llm_started) * 1000, 2)
     persist(job, {**result, "disputes": []})
 
 
