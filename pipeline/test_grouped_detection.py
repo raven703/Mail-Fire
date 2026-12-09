@@ -107,16 +107,38 @@ class GroupedDetectionTests(SimpleTestCase):
         self.assertTrue(any(step.get("document_id") == "subject" and step["coverage"] == "incomplete"
                             for step in result["trace"]))
 
-    def test_requires_active_neural_rule_and_configured_arbitrator(self):
+    def test_requires_active_neural_rules_but_not_llm(self):
         rows = [{"id": "e", "kind": "keywords", "enabled": True}]
         with self.assertRaises(ValueError):
             validate_threat_groups(threat_groups({}, rows), rows, "")
         rows += [{"id": "h", "kind": "horizon", "enabled": True},
                  {"id": "m", "kind": "ml", "enabled": True}]
         draft = threat_groups({"groups": [self.group()]}, rows, "connected")
-        self.assertEqual(validate_threat_groups(draft, rows, "connected")[1]["llm_model"], "connected")
+        for model in ("", "connected", "changed", None):
+            with self.subTest(model=model):
+                saved = validate_threat_groups(draft, rows, model)[1]
+                self.assertEqual(saved["llm_model"], "")
+                self.assertTrue(saved["llm"])
+        draft[1]["supporter"] = draft[1]["leader"]
         with self.assertRaises(ValueError):
-            validate_threat_groups(draft, rows, "changed")
+            validate_threat_groups(draft, rows, "")
+
+    @patch("pipeline.grouped_detection.persist")
+    @patch("pipeline.llm_control.active", return_value=False)
+    @patch("pipeline.llm_control.configuration", return_value={})
+    @patch("pipeline.grouped_detection.analyze")
+    @patch("pipeline.grouped_detection.read_inputs", return_value=([], {}, []))
+    def test_optional_arbitration_skips_without_llm(self, inputs, analyze_mock, config, active, persist):
+        from types import SimpleNamespace
+        from pipeline.grouped_detection import run
+        analyze_mock.return_value = {"disputes": [{"category": OFFICE_CATEGORY, "trace": [0, 0]}],
+            "trace": [{"coverage": "full", "windows": [{"state": "disputed"}]}], "findings": []}
+        run(SimpleNamespace(payload={}))
+        result = persist.call_args.args[1]
+        self.assertEqual(result["disputes"], [])
+        self.assertEqual(result["trace"][0]["windows"][0]["llm"]["status"], "skipped")
+        self.assertEqual(result["trace"][0]["windows"][0]["state"], "review")
+        self.assertEqual(result["trace"][0]["coverage"], "incomplete")
 
     @patch("pipeline.grouped_detection.ml_models", return_value={})
     @patch("pipeline.grouped_detection.local_prediction")
