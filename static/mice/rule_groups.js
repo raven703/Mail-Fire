@@ -1,8 +1,11 @@
 (() => {
+  function initializeRuleGroups() {
   const form = document.getElementById('rule-group-editor');
-  if (!form) return;
-  const groups = JSON.parse(document.getElementById('initial-rule-groups').textContent);
-  const rules = JSON.parse(document.getElementById('available-group-rules').textContent);
+  if (!form || form.dataset.groupsReady) return;
+  const groups = JSON.parse(form.elements.groups.value);
+  const rules = JSON.parse(form.dataset.rules);
+  const serialize = () => { form.elements.groups.value = JSON.stringify(groups); };
+  const submitters = [...form.querySelectorAll('button[name="action"]')];
   const root = form.querySelector('[data-groups]');
   for (const group of groups) group.rules = group.rules.filter(id => rules.some(rule => rule.id === id));
   const mergePanel = form.querySelector('[data-group-merge]');
@@ -274,7 +277,7 @@
   }
 
   if (form.dataset.threat) {
-    const models = JSON.parse(document.getElementById('configured-llm-models').textContent);
+    const models = JSON.parse(form.dataset.llmModels);
     const [context, neural] = groups;
     const kinds = {keywords: 'Ключевые слова', regex: 'Regex', ml: 'ML', horizon: 'Horizon', llm: 'LLM'};
     const accepts = (group, rule) => group === context ? ['keywords', 'regex'].includes(rule.kind) :
@@ -296,7 +299,8 @@
             .every(n => Number.isFinite(n) && n > 0 && n <= 1) || neural.lower > neural.upper)
           error = 'Проверьте пороги обнаружения.';
       }
-      save.disabled = Boolean(error);
+      submitters.forEach(node => { node.disabled = Boolean(error); });
+      serialize();
       status.textContent = error;
       return !error;
     }
@@ -429,6 +433,7 @@
       form.elements.groups.value = JSON.stringify(groups);
     });
     renderThreat();
+    form.dataset.groupsReady = 'true';
     return;
   }
   const add = form.querySelector('[data-add-group]');
@@ -447,4 +452,10 @@
     form.elements.groups.value = JSON.stringify(groups);
   });
   render();
+  serialize();
+  submitters.forEach(node => { node.disabled = false; });
+  form.dataset.groupsReady = 'true';
+  }
+  document.addEventListener('DOMContentLoaded', initializeRuleGroups);
+  document.addEventListener('htmx:afterSettle', initializeRuleGroups);
 })();
