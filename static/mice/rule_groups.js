@@ -273,6 +273,127 @@
     if (focusNode) focusNode.focus();
   }
 
+  if (form.dataset.threat) {
+    const models = JSON.parse(document.getElementById('configured-llm-models').textContent);
+    const [context, neural] = groups;
+    const kinds = {keywords: 'Ключевые слова', regex: 'Regex', ml: 'ML', horizon: 'Horizon', llm: 'LLM'};
+    const accepts = (group, rule) => group === context ? ['keywords', 'regex'].includes(rule.kind) :
+      ['ml', 'horizon', 'llm'].includes(rule.kind);
+    const save = form.querySelector('[value="save"]');
+    const active = () => rules.filter(r => neural.rules.includes(r.id) && r.enabled);
+    function validate() {
+      const members = active();
+      let error = '';
+      if (!members.length) error = 'Добавьте хотя бы одно включённое нейросетевое правило.';
+      else if (rules.some(r => r.enabled && !groups.some(g => g.rules.includes(r.id))))
+        error = 'Есть включённые правила неподдерживаемого типа.';
+      else if (neural.mode === 'priority') {
+        if (members.length !== 2 || neural.leader === neural.supporter ||
+            !members.some(r => r.id === neural.leader) || !members.some(r => r.id === neural.supporter))
+          error = 'Выберите два включённых детектора.';
+        else if (!models.includes(neural.llm_model)) error = 'Выберите подключённую LLM в настройках.';
+        else if (!neural.llm_criterion?.trim()) error = 'Укажите критерий оценки LLM.';
+        else if (![neural.lower, neural.upper, neural.support_threshold, neural.llm_threshold]
+            .every(n => Number.isFinite(n) && n > 0 && n <= 1) || neural.lower > neural.upper)
+          error = 'Проверьте пороги обнаружения.';
+      }
+      save.disabled = Boolean(error);
+      status.textContent = error;
+      return !error;
+    }
+    function place(rule, group, before = null) {
+      if (!accepts(group, rule)) return;
+      for (const g of groups) g.rules = g.rules.filter(id => id !== rule.id);
+      const index = before ? group.rules.indexOf(before.id) : -1;
+      group.rules.splice(index < 0 ? group.rules.length : index, 0, rule.id);
+      renderThreat(rule.id);
+    }
+    function renderThreat(focusId) {
+      root.replaceChildren();
+      const grid = element('div', '', 'group-board-grid threat-board');
+      root.append(grid);
+      let focusNode;
+      for (const [i, group] of groups.entries()) {
+        const card = element('section', '', 'group-board-card');
+        const heading = element('div', '', 'group-card-heading');
+        heading.append(element('span', i ? '◉' : '⌕', 'group-stage-icon'),
+                       element('h2', (i + 1) + '. ' + group.title));
+        card.append(heading, element('p', i ? 'Принятие решения о наличии угрозы' :
+          'Выбор контекста, без самостоятельного обнаружения', 'muted'));
+        const list = element('div', '', 'group-rule-list');
+        for (const id of group.rules) {
+          const rule = rules.find(r => r.id === id);
+          if (!rule) continue;
+          const item = element('article', '', 'group-rule-card');
+          const title = element('div', '', 'group-rule-title');
+          const info = element('div');
+          info.append(element('strong', rule.title), element('small', kinds[rule.kind] || rule.kind, 'group-rule-kind'));
+          title.append(handle('rule', rule, 'Перетащить правило «' + rule.title + '»', item), info);
+          item.append(title);
+          if (!rule.enabled) item.append(element('small', 'Выключено'));
+          const up = button('↑', () => {
+            const index = group.rules.indexOf(rule.id);
+            if (index > 0) place(rule, group, rules.find(r => r.id === group.rules[index - 1]));
+          });
+          up.title = 'Переместить выше'; up.setAttribute('aria-label', 'Переместить выше: ' + rule.title);
+          up.disabled = group.rules[0] === rule.id;
+          const down = button('↓', () => {
+            const index = group.rules.indexOf(rule.id);
+            if (index < group.rules.length - 1) place(rule, group, rules.find(r => r.id === group.rules[index + 2]));
+          });
+          down.title = 'Переместить ниже'; down.setAttribute('aria-label', 'Переместить ниже: ' + rule.title);
+          down.disabled = group.rules.at(-1) === rule.id;
+          item.append(up, down);
+          if (focusId === rule.id) focusNode = up.disabled ? down : up;
+          target(item, 'rule', r => r.id !== rule.id && accepts(group, r), r => place(r, group, rule));
+          list.append(item);
+        }
+        card.append(list);
+        const drop = element('div', i ? 'ML / Horizon / LLM' : 'Keywords / Regex', 'group-rule-drop');
+        target(drop, 'rule', r => accepts(group, r), r => place(r, group));
+        card.append(drop);
+        if (!i) card.append(element('p', 'Без совпадений анализ продолжается. Большой текст проверяется фрагментами.', 'muted'));
+        else {
+          const settings = element('div', '', 'group-card-settings');
+          select(settings, 'Логика обнаружения', [['any', 'OR — любая модель'],
+            ['priority', 'Приоритетная + LLM']], neural.mode, value => {
+              neural.mode = value; renderThreat();
+            });
+          if (neural.mode === 'priority') {
+            neural.llm = true; neural.strong_action = 'review';
+            const choices = [['', 'Выберите детектор'], ...active().map(r => [r.id, r.title])];
+            select(settings, 'Ведущий детектор', choices, neural.leader, v => { neural.leader = v; validate(); });
+            select(settings, 'Подтверждающий детектор', choices, neural.supporter, v => { neural.supporter = v; validate(); });
+            input(settings, 'Нижний порог', neural, 'lower', 'number', .55);
+            input(settings, 'Верхний порог', neural, 'upper', 'number', .85);
+            input(settings, 'Порог подтверждения', neural, 'support_threshold', 'number', .55);
+            settings.append(element('h3', 'Арбитраж LLM'));
+            select(settings, 'Модель', [['', 'Выберите модель'], ...models.map(m => [m, m])],
+              neural.llm_model, v => { neural.llm_model = v; validate(); });
+            if (!models.length) settings.append(element('p', 'Подключите LLM в настройках системы.', 'muted'));
+            input(settings, 'Критерий оценки', neural, 'llm_criterion', 'textarea',
+              'Определить наличие угрозы взрыва или минирования с учётом контекста.').maxLength = 2000;
+            input(settings, 'Порог решения LLM', neural, 'llm_threshold', 'number', .75);
+            settings.append(element('p', 'LLM недоступна — ручная проверка.', 'muted'));
+          }
+          settings.addEventListener('input', validate);
+          card.append(settings);
+        }
+        grid.append(card);
+      }
+      const unsupported = rules.filter(r => !groups.some(g => g.rules.includes(r.id)));
+      if (unsupported.length) root.append(element('p', 'Неподдерживаемые правила: ' +
+        unsupported.map(r => r.title).join(', '), 'muted'));
+      validate();
+      if (focusNode) focusNode.focus();
+    }
+    form.addEventListener('submit', event => {
+      if (!validate()) { event.preventDefault(); return; }
+      form.elements.groups.value = JSON.stringify(groups);
+    });
+    renderThreat();
+    return;
+  }
   const add = form.querySelector('[data-add-group]');
   add.addEventListener('click', () => {
     const group = {title: 'Новая группа', mode: 'any', rules: []};
