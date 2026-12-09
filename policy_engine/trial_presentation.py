@@ -58,6 +58,9 @@ def trace_sections(trace):
         result.append({"role": "arbitration", "title": "Арбитраж LLM",
                        "hint": "Решения по спорным результатам", "arbitration": arbitration,
                        "incomplete": any(row["llm"].get("status") == "unavailable" for row in arbitration)})
+    elif any(section["role"] == "neural" for section in result):
+        result.append({"role": "arbitration", "title": "Арбитраж LLM",
+                       "hint": "Спорных результатов для арбитража нет", "arbitration": []})
     return result
 
 
