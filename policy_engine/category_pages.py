@@ -90,6 +90,8 @@ class CategoryForm(forms.ModelForm):
         return value
 
     def clean_match_mode(self):
+        if self.grouping:
+            return "any"
         value = self.cleaned_data["match_mode"]
         if value not in {"any", "all", 'priority'}:
             raise forms.ValidationError("Неизвестная логика")
@@ -186,9 +188,6 @@ def save_category(actor, form, rules, groups=None):
             raise ValueError("Системные категории нельзя изменять")
     else:
         row.pk = "CUSTOM_" + uuid4().hex
-    if groups is not None:
-        row.combination = {"groups": groups}
-        row.match_mode = "any"
     row.save()
     if rules is not None:
         instances = rules.save(commit=False)
@@ -205,6 +204,11 @@ def save_category(actor, form, rules, groups=None):
         count = CategoryRule.objects.filter(category=row).exclude(config__contains={'builtin_context': True}).update(inherit_risk=True)
         Audit.objects.create(actor=actor.pk, action='category_inherit_all', target=row.pk, details={'rules': count})
     if groups is not None:
+        # Validate against the rows actually saved, under the category lock.
+        groups = validate_group_submission(row, groups, group_rows(row))
+        row.combination = {"groups": groups}
+        row.match_mode = "any"
+        row.save(update_fields=["combination", "match_mode"])
         Audit.objects.create(actor=actor.pk, action="category_groups_update", target=row.pk)
     Audit.objects.create(actor=actor.pk, action="category_update", target=row.pk)
     return row
@@ -355,8 +359,7 @@ def categories(request, category_id=None, rule_id=None):
                 if use_groups:
                     try:
                         candidate = parse_groups(data.get("groups"))
-                        if isinstance(candidate, list) and all(isinstance(g, dict) and isinstance(g.get("rules"), list) for g in candidate):
-                            submitted = candidate
+                        submitted = candidate
                         if rules_valid:
                             draft_rows, aliases = draft_group_rows(category, rules_form if needs_rules else None)
                             checked = validate_group_submission(category, candidate, draft_rows)
