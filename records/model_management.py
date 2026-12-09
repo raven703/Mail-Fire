@@ -8,6 +8,8 @@ from django import forms
 from django.core.paginator import Paginator
 from django.db import connection, transaction
 from django.db.models.functions import Left
+from django.db.models import Count, Q
+from django.urls import reverse
 from django.http import HttpResponseBadRequest, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
@@ -61,8 +63,11 @@ class TrainingForm(forms.Form):
     min_f1 = forms.FloatField(min_value=0.5, max_value=1, initial=0.7, label="Минимальный F1",
                               widget=forms.NumberInput(attrs={"step": "0.01"}))
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, preview=False, **kwargs):
         super().__init__(*args, **kwargs)
+        if preview:
+            self.fields["name"].required = False
+            self.fields["min_f1"].required = False
         self.fields["dataset"].queryset = MLDataset.objects.order_by("name", "-version")
         self.fields["dataset"].label_from_instance = lambda row: f"{row.name} (v{row.version})"
         self.fields["category"].queryset = Category.objects.filter(active=True).exclude(mode="label").exclude(pk__in=LEGACY_ALIASES).order_by("name")
@@ -94,19 +99,69 @@ class TrainingForm(forms.Form):
         return values
 
 
-def corpus(dataset_id, include_added=False):
-    rows = TrainingExample.objects.filter(approved=True)
+def selected_examples(dataset_id, include_added=False):
+    rows = TrainingExample.objects.all()
     if dataset_id:
-        from django.db.models import Q
-
         selection = Q(dataset_id=dataset_id)
         if include_added:
             selection |= Q(dataset_id__isnull=True)
         rows = rows.filter(selection)
+    return rows
+
+
+def corpus(dataset_id, include_added=False):
+    rows = selected_examples(dataset_id, include_added).filter(approved=True)
     result = list(rows.order_by("pk").values("text", "labels")[:10001])
     if not 30 <= len(result) <= 10000:
         raise ValueError(f"Нужно 30–10000 утверждённых примеров; выбрано: {len(result)}")
     return result
+
+
+def corpus_summary(rows, category_id=None):
+    """Match the worker's text normalization and binary label semantics."""
+    groups = {}
+    conflicts = set()
+    total = 0
+    for row in rows:
+        total += 1
+        key = hashlib.sha256(re.sub(r"\s+", " ", row["text"]).strip().lower().encode()).hexdigest()
+        label = category_id in row["labels"] if category_id else tuple(sorted(row["labels"]))
+        if key in groups and groups[key] != label:
+            conflicts.add(key)
+        groups[key] = label
+    positive = sum(value is True for key, value in groups.items() if key not in conflicts) if category_id else None
+    negative = sum(value is False for key, value in groups.items() if key not in conflicts) if category_id else None
+    return {"approved": total, "distinct": len(groups), "duplicates": total - len(groups),
+            "positive": positive, "negative": negative, "conflicts": len(conflicts),
+            "binary": bool(category_id), "over_limit": total > 10000}
+
+
+def training_summary(values):
+    dataset = values.get("dataset")
+    rows = selected_examples(dataset.pk if dataset else None, values.get("include_added", False))
+    category = values.get("category") if values.get("engine") in {"rubert", "setfit"} else None
+    pending = rows.filter(approved=False).count()
+    approved = rows.filter(approved=True)
+    count = approved.count()
+    if count > 10000:
+        return {"approved": count, "over_limit": True, "pending": pending,
+                "binary": bool(category), "category": category.name if category else ""}
+    stats = corpus_summary(approved.order_by("pk").values("text", "labels").iterator(chunk_size=32),
+                           category.pk if category else None)
+    stats.update(pending=pending, category=category.name if category else "")
+    return stats
+
+
+def validate_corpus_summary(stats):
+    if stats["over_limit"]:
+        raise ValueError("Выберите не более 10000 подтверждённых примеров.")
+    if stats["conflicts"]:
+        raise ValueError("Найдены противоречивые метки одинаковых текстов. Исправьте разметку.")
+    if stats["distinct"] < 30:
+        raise ValueError(f'Нужно минимум 30 разных подтверждённых текстов; выбрано: {stats["distinct"]}.')
+    if stats["binary"] and min(stats["positive"], stats["negative"]) < 6:
+        raise ValueError(f'Нужно минимум 6 положительных и 6 отрицательных примеров. '
+                         f'Выбрано: {stats["positive"]} положительных, {stats["negative"]} отрицательных.')
 
 
 def train_job(job):
@@ -215,6 +270,7 @@ def queue_training(actor, values):
         raise ValueError("Некорректный движок или категория")
     dataset_id = values["dataset"].pk if values["dataset"] else None
     rows = corpus(dataset_id, values.get("include_added", False))
+    validate_corpus_summary(corpus_summary(rows, category.pk if engine != "tfidf" else None))
     with transaction.atomic():
         kind = "training.model" if engine == "tfidf" else "training.neural"
         job = enqueue(kind, {
@@ -226,6 +282,63 @@ def queue_training(actor, values):
         }, "training:" + uuid4().hex)
         Audit.objects.create(actor=actor.pk, action="model_training_requested", target=str(job.pk),
                              details={"parent_model_id": parent.pk if parent else None, "examples": len(rows)})
+
+
+class ReviewExampleForm(LabelForm):
+    pass
+
+
+@transaction.atomic
+def review_example(actor, identifier, values):
+    if not (actor.has_perm("identity.investigate") and actor.has_perm("identity.view_originals")):
+        raise PermissionError("Недостаточно прав")
+    row = get_object_or_404(TrainingExample.objects.select_for_update(), pk=identifier, dataset__isnull=True)
+    before = {"labels": row.labels, "approved": row.approved}
+    row.labels = values["labels"]
+    row.approved = values["approved"]
+    row.reviewed_by_ref_id = actor.pk if row.approved else None
+    row.save(update_fields=["labels", "approved", "reviewed_by_ref"])
+    Audit.objects.create(actor=actor.pk, action="ml_example_review", target=row.pk,
+                         details={"before": before, "labels": row.labels, "approved": row.approved})
+
+
+@transaction.atomic
+def approve_examples(actor, identifiers):
+    if not (actor.has_perm("identity.investigate") and actor.has_perm("identity.view_originals")):
+        raise PermissionError("Недостаточно прав")
+    ids = list(dict.fromkeys(identifiers))
+    if not 1 <= len(ids) <= 50 or any(not key or len(key) > 36 for key in ids):
+        raise ValueError("Выберите от 1 до 50 примеров на странице.")
+    rows = list(TrainingExample.objects.select_for_update().filter(pk__in=ids, dataset__isnull=True)
+                .only("pk", "approved", "labels").order_by("pk"))
+    if len(rows) != len(ids):
+        raise ValueError("Выбранные примеры недоступны. Примеры из датасетов проверяются в разделе наборов данных.")
+    valid = set(Category.objects.filter(active=True).values_list("pk", flat=True))
+    for row in rows:
+        labels = row.labels
+        if not (isinstance(labels, list) and 1 <= len(labels) <= 20 and
+                all(isinstance(label, str) and label in valid for label in labels) and
+                ("NORMAL" not in labels or len(labels) == 1)):
+            raise ValueError("В выбранных примерах есть недоступные или некорректные метки. Исправьте разметку.")
+    changed = [row.pk for row in rows if not row.approved]
+    TrainingExample.objects.filter(pk__in=changed).update(approved=True, reviewed_by_ref_id=actor.pk)
+    Audit.objects.bulk_create([Audit(actor=actor.pk, action="ml_example_review", target=key,
+                                    details={"approved": True, "bulk": True}) for key in changed])
+    return len(changed)
+
+
+def example_filters(request):
+    return {"category": request.GET.get("category", "")[:64],
+            "source": request.GET.get("source", "")[:80],
+            "approval": request.GET.get("approval", "")}
+
+
+def examples_url(request, *, page=True):
+    from urllib.parse import urlencode
+    params = {"tab": "examples", **{k: v for k, v in example_filters(request).items() if v}}
+    if page and request.GET.get("page", "").isdecimal():
+        params["page"] = request.GET["page"]
+    return reverse("models-page") + "?" + urlencode(params)
 
 
 def tab_redirect(tab):
@@ -245,10 +358,28 @@ def models(request):
     if tab in {"examples", "label"} and not can_label:
         return HttpResponseForbidden("Требуется доступ к обучающим примерам")
     action = request.POST.get("action", "")
-    train_form = example_form = label_form = None
+    train_form = example_form = label_form = review_form = review_row = None
+    preview_stats = None
     error = ""
     if request.method == "POST":
-        if action == "example":
+        if action in {"review_example", "approve_examples"}:
+            if not can_label:
+                return HttpResponseForbidden("Требуется доступ к обучающим примерам")
+            tab = "examples"
+            if action == "approve_examples":
+                try:
+                    approve_examples(request.user, request.POST.getlist("example_ids"))
+                except ValueError as exc:
+                    error = str(exc)
+                else:
+                    return redirect(examples_url(request))
+            else:
+                review_row = get_object_or_404(TrainingExample, pk=request.POST.get("example_id"), dataset__isnull=True)
+                review_form = ReviewExampleForm(request.POST, initial={"labels": review_row.labels})
+                if review_form.is_valid():
+                    review_example(request.user, review_row.pk, review_form.cleaned_data)
+                    return redirect(examples_url(request))
+        elif action == "example":
             if not can_label:
                 return HttpResponseForbidden("Требуется доступ к обучающим примерам")
             tab = "label"
@@ -272,19 +403,23 @@ def models(request):
                             group_name="ML-разметка", active=True, **label_form.cleaned_data)
                         Audit.objects.create(actor=request.user.pk, action="training_label_create", target=row.pk)
                     return tab_redirect("label")
-            elif action == "train":
+            elif action in {"train", "preview_training"}:
                 denied = access(request, originals=True)
                 if denied is not None:
                     return denied
                 tab = "training"
-                train_form = TrainingForm(request.POST)
+                train_form = TrainingForm(request.POST, preview=action == "preview_training")
                 if train_form.is_valid():
-                    try:
-                        queue_training(request.user, train_form.cleaned_data)
-                    except ValueError as exc:
-                        train_form.add_error(None, str(exc))
+                    if action == "preview_training":
+                        preview_stats = training_summary(train_form.cleaned_data)
                     else:
-                        return tab_redirect(tab)
+                        try:
+                            queue_training(request.user, train_form.cleaned_data)
+                        except ValueError as exc:
+                            preview_stats = training_summary(train_form.cleaned_data)
+                            train_form.add_error(None, str(exc))
+                        else:
+                            return tab_redirect(tab)
             elif action == "delete_example":
                 denied = access(request, originals=True)
                 if denied is not None:
@@ -306,7 +441,7 @@ def models(request):
     if tab == "label" and admin:
         label_form = label_form or TrainingLabelForm()
     if tab == "label" and request.GET.get("new"):
-        example_form = example_form or ManualExampleForm()
+        example_form = example_form or ManualExampleForm(initial={"approved": True})
     active = MLModel.objects.filter(active=True)
     rows = MLModel.objects.select_related("category").defer("artifact").order_by("-created_at", "-pk")
     context = {"tab": tab, "admin": admin, "can_label": can_label, "train_form": train_form,
@@ -315,15 +450,32 @@ def models(request):
         context["training_labels"] = Category.objects.filter(mode="label").order_by("name")
         context["label_form"] = label_form
     if tab == "examples":
-        names = dict(Category.objects.values_list("pk", "name"))
-        samples = TrainingExample.objects.defer("text").annotate(preview=Left("text", 281)).order_by("-created_at", "-pk")
-        page = Paginator(samples, 50).get_page(request.GET.get("page"))
+        if request.method == "GET" and request.GET.get("edit"):
+            review_row = get_object_or_404(TrainingExample, pk=request.GET["edit"], dataset__isnull=True)
+            review_form = ReviewExampleForm(initial={"labels": review_row.labels, "approved": review_row.approved})
+        names = dict(Category.objects.order_by("name").values_list("pk", "name"))
+        filters = example_filters(request)
+        samples = TrainingExample.objects.all()
+        if filters["category"]:
+            samples = samples.filter(labels__contains=[filters["category"]])
+        if filters["source"]:
+            samples = samples.filter(source=filters["source"])
+        if filters["approval"] in {"approved", "pending"}:
+            samples = samples.filter(approved=filters["approval"] == "approved")
+        counts = samples.aggregate(total=Count("pk"), approved=Count("pk", filter=Q(approved=True)))
+        counts["pending"] = counts["total"] - counts["approved"]
+        page = Paginator(samples.defer("text").annotate(preview=Left("text", 281)).order_by("-created_at", "-pk"), 50).get_page(request.GET.get("page"))
         for sample in page:
             sample.label_names = [names.get(label, label) for label in sample.labels]
-        context["examples"] = page
-        context["pagination_query"] = "tab=examples"
+        context.update(examples=page, example_counts=counts, example_filters=filters,
+                       example_categories=list(names.items()),
+                       example_sources=TrainingExample.objects.order_by("source").values_list("source", flat=True).distinct(),
+                       examples_url=examples_url(request), review_form=review_form, review_row=review_row,
+                       pagination_query=examples_url(request, page=False).split("?", 1)[1])
     elif tab == "training":
         context["approved_count"] = TrainingExample.objects.filter(approved=True).count()
+        context["pending_count"] = TrainingExample.objects.filter(approved=False).count()
+        context["preview_stats"] = preview_stats
         context["jobs"] = WorkItem.objects.filter(kind__in=["training.model", "training.neural"]).order_by("-created_at")[:30]
     elif tab == "quality":
         context["active_models"] = rows.filter(active=True)[:100]
@@ -331,4 +483,4 @@ def models(request):
         context["models"] = rows[:100]
         if request.GET.get("metrics"):
             context["metric_model"] = get_object_or_404(rows, pk=request.GET["metrics"])
-    return render(request, "records/models.html", context, status=400 if request.method == "POST" else 200)
+    return render(request, "records/models.html", context, status=400 if request.method == "POST" and not (action == "preview_training" and preview_stats is not None) else 200)
