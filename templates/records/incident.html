@@ -29,6 +29,10 @@
           <p>{% if item.operation == 'reanalysis' %}Переанализ{% elif item.operation == 'reevaluation' %}Переоценка{% elif item.operation == 'initial' %}Первичный анализ{% else %}Сохранённая оценка{% endif %}{% if item.previous_risk != None %} · Было {{ item.previous_risk }}/100{% endif %}</p>
           {% if item.retained %}<p>Расчёт по доступным данным: {{ item.calculated_risk }}/100. Предыдущий риск сохранён.</p>{% endif %}
           {% for hit in item.reasons %}<p>{{ hit.policy }} · {{ hit.risk }}/100{% if perms.identity.view_originals and hit.reason %} · {{ hit.reason }}{% endif %}</p>{% empty %}<p class="muted">Нет срабатываний политик в этой оценке.</p>{% endfor %}
+          {% if perms.identity.view_originals %}
+          {% for old_hit in item.policy_hits %}<details class="diagnostic-window"><summary>{{ old_hit.name }} · {{ old_hit.risk }}/100 · Доказательства</summary>{% include 'records/_evidence.html' with findings=old_hit.findings dlp=True incident_evidence=True %}</details>{% endfor %}
+          {% for old_hit in item.legacy_policy_hits %}<details class="diagnostic-window"><summary>{{ old_hit.name }} · {{ old_hit.risk }}/100 · До первой сохранённой оценки</summary>{% include 'records/_evidence.html' with findings=old_hit.findings dlp=True incident_evidence=True %}</details>{% endfor %}
+          {% endif %}
           {% if perms.identity.view_originals and item.legacy_findings %}{% include 'records/_evidence.html' with findings=item.legacy_findings dlp=True incident_evidence=True %}{% endif %}
         </details>{% endfor %}
       </details>{% endif %}
