@@ -78,9 +78,13 @@
     }
     // Hidden group settings must not participate in HTML constraint validation.
     board.querySelectorAll('input:not([type="hidden"]), select, textarea, button').forEach(node => {
-      if (!enabled()) node.disabled = true;
-      else if (node.dataset.inactiveByMode === 'true') node.disabled = true;
-      else node.disabled = false;
+      if (!enabled() && !node.disabled) {
+        node.dataset.groupDisabled = 'true';
+        node.disabled = true;
+      } else if (enabled() && node.dataset.groupDisabled) {
+        node.disabled = false;
+        delete node.dataset.groupDisabled;
+      }
     });
     serialize();
   }
