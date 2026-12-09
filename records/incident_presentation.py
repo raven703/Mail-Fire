@@ -17,8 +17,12 @@ def incident_overview(incident):
         (active if hit.get("active") is True else historical).append(row)
     for rows in (active, historical):
         rows.sort(key=lambda hit: hit.get("risk") if isinstance(hit.get("risk"), int) else -1, reverse=True)
-    unique = {evidence_key(finding): finding for finding in incident.findings or []}
-    for hit in active + historical:
+    # Older rows can still contain the union of active and historical evidence.
+    historical_keys = {evidence_key(f) for hit in historical for f in hit["findings"]}
+    active_keys = {evidence_key(f) for hit in active for f in hit["findings"]}
+    unique = {evidence_key(f): f for f in incident.findings or []
+              if evidence_key(f) not in historical_keys or evidence_key(f) in active_keys}
+    for hit in active:
         for finding in hit["findings"]:
             unique.setdefault(evidence_key(finding), finding)
     categories = {finding.get("category") for finding in unique.values() if finding.get("category")}
