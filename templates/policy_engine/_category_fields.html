@@ -1,31 +1,16 @@
 {{ form.non_field_errors }}{% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
-{% include 'ui/risk_slider.html' with name=form.base_risk.html_name control_id=form.base_risk.auto_id value=form.base_risk.value label='Базовый риск категории' category_control=True %}{{ form.base_risk.errors }}
-<p class="risk-information">Уверенность детектора определяет факт обнаружения. Риск задаёт серьёзность нарушения; политика определяет регистрацию инцидента.</p>
-<label>{{ form.inherit_all }} {{ form.inherit_all.label }}</label><p class="muted">Заменить индивидуальные настройки всех живых правил этой категории при сохранении. Выключенные правила останутся выключенными.</p>
-{% if form.instance.pk and form.instance.mode != 'builtin' %}<a class="action-button" hx-boost="false" href="{% url 'category-groups' form.instance.pk %}">{% if form.instance.pk == "pack-ru2-explosive-threat" %}Настроить обнаружение{% else %}Группы правил{% endif %}</a>{% endif %}
-<div class="ui-form-grid">
-  {% include 'ui/field.html' with field=form.name label='Название категории' field_class='ui-span-full' %}
-  {% include 'ui/field.html' with field=form.group_name label='Группа' %}
-  {% if form.instance.pk == "pack-ru2-explosive-threat" %}
-  <input type="hidden" name="{{ form.match_mode.html_name }}" value="any">
-  {% else %}
-  {% include 'ui/field.html' with field=form.match_mode label='Объединение результатов обнаружения' %}
-  <fieldset class="priority-settings ui-span-full" data-priority-fields{% if form.match_mode.value != 'priority' %} hidden{% endif %}>
-    <legend>Приоритетное обнаружение</legend>
-    <div class="priority-rules">
-      {% include 'ui/field.html' with field=form.leader label='Ведущее правило *' %}
-      {% include 'ui/field.html' with field=form.supporter label='Подтверждающее правило *' %}
-    </div>
-    <div class="priority-thresholds">
-      {% include 'ui/field.html' with field=form.upper label='Верхний порог *' %}
-      {% include 'ui/field.html' with field=form.lower label='Нижний порог ведущего *' %}
-      {% include 'ui/field.html' with field=form.support_threshold label='Порог подтверждения *' %}
-    </div>
-    <p class="muted priority-help">Все поля обязательны. Пороги от 0 до 1.</p>
-    <p class="muted" data-priority-warning role="status" hidden></p>
-  </fieldset>
-  {% endif %}
-  {% include 'ui/field.html' with field=form.description label='Описание' field_class='ui-span-full ui-field-description' %}
-  {% include 'ui/field.html' with field=form.mode label='Режим обнаружения' %}
-  {% if form.confirm_distinct %}<label>{{ form.confirm_distinct }} {{ form.confirm_distinct.label }}{{ form.confirm_distinct.errors }}</label>{% endif %}
-</div>
+<section class="category-section">
+  <h3>Общие сведения</h3>
+  <div class="ui-form-grid">
+    {% include 'ui/field.html' with field=form.name label='Название категории' field_class='ui-span-full' %}
+    {% include 'ui/field.html' with field=form.group_name label='Группа' %}
+    {% include 'ui/field.html' with field=form.mode label='Режим обнаружения' %}
+    {% include 'ui/field.html' with field=form.description label='Описание' field_class='ui-span-full ui-field-description' %}
+    {% if form.confirm_distinct.errors or form.name.errors %}<label class="ui-span-full">{{ form.confirm_distinct }} {{ form.confirm_distinct.label }}{{ form.confirm_distinct.errors }}</label>{% endif %}
+  </div>
+</section>
+<section class="category-section category-risk-section">
+  <h3>Уровень риска</h3>
+  {% include 'ui/risk_slider.html' with name=form.base_risk.html_name control_id=form.base_risk.auto_id value=form.base_risk.value label='Базовый риск категории' category_control=True compact=True %}{{ form.base_risk.errors }}
+  <label class="category-inherit">{{ form.inherit_all }} Применить базовый риск ко всем правилам <span class="muted" title="Индивидуальные риски будут заменены при сохранении. Выключенные правила останутся выключенными.">ⓘ</span></label>
+</section>
