@@ -157,6 +157,9 @@ class RiskDatabaseTests(TestCase):
         self.assertEqual(incident.risk, 0)
         self.assertEqual(incident.policy_hits[0]['risk'], 95)
         self.assertFalse(incident.policy_hits[0]['active'])
+        self.assertEqual(incident.findings, [])
+        self.assertEqual(second.settings_snapshot["incident_assessment"]["previous_risk"], 95)
+        self.assertEqual(second.settings_snapshot["incident_assessment"]["risk"], 0)
         self.assertIn('20', second.decisions[0]['reason'])
         self.assertIn('78', second.decisions[0]['reason'])
         policy.conditions['risk_filter_enabled'] = False
@@ -174,6 +177,39 @@ class RiskDatabaseTests(TestCase):
         self.assertContains(response, 'История оценок риска')
         self.assertContains(response, '95/100')
         self.assertContains(response, '20/100')
+
+    def test_partial_assessment_cannot_clear_previous_risk(self):
+        from pipeline.services import claim
+        from policy_engine.service import request_evaluation, evaluate
+        from policy_engine.models import Evaluation
+        from records.models import Incident, Policy
+        Policy.objects.create(name="Partial regression", conditions={"categories": [self.category.pk]})
+        message = self.message()
+        job = request_evaluation(message.pk, "initial")
+        evaluate(claim(job.pk, "test"))
+        incident = Incident.objects.get(message=message)
+        original_risk = incident.risk
+        self.assertGreater(original_risk, 0)
+        message.content.analysis = {"findings": []}
+        message.content.save(update_fields=["analysis"])
+        message.status = "PARTIAL"
+        message.save(update_fields=["status"])
+        for request_id in ("partial-one", "partial-two"):
+            job = request_evaluation(message.pk, request_id)
+            evaluate(claim(job.pk, "test"))
+            incident.refresh_from_db()
+            self.assertEqual(incident.risk, original_risk)
+            self.assertEqual(incident.findings, [])
+            assessment = Evaluation.objects.get(job=job).settings_snapshot["incident_assessment"]
+            self.assertTrue(assessment["retained"])
+            self.assertEqual(assessment["calculated_risk"], 0)
+        message.status = "ANALYZED"
+        message.save(update_fields=["status"])
+        job = request_evaluation(message.pk, "complete")
+        evaluate(claim(job.pk, "test"))
+        incident.refresh_from_db()
+        self.assertEqual(incident.risk, 0)
+        self.assertEqual(Incident.objects.filter(message=message).count(), 1)
 
     def test_warning_only_when_enabled_and_ui_has_sliders(self):
         from policy_engine.risk import configuration_warnings
