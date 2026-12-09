@@ -1,0 +1,15 @@
+<section class="diagnostic-card" role="status">
+  <h3>Выбранная обучающая выборка{% if preview_stats.category %} · {{ preview_stats.category }}{% endif %}</h3>
+  <p>Подтверждено: <strong>{{ preview_stats.approved }}</strong> · Не проверено: {{ preview_stats.pending }}</p>
+  {% if preview_stats.over_limit %}
+    <p class="error">Превышен лимит 10 000 примеров. Выберите более узкую выборку.</p>
+  {% else %}
+    <dl class="dlp-kpis"><div><dt>Разных текстов</dt><dd>{{ preview_stats.distinct }}</dd></div><div><dt>Повторы</dt><dd>{{ preview_stats.duplicates }}</dd></div>{% if preview_stats.binary %}<div><dt>Положительные</dt><dd>{{ preview_stats.positive }}</dd></div><div><dt>Отрицательные</dt><dd>{{ preview_stats.negative }}</dd></div>{% endif %}</dl>
+    {% if preview_stats.binary %}<p class="muted">Отрицательные — подтверждённые тексты без выбранной категории; это не только метка «Безопасный материал».</p>{% endif %}
+    {% if preview_stats.conflicts %}<p class="error">Противоречивых групп: {{ preview_stats.conflicts }}. Исправьте разметку.</p>
+    {% elif preview_stats.distinct < 30 %}<p class="error">Нужно минимум 30 разных подтверждённых текстов.</p>
+    {% elif preview_stats.binary and preview_stats.positive < 6 or preview_stats.binary and preview_stats.negative < 6 %}<p class="error">Нужно минимум 6 положительных и 6 отрицательных примеров.</p>
+    {% else %}<p>Минимальный объём достаточен. При обучении дополнительно проверяются разбиение и качество модели.</p>{% endif %}
+  {% endif %}
+  <p class="muted">После изменения параметров нажмите «Проверить выборку» ещё раз. При запуске сервер проверяет актуальные данные.</p>
+</section>
