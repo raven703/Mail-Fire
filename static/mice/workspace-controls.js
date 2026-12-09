@@ -596,7 +596,7 @@
       if (buttons.length) {
         const error = [...group.querySelectorAll('.errorlist')].find(item => !item.closest('[data-deleted]'));
         const errorPanel = error && error.closest('[role="tabpanel"]');
-        activate(buttons.find(button => errorPanel && button.dataset.tab === errorPanel.id) || buttons[0]);
+        activate(buttons.find(button => errorPanel && button.dataset.tab === errorPanel.id) || buttons.find(button => button.dataset.tab === group.dataset.initialTab) || buttons[0]);
       }
     });
   }
