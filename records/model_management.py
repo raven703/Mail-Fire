@@ -335,7 +335,7 @@ def review_example(actor, identifier, values):
 
 
 @transaction.atomic
-def approve_examples(actor, identifiers):
+def approve_examples(actor, identifiers, *, approved=True):
     if not (actor.has_perm("identity.investigate") and actor.has_perm("identity.view_originals")):
         raise PermissionError("Недостаточно прав")
     ids = list(dict.fromkeys(identifiers))
@@ -345,17 +345,19 @@ def approve_examples(actor, identifiers):
                 .only("pk", "approved", "labels").order_by("pk"))
     if len(rows) != len(ids):
         raise ValueError("Выбранные примеры недоступны. Примеры из датасетов проверяются в разделе наборов данных.")
-    valid = set(Category.objects.filter(active=True).values_list("pk", flat=True))
-    for row in rows:
-        labels = row.labels
-        if not (isinstance(labels, list) and 1 <= len(labels) <= 20 and
-                all(isinstance(label, str) and label in valid for label in labels) and
-                ("NORMAL" not in labels or len(labels) == 1)):
-            raise ValueError("В выбранных примерах есть недоступные или некорректные метки. Исправьте разметку.")
-    changed = [row.pk for row in rows if not row.approved]
-    TrainingExample.objects.filter(pk__in=changed).update(approved=True, reviewed_by_ref_id=actor.pk)
+    if approved:
+        valid = set(Category.objects.filter(active=True).values_list("pk", flat=True))
+        for row in rows:
+            labels = row.labels
+            if not (isinstance(labels, list) and 1 <= len(labels) <= 20 and
+                    all(isinstance(label, str) and label in valid for label in labels) and
+                    ("NORMAL" not in labels or len(labels) == 1)):
+                raise ValueError("В выбранных примерах есть недоступные или некорректные метки. Исправьте разметку.")
+    changed = [row.pk for row in rows if row.approved != approved]
+    TrainingExample.objects.filter(pk__in=changed).update(
+        approved=approved, reviewed_by_ref_id=actor.pk if approved else None)
     Audit.objects.bulk_create([Audit(actor=actor.pk, action="ml_example_review", target=key,
-                                    details={"approved": True, "bulk": True}) for key in changed])
+                                    details={"approved": approved, "bulk": True}) for key in changed])
     return len(changed)
 
 
@@ -395,13 +397,14 @@ def models(request):
     rename_form = rename_row = None
     error = ""
     if request.method == "POST":
-        if action in {"review_example", "approve_examples"}:
+        if action in {"review_example", "approve_examples", "unapprove_examples"}:
             if not can_label:
                 return HttpResponseForbidden("Требуется доступ к обучающим примерам")
             tab = "examples"
-            if action == "approve_examples":
+            if action in {"approve_examples", "unapprove_examples"}:
                 try:
-                    approve_examples(request.user, request.POST.getlist("example_ids"))
+                    approve_examples(request.user, request.POST.getlist("example_ids"),
+                                     approved=action == "approve_examples")
                 except ValueError as exc:
                     error = str(exc)
                 else:
@@ -518,6 +521,7 @@ def models(request):
         for sample in page:
             sample.label_names = [names.get(label, label) for label in sample.labels]
         context.update(examples=page, example_counts=counts, example_filters=filters,
+                       selectable_examples=any(not sample.dataset_id for sample in page),
                        example_categories=list(names.items()),
                        example_sources=TrainingExample.objects.order_by("source").values_list("source", flat=True).distinct(),
                        examples_url=examples_url(request), review_form=review_form, review_row=review_row,
