@@ -1,6 +1,6 @@
 <section class="diagnostic-card" role="status">
   <h3>Выбранная обучающая выборка{% if preview_stats.category %} · {{ preview_stats.category }}{% endif %}</h3>
-  <p>Подтверждено: <strong>{{ preview_stats.approved }}</strong> · Не проверено: {{ preview_stats.pending }}</p>
+  <p>Допущено к обучению: <strong>{{ preview_stats.approved }}</strong> · Ожидает подтверждения: {{ preview_stats.pending }}</p>
   {% if preview_stats.over_limit %}
     <p class="error">Превышен лимит 10 000 примеров. Выберите более узкую выборку.</p>
   {% else %}
