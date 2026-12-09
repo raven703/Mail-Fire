@@ -52,9 +52,9 @@ class TrainingForm(forms.Form):
                                          label="Исходная модель", empty_label="Выберите модель")
     name = forms.CharField(max_length=100, label="Название версии")
     dataset = forms.ModelChoiceField(queryset=MLDataset.objects.none(), required=False, label="Датасет",
-                                     empty_label="Все подтверждённые примеры")
+                                     empty_label="Все допущенные к обучению примеры")
     include_added = forms.BooleanField(required=False, initial=True,
-        label="Включить подтверждённые примеры вне датасетов (из писем, инцидентов и ручной разметки)")
+        label="Включить допущенные к обучению примеры вне датасетов (из писем, инцидентов и ручной разметки)")
     engine = forms.ChoiceField(required=False, label="Движок обучения", choices=[
         ("tfidf", "TF-IDF — лёгкий классификатор"), ("setfit", "SetFit"), ("rubert", "RuBERT-tiny2"),
     ])
@@ -232,6 +232,27 @@ def model_action(actor, model_id, action):
                          details={"previous_active": before, "inference_enabled": False})
 
 
+class ModelRenameForm(forms.Form):
+    name = forms.CharField(max_length=160, label="Название модели")
+
+
+@transaction.atomic
+def rename_model(actor, model_id, name):
+    if not actor.has_perm("identity.administer"):
+        raise PermissionError("Недостаточно прав")
+    form = ModelRenameForm({"name": name})
+    if not form.is_valid():
+        raise ValueError("Укажите название модели от 1 до 160 символов.")
+    row = get_object_or_404(MLModel.objects.select_for_update().only("id", "name"), pk=model_id)
+    name = form.cleaned_data["name"]
+    if name != row.name:
+        before = row.name
+        # Update the display name only; no binary artifact read/write.
+        MLModel.objects.filter(pk=row.pk).update(name=name)
+        Audit.objects.create(actor=actor.pk, action="model_rename", target=row.pk,
+                             details={"before": before, "after": name})
+
+
 class ManualExampleForm(LabelForm):
     text = forms.CharField(min_length=10, max_length=100000, label="Текст примера", widget=forms.Textarea)
     field_order = ("text", "labels", "approved")
@@ -368,6 +389,7 @@ def models(request):
     action = request.POST.get("action", "")
     train_form = example_form = label_form = review_form = review_row = None
     preview_stats = None
+    rename_form = rename_row = None
     error = ""
     if request.method == "POST":
         if action in {"review_example", "approve_examples"}:
@@ -438,6 +460,13 @@ def models(request):
                     return denied
                 remove_example(request.user, request.POST.get("example_id"))
                 return redirect(examples_url(request))
+            elif action == "rename_model":
+                tab = "models"
+                rename_row = get_object_or_404(MLModel.objects.only("id", "name"), pk=request.POST.get("model_id"))
+                rename_form = ModelRenameForm(request.POST)
+                if rename_form.is_valid():
+                    rename_model(request.user, rename_row.pk, rename_form.cleaned_data["name"])
+                    return tab_redirect("models")
             elif action in {"publish", "rollback", "deactivate", "delete"}:
                 try:
                     model_action(request.user, request.POST.get("model_id"), action)
@@ -454,10 +483,16 @@ def models(request):
         label_form = label_form or TrainingLabelForm()
     if tab == "label" and request.GET.get("new"):
         example_form = example_form or ManualExampleForm(initial={"approved": True})
+    if request.method == "GET" and tab == "models" and request.GET.get("rename"):
+        if not admin:
+            return HttpResponseForbidden("Недостаточно прав")
+        rename_row = get_object_or_404(MLModel.objects.only("id", "name"), pk=request.GET["rename"])
+        rename_form = ModelRenameForm(initial={"name": rename_row.name})
     active = MLModel.objects.filter(active=True)
     rows = MLModel.objects.select_related("category").defer("artifact").order_by("-created_at", "-pk")
     context = {"tab": tab, "admin": admin, "can_label": can_label, "train_form": train_form,
                "example_form": example_form, "error": error, "active_count": active.count(), "ml_status": ml_status()}
+    context.update(rename_form=rename_form, rename_row=rename_row)
     if tab == "label":
         context["training_labels"] = Category.objects.filter(mode="label").order_by("name")
         context["label_form"] = label_form
