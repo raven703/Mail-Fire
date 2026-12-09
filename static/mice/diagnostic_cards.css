@@ -1,0 +1,19 @@
+.diagnostic-card{margin-block:12px;border:1px solid var(--border);border-radius:10px;background:var(--card);overflow-wrap:anywhere}
+.diagnostic-heading{display:flex;align-items:center;gap:12px;cursor:pointer;padding:14px}
+.diagnostic-heading>span:nth-child(2){flex:1;min-width:0}
+.diagnostic-heading small{display:block;color:var(--muted);font-weight:400}
+.diagnostic-icon{flex:none;color:var(--accent);font-size:1.35rem}
+.diagnostic-status{margin-inline-start:auto;text-align:end}
+.diagnostic-content{padding:0 14px 14px}
+.diagnostic-source,.diagnostic-window{margin:8px 0;padding:9px 10px;border:1px solid var(--border);border-radius:7px}
+.diagnostic-source>summary,.diagnostic-window>summary{cursor:pointer}
+.diagnostic-text{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--border);padding:10px;border-radius:6px;max-height:24rem;overflow:auto}
+.diagnostic-rule{margin-block:8px;padding:8px 12px;border-inline-start:3px solid var(--border)}
+.diagnostic-rule p{margin-block:4px}
+.diagnostic-rule meter{width:100%;max-width:320px}
+.diagnostic-hash{display:block;overflow-wrap:anywhere}
+.diagnostic-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-block:16px}
+.diagnostic-kpis>div{border:1px solid var(--border);border-radius:8px;padding:12px}
+.diagnostic-kpis dt{color:var(--muted);font-size:.85rem}
+.diagnostic-kpis dd{margin:5px 0 0;font-size:1.25rem;font-weight:650}
+@media(max-width:600px){.diagnostic-heading{flex-wrap:wrap}.diagnostic-status{margin-inline-start:0}}
