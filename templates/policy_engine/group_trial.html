@@ -3,7 +3,7 @@
 <main class="management">
   <header class="ui-page-header">
     <h1>Пробный прогон</h1>
-    <a class="action-button" href="{% url 'category-groups' category_id %}">К группам</a>
+    <a class="action-button" href="{% url 'category-groups' category_id %}">Настройки обнаружения</a>
   </header>
   {% if job.status == 'PENDING' or job.status == 'RUNNING' %}
     <p role="status">Прогон выполняется.</p>
