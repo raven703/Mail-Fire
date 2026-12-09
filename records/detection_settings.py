@@ -128,10 +128,17 @@ def parse(raw):
         rules[rule['id']] = rule
     for cat in categories.values():
         if 'groups' in cat['combination']:
-            from app.rule_groups import validate_groups
+            from app.rule_groups import OFFICE_CATEGORY, validate_groups, validate_threat_groups
             if cat['mode'] == 'builtin' or cat['match_mode'] != 'any':
                 raise ValueError('Invalid grouped category')
-            validate_groups(cat['combination']['groups'], {r['id'] for r in rules.values() if r['category_id'] == cat['id']})
+            groups = cat['combination']['groups']
+            category_rules = [r for r in rules.values() if r['category_id'] == cat['id']]
+            if (cat['id'] == OFFICE_CATEGORY and isinstance(groups, list)
+                    and any(isinstance(group, dict) and 'role' in group for group in groups)):
+                # Endpoint settings and secrets are deliberately excluded from this package.
+                validate_threat_groups(groups, category_rules, model=None)
+            else:
+                validate_groups(groups, {r['id'] for r in category_rules})
         elif cat['match_mode'] == 'priority':
             validate_combination(cat['combination'], [r['id'] for r in rules.values() if r['category_id'] == cat['id'] and r['enabled']])
     if pack['version'] == 2:

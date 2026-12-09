@@ -292,7 +292,7 @@
             !members.some(r => r.id === neural.leader) || !members.some(r => r.id === neural.supporter))
           error = 'Выберите два включённых детектора.';
         else if (!models.includes(neural.llm_model)) error = 'Выберите подключённую LLM в настройках.';
-        else if (!neural.llm_criterion?.trim()) error = 'Укажите критерий оценки LLM.';
+        else if (!(neural.llm_criterion || "").trim()) error = 'Укажите критерий оценки LLM.';
         else if (![neural.lower, neural.upper, neural.support_threshold, neural.llm_threshold]
             .every(n => Number.isFinite(n) && n > 0 && n <= 1) || neural.lower > neural.upper)
           error = 'Проверьте пороги обнаружения.';
@@ -368,7 +368,7 @@
             if (index < group.rules.length - 1) place(rule, group, rules.find(r => r.id === group.rules[index + 2]));
           });
           down.title = 'Переместить ниже'; down.setAttribute('aria-label', 'Переместить ниже: ' + rule.title);
-          down.disabled = group.rules.at(-1) === rule.id;
+          down.disabled = group.rules[group.rules.length - 1] === rule.id;
           item.append(up, down);
           if (focusId === rule.id) focusNode = up.disabled ? down : up;
           target(item, 'rule', r => r.id !== rule.id && accepts(group, r), r => place(r, group, rule));
@@ -391,7 +391,7 @@
             select(settings, 'Ведущий детектор', choices, neural.leader, v => { neural.leader = v; validate(); });
             select(settings, 'Подтверждающий детектор', choices, neural.supporter, v => { neural.supporter = v; validate(); });
             input(settings, 'Нижний порог', neural, 'lower', 'number', .55);
-            input(settings, 'Верхний порог', neural, 'upper', 'number', .85);
+            input(settings, 'Порог высокого приоритета арбитража', neural, 'upper', 'number', .85);
             input(settings, 'Порог подтверждения', neural, 'support_threshold', 'number', .55);
             settings.append(element('h3', 'Арбитраж LLM'));
             select(settings, 'Модель', [['', 'Выберите модель'], ...models.map(m => [m, m])],

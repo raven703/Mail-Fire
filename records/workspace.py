@@ -312,7 +312,7 @@ def incident_detail(request, incident_id):
     from policy_engine.models import Evaluation
     from records.incident_presentation import assessment_history
     entries = Evaluation.objects.filter(analysis__message_id=row.message_id).only(
-        "created_at", "hits", "settings_snapshot", "analysis_id").order_by("-created_at", "-pk")[:20]
+        "created_at", "hits", "settings_snapshot", "analysis_id").order_by("-job__created_at", "-created_at")[:20]
     risk_history = assessment_history(entries)
     latest_assessment = risk_history[0] if risk_history else {}
     risk_provisional = (processing["state"] != "ANALYZED" or

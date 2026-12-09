@@ -9,6 +9,7 @@
     {% if preview_stats.conflicts %}<p class="error">Противоречивых групп: {{ preview_stats.conflicts }}. Исправьте разметку.</p>
     {% elif preview_stats.distinct < 30 %}<p class="error">Нужно минимум 30 разных подтверждённых текстов.</p>
     {% elif preview_stats.binary and preview_stats.positive < 6 or preview_stats.binary and preview_stats.negative < 6 %}<p class="error">Нужно минимум 6 положительных и 6 отрицательных примеров.</p>
+    {% elif not preview_stats.binary and preview_stats.categories < 2 %}<p class="error">Для общей модели нужны как минимум две разные метки.</p>
     {% else %}<p>Минимальный объём достаточен. При обучении дополнительно проверяются разбиение и качество модели.</p>{% endif %}
   {% endif %}
   <p class="muted">После изменения параметров нажмите «Проверить выборку» ещё раз. При запуске сервер проверяет актуальные данные.</p>

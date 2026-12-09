@@ -131,7 +131,8 @@ def corpus_summary(rows, category_id=None):
         groups[key] = label
     positive = sum(value is True for key, value in groups.items() if key not in conflicts) if category_id else None
     negative = sum(value is False for key, value in groups.items() if key not in conflicts) if category_id else None
-    return {"approved": total, "distinct": len(groups), "duplicates": total - len(groups),
+    categories = len({label for labels in groups.values() for label in labels}) if not category_id else None
+    return {"approved": total, "distinct": len(groups), "duplicates": total - len(groups), "categories": categories,
             "positive": positive, "negative": negative, "conflicts": len(conflicts),
             "binary": bool(category_id), "over_limit": total > 10000}
 
@@ -159,6 +160,8 @@ def validate_corpus_summary(stats):
         raise ValueError("Найдены противоречивые метки одинаковых текстов. Исправьте разметку.")
     if stats["distinct"] < 30:
         raise ValueError(f'Нужно минимум 30 разных подтверждённых текстов; выбрано: {stats["distinct"]}.')
+    if not stats["binary"] and stats["categories"] < 2:
+        raise ValueError("Для общей модели нужны как минимум две разные метки.")
     if stats["binary"] and min(stats["positive"], stats["negative"]) < 6:
         raise ValueError(f'Нужно минимум 6 положительных и 6 отрицательных примеров. '
                          f'Выбрано: {stats["positive"]} положительных, {stats["negative"]} отрицательных.')

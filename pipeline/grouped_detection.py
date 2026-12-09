@@ -95,26 +95,35 @@ def local_prediction(rule, text, category, models, settings):
     return None
 
 
-def filter_ocr_text(text, details):
+def filter_ocr_text(text, details, filename=""):
     """Mask unreliable OCR blocks without changing offsets or native PDF text."""
     from app.ocr_evidence import pages
-    records = pages(details or {})
+    details = details if isinstance(details, dict) else {}
+    records = pages(details)
+    image = PurePath(filename.lower()).suffix in {".png", ".jpg", ".jpeg", ".gif", ".tif", ".tiff", ".bmp", ".webp"}
     if not records:
+        ocr_used = details.get("ocr_state") in {"done", "error"} or (
+            details.get("ocr_state") == "unknown" and (details.get("ocr_engines") or details.get("ocr_required")))
+        if text.strip() and (image or ocr_used):
+            return "", {"reason": "ocr_alignment_unknown", "skipped": 0, "accepted": 0}
         return text, None
     cursor = 0
     masked = []
     skipped = accepted = 0
     for page in records:
-        blocks = [b for b in (page.get("blocks") or []) if isinstance(b, dict) and
-                  isinstance(b.get("text"), str) and b["text"].strip()]
-        if not blocks:
+        raw_blocks = page.get("blocks", [])
+        if not isinstance(raw_blocks, list) or any(
+                not isinstance(b, dict) or not isinstance(b.get("text"), str) for b in raw_blocks):
+            return "", {"reason": "ocr_alignment_unknown", "skipped": skipped, "accepted": 0}
+        blocks = raw_blocks
+        if not blocks or not any(b["text"].strip() for b in blocks):
             continue
         separator = " " if (page.get("engine") or page.get("backend")) == "tesseract" else "\n"
         # Locate whole OCR page before masking individual blocks; never search
         # and remove a single matching phrase from native text.
         page_text = separator.join(b["text"] for b in blocks)
         start = text.find(page_text, cursor)
-        if start < 0:
+        if start < 0 or text.find(page_text, start + 1) >= 0:
             # Extraction may have normalized the combined document. Do not send
             # text with an unverified OCR/native boundary to the threat models.
             return "", {"reason": "ocr_alignment_unknown", "skipped": skipped + len(blocks), "accepted": 0}
@@ -135,6 +144,8 @@ def filter_ocr_text(text, details):
         cursor = end
     pieces.append(text[cursor:])
     filtered = "".join(pieces)
+    if image and text.strip() and not accepted and not skipped:
+        return "", {"reason": "ocr_alignment_unknown", "skipped": 0, "accepted": 0}
     return filtered, {"reason": "ocr_low_confidence" if skipped else "ocr_empty" if not filtered.strip() else "",
                       "skipped": skipped, "accepted": accepted}
 
@@ -166,7 +177,7 @@ def analyze(parts, config, references=()):
             if threat:
                 # Match OCR against the full extracted text before applying the
                 # normal input cap; preserve native text and original offsets.
-                filtered, ocr = filter_ocr_text(original, config.get("attachment_ocr", {}).get(identifier, {}))
+                filtered, ocr = filter_ocr_text(original, config.get("attachment_ocr", {}).get(identifier, {}), filename)
                 text = filtered[:MAX_TEXT]
                 if not text.strip():
                     if ocr:
@@ -271,7 +282,8 @@ def analyze(parts, config, references=()):
                             model = models.get(rule.config.get("model_sha256")) if rule.kind == "ml" else None
                             details[rule.id] = {"duration_ms": prediction_times[key],
                                 "model": getattr(model, "name", "") if model else ("Horizon" if rule.kind == "horizon" else ""),
-                                "model_sha256": (prediction or {}).get("model_sha256") or rule.config.get("model_sha256", ""),
+                                "model_sha256": (prediction or {}).get("model_weights_sha256") or
+                                    (prediction or {}).get("model_sha256") or rule.config.get("model_sha256", ""),
                                 "model_id": (prediction or {}).get("model_id") or getattr(model, "id", ""),
                                 "engine": getattr(model, "engine", rule.kind)}
                             if prediction is not None:
@@ -333,9 +345,10 @@ def analyze(parts, config, references=()):
                     elif state in {"confirmed", "incident", "detected"}:
                         findings.extend(accepted)
                     elif state == "disputed":
-                        if sum(not item.get("direct") for item in disputes) < MAX_DISPUTES:
+                        if threat or sum(not item.get("direct") for item in disputes) < MAX_DISPUTES:
                             disputes.append({"category": category.id, "group": group, "document_id": identifier,
-                                "start": start, "end": end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1]})
+                                "start": start, "end": end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1],
+                                "strong": scores.get(group["leader"], -1) >= group["upper"]})
                         else:
                             observation["state"] = "review"
     for bucket in buckets:
@@ -344,12 +357,25 @@ def analyze(parts, config, references=()):
             trace.append({"category": OFFICE_CATEGORY, "group": "Нейросетевое обнаружение",
                           "document": "Письмо", "role": "neural", "coverage": "incomplete", "windows": [{"state": "review"}]})
     decided = {hit["category"] for hit in findings}
+    local_threat_disputes = sorted((item for item in disputes if item["category"] == OFFICE_CATEGORY
+                                   and not item.get("direct")), key=lambda item: not item["strong"])
+    allowed_threat = {tuple(item["trace"]) for item in local_threat_disputes[:MAX_DISPUTES]}
+    pending = []
     for dispute in disputes:
-        if dispute["category"] in decided and not dispute.get("direct"):
-            a, b = dispute["trace"]
-            trace[a]["windows"][b]["state"] = "diagnostic"
+        a, b = dispute["trace"]
+        step = trace[a]
+        if dispute.get("direct"):
+            pending.append(dispute)
+        elif dispute["category"] in decided:
+            step["windows"][b]["state"] = "diagnostic"
+        elif dispute["category"] != OFFICE_CATEGORY:
+            pending.append(dispute)
+        elif tuple(dispute["trace"]) not in allowed_threat:
+            step["coverage"] = "incomplete"
+            step["windows"][b]["state"] = "review"
+    pending.extend(item for item in local_threat_disputes[:MAX_DISPUTES] if item["category"] not in decided)
     return {"trace": trace, "findings": findings, "analysis_ms": round((monotonic() - started) * 1000, 2),
-            "disputes": [item for item in disputes if item.get("direct") or item["category"] not in decided]}
+            "disputes": pending}
 
 
 def trial_result(job, result):
@@ -407,6 +433,7 @@ def persist(job, result, *, terminal=False):
     analysis["findings"] = unique_findings([hit for hit in analysis["findings"]
         if not hit.get("detection_group") and not (threat_checked and hit.get("category") == OFFICE_CATEGORY)]
         + result["findings"])
+    analysis.pop("grouped_detection_pending", None)
     analysis["grouped_detection"] = {"trace": result["trace"], "needs_review": review_needed(result),
                                      "pending_llm": bool(result["disputes"])}
     errors = [e for e in analysis.get("engine_errors", []) if e["engine"] != "grouped"]
@@ -434,10 +461,8 @@ def read_inputs(job):
     if not same_generation(message, source):
         return None
     from records.models import Attachment
-    from app.ocr_evidence import pages
     config = source.analysis["configuration_snapshot"]
-    ocr = {row.pk: {"ocr": pages(row.details)} for row in
-           Attachment.objects.filter(message_id=message.pk).only("id", "details") if pages(row.details)}
+    ocr = dict(Attachment.objects.filter(message_id=message.pk).values_list("pk", "details"))
     return [("subject", "", message.subject), *documents(source, message.pk)], {**config, "attachment_ocr": ocr}, source.analysis["findings"]
 
 
@@ -486,8 +511,8 @@ def adjudicate(job):
         return
     parts, config, _ = inputs
     texts = {identifier: text for identifier, _, text in parts}
-    threat_texts = {identifier: filter_ocr_text(text, config.get("attachment_ocr", {}).get(identifier, {}))[0]
-                    for identifier, text in texts.items()}
+    threat_texts = {identifier: filter_ocr_text(text, config.get("attachment_ocr", {}).get(identifier, {}), name)[0]
+                    for identifier, name, text in parts}
     subject, body = texts.get("subject", ""), texts.get("body", "")
     options = configuration()
     buckets = {b["category"]["id"]: b for b in config["groups"] if grouped(b)}
@@ -496,6 +521,7 @@ def adjudicate(job):
     from pipeline.config import limits
     llm_started = monotonic()
     deadline = llm_started + min(240, limits("llm")["soft"] - 5)
+    arbitration_count = 0
     for index, dispute in enumerate(result.pop("disputes")):
         a, b = dispute["trace"]
         observation = result["trace"][a]["windows"][b]
@@ -509,6 +535,7 @@ def adjudicate(job):
             category=current, enabled=True, pk__in=group["rules"])} if current else {}
         if (not current or live != frozen or len(live) != len(group["rules"]) or deadline - monotonic() < 2
                 or ("trial" not in job.payload and current.combination != category["combination"])
+                or (group.get("llm_model") and group["llm_model"] != options.get("model"))
                 or fingerprint(options) != job.payload["configuration_fingerprint"] or not current_matches(options)
                 or ("trial" in job.payload and not job.payload["trial"]["allow_llm"])):
             result["trace"][a]["coverage"] = "incomplete"
@@ -519,9 +546,15 @@ def adjudicate(job):
             return
         identifier = str(index)
         text = (threat_texts if category["id"] == OFFICE_CATEGORY else texts)[dispute["document_id"]]
-        context = text[max(0, dispute["start"]-200):dispute["end"]+200]
+        fragment = text[dispute["start"]:dispute["end"]]
         limit = options["max_chars"]
-        payload = subject[:limit // 8] + "\n" + context[:limit // 2] + "\n" + body
+        if not fragment.strip() or len(fragment) > limit:
+            result["trace"][a]["coverage"] = "incomplete"
+            observation["llm"] = {"status": "unavailable"}
+            continue
+        before = text[max(0, dispute["start"] - 200):dispute["start"]]
+        after = text[dispute["end"]:dispute["end"] + 200]
+        payload = "\n".join((fragment, before, after, subject, body))[:limit]
         request_options = options | {"timeout_seconds": min(options["timeout_seconds"],
                                                                max(2, int(deadline - monotonic())))}
         if dispute.get("direct"):
@@ -529,12 +562,9 @@ def adjudicate(job):
             specs = [{"id": r["id"], "category": category["name"], "criterion": r["config"]["criterion"]}
                      for r in direct_rules]
             from app.text_normalizer import DEFAULTS as norm_defaults
-            fragment = text[dispute["start"]:dispute["end"]]
             from app.llm_analyzer import BATCH_SIZE
             predictions = {}
             errors = []
-            if len(fragment) > options["max_chars"]:
-                result["trace"][a]["coverage"] = "incomplete"
             for offset in range(0, len(specs), BATCH_SIZE):
                 if deadline - monotonic() < 2 or not current_matches(options):
                     errors.append("llm_unavailable")
@@ -590,12 +620,13 @@ def adjudicate(job):
             observation["state"] = "review"
             observation["llm"] = {"status": "unavailable"}
             continue
-        if deadline - monotonic() < 2 or not current_matches(options):
+        if arbitration_count >= MAX_DISPUTES or deadline - monotonic() < 2 or not current_matches(options):
             result["trace"][a]["coverage"] = "incomplete"
             observation["state"] = "review"
             observation["llm"] = {"status": "unavailable"}
             continue
         request_options["timeout_seconds"] = min(options["timeout_seconds"], max(2, int(deadline - monotonic())))
+        arbitration_count += 1
         tick = monotonic()
         predictions, errors = score_rules(payload, [{"id": identifier, "category": category["name"],
             "criterion": group["llm_criterion"]}], request_options, DEFAULTS | {"enabled": False})

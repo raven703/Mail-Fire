@@ -156,10 +156,12 @@ def evaluate(job):
         return
     config = payload["settings"]
     evidence = analysis.results
-    from app.rule_groups import grouped
     saved_analysis = evidence["analysis"]
-    if (any(grouped(bucket) for bucket in saved_analysis.get("configuration_snapshot", {}).get("groups", []))
-            and "grouped_detection" not in saved_analysis):
+    current_content = evidence.get("content_id") == message.content_id
+    if not current_content or message.status not in {"ANALYZED", "PARTIAL"}:
+        finish(job.pk, job.token, {"evaluation_complete": False, "superseded": True})
+        return
+    if saved_analysis.get("grouped_detection_pending") and "grouped_detection" not in saved_analysis:
         finish(job.pk, job.token, {"evaluation_complete": False, "awaiting_grouped_detection": True})
         return
     from app.evidence import ALIASES
@@ -233,7 +235,12 @@ def evaluate(job):
     previous = Evaluation.objects.filter(analysis__message=message).order_by(
         "-job__created_at", "-created_at").first()
     trace = saved_analysis.get("grouped_detection", {}).get("trace", [])
-    incomplete = (analysis.message_status != "ANALYZED" or
+    from pipeline.models import WorkItem
+    pending = WorkItem.objects.filter(
+        kind__in=("ml.infer", "neural.infer", "horizon.infer", "llm.infer", "semantic.detect"),
+        status__in=("PENDING", "RUNNING"), payload__message_id=message.pk,
+    ).exists()
+    incomplete = (analysis.message_status != "ANALYZED" or pending or
                   any(step.get("coverage") == "incomplete" for step in trace) or
                   bool(saved_analysis.get("grouped_detection", {}).get("needs_review")))
     retained_findings = []
@@ -251,7 +258,8 @@ def evaluate(job):
                 if finding.get("document_id") != step.get("document_id") and finding.get("filename") != step.get("document"):
                     continue
                 start, end = finding.get("start"), finding.get("end")
-                if not (isinstance(start, int) and isinstance(end, int) and any(
+                if not (finding.get("document_id") == step.get("document_id")
+                        and isinstance(start, int) and isinstance(end, int) and 0 <= start < end and any(
                         isinstance(w.get("start"), int) and isinstance(w.get("end"), int)
                         and w["start"] <= start <= end <= w["end"]
                         and w.get("rules") and all(r.get("score") is not None for r in w["rules"])
@@ -266,7 +274,7 @@ def evaluate(job):
     assessment = {
         "risk": risk, "calculated_risk": calculated_risk, "previous_risk": previous_risk,
         "incomplete": incomplete, "retained": incomplete and risk > calculated_risk,
-        "retained_findings": retained_findings if incomplete and risk > calculated_risk else [],
+        "retained_findings": retained_findings,
         "operation": ("reevaluation" if previous and previous.analysis_id == analysis.pk else
                       "reanalysis" if previous or incident else "initial"),
     }

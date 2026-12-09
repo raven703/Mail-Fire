@@ -108,6 +108,7 @@ def detect(job):
         "configuration_snapshot": config, 'analysis_generation':str(job.pk),
         "configuration_sha256": config_sha,
         "semantic_body_length": len(parsed.output["text"]),
+        "grouped_detection_pending": len(without_grouped(config)["groups"]) != len(config["groups"]),
     }
     with transaction.atomic():
         locked_current(job.pk, job.token)

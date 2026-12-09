@@ -211,6 +211,39 @@ class RiskDatabaseTests(TestCase):
         self.assertEqual(incident.risk, 0)
         self.assertEqual(Incident.objects.filter(message=message).count(), 1)
 
+    def test_legacy_threat_can_be_reevaluated_without_group_job(self):
+        from app.rule_groups import OFFICE_CATEGORY
+        from pipeline.services import claim
+        from policy_engine.models import Evaluation
+        from policy_engine.service import request_evaluation, evaluate
+        message = self.message()
+        message.content.analysis["configuration_snapshot"] = {
+            "groups": [{"category": {"id": OFFICE_CATEGORY, "combination": {}}, "rules": []}]}
+        message.content.save(update_fields=["analysis"])
+        job = request_evaluation(message.pk, "legacy-threat")
+        evaluate(claim(job.pk, "test"))
+        self.assertTrue(Evaluation.objects.filter(job=job).exists())
+
+    def test_targeted_scan_cannot_clear_old_hit_without_a_valid_span(self):
+        from pipeline.services import claim
+        from policy_engine.models import Evaluation
+        from policy_engine.service import request_evaluation, evaluate
+        from records.models import Incident, Policy
+        Policy.objects.create(name="Targeted regression", conditions={"categories": [self.category.pk]})
+        message = self.message()
+        message.content.analysis["findings"][0].update(document_id="same", filename="table.xlsx", start=0, end=0)
+        message.content.save(update_fields=["analysis"])
+        initial = request_evaluation(message.pk, "initial-targeted")
+        evaluate(claim(initial.pk, "test"))
+        message.content.analysis = {"findings": [], "grouped_detection": {"trace": [{
+            "coverage": "targeted", "category": self.category.pk, "document_id": "same", "document": "table.xlsx",
+            "windows": [{"start": 0, "end": 18, "rules": [{"score": .1}]}]}]}}
+        message.content.save(update_fields=["analysis"])
+        later = request_evaluation(message.pk, "targeted")
+        evaluate(claim(later.pk, "test"))
+        self.assertTrue(Evaluation.objects.get(job=later).settings_snapshot["incident_assessment"]["retained"])
+        self.assertEqual(Incident.objects.get(message=message).risk, 95)
+
     def test_warning_only_when_enabled_and_ui_has_sliders(self):
         from policy_engine.risk import configuration_warnings
         self.rule.inherit_risk = False
@@ -235,6 +268,23 @@ class RiskDatabaseTests(TestCase):
             del rule['inherit_risk']
         old = parse(json.dumps(native))
         self.assertTrue(all(not r.get('inherit_risk', False) for r in old['rules']))
+
+    def test_export_round_trip_and_threat_stage_validation(self):
+        from app.rule_groups import OFFICE_CATEGORY, threat_groups
+        from records.detection_settings import export_settings, parse
+        from records.models import Category, CategoryRule
+
+        category = Category.objects.create(pk=OFFICE_CATEGORY, name="Synthetic stages", mode="custom")
+        rule = CategoryRule.objects.create(category=category, kind="llm", title="Test LLM",
+                                           config={"criterion": "Synthetic"})
+        category.combination = {"groups": threat_groups({}, [{"id": rule.pk, "kind": rule.kind}])}
+        category.save(update_fields=["combination"])
+        bundle = export_settings()
+        self.assertEqual(parse(json.dumps(bundle)), bundle)
+        grouped = next(row for row in bundle["categories"] if row["id"] == OFFICE_CATEGORY)
+        grouped["combination"]["groups"][0]["role"] = "neural"
+        with self.assertRaises(ValueError):
+            parse(json.dumps(bundle))
 
     def test_bulk_inheritance_preserves_disabled_and_deleted_rules(self):
         from policy_engine.category_pages import CategoryForm, save_category

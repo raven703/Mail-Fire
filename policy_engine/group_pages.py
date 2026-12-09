@@ -48,8 +48,7 @@ def prepare_trial(job):
         "ocr_enabled": ocr["enabled"], "ocr_provider": ocr["provider"],
     }).encode())
     parsed, rows, evidence = validate(result)
-    from app.ocr_evidence import pages
-    config = {**config, "attachment_ocr": {row["id"]: {"ocr": pages(row["details"])} for row in rows if pages(row["details"])}}
+    config = {**config, "attachment_ocr": {row["id"]: row["details"] for row in rows}}
     trial = {**job.payload["trial"], "sender": parsed["sender"], "recipients": parsed["recipients"],
              "subject": parsed["subject"], "parse_ms": round((monotonic() - tick) * 1000, 2),
              "extraction": [{"document": row["name"], "status": row["status"], "chars": len(row["text"])} for row in rows]}
@@ -81,7 +80,6 @@ def start_trial(request, category, groups):
         return enqueue("analysis.group_trial", {"configuration": config, "trial": trial,
                        "upload": base64.b64encode(upload.read()).decode()}, key, max_attempts=1)
     from pipeline.grouped_detection import worker_kind
-    from pipeline.semantic_detection import documents
     message = get_object_or_404(Message.objects.select_related("content"), pk=identifier)
     if not message.content_id or message.status not in {"ANALYZED", "PARTIAL"}:
         raise ValueError("У письма ещё нет сохранённого анализа.")
@@ -91,12 +89,15 @@ def start_trial(request, category, groups):
                  baseline={"incident": bool(incident and any(h.get("active") for h in incident.policy_hits)),
                            "exists": incident is not None, "risk": incident.risk if incident else 0})
     from records.models import Attachment
-    from app.ocr_evidence import pages
-    config = {**config, "attachment_ocr": {row.pk: {"ocr": pages(row.details)} for row in
-              Attachment.objects.filter(message=message).only("id", "details") if pages(row.details)}}
-    trial["extraction"] = [{"document": item.name, "status": item.status, "chars": len(item.text)}
-                           for item in Attachment.objects.filter(message=message)]
-    parts = [("subject", "", message.subject), *documents(message.content, message.pk)]
+    attachments = list(Attachment.objects.filter(message=message).order_by("pk"))
+    config = {**config, "attachment_ocr": {row.pk: row.details for row in attachments}}
+    trial["extraction"] = [{"document": row.name, "status": row.status, "chars": len(row.text)}
+                           for row in attachments]
+    body_length = message.content.analysis.get("semantic_body_length")
+    if type(body_length) is not int or not 0 <= body_length <= len(message.content.text):
+        raise ValueError("Для этого письма сначала выполните повторный анализ: граница тела не сохранена.")
+    parts = [("subject", "", message.subject), ("body", "", message.content.text[:body_length]),
+             *((row.pk, row.name, row.text) for row in attachments)]
     trial["sources"] = [{"document": "Тема" if key == "subject" else "Тело письма" if key == "body" else name,
                          "chars": len(content)} for key, name, content in parts]
     return enqueue(worker_kind(config), {"configuration": config, "trial": trial,
