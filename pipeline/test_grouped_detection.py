@@ -107,16 +107,49 @@ class GroupedDetectionTests(SimpleTestCase):
         self.assertTrue(any(step.get("document_id") == "subject" and step["coverage"] == "incomplete"
                             for step in result["trace"]))
 
-    def test_requires_active_neural_rule_and_configured_arbitrator(self):
+    def test_requires_active_neural_rules_but_not_llm(self):
         rows = [{"id": "e", "kind": "keywords", "enabled": True}]
         with self.assertRaises(ValueError):
-            validate_threat_groups(threat_groups({}, rows), rows, "")
+            validate_threat_groups(threat_groups({}, rows), rows)
         rows += [{"id": "h", "kind": "horizon", "enabled": True},
                  {"id": "m", "kind": "ml", "enabled": True}]
-        draft = threat_groups({"groups": [self.group()]}, rows, "connected")
-        self.assertEqual(validate_threat_groups(draft, rows, "connected")[1]["llm_model"], "connected")
-        with self.assertRaises(ValueError):
-            validate_threat_groups(draft, rows, "changed")
+        draft = threat_groups({"groups": [self.group()]}, rows)
+        draft[1]["llm_model"] = "previous-model"
+        saved = validate_threat_groups(draft, rows)[1]
+        self.assertEqual(saved["llm_model"], "")
+        self.assertTrue(saved["llm"])
+        for supporter in (draft[1]["leader"], []):
+            draft[1]["supporter"] = supporter
+            with self.assertRaises(ValueError):
+                validate_threat_groups(draft, rows)
+
+    @patch("pipeline.grouped_detection.persist")
+    @patch("pipeline.llm_control.active", return_value=False)
+    @patch("pipeline.llm_control.configuration", return_value={})
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction")
+    @patch("pipeline.grouped_detection.read_inputs")
+    def test_priority_decisions_without_llm(self, inputs, predict, models, config, active, persist):
+        from types import SimpleNamespace
+        from pipeline.grouped_detection import run
+
+        parts = [("body", "", "Synthetic benchmark content")]
+        inputs.return_value = parts, self.config(self.group()), []
+        for scores, state in (((.9, .8), "confirmed"), ((.1, .2), "negative"), ((.9, .2), "review")):
+            with self.subTest(state=state):
+                predict.side_effect = [{"confidence": score} for score in scores]
+                run(SimpleNamespace(payload={}))
+                result = persist.call_args.args[1]
+                step = result["trace"][-1]
+                window = step["windows"][0]
+                self.assertEqual(result["disputes"], [])
+                self.assertEqual(window["state"], state)
+                self.assertEqual(bool(result["findings"]), state == "confirmed")
+                self.assertEqual(step["coverage"], "incomplete" if state == "review" else "full")
+                if state == "review":
+                    self.assertEqual(window["llm"]["status"], "skipped")
+                else:
+                    self.assertNotIn("llm", window)
 
     @patch("pipeline.grouped_detection.ml_models", return_value={})
     @patch("pipeline.grouped_detection.local_prediction")
@@ -130,13 +163,65 @@ class GroupedDetectionTests(SimpleTestCase):
 
 
 class GroupedTrialTests(TestCase):
+    def test_editor_posts_unsaved_settings_with_uploaded_and_saved_mail(self):
+        import json
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.urls import reverse
+        from identity.models import User
+        from pipeline.models import WorkItem
+        from records.models import Blob, Category, CategoryRule, Content, Message
+
+        user = User.objects.create_user("rule-editor", role="admin", originals=True)
+        self.client.force_login(user)
+        session = self.client.session
+        session["mice_access_version"] = user.access_version
+        session.save()
+        category = Category.objects.create(pk=OFFICE_CATEGORY, name="Synthetic threat", mode="custom")
+        for key, kind in (("h", "horizon"), ("m", "ml")):
+            CategoryRule.objects.create(pk=key, category=category, title=key, kind=kind)
+        url = reverse("category-groups", args=[category.pk])
+        raw = b"Subject: Synthetic\r\n\r\nBody"
+        blob = Blob.objects.create(sha="a" * 64, data=raw, size=len(raw))
+        content = Content.objects.create(normalized_sha="b" * 64, text="Body",
+                                         analysis={"semantic_body_length": 4, "findings": []})
+        saved = Message.objects.create(original_sha_ref=blob, content=content, status="ANALYZED", format="eml")
+        with patch("pipeline.llm_control.active", return_value=False):
+            response = self.client.get(url, HTTP_HX_REQUEST="true")
+            self.assertContains(response, "/mice/rule_groups.js")
+            draft = json.loads(response.context["initial_groups_json"])
+            self.assertEqual(draft[1]["mode"], "any")
+            draft[1].update(GroupedDetectionTests().group(lower=.42))
+            for invalid, message in (("", "Настройки групп не переданы"), ("{", "Не удалось прочитать настройки групп")):
+                response = self.client.post(url, {"action": "trial", "groups": invalid})
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(message, response.context["error"])
+            response = self.client.post(url, {"action": "trial", "groups": json.dumps(draft),
+                "mail": SimpleUploadedFile("test.eml", raw)})
+            self.assertEqual(response.status_code, 302)
+            job = WorkItem.objects.get(kind="analysis.group_trial")
+            self.assertEqual(job.payload["configuration"]["groups"][0]["category"]["combination"]["groups"][1]["lower"], .42)
+            self.assertFalse(job.payload["trial"]["allow_llm"])
+            response = self.client.post(url, {"action": "trial", "groups": json.dumps(draft), "message": saved.pk})
+            self.assertEqual(response.status_code, 302)
+            job = WorkItem.objects.get(kind="neural.grouped")
+            self.assertIn(["body", "", "Body"], job.payload["parts"])
+            self.assertEqual(job.payload["configuration"]["groups"][0]["category"]["combination"]["groups"][1]["lower"], .42)
+            saved.refresh_from_db()
+            self.assertEqual(saved.content_id, content.pk)
+            category.refresh_from_db()
+            self.assertEqual(category.combination, {})
+            response = self.client.post(url, {"action": "save", "groups": json.dumps(draft)})
+            self.assertEqual(response.status_code, 302)
+        category.refresh_from_db()
+        self.assertEqual(category.combination["groups"][1]["lower"], .42)
+
     def test_configured_llm_can_accept_or_reject_a_dispute_without_updating_mail(self):
         from pipeline.grouped_detection import adjudicate, run
         from pipeline.models import WorkItem
         from pipeline.services import claim, enqueue
         from records.models import Category, CategoryRule, Incident, Message
 
-        group = GroupedDetectionTests().group()
+        group = GroupedDetectionTests().group(llm_model="previous-model")
         Category.objects.create(pk=OFFICE_CATEGORY, name="Threat", mode="custom",
                                 combination={"groups": [group]})
         for key, kind in (("h", "horizon"), ("m", "ml")):
@@ -144,7 +229,7 @@ class GroupedTrialTests(TestCase):
         config = GroupedDetectionTests().config(group)
         policy = {"id": "test", "name": "Threat", "enabled": True, "archived": False,
                   "shadow": False, "conditions": {"categories": [OFFICE_CATEGORY]}}
-        options = {"enabled": True, "max_chars": 8000, "timeout_seconds": 30}
+        options = {"enabled": True, "max_chars": 8000, "timeout_seconds": 30, "model": "configured"}
         for score, limit, expected in ((.9, 8000, True), (.1, 8000, False), (None, 8000, False), (.9, 10, False)):
             with self.subTest(score=score, limit=limit):
                 first = enqueue("neural.grouped", {"configuration": config,

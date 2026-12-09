@@ -1,8 +1,11 @@
 (() => {
+  function initializeRuleGroups() {
   const form = document.getElementById('rule-group-editor');
-  if (!form) return;
-  const groups = JSON.parse(document.getElementById('initial-rule-groups').textContent);
-  const rules = JSON.parse(document.getElementById('available-group-rules').textContent);
+  if (!form || form.dataset.groupsReady) return;
+  const groups = JSON.parse(form.elements.groups.value);
+  const rules = JSON.parse(form.dataset.rules);
+  const serialize = () => { form.elements.groups.value = JSON.stringify(groups); };
+  const submitters = [...form.querySelectorAll('button[name="action"]')];
   const root = form.querySelector('[data-groups]');
   for (const group of groups) group.rules = group.rules.filter(id => rules.some(rule => rule.id === id));
   const mergePanel = form.querySelector('[data-group-merge]');
@@ -145,11 +148,27 @@
     choice.focus();
   }
 
-  function priority(settings, group) {
-    const choices = [['', 'Выберите правило'], ...rules.filter(rule => group.rules.includes(rule.id))
+  function detectorRoles(settings, group, members, labels, validate) {
+    if (!members.some(rule => rule.id === group.leader)) group.leader = '';
+    if (!members.some(rule => rule.id === group.supporter) || group.leader === group.supporter) group.supporter = '';
+    const choices = other => [['', labels[2]], ...members.filter(rule => rule.id !== other)
       .map(rule => [rule.id, rule.title])];
-    select(settings, 'Ведущее правило', choices, group.leader, value => { group.leader = value; });
-    select(settings, 'Подтверждающее правило', choices, group.supporter, value => { group.supporter = value; });
+    const refresh = () => {
+      for (const [node, key, other] of [[leader, 'leader', 'supporter'], [supporter, 'supporter', 'leader']]) {
+        node.replaceChildren(...choices(group[other]).map(([value, title]) =>
+          new Option(title, value, false, value === group[key])));
+      }
+      validate();
+    };
+    const leader = select(settings, labels[0], choices(group.supporter), group.leader,
+      value => { group.leader = value; refresh(); });
+    const supporter = select(settings, labels[1], choices(group.leader), group.supporter,
+      value => { group.supporter = value; refresh(); });
+  }
+
+  function priority(settings, group) {
+    detectorRoles(settings, group, rules.filter(rule => group.rules.includes(rule.id)),
+      ['Ведущее правило', 'Подтверждающее правило', 'Выберите правило'], serialize);
     input(settings, 'Нижний порог ведущего', group, 'lower', 'number', 0.55);
     input(settings, 'Порог сильного сигнала ведущего', group, 'upper', 'number', 0.85);
     input(settings, 'Порог подтверждения', group, 'support_threshold', 'number', 0.55);
@@ -274,12 +293,11 @@
   }
 
   if (form.dataset.threat) {
-    const models = JSON.parse(document.getElementById('configured-llm-models').textContent);
+    const model = form.dataset.llmModel;
     const [context, neural] = groups;
     const kinds = {keywords: 'Ключевые слова', regex: 'Regex', ml: 'ML', horizon: 'Horizon', llm: 'LLM'};
     const accepts = (group, rule) => group === context ? ['keywords', 'regex'].includes(rule.kind) :
       ['ml', 'horizon', 'llm'].includes(rule.kind);
-    const save = form.querySelector('[value="save"]');
     const active = () => rules.filter(r => neural.rules.includes(r.id) && r.enabled);
     function validate() {
       const members = active();
@@ -291,13 +309,13 @@
         if (members.length !== 2 || neural.leader === neural.supporter ||
             !members.some(r => r.id === neural.leader) || !members.some(r => r.id === neural.supporter))
           error = 'Выберите два включённых детектора.';
-        else if (!models.includes(neural.llm_model)) error = 'Выберите подключённую LLM в настройках.';
         else if (!(neural.llm_criterion || "").trim()) error = 'Укажите критерий оценки LLM.';
         else if (![neural.lower, neural.upper, neural.support_threshold, neural.llm_threshold]
             .every(n => Number.isFinite(n) && n > 0 && n <= 1) || neural.lower > neural.upper)
           error = 'Проверьте пороги обнаружения.';
       }
-      save.disabled = Boolean(error);
+      submitters.forEach(node => { node.disabled = Boolean(error); });
+      serialize();
       status.textContent = error;
       return !error;
     }
@@ -382,25 +400,23 @@
         else {
           const settings = element('div', '', 'group-card-settings');
           select(settings, 'Логика обнаружения', [['any', 'OR — любая модель'],
-            ['priority', 'Приоритетная + LLM']], neural.mode, value => {
+            ['priority', 'Приоритетная (LLM при наличии)']], neural.mode, value => {
               neural.mode = value; renderThreat();
             });
           if (neural.mode === 'priority') {
-            neural.llm = true; neural.strong_action = 'review';
-            const choices = [['', 'Выберите детектор'], ...active().map(r => [r.id, r.title])];
-            select(settings, 'Ведущий детектор', choices, neural.leader, v => { neural.leader = v; validate(); });
-            select(settings, 'Подтверждающий детектор', choices, neural.supporter, v => { neural.supporter = v; validate(); });
+            neural.llm = true; neural.strong_action = 'review'; neural.llm_model = '';
+            detectorRoles(settings, neural, active(),
+              ['Ведущий детектор', 'Подтверждающий детектор', 'Выберите детектор'], validate);
             input(settings, 'Нижний порог', neural, 'lower', 'number', .55);
             input(settings, 'Порог высокого приоритета арбитража', neural, 'upper', 'number', .85);
             input(settings, 'Порог подтверждения', neural, 'support_threshold', 'number', .55);
-            settings.append(element('h3', 'Арбитраж LLM'));
-            select(settings, 'Модель', [['', 'Выберите модель'], ...models.map(m => [m, m])],
-              neural.llm_model, v => { neural.llm_model = v; validate(); });
-            if (!models.length) settings.append(element('p', 'Подключите LLM в настройках системы.', 'muted'));
+            settings.append(element('h3', 'Арбитраж LLM (необязательно)'));
+            settings.append(element('p', model ? 'Модель из настроек системы: ' + model :
+              'LLM не подключена. Приоритетный режим работает без неё; арбитраж пропускается.', 'muted'));
             input(settings, 'Критерий оценки', neural, 'llm_criterion', 'textarea',
               'Определить наличие угрозы взрыва или минирования с учётом контекста.').maxLength = 2000;
             input(settings, 'Порог решения LLM', neural, 'llm_threshold', 'number', .75);
-            settings.append(element('p', 'LLM недоступна — ручная проверка.', 'muted'));
+            settings.append(element('p', 'LLM используется автоматически при наличии разрешённого подключения. При расхождении детекторов без LLM — ручная проверка.', 'muted'));
           }
           settings.addEventListener('input', validate);
           card.append(settings);
@@ -414,10 +430,10 @@
       if (focusNode) focusNode.focus();
     }
     form.addEventListener('submit', event => {
-      if (!validate()) { event.preventDefault(); return; }
-      form.elements.groups.value = JSON.stringify(groups);
+      if (!validate()) event.preventDefault();
     });
     renderThreat();
+    form.dataset.groupsReady = 'true';
     return;
   }
   const add = form.querySelector('[data-add-group]');
@@ -433,7 +449,14 @@
       mergePanel.querySelector('select').focus();
       return;
     }
-    form.elements.groups.value = JSON.stringify(groups);
+    serialize();
   });
   render();
+  serialize();
+  submitters.forEach(node => { node.disabled = false; });
+  form.dataset.groupsReady = 'true';
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initializeRuleGroups);
+  else initializeRuleGroups();
+  document.addEventListener('htmx:afterSettle', initializeRuleGroups);
 })();

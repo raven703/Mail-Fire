@@ -392,7 +392,20 @@
           claim.disabled = count === 0;
           toggle.disabled = items.length === 0;
         }
+        const approvalActions = form.querySelectorAll('[data-example-approval]');
+        if (approvalActions.length) {
+          toggle.disabled = items.length === 0;
+          approvalActions.forEach(button => {
+            button.disabled = !items.some(box => box.checked && box.dataset.exampleState === button.dataset.exampleApproval);
+          });
+        }
       };
+      if (form.id === 'approve-examples') {
+        form.addEventListener('submit', event => {
+          const message = event.submitter?.dataset.confirm;
+          if (!message || !window.confirm(message)) event.preventDefault();
+        });
+      }
       toggle.addEventListener('change', () => { boxes().forEach(box => box.checked = toggle.checked); update(); });
       boxes().forEach(box => box.addEventListener('change', update));
       form.addEventListener('reset', () => setTimeout(() => { boxes().forEach(box => box.checked = false); update(); }, 0));

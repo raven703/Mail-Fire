@@ -12,12 +12,21 @@
       <label>Статус<select name="approval"><option value="">Все статусы</option><option value="approved"{% if example_filters.approval == 'approved' %} selected{% endif %}>Допущено к обучению</option><option value="pending"{% if example_filters.approval == 'pending' %} selected{% endif %}>Ожидает подтверждения</option></select></label>
       <button>Применить</button><a class="action-button" href="?tab=examples">Сбросить</a>
     </form>
+    {% if selectable_examples %}
     <form id="approve-examples" method="post" action="{{ examples_url }}" hx-boost="false">{% csrf_token %}
-      <div class="message-bulk-bar"><label><input type="checkbox" data-select-page="example_ids"> Выбрать все на странице</label><span data-selection-count aria-live="polite">Выбрано: 0</span><button type="submit" name="action" value="approve_examples" data-bulk-claim data-confirm="Подтвердить разметку выбранных примеров? Убедитесь, что категории указаны верно.">Подтвердить выбранные</button><button type="reset">Снять выбор</button><span class="muted">До 50 примеров вне датасетов. Импортированные примеры проверяются в наборе данных.</span></div>
+      <div class="message-bulk-bar">
+        <label><input type="checkbox" data-select-page="example_ids"> Выбрать все на странице</label>
+        <span data-selection-count aria-live="polite">Выбрано: 0</span>
+        <button type="submit" name="action" value="approve_examples" data-example-approval="pending" data-confirm="Допустить выбранные примеры к обучению? Убедитесь, что категории указаны верно." disabled>Допустить к обучению</button>
+        <button type="submit" name="action" value="unapprove_examples" data-example-approval="approved" data-confirm="Исключить выбранные примеры из будущего обучения? Сами примеры и действующие модели сохранятся." disabled>Исключить из обучения</button>
+        <button type="reset">Снять выбор</button>
+        <span class="muted">Выбирайте примеры независимо от статуса. Изменение допуска не удаляет примеры и не меняет уже обученные модели.</span>
+      </div>
     </form>
+    {% elif examples.paginator.count %}<p class="muted">Примеры из наборов данных проверяются в соответствующем наборе.</p>{% endif %}
     {% for sample in examples %}
       <div class="policy-row">
-        {% if not sample.dataset_id and not sample.approved %}<input type="checkbox" form="approve-examples" name="example_ids" value="{{ sample.pk }}" aria-label="Выбрать пример {{ forloop.counter }}">{% endif %}
+        {% if not sample.dataset_id %}<input type="checkbox" form="approve-examples" name="example_ids" value="{{ sample.pk }}" data-example-state="{{ sample.approved|yesno:'approved,pending' }}" aria-label="Выбрать пример {{ forloop.counter }}">{% endif %}
         <div class="policy-info"><strong>{{ sample.label_names|join:', ' }}</strong><p>{{ sample.preview|truncatechars:280 }}</p><small>{% if sample.source == 'message' %}Из письма{% elif sample.source == 'incident' %}Из инцидента{% elif sample.source == 'manual' %}Добавлен вручную{% else %}Импортирован{% endif %} · {{ sample.created_at|date:'d.m.Y H:i' }}</small></div>
         <span class="badge {% if sample.approved %}OK{% else %}MEDIUM{% endif %}">{{ sample.approved|yesno:'Допущено к обучению,Ожидает подтверждения' }}</span>
         {% if sample.dataset_id %}<a class="action-button" href="{% url 'dataset-detail' sample.dataset_id %}?edit={{ sample.pk|urlencode }}">Проверить в датасете</a>

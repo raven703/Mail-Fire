@@ -495,8 +495,11 @@ def run(job):
         for dispute in result.pop("disputes"):
             a, b = dispute["trace"]
             step = result["trace"][a]
+            # Optional arbitration is skipped if no LLM is available/allowed.
+            # An explicitly selected direct LLM detector remains a required check.
+            optional = dispute["category"] == OFFICE_CATEGORY and not dispute.get("direct")
             step["coverage"] = "incomplete"
-            step["windows"][b].update(state="review", llm={"status": "unavailable"})
+            step["windows"][b].update(state="review", llm={"status": "skipped" if optional else "unavailable"})
         persist(job, {**result, "disputes": []})
 
 
@@ -615,11 +618,6 @@ def adjudicate(job):
                 result["findings"].extend(dispute["hits"])
             if state != "disputed":
                 continue
-        if category["id"] == OFFICE_CATEGORY and group.get("llm_model") and group["llm_model"] != options.get("model"):
-            result["trace"][a]["coverage"] = "incomplete"
-            observation["state"] = "review"
-            observation["llm"] = {"status": "unavailable"}
-            continue
         if arbitration_count >= MAX_DISPUTES or deadline - monotonic() < 2 or not current_matches(options):
             result["trace"][a]["coverage"] = "incomplete"
             observation["state"] = "review"
