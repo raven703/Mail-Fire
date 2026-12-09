@@ -40,6 +40,7 @@
         button.addEventListener('click', close);
       });
       dialog.querySelectorAll('form.editor-dialog-layout').forEach(form => form.addEventListener('submit', event => {
+        if (event.defaultPrevented || event.submitter?.formTarget === '_blank') return;
         const confirmation = event.submitter && event.submitter.dataset.confirm;
         if (confirmation && !window.confirm(confirmation)) {
           event.preventDefault();
