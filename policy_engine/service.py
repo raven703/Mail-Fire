@@ -236,6 +236,24 @@ def evaluate(job):
     incomplete = (analysis.message_status != "ANALYZED" or
                   any(step.get("coverage") == "incomplete" for step in trace) or
                   bool(saved_analysis.get("grouped_detection", {}).get("needs_review")))
+    if incident:
+        # A previous threat in an attachment cannot be cleared solely by
+        # sampling different windows of that attachment.
+        for step in trace:
+            if step.get("coverage") != "targeted":
+                continue
+            for finding in incident.findings or []:
+                if finding.get("category") != step.get("category"):
+                    continue
+                if finding.get("document_id") != step.get("document_id") and finding.get("filename") != step.get("document"):
+                    continue
+                start, end = finding.get("start"), finding.get("end")
+                if not (isinstance(start, int) and isinstance(end, int) and any(
+                        isinstance(w.get("start"), int) and isinstance(w.get("end"), int)
+                        and w["start"] <= start <= end <= w["end"]
+                        and w.get("rules") and all(r.get("score") is not None for r in w["rules"])
+                        for w in step.get("windows", []))):
+                    incomplete = True
     calculated_risk = max((hit["risk"] for hit in matched), default=0)
     previous_risk = incident.risk if incident else None
     # Incomplete evidence must not lower a previously registered risk.
@@ -255,6 +273,8 @@ def evaluate(job):
                 f in hit.get("findings", []) for hit in prior.values())]
             if orphaned:
                 assessment["legacy_findings"] = orphaned
+            if not previous:
+                assessment["legacy_policy_hits"] = list(prior.values())
         for hit in prior.values():
             hit["active"] = False
         prior.update({hit["policy_id"]: hit for hit in matched})
