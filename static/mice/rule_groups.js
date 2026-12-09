@@ -308,6 +308,32 @@
       group.rules.splice(index < 0 ? group.rules.length : index, 0, rule.id);
       renderThreat(rule.id);
     }
+    function stageIcon(neuralStage) {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      for (const [k, v] of Object.entries({viewBox: '0 0 24 24', width: '20', height: '20',
+        fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round',
+        'stroke-linejoin': 'round', 'aria-hidden': 'true', class: 'group-stage-icon'})) svg.setAttribute(k, v);
+      const paths = neuralStage ? [
+        'M12 18V5', 'M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4',
+        'M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5',
+        'M17.997 5.125a4 4 0 0 1 2.526 5.77',
+        'M18 18a4 4 0 0 0 2-7.5', 'M7 16a4 4 0 0 1-3.998-3.875',
+        'M6.003 5.125a4 4 0 0 0-2.526 5.77',
+        'M12 18a4 4 0 0 0 4 4', 'M12 18a4 4 0 0 1-4 4',
+        'M16 22v-3', 'M8 22v-3', 'M20 18h2', 'M2 18h2'
+      ] : [
+        'M4 7V5a1 1 0 0 1 1-1h2', 'M17 4h2a1 1 0 0 1 1 1v2',
+        'M20 17v2a1 1 0 0 1-1 1h-2', 'M7 20H5a1 1 0 0 1-1-1v-2',
+        'M7 8h10', 'M7 12h10', 'M7 16h6'
+      ];
+      for (const d of paths) {
+        const path = document.createElementNS(ns, 'path');
+        path.setAttribute('d', d);
+        svg.append(path);
+      }
+      return svg;
+    }
     function renderThreat(focusId) {
       root.replaceChildren();
       const grid = element('div', '', 'group-board-grid threat-board');
@@ -316,7 +342,7 @@
       for (const [i, group] of groups.entries()) {
         const card = element('section', '', 'group-board-card');
         const heading = element('div', '', 'group-card-heading');
-        heading.append(element('span', i ? '◉' : '⌕', 'group-stage-icon'),
+        heading.append(stageIcon(Boolean(i)),
                        element('h2', (i + 1) + '. ' + group.title));
         card.append(heading, element('p', i ? 'Принятие решения о наличии угрозы' :
           'Выбор контекста, без самостоятельного обнаружения', 'muted'));
