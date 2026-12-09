@@ -163,13 +163,13 @@ class GroupedDetectionTests(SimpleTestCase):
 
 
 class GroupedTrialTests(TestCase):
-    def test_editor_posts_unsaved_settings_with_uploaded_mail(self):
+    def test_editor_posts_unsaved_settings_with_uploaded_and_saved_mail(self):
         import json
         from django.core.files.uploadedfile import SimpleUploadedFile
         from django.urls import reverse
         from identity.models import User
         from pipeline.models import WorkItem
-        from records.models import Category, CategoryRule
+        from records.models import Blob, Category, CategoryRule, Content, Message
 
         user = User.objects.create_user("rule-editor", role="admin", originals=True)
         self.client.force_login(user)
@@ -180,6 +180,11 @@ class GroupedTrialTests(TestCase):
         for key, kind in (("h", "horizon"), ("m", "ml")):
             CategoryRule.objects.create(pk=key, category=category, title=key, kind=kind)
         url = reverse("category-groups", args=[category.pk])
+        raw = b"Subject: Synthetic\r\n\r\nBody"
+        blob = Blob.objects.create(sha="a" * 64, data=raw, size=len(raw))
+        content = Content.objects.create(normalized_sha="b" * 64, text="Body",
+                                         analysis={"semantic_body_length": 4, "findings": []})
+        saved = Message.objects.create(original_sha_ref=blob, content=content, status="ANALYZED", format="eml")
         with patch("pipeline.llm_control.active", return_value=False):
             response = self.client.get(url, HTTP_HX_REQUEST="true")
             self.assertContains(response, "/mice/rule_groups.js")
@@ -191,11 +196,18 @@ class GroupedTrialTests(TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(message, response.context["error"])
             response = self.client.post(url, {"action": "trial", "groups": json.dumps(draft),
-                "mail": SimpleUploadedFile("test.eml", b"Subject: Synthetic\r\n\r\nBody")})
+                "mail": SimpleUploadedFile("test.eml", raw)})
             self.assertEqual(response.status_code, 302)
             job = WorkItem.objects.get(kind="analysis.group_trial")
             self.assertEqual(job.payload["configuration"]["groups"][0]["category"]["combination"]["groups"][1]["lower"], .42)
             self.assertFalse(job.payload["trial"]["allow_llm"])
+            response = self.client.post(url, {"action": "trial", "groups": json.dumps(draft), "message": saved.pk})
+            self.assertEqual(response.status_code, 302)
+            job = WorkItem.objects.get(kind="neural.grouped")
+            self.assertIn(["body", "", "Body"], job.payload["parts"])
+            self.assertEqual(job.payload["configuration"]["groups"][0]["category"]["combination"]["groups"][1]["lower"], .42)
+            saved.refresh_from_db()
+            self.assertEqual(saved.content_id, content.pk)
             category.refresh_from_db()
             self.assertEqual(category.combination, {})
             response = self.client.post(url, {"action": "save", "groups": json.dumps(draft)})
