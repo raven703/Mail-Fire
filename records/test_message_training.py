@@ -178,6 +178,23 @@ class MessageTrainingTests(TestCase):
         self.assertTrue(Audit.objects.filter(action="ml_example_review", target=row.pk).exists())
         self.assertEqual(self.client.get(url).context["example_counts"]["total"], 0)
 
+    def test_approved_example_is_selectable_and_can_be_excluded_in_bulk(self):
+        self.submit()
+        row = TrainingExample.objects.get()
+        url = reverse("models-page") + "?tab=examples"
+        response = self.client.get(url)
+        self.assertTrue(response.context["selectable_examples"])
+        self.assertContains(response, 'name="example_ids" value="' + row.pk + '"')
+        self.assertContains(response, "Исключить из обучения")
+        response = self.client.post(url, {"action": "unapprove_examples", "example_ids": [row.pk]})
+        self.assertEqual(response.status_code, 302)
+        row.refresh_from_db()
+        self.assertFalse(row.approved)
+        self.assertIsNone(row.reviewed_by_ref_id)
+        self.assertTrue(Audit.objects.filter(action="ml_example_review", target=row.pk,
+            details={"approved": False, "bulk": True}).exists())
+        self.assertEqual(row.labels, [self.category.pk])
+
     def test_edit_existing_example_and_unapprove(self):
         self.submit()
         row = TrainingExample.objects.get()
