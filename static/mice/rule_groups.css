@@ -191,3 +191,28 @@
 @media (max-width: 720px) {
   .threat-board { grid-template-columns: 1fr; }
 }
+
+/* The same board, cards and rule metadata in every category editor. */
+[data-group-editor] .group-board-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-block:8px 12px; }
+[data-group-editor] .group-board-card { padding:10px; border-radius:9px; }
+[data-group-editor] .group-board-card h2 { font-size:14px; line-height:1.35; }
+[data-group-editor] .group-board-actions { margin-block:4px 8px; }
+[data-group-editor] .group-board-actions > p { flex:1 1 230px; margin:0; font-size:12px; }
+[data-group-editor] .group-rule-list { gap:5px; margin-block:8px; }
+[data-group-editor] .group-rule-card { align-items:center; padding:5px 7px; }
+[data-group-editor] .group-rule-title { align-items:center; }
+[data-group-editor] .group-rule-card strong { font-size:13px; font-weight:550; }
+[data-group-editor] .group-card-settings { margin-top:8px; }
+[data-group-editor] .group-card-settings label { margin-block:5px; font-size:12px; }
+[data-group-editor] .group-card-settings textarea { min-height:60px; }
+[data-group-editor] .group-card-settings h3 { font-size:13px; margin:10px 0 4px; }
+[data-group-editor] .group-card-settings p { margin:4px 0; font-size:12px; }
+[data-group-editor] .group-pool-empty { display:none; }
+[data-group-editor] [data-dragging="rule"] .group-pool-empty { display:block; }
+[data-group-editor] .group-status { margin:4px 0; color:var(--high); font-size:12px; }
+[data-group-editor] .group-status:empty { display:none; }
+[data-group-editor] .group-trial { margin-top:10px; padding:8px 10px; }
+[data-group-editor] .group-trial > p { margin:6px 0; font-size:12px; }
+[data-group-editor] .group-trial > button { margin-top:8px; }
+[data-group-editor] .group-trial-llm { display:flex; align-items:center; gap:6px; }
+@media(max-width:760px){ [data-group-editor] .group-board-grid { grid-template-columns:minmax(0,1fr); } }

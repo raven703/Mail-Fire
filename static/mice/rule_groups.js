@@ -1,16 +1,114 @@
 (() => {
   function initializeRuleGroups() {
-  const form = document.getElementById('rule-group-editor');
-  if (!form || form.dataset.groupsReady) return;
+  const board = document.querySelector('[data-group-editor]');
+  if (!board || board.dataset.groupsReady) return;
+  const form = board.closest('form');
+  const embedded = board.hasAttribute('data-group-embedded');
+  const trialForm = embedded ? document.getElementById('category-trial-form') : null;
+  const threat = board.hasAttribute('data-threat');
   const groups = JSON.parse(form.elements.groups.value);
-  const rules = JSON.parse(form.dataset.rules);
-  const serialize = () => { form.elements.groups.value = JSON.stringify(groups); };
-  const submitters = [...form.querySelectorAll('button[name="action"]')];
-  const root = form.querySelector('[data-groups]');
-  for (const group of groups) group.rules = group.rules.filter(id => rules.some(rule => rule.id === id));
-  const mergePanel = form.querySelector('[data-group-merge]');
-  const status = form.querySelector('[data-group-status]');
+  const rules = JSON.parse(board.dataset.rules);
+  const toggle = form.querySelector('[data-use-rule-groups]');
+  const enabled = () => !toggle || toggle.checked;
+  const groupCount = form.querySelector('[data-group-count]');
+  const serialize = () => {
+    form.elements.groups.value = JSON.stringify(groups);
+    if (groupCount) groupCount.textContent = enabled() ? '(' + groups.length + ')' : '';
+  };
+  const submitters = [...board.querySelectorAll('button[name="action"]')];
+  const root = board.querySelector('[data-groups]');
+  if (!embedded) for (const group of groups) group.rules = group.rules.filter(id => rules.some(rule => rule.id === id));
+  const mergePanel = board.querySelector('[data-group-merge]');
+  const status = board.querySelector('[data-group-status]');
+  const add = board.querySelector('[data-add-group]');
+  const kinds = {keywords: 'Ключевые слова', regex: 'Regex', reference: 'Эталоны', ml: 'ML', horizon: 'Horizon', llm: 'LLM'};
   let drag = null;
+
+  function draftRows() {
+    return [...form.querySelectorAll('[data-rule-formset] .category-rule-form')].flatMap(row => {
+      const field = suffix => row.querySelector('[name$="-' + suffix + '"]');
+      const id = field('id'), title = field('title'), kind = field('kind');
+      if (!title || !kind || field('DELETE')?.checked || (!id?.value && !title.value.trim())) return [];
+      return [{id: id?.value || 'draft:' + title.name.slice(0, -6), title: title.value || kind.value,
+        kind: kind.value, enabled: Boolean(field('enabled')?.checked)}];
+    });
+  }
+  function syncRules(force = false) {
+    if (!embedded) return false;
+    const all = draftRows();
+    const next = all.filter(r => threat || r.kind !== 'llm');
+    const before = JSON.stringify(rules);
+    if (!force && before === JSON.stringify(next)) return false;
+    const known = new Set(rules.map(r => r.id));
+    rules.splice(0, rules.length, ...next);
+    for (const group of groups) {
+      group.rules = group.rules.filter(id => next.some(r => r.id === id &&
+        (!threat || (group.role === 'context' ? ['keywords', 'regex'].includes(r.kind) : ['ml', 'horizon', 'llm'].includes(r.kind)))));
+    }
+    for (const rule of next) {
+      if (groups.some(g => g.rules.includes(rule.id))) continue;
+      if (threat) {
+        const role = ['keywords','regex'].includes(rule.kind) ? 'context' : ['ml','horizon','llm'].includes(rule.kind) ? 'neural' : '';
+        const group = groups.find(g => g.role === role);
+        if (group) group.rules.push(rule.id);
+      } else if (groups.length === 1 && !known.has(rule.id) && groups[0].mode !== 'priority') {
+        groups[0].rules.push(rule.id);
+      }
+    }
+    return true;
+  }
+  function revealGroups() {
+    const panel = board.closest('[role="tabpanel"]');
+    if (panel) form.querySelector('[data-tab="' + panel.id + '"]')?.click();
+  }
+  function updateVisibility() {
+    board.hidden = !enabled();
+    const legacy = form.querySelector('[data-legacy-logic]');
+    if (legacy) {
+      legacy.hidden = enabled();
+      const mode = legacy.querySelector('[name="match_mode"]');
+      mode?.dispatchEvent(new Event('change', {bubbles:true}));
+    }
+    // Hidden group settings must not participate in HTML constraint validation.
+    board.querySelectorAll('input:not([type="hidden"]), select, textarea, button').forEach(node => {
+      if (!enabled() && !node.disabled) {
+        node.dataset.groupDisabled = 'true';
+        node.disabled = true;
+      } else if (enabled() && node.dataset.groupDisabled) {
+        node.disabled = false;
+        delete node.dataset.groupDisabled;
+      }
+    });
+    serialize();
+  }
+  function groupProblem() {
+    if (!groups.length || groups.some(g => !g.title?.trim() || !g.rules.length))
+      return 'У каждой группы должно быть название и хотя бы одно правило.';
+    const all = embedded ? draftRows() : rules;
+    if (all.some(r => r.enabled && !groups.some(g => g.rules.includes(r.id))))
+      return 'Распределите все включённые правила по группам.';
+    if (groups.some(g => g.mode === 'priority' && (g.rules.length !== 2 ||
+      !g.rules.includes(g.leader) || !g.rules.includes(g.supporter) || g.leader === g.supporter)))
+      return 'Для приоритетной группы выберите два разных правила.';
+    if (groups.some(g => g.mode === 'priority' && (![g.lower,g.upper,g.support_threshold,g.llm_threshold].every(n => Number.isFinite(n) && n > 0 && n <= 1) || g.lower > g.upper || (g.llm && !g.llm_criterion?.trim()))))
+      return 'Проверьте пороги и критерий LLM в приоритетной группе.';
+    return '';
+  }
+  function trialAllowed() {
+    // A trial uses persisted rule configuration. Do not silently run new or
+    // removed/changed rules against a different saved configuration.
+    if (!embedded) return true;
+    return !rulesChanged && !groups.some(g => g.rules.some(id => id.startsWith('draft:')));
+  }
+  let rulesChanged = board.hasAttribute('data-group-draft-unsaved');
+  function refreshFromForm() {
+    if (!enabled()) { serialize(); return; }
+    if (syncRules()) {
+      if (threat) renderThreat();
+      else render();
+    }
+    serialize();
+  }
 
   function element(tag, text = '', className = '') {
     const node = document.createElement(tag);
@@ -44,11 +142,11 @@
     const node = element(type === 'textarea' ? 'textarea' : 'input');
     if (type !== 'textarea') node.type = type;
     if (type === 'number') {
-      node.min = '0.01';
+      node.min = '0';
       node.max = '1';
       node.step = 'any';
     }
-    if (group[key] == null) group[key] = fallback;
+    if (group[key] == null || (type === 'textarea' && typeof group[key] !== 'string')) group[key] = fallback;
     if (type === 'checkbox') node.checked = group[key];
     else node.value = group[key];
     node.addEventListener('input', () => {
@@ -199,7 +297,9 @@
       for (const rule of members) {
         const card = element('article', '', 'group-rule-card');
         const title = element('div', '', 'group-rule-title');
-        title.append(handle('rule', rule, 'Перетащить правило «' + rule.title + '»', card), element('strong', rule.title));
+        const info = element('div');
+        info.append(element('strong', rule.title), element('small', kinds[rule.kind] || rule.kind, 'group-rule-kind'));
+        title.append(handle('rule', rule, 'Перетащить правило «' + rule.title + '»', card), info);
         card.append(title);
         if (!rule.enabled) card.append(element('small', 'Выключено'));
         const actions = element('details', '', 'group-rule-actions');
@@ -215,7 +315,7 @@
       }
     }
 
-    const grid = element('div', '', 'group-board-grid');
+    const grid = element('div', '', 'group-board-grid category-group-grid');
     root.append(grid);
     for (const [index, group] of groups.entries()) {
       const slot = element('div', '', 'group-board-slot');
@@ -280,7 +380,7 @@
       settings.append(actions);
     }
 
-    const pool = element('section', '', 'group-board-card group-board-pool');
+    const pool = element('section', '', 'group-board-card group-board-pool' + (unassigned.length ? '' : ' group-pool-empty'));
     pool.append(element('h2', 'Правила без группы'));
     grid.append(pool);
     ruleList(pool, unassigned, null);
@@ -290,12 +390,11 @@
     grid.append(last);
     target(last, 'group', source => groups[groups.length - 1] !== source, source => moveGroup(source, null));
     if (focusNode) focusNode.focus();
+    updateActions();
   }
 
-  if (form.dataset.threat) {
-    const model = form.dataset.llmModel;
+  const model = board.dataset.llmModel;
     const [context, neural] = groups;
-    const kinds = {keywords: 'Ключевые слова', regex: 'Regex', ml: 'ML', horizon: 'Horizon', llm: 'LLM'};
     const accepts = (group, rule) => group === context ? ['keywords', 'regex'].includes(rule.kind) :
       ['ml', 'horizon', 'llm'].includes(rule.kind);
     const active = () => rules.filter(r => neural.rules.includes(r.id) && r.enabled);
@@ -314,7 +413,7 @@
             .every(n => Number.isFinite(n) && n > 0 && n <= 1) || neural.lower > neural.upper)
           error = 'Проверьте пороги обнаружения.';
       }
-      submitters.forEach(node => { node.disabled = Boolean(error); });
+      submitters.forEach(node => { node.disabled = !enabled() || Boolean(error) || (node.value === 'trial' && !trialAllowed()); });
       serialize();
       status.textContent = error;
       return !error;
@@ -429,32 +528,74 @@
       validate();
       if (focusNode) focusNode.focus();
     }
-    form.addEventListener('submit', event => {
-      if (!validate()) event.preventDefault();
-    });
-    renderThreat();
-    form.dataset.groupsReady = 'true';
-    return;
-  }
-  const add = form.querySelector('[data-add-group]');
-  add.addEventListener('click', () => {
+  add?.addEventListener('click', () => {
     const group = {title: 'Новая группа', mode: 'any', rules: []};
     groups.push(group);
     status.textContent = 'Добавлена новая группа.';
     render({group, open: true});
   });
-  form.addEventListener('submit', event => {
-    if (mergePanel.hidden === false) {
+  function updateActions() {
+    if (threat) { validate(); return; }
+    const error = enabled() ? groupProblem() : '';
+    status.textContent = error;
+    submitters.forEach(node => { node.disabled = !enabled() || Boolean(error) ||
+      (node.value === 'trial' && !trialAllowed()); });
+    serialize();
+  }
+  function renderBoard() {
+    if (threat) renderThreat();
+    else render();
+    updateVisibility();
+    updateActions();
+  }
+  toggle?.addEventListener('change', () => {
+    if (toggle.checked) syncRules();
+    renderBoard();
+  });
+  if (embedded) {
+    const rulesPanel = form.querySelector('[data-rule-formset]');
+    for (const event of ['input', 'change']) {
+      rulesPanel?.addEventListener(event, () => {
+        rulesChanged = true;
+        refreshFromForm();
+        updateActions();
+      });
+    }
+    form.addEventListener('input', event => {
+      if (event.target.closest('[data-group-editor], [data-rule-formset], [data-legacy-logic]') || event.target === toggle) return;
+      if (event.target.matches('input, select, textarea')) {
+        rulesChanged = true;
+        updateActions();
+      }
+    });
+    form.addEventListener('change', event => {
+      if (event.target === form.elements.mode) { rulesChanged = true; updateActions(); }
+    });
+    // The formset's controls are the source of truth even after an invalid POST.
+    syncRules(true);
+  }
+  board.addEventListener('input', updateActions);
+  board.addEventListener('change', updateActions);
+  function submitGroups(event) {
+    if (!enabled()) return;
+    refreshFromForm();
+    const isTrial = event.currentTarget === trialForm || event.submitter?.value === 'trial';
+    if (!mergePanel.hidden || (threat ? !validate() : Boolean(groupProblem())) || (isTrial && !trialAllowed())) {
       event.preventDefault();
-      mergePanel.querySelector('select').focus();
+      event.stopImmediatePropagation();
+      revealGroups();
+      if (isTrial && !trialAllowed()) status.textContent = 'Сначала сохраните изменения категории и правил.';
+      else if (!mergePanel.hidden) mergePanel.querySelector('select')?.focus();
+      else updateActions();
       return;
     }
     serialize();
-  });
-  render();
-  serialize();
-  submitters.forEach(node => { node.disabled = false; });
-  form.dataset.groupsReady = 'true';
+    if (event.currentTarget === trialForm) trialForm.elements.groups.value = form.elements.groups.value;
+  }
+  form.addEventListener('submit', submitGroups, true);
+  trialForm?.addEventListener('submit', submitGroups, true);
+  renderBoard();
+  board.dataset.groupsReady = 'true';
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initializeRuleGroups);
   else initializeRuleGroups();

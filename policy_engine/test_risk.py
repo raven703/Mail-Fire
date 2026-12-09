@@ -286,6 +286,85 @@ class RiskDatabaseTests(TestCase):
         with self.assertRaises(ValueError):
             parse(json.dumps(bundle))
 
+    def test_category_tabs_keep_legacy_logic_until_groups_are_enabled(self):
+        import json
+        from django.urls import reverse
+        from records.models import CategoryRule
+
+        self.category.match_mode = "all"
+        self.category.save(update_fields=["match_mode"])
+        url = reverse("category-detail", args=[self.category.pk]) + "?edit=1"
+        response = self.client.get(url)
+        self.assertContains(response, "category-editor-expanded")
+        self.assertContains(response, "Группы правил")
+        self.assertFalse(response.context["groups_enabled"])
+        self.assertContains(response, "data-risk-range")
+        data = {
+            "action": "save", "name": self.category.name, "group_name": self.category.group_name,
+            "description": "", "active": "on", "mode": "custom", "match_mode": "all",
+            "base_risk": 92, "rules-TOTAL_FORMS": 1, "rules-INITIAL_FORMS": 1,
+            "rules-0-id": self.rule.pk, "rules-0-kind": "keywords", "rules-0-title": self.rule.title,
+            "rules-0-priority": 100, "rules-0-enabled": "on", "rules-0-inherit_risk": "on",
+            "rules-0-risk": 70, "rules-0-phrases": "synthetic",
+            "groups": json.dumps(response.context["initial_groups"]),
+        }
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 302)
+        self.category.refresh_from_db()
+        self.assertEqual(self.category.match_mode, "all")
+        self.assertEqual(self.category.combination, {})
+        data.update({"use_rule_groups": "on", "match_mode": "any", "base_risk": 88,
+                     "rules-TOTAL_FORMS": 2, "rules-1-id": "", "rules-1-kind": "keywords",
+                     "rules-1-title": "Second synthetic rule", "rules-1-priority": 101,
+                     "rules-1-risk": 70, "rules-1-enabled": "on", "rules-1-inherit_risk": "on",
+                     "rules-1-phrases": "second",
+                     "groups": json.dumps([{"title": "Together", "mode": "all",
+                                            "rules": [self.rule.pk, "draft:rules-1"]}])})
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 302, response.context["form"].errors if response.context else "")
+        self.category.refresh_from_db()
+        added = CategoryRule.objects.get(category=self.category, title="Second synthetic rule")
+        self.assertEqual(self.category.base_risk, 88)
+        self.assertEqual(self.category.combination["groups"][0]["rules"], [self.rule.pk, added.pk])
+        self.assertEqual(self.category.combination["groups"][0]["mode"], "all")
+        response = self.client.get(url + "&tab=groups")
+        self.assertTrue(response.context["groups_required"])
+        self.assertEqual(response.context["category_initial_tab"], "groups")
+
+        data.update({"mode": "ml", "name": "Updated grouped category", "base_risk": 42,
+                     "rules-INITIAL_FORMS": 2, "rules-1-id": added.pk, "rules-0-DELETE": "on"})
+        # The deleted rule is still referenced. Reject the entire edit.
+        data["groups"] = json.dumps(self.category.combination["groups"])
+        response = self.client.post(url, data, HTTP_HX_REQUEST="true")
+        self.assertEqual(response.status_code, 400)
+        self.category.refresh_from_db()
+        self.assertEqual(self.category.base_risk, 88)
+        self.assertTrue(CategoryRule.objects.filter(pk=self.rule.pk).exists())
+
+        data["groups"] = json.dumps([{"title": "Remaining", "mode": "any", "rules": [added.pk]}])
+        data["rules-1-title"] = "Updated ML category rule"
+        response = self.client.post(url, data, HTTP_HX_REQUEST="true")
+        self.assertEqual(response.status_code, 302)
+        self.category.refresh_from_db()
+        added.refresh_from_db()
+        self.assertEqual(self.category.mode, "ml")
+        self.assertEqual(self.category.name, "Updated grouped category")
+        self.assertEqual(self.category.base_risk, 42)
+        self.assertEqual(added.title, "Updated ML category rule")
+        self.assertFalse(CategoryRule.objects.filter(pk=self.rule.pk).exists())
+        self.assertEqual(self.category.combination["groups"], [
+            {"title": "Remaining", "mode": "any", "rules": [added.pk]},
+        ])
+
+        data.pop("groups")
+        data["base_risk"] = 0
+        data.pop("rules-0-DELETE")
+        data.update({"rules-TOTAL_FORMS": 1, "rules-INITIAL_FORMS": 1, "rules-0-id": added.pk})
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 400)
+        self.category.refresh_from_db()
+        self.assertEqual(self.category.base_risk, 42)
+
     def test_bulk_inheritance_preserves_disabled_and_deleted_rules(self):
         from policy_engine.category_pages import CategoryForm, save_category
         from records.models import CategoryRule

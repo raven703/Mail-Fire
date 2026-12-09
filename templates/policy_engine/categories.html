@@ -21,7 +21,7 @@
           <td><span title="{{ row.description|default:row.pk }}">{{ row.name }}</span></td>
           {% with count=rule_counts|lookup:row.pk %}<td>{% detection_method row count %}</td><td>{% if row.mode == 'builtin' %}<span title="Дополнительных правил контекста: {{ count }}">+{{ count }}</span>{% else %}{{ count }}{% endif %}</td>{% endwith %}
           <td>{% if row.mode == 'builtin' and not row.override_builtin_risk %}Штатный риск детектора{% else %}{{ row.base_risk }} / 100{% endif %}</td>
-          <td>{% if row.mode == "builtin" %}Встроенная{% else %}<span title="{{ row.match_mode|upper }} — {% if row.match_mode == 'all' %}все правила{% else %}любое правило{% endif %}">{{ row.match_mode|upper }}</span>{% endif %}</td>
+          <td>{% if row.mode == "builtin" %}Встроенная{% elif row.pk == "pack-ru2-explosive-threat" %}Два этапа{% elif row.combination.groups %}Группы ({{ row.combination.groups|length }}){% else %}<span title="{{ row.match_mode|upper }} — {% if row.match_mode == 'all' %}все правила{% else %}любое правило{% endif %}">{{ row.match_mode|upper }}</span>{% endif %}</td>
           <td>{% if row.active %}{% include 'ui/badge.html' with text='Активна' %}{% else %}{% include 'ui/badge.html' with text='Архив' variant='CLOSED' %}{% endif %}</td>
           <td><div class="ui-row-actions">
             {% if admin and row.mode != 'label' %}<a class="icon-control" href="{% url 'category-detail' row.pk %}?edit=1&amp;kind={{ kind|urlencode }}&amp;q={{ query|urlencode }}" aria-label="Правила и настройки · {{ row.name }}" title="Редактировать">{% include 'ui/icons/pencil.html' %}</a>{% endif %}
@@ -46,6 +46,12 @@
   {% with close_url=category_list_url %}
   {% if editing_rule %}{% with dialog_title='Правило' %}{% include 'ui/modal.html' with id='category' title=dialog_title dialog_class='editor-dialog-wide rule-editor-dialog' content_template='policy_engine/_category_editor_body.html' %}{% endwith %}{% elif category %}{% with dialog_title='Правила и настройки · '|add:category.name %}{% include 'ui/modal.html' with id='category' title=dialog_title dialog_class='editor-dialog-wide rule-editor-dialog' content_template='policy_engine/_category_editor_body.html' %}{% endwith %}{% else %}{% include 'ui/modal.html' with id='category' title='Новая категория' dialog_class='editor-dialog-wide rule-editor-dialog' content_template='policy_engine/_category_editor_body.html' %}{% endif %}
   {% endwith %}
+  {% endif %}
+  {% if group_tab and perms.identity.view_originals %}
+  <form id="category-trial-form" method="post" action="{% url 'category-groups' category.pk %}" target="_blank" enctype="multipart/form-data" hx-boost="false" hidden>
+    {% csrf_token %}
+    <input type="hidden" name="groups" value="{{ initial_groups_json }}">
+  </form>
   {% endif %}
 </main>
 <script>

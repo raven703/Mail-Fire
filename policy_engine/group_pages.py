@@ -69,7 +69,7 @@ def start_trial(request, category, groups):
     trial, config = trial_settings(request), draft_config(category, groups)
     trial["category_id"] = category.pk
     upload = request.FILES.get("mail")
-    identifier = (request.POST.get("message_id") or request.POST.get("message", "")).strip()
+    identifier = request.POST.get("message_id", "").strip() or request.POST.get("message", "").strip()
     if bool(upload) == bool(identifier):
         raise ValueError("Выберите письмо или загрузите один файл.")
     key = "category-trial:" + uuid4().hex
@@ -102,74 +102,114 @@ def start_trial(request, category, groups):
                          "chars": len(content)} for key, name, content in parts]
     return enqueue(worker_kind(config), {"configuration": config, "trial": trial,
                    "parts": parts,
-                   "references": message.content.analysis["findings"]}, key, max_attempts=1)
+                   "references": message.content.analysis.get("findings", [])}, key, max_attempts=1)
 
 
-@require_http_methods(["GET", "POST"])
-def group_editor(request, category_id):
-    if not request.user.has_perm("identity.administer"):
-        return HttpResponseForbidden("Недостаточно прав")
-    category = get_object_or_404(Category, pk=category_id, mode__in=("custom", "rules", "ml"))
-    rules = list(CategoryRule.objects.filter(category=category).order_by("priority", "pk"))
+def group_rows(category):
+    return [{"id": r.pk, "title": r.title or r.kind, "kind": r.kind, "enabled": r.enabled}
+            for r in CategoryRule.objects.filter(category=category).order_by("priority", "pk")]
+
+
+def initial_groups(category, rows):
+    if category.pk == OFFICE_CATEGORY:
+        return threat_groups(category.combination, rows)
+    initial = category.combination.get("groups")
+    if initial is None:
+        group = {"title": "Правила категории", "mode": category.match_mode,
+                 "rules": [r["id"] for r in rows if r["kind"] != "llm"]}
+        if category.match_mode == "priority":
+            group.update(category.combination, strong_action="incident", llm=False, llm_threshold=.75)
+        initial = [group]
+    return initial
+
+
+def parse_groups(raw):
+    if not raw or not raw.strip():
+        raise ValueError("Настройки групп не переданы. Обновите страницу и повторите действие.")
+    try:
+        groups = json.loads(raw)
+        json.dumps(groups, allow_nan=False)
+        return groups
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("Не удалось прочитать настройки групп. Обновите страницу и повторите действие.") from exc
+
+
+def validate_group_submission(category, submitted, rows):
+    threat = category.pk == OFFICE_CATEGORY
+    allowed = {r["id"] for r in rows if threat or r["kind"] != "llm"}
+    groups = validate_threat_groups(submitted, rows) if threat else validate_groups(submitted, allowed)
+    enabled = {r["id"] for r in rows if r["enabled"]}
+    if enabled - {identifier for group in groups for identifier in group["rules"]}:
+        raise ValueError("Распределите все включённые правила. Для внешней LLM используйте решение спорных случаев в группе.")
+    return groups
+
+
+def group_editor_context(request, category, initial=None, rows=None):
+    rows = group_rows(category) if rows is None else rows
     threat = category.pk == OFFICE_CATEGORY
     from pipeline.llm_control import configuration, active
     options = configuration()
     model = options["model"] if active(options) else ""
-    rows = [{"id": r.pk, "title": r.title or r.kind, "kind": r.kind, "enabled": r.enabled}
-            for r in rules]
-    allowed = {rule.pk for rule in rules if threat or rule.kind != "llm"}
-    initial = category.combination.get("groups")
-    if initial is None:
-        group = {"title": "Правила категории", "mode": category.match_mode,
-                 "rules": [r.pk for r in rules if r.pk in allowed]}
-        if category.match_mode == "priority":
-            group.update(category.combination, strong_action="incident", llm=False, llm_threshold=.75)
-        initial = [group]
-    if threat:
-        initial = threat_groups(category.combination, rows)
+    # Invalid POSTs must never supply a malformed structure to the JS editor.
+    valid_shape = isinstance(initial, list) and len(initial) <= 24 and all(
+        isinstance(g, dict) and isinstance(g.get("title"), str)
+        and g.get("mode") in ("any", "all", "priority")
+        and isinstance(g.get("rules"), list) and all(isinstance(k, str) for k in g["rules"])
+        for g in initial)
+    if threat and valid_shape:
+        valid_shape = [g.get("role") for g in initial] == ["context", "neural"]
+    if not valid_shape:
+        initial = initial_groups(category, rows)
+    return {
+        "initial_groups": initial, "threat": threat, "llm_model": model,
+        "initial_groups_json": json.dumps(initial, ensure_ascii=False),
+        "rules_json": json.dumps([r for r in rows if threat or r["kind"] != "llm"], ensure_ascii=False),
+        "messages": Message.objects.filter(status__in=("ANALYZED", "PARTIAL")).only("id", "subject").order_by("-created_at")[:50]
+                    if request.user.has_perm("identity.view_originals") else (),
+        "selected_message": request.POST.get("message", request.GET.get("message", "")),
+        "has_direct_llm": any(r["kind"] == "llm" and r["enabled"] for r in rows),
+    }
+
+
+@require_http_methods(["GET", "POST"])
+def group_editor(request, category_id):
+    """Compatibility endpoint for existing links and previously opened forms."""
+    if not request.user.has_perm("identity.administer"):
+        return HttpResponseForbidden("Недостаточно прав")
+    category = get_object_or_404(Category, pk=category_id, mode__in=("custom", "rules", "ml"))
+    if request.method == "GET":
+        from django.urls import reverse
+        from urllib.parse import urlencode
+        params = {"edit": "1", "tab": "groups"}
+        if request.GET.get("message"):
+            params["message"] = request.GET["message"]
+        return redirect(reverse("category-detail", kwargs={"category_id": category.pk}) + "?" + urlencode(params))
     error = ""
-    if request.method == "POST":
-        try:
-            raw_groups = request.POST.get("groups", "")
-            if not raw_groups.strip():
-                raise ValueError("Настройки групп не переданы. Обновите страницу и повторите действие.")
-            try:
-                submitted = json.loads(raw_groups)
-            except json.JSONDecodeError as exc:
-                raise ValueError("Не удалось прочитать настройки групп. Обновите страницу и повторите действие.") from exc
-            groups = validate_threat_groups(submitted, rows) if threat else validate_groups(submitted, allowed)
-            initial = threat_groups({"groups": groups}, rows) if threat else groups
-            enabled = {r.pk for r in rules if r.enabled}
-            if enabled - {identifier for group in groups for identifier in group["rules"]}:
-                raise ValueError("Распределите все включённые правила. Для внешней LLM используйте решение спорных случаев в группе.")
-            if request.POST.get("action") == "trial":
+    initial = None
+    try:
+        action = request.POST.get("action")
+        if action not in {"trial", "save"}:
+            raise ValueError("Выберите сохранение или пробный прогон.")
+        submitted = parse_groups(request.POST.get("groups"))
+        with transaction.atomic():
+            category = Category.objects.select_for_update().get(pk=category.pk, mode__in=("custom", "rules", "ml"))
+            groups = validate_group_submission(category, submitted, group_rows(category))
+            initial = groups
+            if action == "trial":
                 if not request.user.has_perm("identity.view_originals"):
                     return HttpResponseForbidden("Недостаточно прав")
                 trial = start_trial(request, category, groups)
                 return redirect("category-group-trial", category_id=category.pk, job_id=trial.pk)
-            with transaction.atomic():
-                category = Category.objects.select_for_update().get(pk=category.pk)
-                if threat:
-                    live = [{"id": r.pk, "kind": r.kind, "enabled": r.enabled}
-                            for r in CategoryRule.objects.filter(category=category)]
-                    groups = validate_threat_groups(submitted, live)
-                category.match_mode = "any"
-                category.combination = {"groups": groups}
-                category.save(update_fields=["match_mode", "combination"])
-                Audit.objects.create(actor=request.user.pk, action="category_groups_update", target=category.pk)
-            return redirect("categories-page")
-        except (ValueError, KeyError) as exc:
-            error = str(exc)
+            category.match_mode = "any"
+            category.combination = {"groups": groups}
+            category.save(update_fields=["match_mode", "combination"])
+            Audit.objects.create(actor=request.user.pk, action="category_groups_update", target=category.pk)
+        return redirect("categories-page")
+    except (ValueError, KeyError, TypeError) as exc:
+        error = str(exc)
     return render(request, "policy_engine/group_editor.html", {
-        "category": category, "initial_groups": initial, "error": error,
-        "threat": threat, "llm_model": model,
-        "initial_groups_json": json.dumps(initial, ensure_ascii=False),
-        "rules_json": json.dumps([row for row in rows if row["id"] in allowed], ensure_ascii=False),
-        "messages": Message.objects.filter(status__in=("ANALYZED", "PARTIAL")).only("id", "subject").order_by("-created_at")[:50]
-                    if request.user.has_perm("identity.view_originals") else (),
-        "selected_message": request.GET.get("message", ""),
-        "has_direct_llm": any(rule.kind == "llm" and rule.enabled for rule in rules),
-    }, status=400 if error else 200)
+        "category": category, "error": error, **group_editor_context(request, category, initial),
+    }, status=400)
 
 
 @require_http_methods(["GET"])
