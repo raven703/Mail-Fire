@@ -38,3 +38,29 @@ def incident_overview(incident):
 
 def evidence_key(finding):
     return json.dumps(finding, ensure_ascii=False, sort_keys=True)
+
+
+def assessment_history(entries):
+    """Effective stored risk, not merely the maximum of the newest policy hits."""
+    rows = []
+    for entry in entries:
+        assessment = entry.settings_snapshot.get("incident_assessment", {})
+        calculated = max((hit["risk"] for hit in entry.hits), default=0)
+        rows.append({
+            "date": entry.created_at,
+            "risk": assessment.get("risk", calculated),
+            "calculated_risk": assessment.get("calculated_risk", calculated),
+            "previous_risk": assessment.get("previous_risk"),
+            "incomplete": assessment.get("incomplete", False),
+            "retained": assessment.get("retained", False),
+            "operation": assessment.get("operation", ""),
+            "reanalysis_required": entry.settings_snapshot.get("reanalysis_required", False),
+            "legacy_findings": assessment.get("legacy_findings", []),
+            "reasons": [{"policy": hit["name"], "risk": hit["risk"],
+                         "reason": hit["findings"][0].get("reason") if hit.get("findings") else ""}
+                        for hit in entry.hits],
+        })
+    for index, row in enumerate(rows[:-1]):
+        if row["previous_risk"] is None:
+            row["previous_risk"] = rows[index + 1]["risk"]
+    return rows
