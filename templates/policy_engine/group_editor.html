@@ -4,37 +4,39 @@
 <link rel="stylesheet" href="{% versioned_static 'mice/rule_groups.css' %}">
 <main class="management">
   <header class="ui-page-header">
-    <h1>Группы правил · {{ category.name }}</h1>
-    <a class="action-button" href="{% url 'category-detail' category.pk %}?edit=1">К настройкам категории</a>
+    <h1>{% if threat %}Обнаружение угроз{% else %}Группы правил{% endif %} · {{ category.name }}</h1>
+    <a class="action-button" href="{% url 'categories-page' %}">Категории</a>
   </header>
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-  <form method="post" enctype="multipart/form-data" id="rule-group-editor">
+  <form method="post" enctype="multipart/form-data" id="rule-group-editor"{% if threat %} data-threat="true"{% endif %}>
     {% csrf_token %}
     <input type="hidden" name="groups">
+    {% if threat %}<p>Слева — подготовка контекста, справа — нейросетевое решение. Совпадения слов не создают инцидент.</p>{% else %}
     <p>Перетаскивайте карточки за ручку ⠿. Правила можно переносить между группами, а группы — переставлять или объединять.</p>
     <p>Категория срабатывает при обнаружении в любой группе.</p>
     {% if has_direct_llm %}<p>Для перехода на группы замените прямое правило LLM решением спорных случаев в приоритетной группе.</p>{% endif %}
-    {% if category.pk == 'pack-ru2-explosive-threat' %}<p>Большие офисные вложения проверяются точными правилами. Модели получают найденные фрагменты с контекстом.</p>{% endif %}
+    {% endif %}
     <div class="group-board-actions">
-      <button type="button" data-add-group>Добавить группу</button>
-      <button class="primary" name="action" value="save">Сохранить группы</button>
+      {% if not threat %}<button type="button" data-add-group>Добавить группу</button>{% endif %}
+      <button class="primary" name="action" value="save">Сохранить</button>
       <span data-group-status role="status"></span>
     </div>
     <section class="group-board-card group-merge-panel" data-group-merge hidden></section>
     <div data-groups></div>
     {% if perms.identity.view_originals %}
     <fieldset>
-      <legend>Проверить черновик на письме</legend>
+      <legend>Пробный прогон</legend>
       <label>Письмо из списка <select name="message"><option value="">Выберите письмо</option>{% for row in messages %}<option value="{{ row.pk }}"{% if row.pk == selected_message %} selected{% endif %}>{{ row.subject|default:'Без темы' }} · {{ row.pk }}</option>{% endfor %}</select></label>
       <label>Идентификатор другого письма <input name="message_id" maxlength="36"></label>
       <label>Или загрузите письмо <input name="mail" type="file" accept=".eml"></label>
       <label><input name="allow_llm" type="checkbox"> Разрешить передачу текста пробного письма настроенной LLM при спорном результате</label>
-      <button name="action" value="trial">Запустить пробный прогон</button>
+      <button name="action" value="trial">Проверить письмо</button>
     </fieldset>
     {% endif %}
   </form>
   {{ initial_groups|json_script:"initial-rule-groups" }}
   {{ rules|json_script:"available-group-rules" }}
+  {{ llm_models|json_script:"configured-llm-models" }}
 </main>
 <script src="{% versioned_static 'mice/rule_groups.js' %}" defer></script>
 {% endblock %}
