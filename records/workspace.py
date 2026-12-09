@@ -6,7 +6,7 @@ from uuid import uuid4
 from django import forms
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import CharField, Exists, OuterRef, Q
+from django.db.models import CharField, Exists, OuterRef, Q, Subquery, JSONField
 from django.db.models.functions import Cast
 from django.http import FileResponse, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
@@ -124,7 +124,8 @@ def incidents(request):
     if selected_categories:
         criteria = Q()
         for category in selected_categories:
-            criteria |= Q(findings__contains=[{"category": category}])
+            criteria |= (Q(policy_hits__contains=[{"active": True, "findings": [{"category": category}]}]) |
+                         Q(policy_hits=[], findings__contains=[{"category": category}]))
         rows = rows.filter(criteria)
     policy = request.GET.get("policy", "").strip()[:200]
     if policy:
@@ -168,15 +169,18 @@ def incidents(request):
     sort = {"date": "created_at", "risk": "risk"}.get(request.GET.get("sort"), "created_at")
     if request.GET.get("sort") == "sender" and request.user.has_perm("identity.view_originals"):
         sort = "message__sender"
+    from policy_engine.models import Evaluation
+    latest = Evaluation.objects.filter(analysis__message_id=OuterRef("message_id")).order_by("-job__created_at", "-created_at")
     rows = rows.annotate(is_read=Exists(ReadReceipt.objects.filter(
-        user=request.user, incident_id=OuterRef("pk"))))
+        user=request.user, incident_id=OuterRef("pk"))),
+        assessment_incomplete=Subquery(latest.values("settings_snapshot__incident_assessment__incomplete")[:1], output_field=JSONField()))
     rows = rows.order_by(("" if request.GET.get("order") == "asc" else "-") + sort, "pk")
     page = Paginator(rows, 50).get_page(request.GET.get("page"))
     can_edit = request.user.has_perm("identity.investigate")
     for row in page:
         row.can_claim = can_edit and row.status in OPEN_STATUSES and row.assignee_ref_id in (None, request.user.pk) and not (row.assignee_ref_id == request.user.pk and row.status == "REVIEW")
         row.severity = severity(row.risk)
-        row.risk_provisional = row.message.status != "ANALYZED"
+        row.risk_provisional = row.message.status != "ANALYZED" or row.assessment_incomplete is True
         row.policy_label = policy_label(row)
         row.status_label = STATUS_LABELS.get(row.status, row.status)
         row.sender_name = row.message.sender.split("@", 1)[0]
