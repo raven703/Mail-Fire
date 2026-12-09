@@ -186,8 +186,10 @@ class GroupedTrialTests(TestCase):
                                          analysis={"semantic_body_length": 4, "findings": []})
         saved = Message.objects.create(original_sha_ref=blob, content=content, status="ANALYZED", format="eml")
         with patch("pipeline.llm_control.active", return_value=False):
-            response = self.client.get(url, HTTP_HX_REQUEST="true")
+            response = self.client.get(url, HTTP_HX_REQUEST="true", follow=True)
             self.assertContains(response, "/mice/rule_groups.js")
+            self.assertContains(response, "data-group-embedded")
+            self.assertEqual(response.context["category_initial_tab"], "groups")
             draft = json.loads(response.context["initial_groups_json"])
             self.assertEqual(draft[1]["mode"], "any")
             draft[1].update(GroupedDetectionTests().group(lower=.42))
