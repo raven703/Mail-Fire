@@ -2,6 +2,8 @@
 import base64
 import json
 from uuid import uuid4
+from time import monotonic
+from django.utils import timezone
 
 from django.conf import settings
 from django.db import transaction
@@ -26,7 +28,7 @@ def draft_config(category, groups):
 
 
 def trial_settings(request):
-    return {"owner": str(request.user.pk), "allow_llm": request.POST.get("allow_llm") == "on",
+    return {"owner": str(request.user.pk), "submitted_at": timezone.now().isoformat(), "allow_llm": request.POST.get("allow_llm") == "on",
             "internal_domains": settings.MICE_INTERNAL_DOMAINS,
             "policies": list(Policy.objects.order_by("priority", "id").values(
                 "id", "name", "enabled", "archived", "shadow", "conditions"))}
@@ -40,15 +42,19 @@ def prepare_trial(job):
 
     config = job.payload["configuration"]
     ocr = ocr_configuration()
+    tick = monotonic()
     result = call("analyze_message", json.dumps({
         "original": job.payload["upload"], "configuration": {**config, "groups": []},
         "ocr_enabled": ocr["enabled"], "ocr_provider": ocr["provider"],
     }).encode())
     parsed, rows, evidence = validate(result)
     trial = {**job.payload["trial"], "sender": parsed["sender"], "recipients": parsed["recipients"],
-             "extraction": [{"document": row["name"], "status": row["status"]} for row in rows]}
+             "subject": parsed["subject"], "parse_ms": round((monotonic() - tick) * 1000, 2),
+             "extraction": [{"document": row["name"], "status": row["status"], "chars": len(row["text"])} for row in rows]}
     parts = [["subject", "", parsed["subject"]], ["body", "", parsed["text"]]]
     parts.extend([row["id"], row["name"], row["text"]] for row in rows)
+    trial["sources"] = [{"document": "Тема" if key == "subject" else "Тело письма" if key == "body" else name,
+                         "chars": len(content)} for key, name, content in parts]
     with transaction.atomic():
         current = locked_current(job.pk, job.token)
         following = enqueue(worker_kind(config), {"configuration": config, "trial": trial,
@@ -69,6 +75,7 @@ def start_trial(request, category, groups):
     if upload:
         if not upload.name.lower().endswith(".eml") or not 0 < upload.size <= settings.MICE_MAX_MESSAGE_BYTES:
             raise ValueError("Выберите непустой файл .eml в пределах лимита входящих писем.")
+        trial["filename"] = upload.name
         return enqueue("analysis.group_trial", {"configuration": config, "trial": trial,
                        "upload": base64.b64encode(upload.read()).decode()}, key, max_attempts=1)
     from pipeline.grouped_detection import worker_kind
@@ -77,14 +84,18 @@ def start_trial(request, category, groups):
     if not message.content_id or message.status not in {"ANALYZED", "PARTIAL"}:
         raise ValueError("У письма ещё нет сохранённого анализа.")
     from records.models import Incident
-    incident = Incident.objects.filter(message=message).only("risk").first()
-    trial.update(sender=message.sender, recipients=message.recipients,
-                 baseline={"incident": incident is not None, "risk": incident.risk if incident else 0})
+    incident = Incident.objects.filter(message=message).only("risk", "policy_hits").first()
+    trial.update(sender=message.sender, recipients=message.recipients, subject=message.subject,
+                 baseline={"incident": bool(incident and any(h.get("active") for h in incident.policy_hits)),
+                           "exists": incident is not None, "risk": incident.risk if incident else 0})
     from records.models import Attachment
-    trial["extraction"] = [{"document": item.name, "status": item.status}
+    trial["extraction"] = [{"document": item.name, "status": item.status, "chars": len(item.text)}
                            for item in Attachment.objects.filter(message=message)]
+    parts = [("subject", "", message.subject), *documents(message.content, message.pk)]
+    trial["sources"] = [{"document": "Тема" if key == "subject" else "Тело письма" if key == "body" else name,
+                         "chars": len(content)} for key, name, content in parts]
     return enqueue(worker_kind(config), {"configuration": config, "trial": trial,
-                   "parts": [("subject", "", message.subject), *documents(message.content, message.pk)],
+                   "parts": parts,
                    "references": message.content.analysis["findings"]}, key, max_attempts=1)
 
 
@@ -159,6 +170,9 @@ def group_trial(request, category_id, job_id):
                            payload__trial__owner=str(request.user.pk))
     if job.output.get("next_job"):
         return redirect("category-group-trial", category_id=category_id, job_id=job.output["next_job"])
+    from policy_engine.trial_presentation import trace_sections
+    trial = job.payload["trial"]
     return render(request, "policy_engine/group_trial.html", {"category_id": category_id, "job": job,
+                  "trial": trial, "sections": trace_sections(job.output.get("trace", [])),
                   "output": job.output, "extraction": job.payload["trial"].get("extraction", []),
                   "baseline": job.payload["trial"].get("baseline")})
