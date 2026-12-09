@@ -21,6 +21,12 @@ def configuration():
             "inherit_risk": rule.inherit_risk,
             "version": str(rule.created_at.isoformat()),
         })
+    from app.rule_groups import OFFICE_CATEGORY
+    threat = Category.objects.filter(pk=OFFICE_CATEGORY, active=True).first()
+    if threat and threat.pk not in groups:
+        groups[threat.pk] = {"category": {"id": threat.pk, "name": threat.name,
+            "mode": threat.mode, "match_mode": threat.match_mode, "combination": threat.combination,
+            "base_risk": threat.base_risk}, "rules": []}
     return {
         "inactive_categories": list(Category.objects.filter(active=False).values_list("pk", flat=True)),
         "settings": settings,
