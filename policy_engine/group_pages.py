@@ -115,7 +115,7 @@ def group_editor(request, category_id):
         try:
             submitted = json.loads(request.POST.get("groups", ""))
             groups = validate_threat_groups(submitted, rows, model) if threat else validate_groups(submitted, allowed)
-            initial = groups
+            initial = threat_groups({"groups": groups}, rows, model) if threat else groups
             enabled = {r.pk for r in rules if r.enabled}
             if enabled - {identifier for group in groups for identifier in group["rules"]}:
                 raise ValueError("Распределите все включённые правила. Для внешней LLM используйте решение спорных случаев в группе.")
@@ -126,6 +126,12 @@ def group_editor(request, category_id):
                 return redirect("category-group-trial", category_id=category.pk, job_id=trial.pk)
             with transaction.atomic():
                 category = Category.objects.select_for_update().get(pk=category.pk)
+                if threat:
+                    live = [{"id": r.pk, "kind": r.kind, "enabled": r.enabled}
+                            for r in CategoryRule.objects.filter(category=category)]
+                    current_options = configuration()
+                    current_model = current_options["model"] if configured(current_options) else ""
+                    groups = validate_threat_groups(submitted, live, current_model)
                 category.match_mode = "any"
                 category.combination = {"groups": groups}
                 category.save(update_fields=["match_mode", "combination"])
