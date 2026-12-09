@@ -89,7 +89,7 @@ def readiness(options=None):
              "Запрещён развёртыванием" if not gate else
              "Настройка не завершена" if not configured(options) else
              "Worker не подтверждён" if worker not in {"ready", "running"} else
-             "Нет активных правил LLM" if not count else "Включён")
+             "Нет активных правил LLM" if not count and not arbitration else "Включён")
     return {"label": label, "gate": gate, "worker": worker, "worker_ready": worker in {"ready", "running"},
             "configured": configured(options), "probe": probe, "rule_count": count,
             "endpoint_ready": endpoint_ready(options), "arbitration_count": arbitration}

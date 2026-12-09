@@ -2,8 +2,8 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase
 
-from app.rule_groups import OFFICE_CATEGORY, validate_groups
-from pipeline.grouped_detection import analyze, priority_result
+from app.rule_groups import OFFICE_CATEGORY, validate_groups, validate_threat_groups, threat_groups
+from pipeline.grouped_detection import analyze, priority_result, filter_ocr_text
 
 
 class GroupedDetectionTests(SimpleTestCase):
@@ -16,7 +16,7 @@ class GroupedDetectionTests(SimpleTestCase):
 
     def config(self, *groups):
         rule_data = [("h", "horizon", {}), ("m", "ml", {}),
-                     ("e", "keywords", {"phrases": ["marker"], "match_type": "word"})]
+                     ("e", "keywords", {"phrases": ["marker", "взрыв"], "match_type": "word"})]
         return {"groups": [{"category": {"id": OFFICE_CATEGORY, "name": "Category", "base_risk": 95,
                                        "combination": {"groups": groups}},
                             "rules": [{"id": key, "title": key, "kind": kind, "risk": 95, "config": config}
@@ -34,18 +34,89 @@ class GroupedDetectionTests(SimpleTestCase):
 
     @patch("pipeline.grouped_detection.ml_models", return_value={})
     @patch("pipeline.grouped_detection.local_prediction")
-    def test_large_table_uses_only_candidate_windows_and_keeps_exact_finding(self, predict, _):
-        predict.side_effect = lambda rule, *args: {"confidence": {"h": .2, "m": .9}[rule.id]}
+    def test_context_is_diagnostic_and_models_run_without_keyword(self, predict, _):
         exact = {"title": "Exact", "mode": "any", "rules": ["e"]}
         config = self.config(exact, self.group())
-        normal = analyze([("table", "table.xlsx", "normal row\n" * 1000)], config)
-        self.assertEqual(normal["trace"][1]["coverage"], "targeted")
-        self.assertEqual(normal["trace"][1]["windows"], [])
-        predict.assert_not_called()
-        hit = analyze([("table", "table.xlsx", "normal row\n" * 1000 + "marker")], config)
+        predict.return_value = {"confidence": .1}
+        negative = analyze([("body", "", "взрыв бомбы конфетти на детском празднике")], config)
+        self.assertEqual(negative["findings"], [])
+        self.assertEqual(negative["trace"][0]["windows"][0]["state"], "diagnostic")
         self.assertEqual(predict.call_count, 2)
-        self.assertEqual(hit["findings"][0]["confirmation"], "detected")
-        self.assertEqual(hit["disputes"], [])
+        predict.return_value = {"confidence": .95}
+        positive = analyze([("body", "", "Synthetic benchmark content")], config)
+        self.assertTrue(positive["findings"])
+        self.assertEqual(predict.call_count, 4)
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction")
+    def test_keyword_does_not_cancel_llm_dispute(self, predict, _):
+        predict.side_effect = lambda rule, *args: {"confidence": {"h": .2, "m": .9}[rule.id]}
+        result = analyze([("body", "", "marker")], self.config(self.group()))
+        self.assertEqual(result["findings"], [])
+        self.assertEqual(len(result["disputes"]), 1)
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction")
+    def test_large_attachment_without_keyword_still_checked(self, predict, _):
+        predict.return_value = {"confidence": .1}
+        result = analyze([("table", "table.xlsx", "normal row\n" * 1000)], self.config(self.group()))
+        self.assertEqual(predict.call_count, 4)  # two windows, two models
+        self.assertEqual(result["findings"], [])
+        neural = next(step for step in result["trace"] if step.get("role") == "neural")
+        self.assertEqual(neural["coverage"], "targeted")
+        self.assertEqual(neural["windows_selected"], 2)
+        self.assertGreater(neural["windows_total"], 2)
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction")
+    def test_low_confidence_ocr_is_never_passed_to_model(self, predict, _):
+        config = self.config(self.group())
+        config["attachment_ocr"] = {"scan": {"ocr": [{"engine": "rapidocr", "blocks": [
+            {"text": "garbled", "confidence": .2}, {"text": "readable", "confidence": .95}]}]}}
+        predict.return_value = {"confidence": .1}
+        result = analyze([("scan", "scan.png", "garbled\nreadable")], config)
+        self.assertTrue(predict.called)
+        self.assertTrue(all("garbled" not in call.args[1] for call in predict.call_args_list))
+        self.assertEqual(result["findings"], [])
+        self.assertTrue(any(step.get("ocr", {}).get("skipped") == 1 for step in result["trace"]))
+
+    def test_ocr_preserves_native_text_and_empty_scan(self):
+        details = {"ocr": [{"engine": "tesseract", "blocks": [
+            {"text": "bad", "confidence": .2}, {"text": "good", "confidence": .9}]}]}
+        filtered, stats = filter_ocr_text("native\nbad good", details)
+        self.assertEqual(filtered, "native\n    good")
+        self.assertEqual(stats["skipped"], 1)
+        self.assertEqual(filter_ocr_text("", {"ocr": [{"blocks": []}]})[0], "")
+
+    def test_ocr_duplicate_native_text_and_unverified_legacy_image(self):
+        details = {"ocr": [{"engine": "rapidocr", "blocks": [{"text": "same text", "confidence": .2}]}]}
+        text, metadata = filter_ocr_text("same text\nsame text", details, "scan.pdf")
+        self.assertEqual(text, "")
+        self.assertEqual(metadata["reason"], "ocr_alignment_unknown")
+        self.assertEqual(filter_ocr_text("legacy OCR", {}, "scan.png")[0], "")
+        self.assertEqual(filter_ocr_text("native text", {}, "letter.pdf"), ("native text", None))
+
+    @patch("pipeline.grouped_detection.MAX_DISPUTES", 1)
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction")
+    def test_strong_dispute_has_priority_within_arbitration_budget(self, predict, _):
+        predict.side_effect = lambda rule, text, *a: {
+            "confidence": (.92 if text == "stronger" else .62) if rule.id == "h" else .1}
+        result = analyze([("subject", "", "weaker"), ("body", "", "stronger")], self.config(self.group()))
+        self.assertEqual([item["document_id"] for item in result["disputes"]], ["body"])
+        self.assertTrue(any(step.get("document_id") == "subject" and step["coverage"] == "incomplete"
+                            for step in result["trace"]))
+
+    def test_requires_active_neural_rule_and_configured_arbitrator(self):
+        rows = [{"id": "e", "kind": "keywords", "enabled": True}]
+        with self.assertRaises(ValueError):
+            validate_threat_groups(threat_groups({}, rows), rows, "")
+        rows += [{"id": "h", "kind": "horizon", "enabled": True},
+                 {"id": "m", "kind": "ml", "enabled": True}]
+        draft = threat_groups({"groups": [self.group()]}, rows, "connected")
+        self.assertEqual(validate_threat_groups(draft, rows, "connected")[1]["llm_model"], "connected")
+        with self.assertRaises(ValueError):
+            validate_threat_groups(draft, rows, "changed")
 
     @patch("pipeline.grouped_detection.ml_models", return_value={})
     @patch("pipeline.grouped_detection.local_prediction")
@@ -74,28 +145,112 @@ class GroupedTrialTests(TestCase):
         policy = {"id": "test", "name": "Threat", "enabled": True, "archived": False,
                   "shadow": False, "conditions": {"categories": [OFFICE_CATEGORY]}}
         options = {"enabled": True, "max_chars": 8000, "timeout_seconds": 30}
-        for score, expected in ((.9, True), (.1, False), (None, False)):
-            with self.subTest(score=score):
+        for score, limit, expected in ((.9, 8000, True), (.1, 8000, False), (None, 8000, False), (.9, 10, False)):
+            with self.subTest(score=score, limit=limit):
                 first = enqueue("neural.grouped", {"configuration": config,
                     "trial": {"allow_llm": True, "sender": "", "recipients": [],
                               "internal_domains": "", "policies": [policy]},
-                    "parts": [["body", "", "Synthetic benchmark content"]]}, f"test-trial:{score}")
+                    "parts": [["body", "", "Synthetic benchmark content"]]}, f"test-trial:{score}:{limit}")
                 with (patch("pipeline.grouped_detection.ml_models", return_value={}),
                       patch("pipeline.grouped_detection.local_prediction", side_effect=lambda r, *a: {
                           "confidence": .2 if r.id == "h" else .9}),
-                      patch("pipeline.llm_control.configuration", return_value=options),
+                      patch("pipeline.llm_control.configuration", return_value={**options, "max_chars": limit}),
                       patch("pipeline.llm_control.active", return_value=True),
                       patch("pipeline.llm_control.current_matches", return_value=True),
                       patch("app.llm_analyzer.score_rules", return_value=(
                           {"0": {"confidence": score, "model": "configured"}} if score is not None else {},
-                          [] if score is not None else ["llm_unavailable"]))):
+                          [] if score is not None else ["llm_unavailable"])) as llm):
                     run(claim(first.pk, "test"))
                     first.refresh_from_db()
                     final = WorkItem.objects.get(pk=first.output["next_job"])
                     adjudicate(claim(final.pk, "test"))
                     final.refresh_from_db()
                 self.assertEqual(final.output["decision"]["incident"], expected)
-                self.assertEqual(final.output["decision"]["review"], score is None)
+                self.assertEqual(final.output["decision"]["review"], score is None or limit == 10)
+                self.assertEqual(llm.call_count, int(limit != 10))
                 self.assertNotIn("parts", final.payload)
         self.assertFalse(Incident.objects.exists())
         self.assertFalse(Message.objects.exists())
+
+
+    def test_priority_direct_llm_and_final_arbitration_share_the_existing_worker(self):
+        from pipeline.grouped_detection import adjudicate, run
+        from pipeline.models import WorkItem
+        from pipeline.services import claim, enqueue
+        from records.models import Category, CategoryRule
+
+        horizon_config = {"positive_hypotheses": ["Synthetic category"]}
+        llm_config = {"criterion": "Synthetic direct criterion", "min_confidence": .75}
+        rules = [{"id": key, "title": key, "kind": kind, "risk": 95, "config": options}
+                 for key, kind, options in (("l", "llm", llm_config), ("h", "horizon", horizon_config))]
+        source_group = GroupedDetectionTests().group(
+            rules=["l", "h"], leader="l", supporter="h", llm_model="configured")
+        groups = threat_groups({"groups": [source_group]}, rules)
+        category = Category.objects.create(pk=OFFICE_CATEGORY, name="Synthetic stages", mode="custom",
+                                           combination={"groups": groups})
+        for row in rules:
+            CategoryRule.objects.create(category=category, **row)
+        config = {"groups": [{"category": {"id": category.pk, "name": category.name,
+                  "combination": category.combination}, "rules": rules}], "settings": {}}
+        trial = {"allow_llm": True, "sender": "", "recipients": [], "internal_domains": "",
+                 "policies": [{"id": "test", "name": "Test", "enabled": True, "archived": False,
+                               "shadow": False, "conditions": {"categories": [category.pk]}}]}
+        options = {"enabled": True, "max_chars": 8000, "timeout_seconds": 30, "model": "configured"}
+        job = enqueue("neural.grouped", {"configuration": config, "trial": trial,
+                      "parts": [["body", "", "Synthetic benchmark content"]]}, "priority-direct")
+        with (patch("pipeline.grouped_detection.ml_models", return_value={}),
+              patch("pipeline.grouped_detection.local_prediction", return_value={"confidence": .2}),
+              patch("pipeline.llm_control.configuration", return_value=options),
+              patch("pipeline.llm_control.active", return_value=True),
+              patch("pipeline.llm_control.current_matches", return_value=True),
+              patch("app.llm_analyzer.score_rules", side_effect=[
+                  ({"l": {"confidence": .9, "model": "configured"}}, []),
+                  ({"0": {"confidence": .1, "model": "configured"}}, []),
+              ]) as score):
+            run(claim(job.pk, "test"))
+            job.refresh_from_db()
+            end = WorkItem.objects.get(pk=job.output["next_job"])
+            adjudicate(claim(end.pk, "test"))
+            end.refresh_from_db()
+        self.assertEqual(score.call_count, 2)
+        self.assertEqual(end.output["trace"][-1]["windows"][0]["state"], "llm_rejected")
+        self.assertFalse(end.output["decision"]["incident"])
+
+    def test_direct_llm_only_uses_existing_worker_and_can_detect(self):
+        from pipeline.grouped_detection import adjudicate, run
+        from pipeline.models import WorkItem
+        from pipeline.services import claim, enqueue
+        from records.models import Category, CategoryRule
+        rule_config = {"criterion": "Synthetic detection criterion", "min_confidence": .75}
+        rule = {"id": "l", "title": "LLM", "kind": "llm", "risk": 95, "config": rule_config}
+        groups = threat_groups({}, [rule])
+        category = {"id": OFFICE_CATEGORY, "name": "Threat", "base_risk": 95,
+                    "combination": {"groups": groups}}
+        Category.objects.create(pk=OFFICE_CATEGORY, name="Threat", mode="custom",
+                                combination=category["combination"])
+        CategoryRule.objects.create(pk="l", category_id=OFFICE_CATEGORY, title="LLM",
+                                    kind="llm", config=rule_config)
+        config = {"groups": [{"category": category, "rules": [rule]}], "settings": {}}
+        policy = {"id": "test", "name": "Threat", "enabled": True, "archived": False,
+                  "shadow": False, "conditions": {"categories": [OFFICE_CATEGORY]}}
+        options = {"enabled": True, "max_chars": 8000, "timeout_seconds": 30, "model": "configured"}
+        for score in (.9, .1, None):
+            with self.subTest(score=score):
+                first = enqueue("analysis.grouped", {"configuration": config,
+                    "trial": {"allow_llm": True, "sender": "", "recipients": [],
+                              "internal_domains": "", "policies": [policy]},
+                    "parts": [["body", "", "Synthetic benchmark content"]]}, f"direct-trial:{score}")
+                with (patch("pipeline.grouped_detection.ml_models", return_value={}),
+                      patch("pipeline.llm_control.configuration", return_value=options),
+                      patch("pipeline.llm_control.active", return_value=True),
+                      patch("pipeline.llm_control.current_matches", return_value=True),
+                      patch("app.llm_analyzer.score_rules", return_value=(
+                          {"l": {"confidence": score, "model": "configured"}} if score is not None else {},
+                          [] if score is not None else ["llm_unavailable"]))):
+                    run(claim(first.pk, "test"))
+                    first.refresh_from_db()
+                    final = WorkItem.objects.get(pk=first.output["next_job"])
+                    adjudicate(claim(final.pk, "test"))
+                    final.refresh_from_db()
+                self.assertEqual(final.output["decision"]["incident"], score == .9)
+                self.assertEqual(final.output["decision"]["review"], score is None)

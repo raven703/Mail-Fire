@@ -157,6 +157,9 @@ class RiskDatabaseTests(TestCase):
         self.assertEqual(incident.risk, 0)
         self.assertEqual(incident.policy_hits[0]['risk'], 95)
         self.assertFalse(incident.policy_hits[0]['active'])
+        self.assertEqual(incident.findings, [])
+        self.assertEqual(second.settings_snapshot["incident_assessment"]["previous_risk"], 95)
+        self.assertEqual(second.settings_snapshot["incident_assessment"]["risk"], 0)
         self.assertIn('20', second.decisions[0]['reason'])
         self.assertIn('78', second.decisions[0]['reason'])
         policy.conditions['risk_filter_enabled'] = False
@@ -174,6 +177,72 @@ class RiskDatabaseTests(TestCase):
         self.assertContains(response, 'История оценок риска')
         self.assertContains(response, '95/100')
         self.assertContains(response, '20/100')
+
+    def test_partial_assessment_cannot_clear_previous_risk(self):
+        from pipeline.services import claim
+        from policy_engine.service import request_evaluation, evaluate
+        from policy_engine.models import Evaluation
+        from records.models import Incident, Policy
+        Policy.objects.create(name="Partial regression", conditions={"categories": [self.category.pk]})
+        message = self.message()
+        job = request_evaluation(message.pk, "initial")
+        evaluate(claim(job.pk, "test"))
+        incident = Incident.objects.get(message=message)
+        original_risk = incident.risk
+        self.assertGreater(original_risk, 0)
+        message.content.analysis = {"findings": []}
+        message.content.save(update_fields=["analysis"])
+        message.status = "PARTIAL"
+        message.save(update_fields=["status"])
+        for request_id in ("partial-one", "partial-two"):
+            job = request_evaluation(message.pk, request_id)
+            evaluate(claim(job.pk, "test"))
+            incident.refresh_from_db()
+            self.assertEqual(incident.risk, original_risk)
+            self.assertEqual(incident.findings, [])
+            assessment = Evaluation.objects.get(job=job).settings_snapshot["incident_assessment"]
+            self.assertTrue(assessment["retained"])
+            self.assertEqual(assessment["calculated_risk"], 0)
+        message.status = "ANALYZED"
+        message.save(update_fields=["status"])
+        job = request_evaluation(message.pk, "complete")
+        evaluate(claim(job.pk, "test"))
+        incident.refresh_from_db()
+        self.assertEqual(incident.risk, 0)
+        self.assertEqual(Incident.objects.filter(message=message).count(), 1)
+
+    def test_legacy_threat_can_be_reevaluated_without_group_job(self):
+        from app.rule_groups import OFFICE_CATEGORY
+        from pipeline.services import claim
+        from policy_engine.models import Evaluation
+        from policy_engine.service import request_evaluation, evaluate
+        message = self.message()
+        message.content.analysis["configuration_snapshot"] = {
+            "groups": [{"category": {"id": OFFICE_CATEGORY, "combination": {}}, "rules": []}]}
+        message.content.save(update_fields=["analysis"])
+        job = request_evaluation(message.pk, "legacy-threat")
+        evaluate(claim(job.pk, "test"))
+        self.assertTrue(Evaluation.objects.filter(job=job).exists())
+
+    def test_targeted_scan_cannot_clear_old_hit_without_a_valid_span(self):
+        from pipeline.services import claim
+        from policy_engine.models import Evaluation
+        from policy_engine.service import request_evaluation, evaluate
+        from records.models import Incident, Policy
+        Policy.objects.create(name="Targeted regression", conditions={"categories": [self.category.pk]})
+        message = self.message()
+        message.content.analysis["findings"][0].update(document_id="same", filename="table.xlsx", start=0, end=0)
+        message.content.save(update_fields=["analysis"])
+        initial = request_evaluation(message.pk, "initial-targeted")
+        evaluate(claim(initial.pk, "test"))
+        message.content.analysis = {"findings": [], "grouped_detection": {"trace": [{
+            "coverage": "targeted", "category": self.category.pk, "document_id": "same", "document": "table.xlsx",
+            "windows": [{"start": 0, "end": 18, "rules": [{"score": .1}]}]}]}}
+        message.content.save(update_fields=["analysis"])
+        later = request_evaluation(message.pk, "targeted")
+        evaluate(claim(later.pk, "test"))
+        self.assertTrue(Evaluation.objects.get(job=later).settings_snapshot["incident_assessment"]["retained"])
+        self.assertEqual(Incident.objects.get(message=message).risk, 95)
 
     def test_warning_only_when_enabled_and_ui_has_sliders(self):
         from policy_engine.risk import configuration_warnings
@@ -199,6 +268,23 @@ class RiskDatabaseTests(TestCase):
             del rule['inherit_risk']
         old = parse(json.dumps(native))
         self.assertTrue(all(not r.get('inherit_risk', False) for r in old['rules']))
+
+    def test_export_round_trip_and_threat_stage_validation(self):
+        from app.rule_groups import OFFICE_CATEGORY, threat_groups
+        from records.detection_settings import export_settings, parse
+        from records.models import Category, CategoryRule
+
+        category = Category.objects.create(pk=OFFICE_CATEGORY, name="Synthetic stages", mode="custom")
+        rule = CategoryRule.objects.create(category=category, kind="llm", title="Test LLM",
+                                           config={"criterion": "Synthetic"})
+        category.combination = {"groups": threat_groups({}, [{"id": rule.pk, "kind": rule.kind}])}
+        category.save(update_fields=["combination"])
+        bundle = export_settings()
+        self.assertEqual(parse(json.dumps(bundle)), bundle)
+        grouped = next(row for row in bundle["categories"] if row["id"] == OFFICE_CATEGORY)
+        grouped["combination"]["groups"][0]["role"] = "neural"
+        with self.assertRaises(ValueError):
+            parse(json.dumps(bundle))
 
     def test_bulk_inheritance_preserves_disabled_and_deleted_rules(self):
         from policy_engine.category_pages import CategoryForm, save_category

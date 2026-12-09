@@ -4,9 +4,27 @@
   {% if tab == 'examples' %}
   <section>
     <header><h2>Обучающие примеры</h2><a class="action-button primary" href="?tab=label&amp;new=1">＋ Добавить пример</a></header>
-    {% for sample in examples %}<div class="policy-row"><div class="policy-info"><strong>{{ sample.label_names|join:', ' }}</strong><p>{{ sample.preview|truncatechars:280 }}</p><small>{{ sample.approved|yesno:'Подтверждён,Не проверен' }} · {% if sample.source == 'manual' %}Добавлен вручную{% elif sample.source == 'incident' %}Из инцидента{% elif sample.source == 'message' %}Из письма{% else %}Импортирован{% endif %}</small></div>
-    {% if admin %}<form method="post" hx-confirm="Удалить обучающий пример? Действующие модели сохранятся.">{% csrf_token %}<input type="hidden" name="example_id" value="{{ sample.pk }}"><button name="action" value="delete_example">Удалить</button></form>{% endif %}
-    </div>{% empty %}<p class="empty">Обучающих примеров нет</p>{% endfor %}
+    <dl class="dlp-kpis"><div><dt>Всего по фильтрам</dt><dd>{{ example_counts.total }}</dd></div><div><dt>Допущено к обучению</dt><dd>{{ example_counts.approved }}</dd></div><div><dt>Ожидает подтверждения</dt><dd>{{ example_counts.pending }}</dd></div></dl>
+    <form method="get" action="{% url 'models-page' %}" class="ui-filter-grid">
+      <input type="hidden" name="tab" value="examples">
+      <label>Категория<select name="category"><option value="">Все категории</option>{% for key, name in example_categories %}<option value="{{ key }}"{% if example_filters.category == key %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+      <label>Источник<select name="source"><option value="">Все источники</option>{% for source in example_sources %}<option value="{{ source }}"{% if example_filters.source == source %} selected{% endif %}>{% if source == 'message' %}Из письма{% elif source == 'incident' %}Из инцидента{% elif source == 'manual' %}Вручную{% elif source == 'import' %}Импорт{% else %}{{ source }}{% endif %}</option>{% endfor %}</select></label>
+      <label>Статус<select name="approval"><option value="">Все статусы</option><option value="approved"{% if example_filters.approval == 'approved' %} selected{% endif %}>Допущено к обучению</option><option value="pending"{% if example_filters.approval == 'pending' %} selected{% endif %}>Ожидает подтверждения</option></select></label>
+      <button>Применить</button><a class="action-button" href="?tab=examples">Сбросить</a>
+    </form>
+    <form id="approve-examples" method="post" action="{{ examples_url }}" hx-boost="false">{% csrf_token %}
+      <div class="message-bulk-bar"><label><input type="checkbox" data-select-page="example_ids"> Выбрать все на странице</label><span data-selection-count aria-live="polite">Выбрано: 0</span><button type="submit" name="action" value="approve_examples" data-bulk-claim data-confirm="Подтвердить разметку выбранных примеров? Убедитесь, что категории указаны верно.">Подтвердить выбранные</button><button type="reset">Снять выбор</button><span class="muted">До 50 примеров вне датасетов. Импортированные примеры проверяются в наборе данных.</span></div>
+    </form>
+    {% for sample in examples %}
+      <div class="policy-row">
+        {% if not sample.dataset_id and not sample.approved %}<input type="checkbox" form="approve-examples" name="example_ids" value="{{ sample.pk }}" aria-label="Выбрать пример {{ forloop.counter }}">{% endif %}
+        <div class="policy-info"><strong>{{ sample.label_names|join:', ' }}</strong><p>{{ sample.preview|truncatechars:280 }}</p><small>{% if sample.source == 'message' %}Из письма{% elif sample.source == 'incident' %}Из инцидента{% elif sample.source == 'manual' %}Добавлен вручную{% else %}Импортирован{% endif %} · {{ sample.created_at|date:'d.m.Y H:i' }}</small></div>
+        <span class="badge {% if sample.approved %}OK{% else %}MEDIUM{% endif %}">{{ sample.approved|yesno:'Допущено к обучению,Ожидает подтверждения' }}</span>
+        {% if sample.dataset_id %}<a class="action-button" href="{% url 'dataset-detail' sample.dataset_id %}?edit={{ sample.pk|urlencode }}">Проверить в датасете</a>
+        {% else %}<a class="action-button" href="{{ examples_url }}&amp;edit={{ sample.pk|urlencode }}">Изменить разметку</a>{% endif %}
+        {% if admin %}<form method="post" action="{{ examples_url }}" hx-confirm="Удалить обучающий пример? Действующие модели сохранятся.">{% csrf_token %}<input type="hidden" name="example_id" value="{{ sample.pk }}"><button name="action" value="delete_example">Удалить</button></form>{% endif %}
+      </div>
+    {% empty %}<p class="empty">По выбранным условиям обучающих примеров нет.</p>{% endfor %}
     {% include 'records/_pagination.html' with page=examples %}
   </section>
   {% elif tab == 'label' %}
@@ -20,7 +38,7 @@
   <section>
     <header><div><h2>Контролируемое обучение</h2><p class="muted">Раздельные train, validation и test. Публикация модели выполняется отдельно.</p></div>
     {% if admin and perms.identity.view_originals %}<div class="actions"><a class="action-button primary" href="?tab=training&amp;new=1">＋ Обучить новую модель</a><a class="action-button" href="?tab=training&amp;new=1&amp;mode=finetune">Дообучить существующую</a></div>{% endif %}</header>
-    <p>Подтверждённых примеров: {{ approved_count }}. Нужно минимум 30 разных текстов; для RuBERT/SetFit — минимум 6 положительных и 6 отрицательных. Повторяющиеся тексты учитываются один раз.</p>
+    <p>Допущено к обучению: {{ approved_count }}. Ожидает подтверждения: {{ pending_count }}. {% if can_label %}<a class="action-button" href="?tab=examples&amp;approval=pending">Проверить разметку</a>.{% endif %} Нужно минимум 30 разных текстов; для RuBERT/SetFit — минимум 6 положительных и 6 отрицательных. Повторяющиеся тексты учитываются один раз.</p>
     <div class="ui-table-scroll" role="region" aria-label="Таблица данных" tabindex="0"><table class="ui-data-table"><thead><tr><th>Задание</th><th>Движок</th><th>Статус</th><th>Попытки</th><th>Ошибка</th></tr></thead><tbody>
       {% for job in jobs %}<tr><td>{{ job.created_at }} · {{ job.pk }} · {{ job.payload.name }}{% if job.payload.parent_model_id %} · Дообучение{% else %} · Новая модель{% endif %}</td><td>{{ job.payload.engine }}</td><td>{{ job.status }}</td><td>{{ job.attempts }} / {{ job.max_attempts }}</td><td>{{ job.error|default:'—' }}</td></tr>
       {% empty %}<tr><td colspan="5">Заданий обучения нет</td></tr>{% endfor %}
@@ -43,6 +61,7 @@
       <a class="action-button" href="?metrics={{ row.pk|urlencode }}">Метрики</a>
       {% if admin and perms.identity.view_originals %}<a class="action-button" href="?tab=training&amp;new=1&amp;mode=finetune&amp;parent={{ row.pk|urlencode }}">Дообучить</a>{% endif %}
       {% if admin %}<div class="actions">
+        <a class="action-button" href="?tab=models&amp;rename={{ row.pk|urlencode }}">Переименовать</a>
         {% if row.eligible and not row.active %}<form method="post" hx-confirm="Опубликовать эту версию вместо текущей?">{% csrf_token %}<input type="hidden" name="model_id" value="{{ row.pk }}"><button name="action" value="publish">Опубликовать / откатить</button></form>{% endif %}
         {% if row.active %}<form method="post">{% csrf_token %}<input type="hidden" name="model_id" value="{{ row.pk }}"><button name="action" value="deactivate">Деактивировать</button></form>
         {% else %}<form method="post" hx-confirm="Удалить неактивную модель?">{% csrf_token %}<input type="hidden" name="model_id" value="{{ row.pk }}"><button name="action" value="delete">Удалить</button></form>{% endif %}
@@ -58,9 +77,20 @@
   </section>{% endif %}
   {% endif %}
 
+  {% if rename_form %}
+  <dialog class="editor-dialog" data-editor data-close-url="{% url 'models-page' %}?tab=models" aria-labelledby="model-rename-title">
+    <form method="post" action="{% url 'models-page' %}?tab=models" class="editor-dialog-layout" hx-boost="false">{% csrf_token %}
+      <input type="hidden" name="action" value="rename_model"><input type="hidden" name="model_id" value="{{ rename_row.pk }}">
+      <header class="editor-dialog-header"><h2 id="model-rename-title">Переименовать модель</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
+      <div class="editor-dialog-body">{{ rename_form.as_p }}<p class="muted">Изменяется только название. Веса, метрики, категория, правила и активность модели сохраняются.</p></div>
+      <footer class="editor-dialog-footer"><button type="button" data-dialog-close>Отмена</button><button class="primary">Сохранить</button></footer>
+    </form>
+  </dialog>
+  {% endif %}
+
   {% if train_form %}
   <dialog class="editor-dialog editor-dialog-wide" data-editor data-close-url="{% url 'models-page' %}?tab=training" aria-labelledby="training-title">
-    <form method="post" data-training-options class="editor-dialog-layout">{% csrf_token %}<input type="hidden" name="action" value="train">
+    <form method="post" data-training-options class="editor-dialog-layout" hx-boost="false">{% csrf_token %}
       <header class="editor-dialog-header"><h2 id="training-title">{% if train_form.mode.value == 'finetune' %}Дообучить существующую модель{% else %}Обучить новую модель{% endif %}</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
       <div class="editor-dialog-body ml-training-options">
         {{ train_form.non_field_errors }}{{ train_form.mode }}{{ train_form.mode.errors }}{{ train_form.name.as_field_group }}
@@ -73,9 +103,20 @@
         <p class="muted" data-training-hint>TF-IDF обучается как общая многометочная модель. SetFit и RuBERT обучаются для одной категории.</p>
         {% endif %}
         {{ train_form.dataset.as_field_group }}{{ train_form.include_added.as_field_group }}{{ train_form.min_f1.as_field_group }}
-        <p class="muted">Без выбора датасета используются все подтверждённые примеры. Результат — новая неактивная версия. Рабочая модель не заменяется; публикация выполняется отдельно после проверки метрик.</p>
+        <p><button type="submit" name="action" value="preview_training" formnovalidate>Проверить выборку</button></p>
+        {% if preview_stats %}{% include 'records/_training_corpus_summary.html' %}{% endif %}
+        <p class="muted">Без выбора датасета используются все примеры, допущенные к обучению. Результат — новая неактивная версия. Рабочая модель не заменяется; публикация выполняется отдельно после проверки метрик.</p>
       </div>
-      <footer class="editor-dialog-footer"><button type="button" data-dialog-close>Отмена</button><button class="primary">Запустить обучение</button></footer>
+      <footer class="editor-dialog-footer"><button type="button" data-dialog-close>Отмена</button><button class="primary" name="action" value="train">Запустить обучение</button></footer>
+    </form>
+  </dialog>
+  {% endif %}
+  {% if review_form %}
+  <dialog class="editor-dialog editor-dialog-wide" data-editor data-close-url="{{ examples_url }}" aria-labelledby="example-review-title">
+    <form method="post" action="{{ examples_url }}" class="editor-dialog-layout" hx-boost="false">{% csrf_token %}<input type="hidden" name="action" value="review_example"><input type="hidden" name="example_id" value="{{ review_row.pk }}">
+      <header class="editor-dialog-header"><h2 id="example-review-title">Проверить разметку примера</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
+      <div class="editor-dialog-body"><pre class="ml-example-text">{{ review_row.text }}</pre>{{ review_form.as_p }}</div>
+      <footer class="editor-dialog-footer"><button type="button" data-dialog-close>Отмена</button><button class="primary">Сохранить разметку</button></footer>
     </form>
   </dialog>
   {% endif %}

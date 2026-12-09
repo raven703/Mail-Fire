@@ -104,7 +104,8 @@ def analyze(job):
                 "skipped_checks": sorted(skipped | set(status_skipped)),
                 "normalization": evidence.get("normalization", {}),
                 "configuration_snapshot": config, "configuration_sha256": config_sha,
-                "semantic_body_length": len(parsed["text"])}
+                "semantic_body_length": len(parsed["text"]),
+                "grouped_detection_pending": len(without_grouped(config)["groups"]) != len(config["groups"])}
     with transaction.atomic():
         locked_current(job.pk, job.token)
         message = Message.objects.select_for_update().get(pk=message.pk)

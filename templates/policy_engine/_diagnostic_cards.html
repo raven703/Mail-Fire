@@ -1,0 +1,58 @@
+{% for section in sections %}
+<details class="dlp-disclosure diagnostic-card">
+  <summary class="diagnostic-heading">
+    <span class="diagnostic-icon" aria-hidden="true">{% if section.role == 'context' %}⌕{% elif section.role == 'neural' %}◎{% elif section.role == 'arbitration' %}⚖{% else %}▤{% endif %}</span>
+    <span><strong>{{ section.title }}</strong><small>{{ section.hint }}</small></span>
+    <span class="diagnostic-status">{% if section.incomplete or section.review %}<span class="badge MEDIUM">Требуется проверка</span>{% elif section.targeted %}<span class="badge MEDIUM">Выборочная проверка</span>{% elif section.role == 'arbitration' %}{% if section.arbitration %}{{ section.arbitration|length }} решений{% else %}Не потребовался{% endif %}{% elif section.role == 'context' %}{{ section.matches }} совпадений{% elif section.positive %}<span class="badge HIGH">Обнаружено</span>{% else %}Нет обнаружений{% endif %}</span>
+  </summary>
+  <div class="diagnostic-content">
+    {% if section.role == 'arbitration' %}
+      {% for item in section.arbitration %}
+        <details class="diagnostic-window">
+          <summary>{{ item.document }} · {{ item.start|default_if_none:'—' }}–{{ item.end|default_if_none:'—' }} · {{ item.state_label }}</summary>
+          {% if item.llm.model %}<p>Модель: <strong>{{ item.llm.model }}</strong></p>{% endif %}
+          {% if item.llm.status == 'unavailable' %}<p class="muted">LLM недоступна или проверка не разрешена.</p>{% else %}
+            <p>Оценка: {{ item.llm.score|floatformat:4 }} · Порог: {{ item.llm.threshold|floatformat:4 }}{% if item.llm.duration_ms != None %} · {{ item.llm.duration_ms|floatformat:2 }} мс{% endif %}</p>
+            {% if item.llm.criterion %}<p>Критерий: {{ item.llm.criterion }}</p>{% endif %}
+            {% if item.llm.reason %}<p>Обоснование: {{ item.llm.reason }}</p>{% endif %}
+            {% if item.llm.input_excerpt %}<p class="muted">Текст запроса{% if item.llm.preview_truncated %} (сокращённый предпросмотр){% endif %} · {{ item.llm.input_chars }} символов</p><pre class="diagnostic-text">{{ item.llm.input_excerpt }}</pre>{% endif %}
+          {% endif %}
+        </details>
+      {% endfor %}
+    {% else %}
+      {% if section.counts_known and section.role != 'context' %}
+        <p>Выбрано фрагментов: {{ section.selected }} из {{ section.total }} · Полный набор оценок получен для {{ section.completed }}.</p>
+      {% endif %}
+      {% for step in section.steps %}
+        <details class="diagnostic-source">
+          <summary><strong>{{ step.document }}</strong> · {% if step.coverage == 'incomplete' %}Неполная проверка{% elif step.coverage == 'targeted' %}Выборочная проверка{% else %}Полная проверка{% endif %}{% if step.chars != None %} · {{ step.chars }} симв.{% endif %}</summary>
+          {% if step.ocr %}<p>OCR: принято блоков {{ step.ocr.accepted }}, исключено {{ step.ocr.skipped }}{% if step.ocr.reason == 'ocr_empty' %} · Текст не распознан{% elif step.ocr.reason == 'ocr_low_confidence' %} · Низкая уверенность{% elif step.ocr.reason == 'ocr_alignment_unknown' %} · Невозможно отделить OCR от исходного текста{% endif %}.</p>{% endif %}
+          {% if step.mode and section.role != 'context' %}<p class="muted">Режим: {% if step.mode == 'priority' %}Приоритетный{% elif step.mode == 'all' %}AND{% else %}OR{% endif %}</p>{% endif %}
+          {% for window in step.windows %}
+            <details class="diagnostic-window">
+              <summary>{% if window.start != None %}Символы {{ window.start }}–{{ window.end }} · {% endif %}{{ window.state_label }}{% if window.first_line %} · Строка {{ window.first_line }}{% endif %}</summary>
+              {% if window.input_excerpt %}<p class="muted">Фрагмент, переданный детекторам (внутренняя токенизация зависит от модели)</p><pre class="diagnostic-text">{{ window.input_excerpt }}</pre>
+              {% elif window.excerpt %}<pre class="diagnostic-text">{{ window.excerpt }}</pre>{% endif %}
+              {% for rule in window.rules %}
+                <div class="diagnostic-rule">
+                  <strong>{{ rule.title }}</strong>{% if rule.role %} · {{ rule.role }}{% endif %}
+                  {% if rule.kind %}<small class="muted"> · {{ rule.kind }}</small>{% endif %}
+                  {% if rule.model %}<p>Модель: {{ rule.model }}{% if rule.engine %} ({{ rule.engine }}){% endif %}</p>{% endif %}
+                  {% if rule.model_sha256 %}<small class="diagnostic-hash">SHA-256: {{ rule.model_sha256 }}</small>{% elif rule.model_id %}<small>ID модели: {{ rule.model_id }}</small>{% endif %}
+                  {% if rule.match_count != None %}<p>Совпадений: {{ rule.match_count }}</p>{% for match in rule.matches %}<p class="muted">{{ match.start }}–{{ match.end }}</p><pre class="diagnostic-text">{{ match.excerpt }}</pre>{% endfor %}
+                  {% else %}<p>Оценка: {% if rule.score != None %}<strong>{{ rule.score|floatformat:4 }}</strong>{% else %}Недоступна{% endif %} · Порог: {% if rule.threshold != None %}{{ rule.threshold|floatformat:4 }}{% else %}—{% endif %}{% if rule.upper != None %} · Верхний порог: {{ rule.upper|floatformat:4 }}{% endif %}</p>
+                    {% if rule.score != None %}<meter min="0" max="1" value="{{ rule.score|floatformat:'4u' }}" aria-label="Оценка модели"></meter>{% endif %}
+                  {% endif %}
+                  {% if rule.duration_ms != None %}<p class="muted">Время детектора: {{ rule.duration_ms|floatformat:2 }} мс</p>{% endif %}
+                  {% if rule.batch_duration_ms != None %}<p class="muted">Время запроса LLM (пакет правил): {{ rule.batch_duration_ms|floatformat:2 }} мс</p>{% endif %}
+                  {% if rule.input_excerpt %}<p class="muted">Текст, переданный LLM</p><pre class="diagnostic-text">{{ rule.input_excerpt }}</pre>{% endif %}
+                </div>
+              {% empty %}<p class="muted">Оценки недоступны.</p>{% endfor %}
+            </details>
+          {% empty %}<p class="muted">Нет пригодных фрагментов для моделей.</p>{% endfor %}
+        </details>
+      {% endfor %}
+    {% endif %}
+  </div>
+</details>
+{% endfor %}

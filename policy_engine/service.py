@@ -156,10 +156,12 @@ def evaluate(job):
         return
     config = payload["settings"]
     evidence = analysis.results
-    from app.rule_groups import grouped
     saved_analysis = evidence["analysis"]
-    if (any(grouped(bucket) for bucket in saved_analysis.get("configuration_snapshot", {}).get("groups", []))
-            and "grouped_detection" not in saved_analysis):
+    current_content = evidence.get("content_id") == message.content_id
+    if not current_content or message.status not in {"ANALYZED", "PARTIAL"}:
+        finish(job.pk, job.token, {"evaluation_complete": False, "superseded": True})
+        return
+    if saved_analysis.get("grouped_detection_pending") and "grouped_detection" not in saved_analysis:
         finish(job.pk, job.token, {"evaluation_complete": False, "awaiting_grouped_detection": True})
         return
     from app.evidence import ALIASES
@@ -230,37 +232,83 @@ def evaluate(job):
             }
         )
     incident = Incident.objects.select_for_update().filter(message=message).first()
+    previous = Evaluation.objects.filter(analysis__message=message).order_by(
+        "-job__created_at", "-created_at").first()
+    trace = saved_analysis.get("grouped_detection", {}).get("trace", [])
+    from pipeline.models import WorkItem
+    pending = WorkItem.objects.filter(
+        kind__in=("ml.infer", "neural.infer", "horizon.infer", "llm.infer", "semantic.detect"),
+        status__in=("PENDING", "RUNNING"), payload__message_id=message.pk,
+    ).exists()
+    incomplete = (analysis.message_status != "ANALYZED" or pending or
+                  any(step.get("coverage") == "incomplete" for step in trace) or
+                  bool(saved_analysis.get("grouped_detection", {}).get("needs_review")))
+    retained_findings = []
+    if incident:
+        previous_assessment = previous.settings_snapshot.get("incident_assessment", {}) if previous else {}
+        prior_findings = list(incident.findings or []) + previous_assessment.get("retained_findings", [])
+        # A previous threat in an attachment cannot be cleared solely by
+        # sampling different windows of that attachment.
+        for step in trace:
+            if step.get("coverage") != "targeted":
+                continue
+            for finding in prior_findings:
+                if finding.get("category") != step.get("category"):
+                    continue
+                if finding.get("document_id") != step.get("document_id") and finding.get("filename") != step.get("document"):
+                    continue
+                start, end = finding.get("start"), finding.get("end")
+                if not (finding.get("document_id") == step.get("document_id")
+                        and isinstance(start, int) and isinstance(end, int) and 0 <= start < end and any(
+                        isinstance(w.get("start"), int) and isinstance(w.get("end"), int)
+                        and w["start"] <= start <= end <= w["end"]
+                        and w.get("rules") and all(r.get("score") is not None for r in w["rules"])
+                        for w in step.get("windows", []))):
+                    incomplete = True
+        if incomplete:
+            retained_findings = [f for i, f in enumerate(prior_findings) if f not in prior_findings[:i]]
+    calculated_risk = max((hit["risk"] for hit in matched), default=0)
+    previous_risk = incident.risk if incident else None
+    # Incomplete evidence must not lower a previously registered risk.
+    risk = max(calculated_risk, previous_risk or 0) if incomplete else calculated_risk
+    assessment = {
+        "risk": risk, "calculated_risk": calculated_risk, "previous_risk": previous_risk,
+        "incomplete": incomplete, "retained": incomplete and risk > calculated_risk,
+        "retained_findings": retained_findings,
+        "operation": ("reevaluation" if previous and previous.analysis_id == analysis.pk else
+                      "reanalysis" if previous or incident else "initial"),
+    }
     if matched or incident:
         prior = {str(hit.get("policy_id")): dict(hit) for hit in incident.policy_hits} if incident else {}
-        trace = saved_analysis.get("grouped_detection", {}).get("trace", [])
-        incomplete = {step.get("category") for step in trace if step["coverage"] == "incomplete"}
-        unknown_category = None in incomplete
-        for hit in prior.values():
-            if not (hit.get("active") and (unknown_category or any(
-                    f.get("category") in incomplete for f in hit.get("findings", [])))):
-                hit["active"] = False
-        prior.update({hit["policy_id"]: hit for hit in matched})
-        history, combined = list(prior.values()), []
-        for hit in history:
-            for finding in hit.get("findings", []):
-                if finding not in combined:
-                    combined.append(finding)
-        risk = max((hit["risk"] for hit in history if hit.get("active")), default=0)
+        # Preserve evidence not represented by legacy policy hits before replacing
+        # the materialized current findings. Full policy revisions remain in Evaluation.
         if incident:
-            incident.policy_hits, incident.findings, incident.risk = history, combined, risk
+            orphaned = [f for f in incident.findings if not any(
+                f in hit.get("findings", []) for hit in prior.values())]
+            if orphaned:
+                assessment["legacy_findings"] = orphaned
+            if not previous:
+                assessment["legacy_policy_hits"] = list(prior.values())
+        for hit in prior.values():
+            hit["active"] = False
+        prior.update({hit["policy_id"]: hit for hit in matched})
+        history, current_findings = list(prior.values()), []
+        for hit in matched:
+            for finding in hit.get("findings", []):
+                if finding not in current_findings:
+                    current_findings.append(finding)
+        if incident:
+            incident.policy_hits, incident.findings, incident.risk = history, current_findings, risk
             incident.save(update_fields=["policy_hits", "findings", "risk"])
         else:
-            # The current policy may have been deleted after the snapshot.
             primary_id = matched[0]["policy_id"]
             incident = Incident.objects.create(
-                message=message,
-                event=events[0],
+                message=message, event=events[0],
                 policy_id=primary_id if Policy.objects.filter(pk=primary_id).exists() else None,
-                policy_hits=history,
-                findings=combined,
-                risk=risk,
+                policy_hits=history, findings=current_findings, risk=risk,
             )
             enqueue_notifications(incident)
+    config["incident_assessment"] = assessment
     Evaluation.objects.create(
         job=job,
         analysis=analysis,

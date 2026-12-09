@@ -19,6 +19,7 @@ from app.category_catalog import CONTEXT_CATEGORIES, CONTEXT_MARKER, LEGACY_ALIA
 from policy_engine.rule_forms import BuiltinContextRuleForm
 from policy_engine.rule_forms import StructuredRuleForm as RuleForm
 from records.models import Audit, Category, CategoryRule
+from app.rule_groups import OFFICE_CATEGORY, threat_rule_error
 
 
 class CategoryForm(forms.ModelForm):
@@ -149,6 +150,17 @@ def category_rules(data, category=None, *, prefix="rules"):
 
 
 def priority_rules_valid(form, rules):
+    if form.instance.pk == OFFICE_CATEGORY:
+        if rules is not None:
+            rows = [{"id": f.instance.pk, "kind": f.cleaned_data.get("kind"), "enabled": f.cleaned_data.get("enabled")}
+                    for f in rules.forms if f.cleaned_data and not f.cleaned_data.get("DELETE")]
+        else:
+            rows = [{"id": r.pk, "kind": r.kind, "enabled": r.enabled}
+                    for r in CategoryRule.objects.filter(category=form.instance)]
+        error = threat_rule_error(form.instance.combination, rows)
+        if error:
+            form.add_error(None, error)
+            return False
     if form.instance.combination.get("groups") or form.cleaned_data.get("match_mode") != "priority" or rules is None:
         return True
     selected = {f.instance.pk for f in rules.forms
@@ -165,7 +177,7 @@ def save_category(actor, form, rules):
     row = form.save(commit=False)
     if row.pk:
         current = Category.objects.select_for_update().get(pk=row.pk)
-        if current.combination.get("groups"):
+        if current.combination.get("groups") or current.pk == OFFICE_CATEGORY:
             row.combination = current.combination
             row.match_mode = current.match_mode
         if current.mode in {"builtin", "label"}:
@@ -273,7 +285,15 @@ def categories(request, category_id=None, rule_id=None):
                     elif current.mode in {"builtin", "label"}:
                         return HttpResponseForbidden("Категория изменилась")
                     item = form.save(commit=False)
-                    if (current.match_mode == "priority" and
+                    threat_error = ""
+                    if current.pk == OFFICE_CATEGORY:
+                        rows = [{"id": r.pk, "kind": r.kind, "enabled": r.enabled}
+                                for r in CategoryRule.objects.filter(category=current).exclude(pk=item.pk)]
+                        rows.append({"id": item.pk, "kind": item.kind, "enabled": item.enabled})
+                        threat_error = threat_rule_error(current.combination, rows)
+                    if threat_error:
+                        form.add_error(None, threat_error)
+                    elif (current.match_mode == "priority" and
                             item.pk in {current.combination.get("leader"), current.combination.get("supporter")}
                             and not item.enabled):
                         form.add_error("enabled", "Сначала измените ведущее или подтверждающее правило в настройках категории.")
@@ -294,7 +314,7 @@ def categories(request, category_id=None, rule_id=None):
                 rules_valid = rules_form.is_valid() if needs_rules else True
                 if form_valid and rules_valid and priority_rules_valid(form, rules_form if needs_rules else None):
                     row = save_category(request.user, form, rules_form if needs_rules else None)
-                    return redirect(filtered_url("category-detail", category_id=row.pk))
+                    return redirect(category_list_url)
     rows = Category.objects.order_by("group_name", "name")
     rows = rows.exclude(pk__in=LEGACY_ALIASES).exclude(mode="label")
     if kind == "system":

@@ -42,7 +42,8 @@ class MessageTrainingTests(TestCase):
         response = self.client.get(self.url + "?training=1")
         self.assertContains(response, 'class="editor-dialog editor-dialog-wide"')
         self.assertContains(response, 'name="action" value="training_example"')
-        self.assertContains(response, "Разметка проверена аналитиком")
+        self.assertContains(response, "Использовать для обучения")
+        self.assertTrue(response.context["training_form"]["approved"].value())
 
     def test_reader_shows_headers_and_linked_incident_action(self):
         self.message.subject = "Reader subject"
@@ -131,7 +132,7 @@ class MessageTrainingTests(TestCase):
     def test_post_saves_reviewed_labels_without_incident_or_policy_evaluation(self):
         with patch("records.workspace.request_evaluation") as evaluate:
             response = self.submit()
-        self.assertRedirects(response, reverse("models-page") + "?tab=examples")
+        self.assertRedirects(response, reverse("messages-page"))
         evaluate.assert_not_called()
         example = TrainingExample.objects.get()
         self.assertEqual(example.text, self.message.content.text)
@@ -160,6 +161,69 @@ class MessageTrainingTests(TestCase):
         self.assertFalse(TrainingExample.objects.get().approved)
         with self.assertRaisesMessage(ValueError, "30–10000"):
             corpus(None)
+
+    def test_confirm_existing_message_example_and_filter(self):
+        self.submit(approved="")
+        row = TrainingExample.objects.get()
+        url = reverse("models-page") + "?tab=examples&approval=pending&source=message"
+        response = self.client.get(url)
+        self.assertEqual(response.context["example_counts"]["pending"], 1)
+        self.assertContains(response, "Ожидает подтверждения")
+        self.assertContains(response, "Изменить разметку")
+        response = self.client.post(url, {"action": "approve_examples", "example_ids": [row.pk]})
+        self.assertEqual(response.status_code, 302)
+        row.refresh_from_db()
+        self.assertTrue(row.approved)
+        self.assertEqual(row.reviewed_by_ref_id, self.user.pk)
+        self.assertTrue(Audit.objects.filter(action="ml_example_review", target=row.pk).exists())
+        self.assertEqual(self.client.get(url).context["example_counts"]["total"], 0)
+
+    def test_edit_existing_example_and_unapprove(self):
+        self.submit()
+        row = TrainingExample.objects.get()
+        url = reverse("models-page") + "?tab=examples"
+        response = self.client.get(url + "&edit=" + row.pk)
+        self.assertContains(response, "Проверить разметку примера")
+        response = self.client.post(url, {"action": "review_example", "example_id": row.pk,
+                                         "labels": ["NORMAL"]})
+        self.assertEqual(response.status_code, 302)
+        row.refresh_from_db()
+        self.assertEqual(row.labels, ["NORMAL"])
+        self.assertFalse(row.approved)
+        self.assertIsNone(row.reviewed_by_ref_id)
+
+    def test_approval_requires_originals_and_does_not_change_imports(self):
+        from records.models import MLDataset
+        self.submit(approved="")
+        row = TrainingExample.objects.get()
+        dataset = MLDataset.objects.create(name="Review dataset", version=1, fingerprint="f"*64)
+        imported = TrainingExample.objects.create(dataset=dataset, source="import",
+            text="Synthetic imported content", group_sha="c"*64, labels=["NORMAL"], approved=False)
+        url = reverse("models-page") + "?tab=examples"
+        response = self.client.post(url, {"action": "approve_examples", "example_ids": [row.pk, imported.pk]})
+        self.assertEqual(response.status_code, 400)
+        row.refresh_from_db()
+        imported.refresh_from_db()
+        self.assertFalse(row.approved)
+        self.assertFalse(imported.approved)
+        self.user.originals = False
+        self.user.save()
+        self.assertEqual(self.client.post(url, {"action": "approve_examples", "example_ids": [row.pk]}).status_code, 403)
+
+    def test_preview_counts_selected_category_without_training_job(self):
+        from pipeline.models import WorkItem
+        self.submit()
+        TrainingExample.objects.create(text="Synthetic safe material", labels=["NORMAL"],
+                                       approved=True, group_sha="c"*64)
+        TrainingExample.objects.create(text="Pending material", labels=["NORMAL"],
+                                       approved=False, group_sha="d"*64)
+        response = self.client.post(reverse("models-page") + "?tab=training&new=1",
+            {"action": "preview_training", "mode": "new", "engine": "rubert",
+             "category": self.category.pk, "include_added": "on"})
+        self.assertEqual(response.status_code, 200)
+        stats = response.context["preview_stats"]
+        self.assertEqual((stats["approved"], stats["pending"], stats["positive"], stats["negative"]), (2, 1, 1, 1))
+        self.assertFalse(WorkItem.objects.filter(kind="training.neural").exists())
 
     def test_safe_example(self):
         self.assertEqual(self.submit(labels=["NORMAL"]).status_code, 302)

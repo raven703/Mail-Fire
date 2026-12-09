@@ -57,7 +57,8 @@ class CategoryPicker(forms.CheckboxSelectMultiple):
 
 class LabelForm(forms.Form):
     labels = forms.MultipleChoiceField(label="Категории")
-    approved = forms.BooleanField(required=False, label="Разметка проверена аналитиком")
+    approved = forms.BooleanField(required=False, label="Использовать для обучения",
+                                  help_text="Включайте только для проверенной разметки.")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

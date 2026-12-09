@@ -6,7 +6,7 @@ from uuid import uuid4
 from django import forms
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import CharField, Exists, OuterRef, Q
+from django.db.models import CharField, Exists, OuterRef, Q, Subquery, JSONField
 from django.db.models.functions import Cast
 from django.http import FileResponse, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
@@ -39,7 +39,7 @@ def categories_found(incident):
 
 def policy_label(incident):
     names = [hit["name"] for hit in incident.policy_hits or [] if hit.get("active") and hit.get("name")]
-    return ", ".join(dict.fromkeys(names)) or (incident.policy.name if incident.policy else "Исторические политики")
+    return ", ".join(dict.fromkeys(names)) or ("Нет действующих совпадений" if incident.policy_hits else (incident.policy.name if incident.policy else "—"))
 
 
 class InvestigationForm(forms.Form):
@@ -124,12 +124,13 @@ def incidents(request):
     if selected_categories:
         criteria = Q()
         for category in selected_categories:
-            criteria |= Q(findings__contains=[{"category": category}])
+            criteria |= (Q(policy_hits__contains=[{"active": True, "findings": [{"category": category}]}]) |
+                         Q(policy_hits=[], findings__contains=[{"category": category}]))
         rows = rows.filter(criteria)
     policy = request.GET.get("policy", "").strip()[:200]
     if policy:
         matches = Incident.objects.extra(where=[
-            "EXISTS (SELECT 1 FROM jsonb_array_elements(incidents.policy_hits) AS hit WHERE hit->>'name' ILIKE %s)",
+            "EXISTS (SELECT 1 FROM jsonb_array_elements(incidents.policy_hits) AS hit WHERE hit->>'active' = 'true' AND hit->>'name' ILIKE %s)",
         ], params=["%" + policy.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"])
         rows = rows.filter(pk__in=matches.values("pk"))
     if query:
@@ -168,14 +169,18 @@ def incidents(request):
     sort = {"date": "created_at", "risk": "risk"}.get(request.GET.get("sort"), "created_at")
     if request.GET.get("sort") == "sender" and request.user.has_perm("identity.view_originals"):
         sort = "message__sender"
+    from policy_engine.models import Evaluation
+    latest = Evaluation.objects.filter(analysis__message_id=OuterRef("message_id")).order_by("-job__created_at", "-created_at")
     rows = rows.annotate(is_read=Exists(ReadReceipt.objects.filter(
-        user=request.user, incident_id=OuterRef("pk"))))
+        user=request.user, incident_id=OuterRef("pk"))),
+        assessment_incomplete=Subquery(latest.values("settings_snapshot__incident_assessment__incomplete")[:1], output_field=JSONField()))
     rows = rows.order_by(("" if request.GET.get("order") == "asc" else "-") + sort, "pk")
     page = Paginator(rows, 50).get_page(request.GET.get("page"))
     can_edit = request.user.has_perm("identity.investigate")
     for row in page:
         row.can_claim = can_edit and row.status in OPEN_STATUSES and row.assignee_ref_id in (None, request.user.pk) and not (row.assignee_ref_id == request.user.pk and row.status == "REVIEW")
         row.severity = severity(row.risk)
+        row.risk_provisional = row.message.status != "ANALYZED" or row.assessment_incomplete is True
         row.policy_label = policy_label(row)
         row.status_label = STATUS_LABELS.get(row.status, row.status)
         row.sender_name = row.message.sender.split("@", 1)[0]
@@ -246,7 +251,8 @@ def incident_detail(request, incident_id):
     can_train = request.user.has_perm("identity.investigate") and request.user.has_perm("identity.view_originals")
     if can_train and (training_action or request.GET.get("training") == "1"):
         training_form = LabelForm(request.POST if training_action else None,
-                                            initial={"labels": ["NORMAL"] if row.status == "FALSE_POSITIVE" else categories_found(row)[:20]})
+                                            initial={"labels": ["NORMAL"] if row.status == "FALSE_POSITIVE" else categories_found(row)[:20],
+                                                     "approved": True})
     editing = request.POST.get("action") if request.method == "POST" else request.GET.get("edit")
     form = None
     can_edit = request.user.has_perm("identity.investigate")
@@ -304,15 +310,22 @@ def incident_detail(request, incident_id):
             attachment.processing_reason = attachment_reason(attachment)
         Audit.objects.create(actor=request.user.pk, action="view_message", target=row.message_id)
     from policy_engine.models import Evaluation
-    risk_history = [{"date": entry.created_at,
-                     "risk": max((hit["risk"] for hit in entry.hits), default=0),
-                     "reasons": [{"policy": hit["name"], "risk": hit["risk"],
-                                  "reason": hit["findings"][0].get("reason") if hit.get("findings") else ""}
-                                 for hit in entry.hits]}
-                    for entry in Evaluation.objects.filter(analysis__message_id=row.message_id)
-                    .only("created_at", "hits").order_by("-created_at")[:20]]
+    from records.incident_presentation import assessment_history
+    entries = Evaluation.objects.filter(analysis__message_id=row.message_id).only(
+        "created_at", "hits", "settings_snapshot", "analysis_id").order_by("-job__created_at", "-created_at")[:20]
+    risk_history = assessment_history(entries)
+    latest_assessment = risk_history[0] if risk_history else {}
+    risk_provisional = (processing["state"] != "ANALYZED" or
+                        latest_assessment.get("incomplete", False) or
+                        bool(risk_history and not evaluation and can_view_originals))
+    grouped_trace = []
+    if can_view_originals and row.message.content_id and not processing["previous_evidence"]:
+        from policy_engine.trial_presentation import trace_sections
+        grouped_trace = trace_sections(row.message.content.analysis.get("grouped_detection", {}).get("trace", []))
     return render(request, "records/incident.html", {
         "risk_history": risk_history,
+        "latest_assessment": latest_assessment, "risk_provisional": risk_provisional,
+        "grouped_trace": grouped_trace,
         "overview": incident_overview(row),
         "policy_evaluation_current": bool(evaluation and evaluation.decisions),
         "processing": processing,
@@ -383,7 +396,7 @@ def message_detail(request, message_id):
     can_train = request.user.has_perm("identity.investigate") and request.user.has_perm("identity.view_originals")
     training_form = None
     if can_train and (training_action or request.GET.get("training") == "1"):
-        training_form = LabelForm(request.POST if training_action else None)
+        training_form = LabelForm(request.POST if training_action else None, initial={"approved": True})
     if request.method == "GET":
         ReadReceipt.objects.get_or_create(user=request.user, message=row)
     error_text = None
@@ -396,7 +409,7 @@ def message_detail(request, message_id):
             except (ValueError, PermissionError) as exc:
                 training_form.add_error(None, str(exc))
             else:
-                return redirect(reverse("models-page") + "?tab=examples")
+                return redirect("messages-page")
     elif request.method == "POST":
         try:
             with transaction.atomic():

@@ -2,10 +2,12 @@
 from math import isfinite
 
 OFFICE_CATEGORY = "pack-ru2-explosive-threat"
+CONTEXT_KINDS = {"keywords", "regex"}
+NEURAL_KINDS = {"ml", "horizon", "llm"}
 ACTIONS = {"incident", "review", "diagnostic"}
 
 
-def validate_groups(value, rule_ids):
+def validate_groups(value, rule_ids, *, stages=False):
     if not isinstance(value, list) or not 1 <= len(value) <= 24:
         raise ValueError("Добавьте от 1 до 24 групп.")
     assigned = set()
@@ -16,12 +18,17 @@ def validate_groups(value, rule_ids):
         title, mode, rules = (group.get(k) for k in ("title", "mode", "rules"))
         if not isinstance(title, str) or not title.strip() or len(title) > 160 or mode not in ("any", "all", "priority"):
             raise ValueError("Укажите название и режим каждой группы.")
-        if (not isinstance(rules, list) or not rules or any(
+        role = group.get("role")
+        if role is not None and (not stages or role not in ("context", "neural")):
+            raise ValueError("Недопустимый этап анализа для категории.")
+        if (not isinstance(rules, list) or (not rules and role != "context") or any(
                 not isinstance(rule, str) or rule not in rule_ids for rule in rules)
                 or len(set(rules)) != len(rules) or assigned.intersection(rules)):
             raise ValueError("Каждое правило должно принадлежать только одной группе.")
         assigned.update(rules)
         item = {"title": title.strip(), "mode": mode, "rules": rules}
+        if role:
+            item["role"] = role
         if mode == "priority":
             leader, supporter = group.get("leader"), group.get("supporter")
             if leader not in rules or supporter not in rules or leader == supporter or len(rules) != 2:
@@ -38,9 +45,83 @@ def validate_groups(value, rule_ids):
                 raise ValueError("Укажите критерий оценки для LLM.")
             item.update(leader=leader, supporter=supporter, strong_action=action,
                         llm=group["llm"], llm_criterion=criterion.strip(), **thresholds)
+            if isinstance(group.get("llm_model"), str):
+                item["llm_model"] = group["llm_model"]
         clean.append(item)
     return clean
 
 
 def grouped(bucket):
-    return bool(bucket["category"].get("combination", {}).get("groups"))
+    return bucket["category"]["id"] == OFFICE_CATEGORY or bool(bucket["category"].get("combination", {}).get("groups"))
+
+
+def threat_groups(combination, rules, model=""):
+    """Project legacy groups onto the two fixed stages without modifying the DB."""
+    groups = combination.get("groups", [])
+    context = [r["id"] for r in rules if r["kind"] in CONTEXT_KINDS]
+    neural = [r["id"] for r in rules if r["kind"] in NEURAL_KINDS]
+    def ordered(ids, role):
+        prior = next((g.get("rules", []) for g in groups if g.get("role") == role), [])
+        return [i for i in prior if i in ids] + [i for i in ids if i not in prior]
+    context = ordered(context, "context")
+    neural = ordered(neural, "neural")
+    old = next((g for g in groups if g.get("role") == "neural"), None)
+    if old is None:
+        old = next((g for g in groups if g.get("mode") == "priority" and
+                    {g.get("leader"), g.get("supporter")} <= set(neural)), {})
+    if not old and {"leader", "supporter"} <= combination.keys():
+        old = dict(combination, mode="priority")
+    detection = {**old, "title": "Нейросетевое обнаружение", "role": "neural",
+                 "rules": neural, "mode": "priority" if old.get("mode") == "priority" else "any"}
+    if detection["mode"] == "priority":
+        detection.update(llm=True, strong_action="review")
+        detection.setdefault("llm_model", model)
+        detection.setdefault("llm_threshold", .75)
+        if not detection.get("llm_criterion"):
+            detection["llm_criterion"] = "Определить наличие угрозы взрыва или минирования с учётом контекста."
+    return [{"title": "Подготовка контекста", "role": "context", "mode": "any", "rules": context}, detection]
+
+
+def validate_threat_groups(value, rules, model):
+    if not isinstance(value, list) or len(value) != 2 or not all(isinstance(g, dict) for g in value):
+        raise ValueError("Необходимы два этапа анализа.")
+    if [g.get("role") for g in value] != ["context", "neural"]:
+        raise ValueError("Неверные этапы анализа.")
+    context, neural = value
+    expected = threat_groups({}, rules)
+    enabled = {r["id"] for r in rules if r.get("enabled", True)}
+    for group, target in zip(value, expected):
+        members = group.get("rules")
+        allowed = set(target["rules"])
+        if (not isinstance(members, list) or any(not isinstance(i, str) for i in members)
+                or len(members) != len(set(members)) or not allowed.intersection(enabled) <= set(members) <= allowed):
+            raise ValueError("Тип правила не соответствует этапу анализа.")
+    active = {r["id"] for r in rules if r["kind"] in NEURAL_KINDS and r.get("enabled", True)}
+    if not active:
+        raise ValueError("Добавьте хотя бы одно включённое нейросетевое правило.")
+    if any(r["kind"] not in CONTEXT_KINDS | NEURAL_KINDS and r.get("enabled", True) for r in rules):
+        raise ValueError("Отключите правила, не поддерживаемые двухэтапным анализом.")
+    if context.get("mode") != "any" or neural.get("mode") not in {"any", "priority"}:
+        raise ValueError("Допустимы OR и приоритетное обнаружение.")
+    if neural["mode"] == "priority":
+        if active != {neural.get("leader"), neural.get("supporter")} or len(active) != 2:
+            raise ValueError("Выберите два включённых детектора: ведущий и подтверждающий.")
+        stored_model = neural.get("llm_model")
+        if (not isinstance(stored_model, str) or not stored_model.strip() or len(stored_model) > 160
+                or model is not None and stored_model != model):
+            raise ValueError("Выберите модель LLM, подключённую в настройках.")
+        neural = {**neural, "llm": True, "strong_action": "review", "rules": [i for i in neural["rules"] if i in active]}
+        value = [context, neural]
+    return validate_groups(value, {r["id"] for r in rules}, stages=True)
+
+
+def threat_rule_error(combination, rows):
+    active = {r["id"] for r in rows if r.get("enabled") and r["kind"] in NEURAL_KINDS}
+    if not active:
+        return "Необходимо хотя бы одно включённое нейросетевое правило."
+    if any(r.get("enabled") and r["kind"] not in CONTEXT_KINDS | NEURAL_KINDS for r in rows):
+        return "Допустимы только правила подготовки контекста и нейросетевого обнаружения."
+    group = threat_groups(combination, rows)[1]
+    if group["mode"] == "priority" and (len(active) != 2 or active != {group.get("leader"), group.get("supporter")}):
+        return "Сначала измените ведущий и подтверждающий детекторы или выберите OR в настройках обнаружения."
+    return ""

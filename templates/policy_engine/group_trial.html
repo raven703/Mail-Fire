@@ -1,9 +1,11 @@
 {% extends "identity/base.html" %}
+{% load versioned_static %}
 {% block body %}
 <main class="management">
+  <link rel="stylesheet" href="{% versioned_static 'mice/diagnostic_cards.css' %}">
   <header class="ui-page-header">
     <h1>Пробный прогон</h1>
-    <a class="action-button" href="{% url 'category-groups' category_id %}">К группам</a>
+    <a class="action-button" href="{% url 'category-groups' category_id %}">Настройки обнаружения</a>
   </header>
   {% if job.status == 'PENDING' or job.status == 'RUNNING' %}
     <p role="status">Прогон выполняется.</p>
@@ -13,16 +15,37 @@
   {% elif output.superseded %}
     <p role="status">Письмо изменилось во время прогона.</p>
   {% else %}
-    <details open><summary>1. Разбор письма</summary>
-      {% for item in extraction %}<p>{{ item.document }} · {{ item.status }}</p>{% empty %}<p>Вложений нет.</p>{% endfor %}
+    <section>
+      <h2>{{ trial.subject|default:'Без темы' }}</h2>
+      {% if trial.filename %}<p class="muted">{{ trial.filename }}</p>{% endif %}
+      <p class="muted">Проверяется только выбранная категория. Результат не изменяет письма и инциденты.</p>
+      <dl class="diagnostic-kpis">
+        {% if baseline %}<div><dt>Сохранённый риск всего письма</dt><dd>{{ baseline.risk }}/100</dd><small>Не обязательно совпадает с риском выбранной категории</small></div>{% endif %}
+        <div><dt>Риск по пробному прогону</dt><dd>{{ output.decision.risk }}/100</dd>{% if output.decision.review %}<small>Предварительный результат</small>{% endif %}</div>
+        <div><dt>Время с запуска</dt><dd>{% if output.elapsed_ms != None %}{% widthratio output.elapsed_ms 1000 1 %} с{% else %}—{% endif %}</dd><small>Включая очередь</small></div>
+        <div><dt>Покрытие</dt><dd>{% if output.decision.limited %}Выборочное{% elif output.decision.review %}Неполное / спорное{% elif output.decision.complete %}Полное{% else %}Не указано{% endif %}</dd></div>
+      </dl>
+      {% if output.decision.incident %}<p role="status"><span class="badge HIGH">Политика сработала</span> По результату выбранной категории был бы зарегистрирован инцидент.</p>{% elif output.decision.review %}<p role="status"><span class="badge MEDIUM">Требуется проверка</span> Нет окончательного отрицательного решения.{% if output.decision.limited %} Большие документы или OCR проверены выборочно.{% endif %}</p>{% else %}<p role="status"><span class="badge LOW">Нет срабатываний политик</span></p>{% endif %}
+      {% if output.decision.incident and output.decision.review %}<p role="status">Некоторые проверки не завершены; требуется ручная проверка.</p>{% endif %}
+    </section>
+    <details class="dlp-disclosure diagnostic-card">
+      <summary class="diagnostic-heading"><span class="diagnostic-icon" aria-hidden="true">✉</span><span><strong>Разбор письма</strong><small>Тема, тело и вложения</small></span><span class="diagnostic-status">{{ extraction|length }} вложений</span></summary>
+      <div class="diagnostic-content">
+        {% if trial.parse_ms != None %}<p>Разбор: {{ trial.parse_ms|floatformat:2 }} мс</p>{% else %}<p class="muted">Используется ранее извлечённый текст (если доступен).</p>{% endif %}
+        {% for source in trial.sources %}<p>{{ source.document }} · {{ source.chars }} символов</p>{% endfor %}
+        {% for item in extraction %}<p><strong>{{ item.document }}</strong> · {{ item.status }}{% if item.chars != None %} · {{ item.chars }} символов{% endif %}</p>{% empty %}<p class="muted">Вложений нет.</p>{% endfor %}
+      </div>
     </details>
-    <details><summary>2. Маршрут и детекторы</summary>
-      {% include "policy_engine/_group_trace.html" with trace=output.trace %}
-    </details>
-    <details><summary>3. Политики и итог</summary>
-      {% if baseline %}<p>Сохранённая оценка · инцидент {{ baseline.incident|yesno:"да,нет" }}, риск {{ baseline.risk }}.</p>{% endif %}
-      <p>Черновик · инцидент {{ output.decision.incident|yesno:"да,нет" }}. Риск · {{ output.decision.risk }}. Ручная проверка · {{ output.decision.review|yesno:"да,нет" }}.</p>
-      {% for policy in output.decision.policies %}<p>{{ policy.name }} · {{ policy.reason }}</p>{% endfor %}
+    {% include 'policy_engine/_diagnostic_cards.html' with sections=sections %}
+    {% if output.analysis_ms != None %}<p class="muted">Групповой анализ: {{ output.analysis_ms|floatformat:2 }} мс{% if output.llm_ms != None %} · LLM: {{ output.llm_ms|floatformat:2 }} мс{% endif %}</p>{% endif %}
+    <details class="dlp-disclosure diagnostic-card">
+      <summary class="diagnostic-heading"><span class="diagnostic-icon" aria-hidden="true">▤</span><span><strong>Политики безопасности</strong><small>Условия и причины итогового решения</small></span><span class="diagnostic-status">{% if output.decision.incident %}Есть срабатывания{% else %}Нет срабатываний{% endif %}</span></summary>
+      <div class="diagnostic-content">
+        {% for policy in output.decision.policies %}
+          <details class="diagnostic-source"><summary>{{ policy.name }} · {% if policy.matched %}Сработала{% else %}Не сработала{% endif %}</summary>
+          <p>{{ policy.reason }}</p><p>Находок после фильтрации: {{ policy.finding_count }}{% if policy.risk_filter_enabled %} · Порог риска: {{ policy.min_risk }}/100{% endif %}</p></details>
+        {% empty %}<p>Политик нет.</p>{% endfor %}
+      </div>
     </details>
   {% endif %}
 </main>
