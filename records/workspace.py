@@ -251,7 +251,8 @@ def incident_detail(request, incident_id):
     can_train = request.user.has_perm("identity.investigate") and request.user.has_perm("identity.view_originals")
     if can_train and (training_action or request.GET.get("training") == "1"):
         training_form = LabelForm(request.POST if training_action else None,
-                                            initial={"labels": ["NORMAL"] if row.status == "FALSE_POSITIVE" else categories_found(row)[:20]})
+                                            initial={"labels": ["NORMAL"] if row.status == "FALSE_POSITIVE" else categories_found(row)[:20],
+                                                     "approved": True})
     editing = request.POST.get("action") if request.method == "POST" else request.GET.get("edit")
     form = None
     can_edit = request.user.has_perm("identity.investigate")
@@ -395,7 +396,7 @@ def message_detail(request, message_id):
     can_train = request.user.has_perm("identity.investigate") and request.user.has_perm("identity.view_originals")
     training_form = None
     if can_train and (training_action or request.GET.get("training") == "1"):
-        training_form = LabelForm(request.POST if training_action else None)
+        training_form = LabelForm(request.POST if training_action else None, initial={"approved": True})
     if request.method == "GET":
         ReadReceipt.objects.get_or_create(user=request.user, message=row)
     error_text = None
