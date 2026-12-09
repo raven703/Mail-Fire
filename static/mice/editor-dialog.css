@@ -126,6 +126,33 @@
 .category-section .ui-field-description textarea { min-height:56px; height:64px; resize:vertical; }
 .category-risk-section { border-top:1px solid var(--border); padding-top:12px; }
 .category-inherit, .category-group-toggle { display:flex; align-items:center; gap:6px; margin:4px 0; }
+.category-main-fields {
+ display:grid;
+ grid-template-columns:minmax(0,5fr) minmax(0,3fr);
+ align-items:start;
+ gap:12px 24px;
+}
+.category-main-fields .category-section { min-width:0; margin:0; }
+.category-main-fields .category-risk-section { border:0; padding:0; }
+.category-main-fields .risk-control-compact {
+ grid-template-columns:minmax(0,1fr);
+ border:0;
+ padding:0;
+ margin:0;
+ background:transparent;
+}
+.category-main-fields .risk-control-heading label { font-size:14px; }
+.category-main-fields .risk-control-details {
+ grid-column:1;
+ grid-row:auto;
+ flex-direction:row;
+ align-items:center;
+ justify-content:space-between;
+ gap:6px 12px;
+}
+.category-main-fields .category-inherit { align-items:flex-start; margin:0; }
+.category-main-fields .category-inherit input { flex:none; }
+@media(max-width:820px) { .category-main-fields { grid-template-columns:minmax(0,1fr); } }
 .category-compact-help { margin:4px 0 8px; font-size:12px; }
 .category-section[hidden], [data-group-editor][hidden] { display:none !important; }
 .editor-dialog-body > [data-category-tabs] > [role="tabpanel"] { flex:1 1 auto; min-width:0; overflow-x:hidden; overflow-wrap:anywhere; }
