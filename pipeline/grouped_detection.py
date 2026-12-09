@@ -202,7 +202,7 @@ def analyze(parts, config, references=()):
                         state = "detected" if exact_only else "confirmed"
                     else:
                         state = "incomplete" if len(scores) != len(members) else "negative"
-                    if (state == "incomplete" and not direct) or len(scores) + len(direct) != len(members):
+                    if not context_only and ((state == "incomplete" and not direct) or len(scores) + len(direct) != len(members)):
                         step["coverage"] = "incomplete"
                     observed = (next(iter(hit for key in matched for hit in evidence.get(key, [])), None)
                                 if exact_only else None)
