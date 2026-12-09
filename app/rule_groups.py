@@ -57,6 +57,11 @@ def threat_groups(combination, rules, model=""):
     groups = combination.get("groups", [])
     context = [r["id"] for r in rules if r["kind"] in CONTEXT_KINDS]
     neural = [r["id"] for r in rules if r["kind"] in NEURAL_KINDS]
+    def ordered(ids, role):
+        prior = next((g.get("rules", []) for g in groups if g.get("role") == role), [])
+        return [i for i in prior if i in ids] + [i for i in ids if i not in prior]
+    context = ordered(context, "context")
+    neural = ordered(neural, "neural")
     old = next((g for g in groups if g.get("role") == "neural"), None)
     if old is None:
         old = next((g for g in groups if g.get("mode") == "priority" and
@@ -69,7 +74,8 @@ def threat_groups(combination, rules, model=""):
         detection.update(llm=True, strong_action="review")
         detection.setdefault("llm_model", model)
         detection.setdefault("llm_threshold", .75)
-        detection.setdefault("llm_criterion", "Определить наличие угрозы взрыва или минирования с учётом контекста.")
+        if not detection.get("llm_criterion"):
+            detection["llm_criterion"] = "Определить наличие угрозы взрыва или минирования с учётом контекста."
     return [{"title": "Подготовка контекста", "role": "context", "mode": "any", "rules": context}, detection]
 
 
@@ -96,6 +102,18 @@ def validate_threat_groups(value, rules, model):
             raise ValueError("Выберите два включённых детектора: ведущий и подтверждающий.")
         if not model or neural.get("llm_model") != model:
             raise ValueError("Выберите модель LLM, подключённую в настройках.")
-        neural = {**neural, "llm": True, "strong_action": "review", "rules": sorted(active)}
+        neural = {**neural, "llm": True, "strong_action": "review", "rules": [i for i in neural["rules"] if i in active]}
         value = [context, neural]
     return validate_groups(value, {r["id"] for r in rules})
+
+
+def threat_rule_error(combination, rows):
+    active = {r["id"] for r in rows if r.get("enabled") and r["kind"] in NEURAL_KINDS}
+    if not active:
+        return "Необходимо хотя бы одно включённое нейросетевое правило."
+    if any(r.get("enabled") and r["kind"] not in CONTEXT_KINDS | NEURAL_KINDS for r in rows):
+        return "Допустимы только правила подготовки контекста и нейросетевого обнаружения."
+    group = threat_groups(combination, rows)[1]
+    if group["mode"] == "priority" and active != {group.get("leader"), group.get("supporter")}:
+        return "Сначала измените ведущий и подтверждающий детекторы или выберите OR в настройках обнаружения."
+    return ""
