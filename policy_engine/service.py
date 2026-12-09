@@ -230,37 +230,51 @@ def evaluate(job):
             }
         )
     incident = Incident.objects.select_for_update().filter(message=message).first()
+    previous = Evaluation.objects.filter(analysis__message=message).order_by(
+        "-job__created_at", "-created_at").first()
+    trace = saved_analysis.get("grouped_detection", {}).get("trace", [])
+    incomplete = (analysis.message_status != "ANALYZED" or
+                  any(step.get("coverage") == "incomplete" for step in trace) or
+                  bool(saved_analysis.get("grouped_detection", {}).get("needs_review")))
+    calculated_risk = max((hit["risk"] for hit in matched), default=0)
+    previous_risk = incident.risk if incident else None
+    # Incomplete evidence must not lower a previously registered risk.
+    risk = max(calculated_risk, previous_risk or 0) if incomplete else calculated_risk
+    assessment = {
+        "risk": risk, "calculated_risk": calculated_risk, "previous_risk": previous_risk,
+        "incomplete": incomplete, "retained": incomplete and risk > calculated_risk,
+        "operation": ("reevaluation" if previous and previous.analysis_id == analysis.pk else
+                      "reanalysis" if previous or incident else "initial"),
+    }
     if matched or incident:
         prior = {str(hit.get("policy_id")): dict(hit) for hit in incident.policy_hits} if incident else {}
-        trace = saved_analysis.get("grouped_detection", {}).get("trace", [])
-        incomplete = {step.get("category") for step in trace if step["coverage"] == "incomplete"}
-        unknown_category = None in incomplete
-        for hit in prior.values():
-            if not (hit.get("active") and (unknown_category or any(
-                    f.get("category") in incomplete for f in hit.get("findings", [])))):
-                hit["active"] = False
-        prior.update({hit["policy_id"]: hit for hit in matched})
-        history, combined = list(prior.values()), []
-        for hit in history:
-            for finding in hit.get("findings", []):
-                if finding not in combined:
-                    combined.append(finding)
-        risk = max((hit["risk"] for hit in history if hit.get("active")), default=0)
+        # Preserve evidence not represented by legacy policy hits before replacing
+        # the materialized current findings. Full policy revisions remain in Evaluation.
         if incident:
-            incident.policy_hits, incident.findings, incident.risk = history, combined, risk
+            orphaned = [f for f in incident.findings if not any(
+                f in hit.get("findings", []) for hit in prior.values())]
+            if orphaned:
+                assessment["legacy_findings"] = orphaned
+        for hit in prior.values():
+            hit["active"] = False
+        prior.update({hit["policy_id"]: hit for hit in matched})
+        history, current_findings = list(prior.values()), []
+        for hit in matched:
+            for finding in hit.get("findings", []):
+                if finding not in current_findings:
+                    current_findings.append(finding)
+        if incident:
+            incident.policy_hits, incident.findings, incident.risk = history, current_findings, risk
             incident.save(update_fields=["policy_hits", "findings", "risk"])
         else:
-            # The current policy may have been deleted after the snapshot.
             primary_id = matched[0]["policy_id"]
             incident = Incident.objects.create(
-                message=message,
-                event=events[0],
+                message=message, event=events[0],
                 policy_id=primary_id if Policy.objects.filter(pk=primary_id).exists() else None,
-                policy_hits=history,
-                findings=combined,
-                risk=risk,
+                policy_hits=history, findings=current_findings, risk=risk,
             )
             enqueue_notifications(incident)
+    config["incident_assessment"] = assessment
     Evaluation.objects.create(
         job=job,
         analysis=analysis,
