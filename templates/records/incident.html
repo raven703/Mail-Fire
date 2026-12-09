@@ -1,32 +1,38 @@
 {% extends 'identity/base.html' %}
-{% load dlp_ui %}
+{% load dlp_ui versioned_static %}
 {% block body %}
 <main>
+  <link rel="stylesheet" href="{% versioned_static 'mice/diagnostic_cards.css' %}">
   <section class="detail">
     <header><div class="detail-heading"><h1>{% if incident.display_number %}<span class="incident-number">{{ incident.display_number }}</span>{% endif %}{% if perms.identity.view_originals %}{{ incident.message.subject|default:'Без темы' }}{% else %}{{ policy_label|default:'Инцидент' }}{% endif %}</h1><p class="muted">Инцидент создан · {{ incident.created_at|date:'d.m.Y H:i' }}</p>{% url 'incidents-page' as back_fallback %}{% include 'ui/detail_toolbar.html' with actions_template='records/_incident_toolbar_actions.html' %}{% if claim_error %}<p role="alert" class="error">{{ claim_error }}</p>{% endif %}</div></header>
     <div class="dlp-results incident-investigation">
       <div class="dlp-overview">
-        <div><h2>Состояние инцидента {% include 'ui/help_button.html' with help_id='incident-help' help_label='Справка по карточке инцидента' only %}</h2><p>Статус расследования: <span class="badge {{ incident.status }}">{{ status_label|default:incident.status }}</span> <span class="badge {{ severity }}">{% if severity == 'HIGH' %}Высокий риск{% elif severity == 'MEDIUM' %}Средний риск{% elif severity == 'LOW' %}Низкий риск{% else %}{{ severity }}{% endif %}</span></p>
+        <div><h2>Состояние инцидента {% include 'ui/help_button.html' with help_id='incident-help' help_label='Справка по карточке инцидента' only %}</h2><p>Статус расследования: <span class="badge {{ incident.status }}">{{ status_label|default:incident.status }}</span> <span class="badge {{ severity }}">{% if risk_provisional %}Оценка предварительная{% elif incident.risk == 0 and not overview.active %}Не подтверждён{% elif severity == 'HIGH' %}Высокий риск{% elif severity == 'MEDIUM' %}Средний риск{% elif severity == 'LOW' %}Низкий риск{% else %}{{ severity }}{% endif %}</span></p>
           <p>Анализ письма: <span class="badge {{ processing.state }}">{{ processing.label }}</span></p>
           {% if processing.reason %}<p role="status" class="muted">{{ processing.reason }}</p>{% endif %}
           {% if processing.previous_evidence %}<p role="status" class="muted">Новый анализ не завершён. Ниже показаны сохранённые основания инцидента.</p>{% endif %}
         </div>
-        <div class="dlp-risk-total"><small>Текущий риск инцидента</small><strong class="badge {{ severity }}">{{ incident.risk }}/100</strong></div>
-        <dl class="dlp-kpis"><div><dt>Политики (сохранённые)</dt><dd>{{ incident.policy_hits|length }}</dd></div><div><dt>Категории в доказательствах</dt><dd>{% if perms.identity.view_originals %}{{ overview.category_count }}{% else %}—{% endif %}</dd></div><div><dt>Уникальные находки</dt><dd>{% if perms.identity.view_originals %}{{ overview.finding_count }}{% else %}—{% endif %}</dd></div></dl>
+        <div class="dlp-risk-total"><small>{% if risk_provisional %}Сохранённая оценка риска{% else %}Текущий риск инцидента{% endif %}</small><strong class="badge {{ severity }}">{{ incident.risk }}/100</strong>{% if latest_assessment.previous_risk != None %}<small>Предыдущий: {{ latest_assessment.previous_risk }}/100</small>{% endif %}</div>
+        {% if risk_provisional %}<p role="status" class="muted">Анализ или оценка не завершены. Сохранённый риск не является окончательным результатом новой проверки.{% if latest_assessment.retained %} Расчёт по доступным данным: {{ latest_assessment.calculated_risk }}/100; снижение отложено.{% endif %}</p>{% elif latest_assessment.reanalysis_required %}<p role="status" class="muted">Риск пересчитан по сохранённым обнаружениям. Настройки детекторов изменились — необходим переанализ.</p>{% endif %}
+        <dl class="dlp-kpis"><div><dt>Действующие политики</dt><dd>{{ overview.active|length }}</dd></div><div><dt>Актуальные категории</dt><dd>{% if perms.identity.view_originals %}{{ overview.category_count }}{% else %}—{% endif %}</dd></div><div><dt>Актуальные находки</dt><dd>{% if perms.identity.view_originals %}{{ overview.finding_count }}{% else %}—{% endif %}</dd></div></dl>
       </div>
       {% if perms.identity.view_originals and not policy_evaluation_current and not processing.previous_evidence and overview.active %}
       <p class="muted">Актуальная оценка политик недоступна. Ниже показаны сохранённые основания инцидента.</p>
       {% endif %}
       {% if overview.highest_hits %}<div class="incident-risk-reason"><small>Наибольший риск среди сохранённых совпадений{% if policy_evaluation_current %} действующих политик{% endif %}</small><p>{% for hit in overview.highest_hits %}<strong>{{ hit.name|default:'Политика' }}</strong>{% if not forloop.last %}, {% endif %}{% endfor %} · {{ overview.active_risk }}/100</p></div>{% endif %}
-      <h2 class="section-divider">Основания регистрации инцидента</h2>
-      {% for hit in overview.active %}{% include 'records/_incident_policy_evidence.html' with expand=forloop.first %}{% empty %}<p class="muted">Нет сохранённых действующих совпадений политик.</p>{% endfor %}
+      <h2 class="section-divider">Актуальные основания инцидента</h2>
+      {% for hit in overview.active %}{% include 'records/_incident_policy_evidence.html' with expand=forloop.first %}{% empty %}<p class="muted">Нет действующих совпадений политик.</p>{% endfor %}
       {% if overview.historical %}<details class="dlp-disclosure"><summary>Исторические совпадения ({{ overview.historical|length }})</summary>{% for hit in overview.historical %}{% include 'records/_incident_policy_evidence.html' with expand=False %}{% endfor %}</details>{% endif %}
       {% if perms.identity.view_originals and overview.unmatched %}<details class="dlp-disclosure"><summary>Другие сохранённые доказательства ({{ overview.unmatched|length }})</summary><p class="muted">Связь с конкретной политикой не сохранена.</p>{% include 'records/_evidence.html' with findings=overview.unmatched dlp=True incident_evidence=True %}</details>{% endif %}
       {% if risk_history %}<details class="dlp-disclosure"><summary>История оценок риска</summary>
-        {% for item in risk_history %}<p>{{ item.date|date:"d.m.Y H:i:s" }} · {{ item.risk }}/100</p>
-          {% for hit in item.reasons %}<p>{{ hit.policy }} · {{ hit.risk }}{% if perms.identity.view_originals and hit.reason %} · {{ hit.reason }}{% endif %}</p>{% endfor %}
-        {% endfor %}
+        {% for item in risk_history %}<details class="diagnostic-source"><summary>{{ item.date|date:"d.m.Y H:i:s" }} · {{ item.risk }}/100{% if forloop.first %} · Последняя оценка{% endif %}{% if item.incomplete %} · Неполная проверка{% endif %}</summary>
+          <p>{% if item.operation == 'reanalysis' %}Переанализ{% elif item.operation == 'reevaluation' %}Переоценка{% elif item.operation == 'initial' %}Первичный анализ{% else %}Сохранённая оценка{% endif %}{% if item.previous_risk != None %} · Было {{ item.previous_risk }}/100{% endif %}</p>
+          {% if item.retained %}<p>Расчёт по доступным данным: {{ item.calculated_risk }}/100. Предыдущий риск сохранён.</p>{% endif %}
+          {% for hit in item.reasons %}<p>{{ hit.policy }} · {{ hit.risk }}/100{% if perms.identity.view_originals and hit.reason %} · {{ hit.reason }}{% endif %}</p>{% empty %}<p class="muted">Нет срабатываний политик в этой оценке.</p>{% endfor %}
+          {% if perms.identity.view_originals and item.legacy_findings %}{% include 'records/_evidence.html' with findings=item.legacy_findings dlp=True incident_evidence=True %}{% endif %}
+        </details>{% endfor %}
       </details>{% endif %}
+      {% if perms.identity.view_originals and grouped_trace %}<h2 class="section-divider">Диагностика обнаружения</h2>{% include 'policy_engine/_diagnostic_cards.html' with sections=grouped_trace %}{% endif %}
       <h2 class="section-divider">Сведения о письме</h2>
       {% include 'records/_incident_mail_context.html' %}
     </div>
