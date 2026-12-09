@@ -1,0 +1,27 @@
+<div data-group-editor{% if embedded %} data-group-embedded{% endif %} data-rules="{{ rules_json }}" data-llm-model="{{ llm_model }}"{% if threat %} data-threat="true"{% endif %}{% if embedded and not groups_enabled %} hidden{% endif %}>
+  <input type="hidden" name="groups" value="{{ initial_groups_json }}">
+  <noscript><p role="alert">Для редактора групп необходимо включить JavaScript.</p></noscript>
+  {% if group_error %}<p role="alert" class="errorlist">{{ group_error }}</p>{% endif %}
+  <div class="group-board-actions">
+    <p class="muted">{% if threat %}Контекст и нейросетевое решение. Совпадения слов не создают инцидент.{% else %}Объединяйте правила в группы. Категория срабатывает при обнаружении в любой группе.{% endif %}</p>
+    {% if not threat %}<button type="button" data-add-group>＋ Группа</button>{% endif %}
+    {% if not embedded %}<button class="primary" name="action" value="save" type="submit" disabled>Сохранить</button>{% endif %}
+  </div>
+  {% if has_direct_llm and not threat %}<p class="muted">Прямые правила LLM недоступны в обычных группах. Для арбитража используйте приоритетную группу.</p>{% endif %}
+  <p data-group-status role="status" class="group-status"></p>
+  <section class="group-board-card group-merge-panel" data-group-merge hidden></section>
+  <div data-groups></div>
+  {% if perms.identity.view_originals %}
+  <details class="group-trial ui-disclosure"{% if not embedded %} open{% endif %}>
+    <summary>Пробный прогон</summary>
+    {% if embedded %}<p class="muted">Используются сохранённые правила и текущие настройки групп. Если меняли правила, сначала сохраните категорию. Результат откроется в новой вкладке.</p>{% endif %}
+    <div class="ui-form-grid">
+      <label>Письмо из списка <select name="message"><option value="">Выберите письмо</option>{% for row in messages %}<option value="{{ row.pk }}"{% if row.pk == selected_message %} selected{% endif %}>{{ row.subject|default:'Без темы' }} · {{ row.pk }}</option>{% endfor %}</select></label>
+      <label>Идентификатор письма <input name="message_id" maxlength="36"></label>
+      <label>Или загрузите письмо <input name="mail" type="file" accept=".eml"></label>
+      <label class="group-trial-llm"><input name="allow_llm" type="checkbox"> Разрешить проверку подключённой LLM</label>
+    </div>
+    <button name="action" value="trial" type="submit" disabled{% if embedded %} formaction="{% url 'category-groups' category.pk %}" formtarget="_blank" formnovalidate{% endif %}>Проверить письмо</button>
+  </details>
+  {% endif %}
+</div>
