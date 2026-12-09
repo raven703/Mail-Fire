@@ -204,7 +204,8 @@ if [[ $NEEDS_MIGRATION -eq 1 ]]; then
     echo "Будет создана полная резервная копия целевой БД."
 fi
 if [[ $ASSUME_YES -eq 0 ]]; then
-    if ! IFS= read -r -p "Продолжить развёртывание? [y/N]: " ANSWER; then
+    # Readline handles editing UTF-8 input in interactive terminals.
+    if ! IFS= read -e -r -p "Продолжить развёртывание? [y/N]: " ANSWER; then
         echo "Развёртывание отменено: не получено подтверждение." >&2
         exit 1
     fi
