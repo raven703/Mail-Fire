@@ -404,7 +404,7 @@ def message_detail(request, message_id):
             except (ValueError, PermissionError) as exc:
                 training_form.add_error(None, str(exc))
             else:
-                return redirect(reverse("models-page") + "?tab=examples")
+                return redirect("messages-page")
     elif request.method == "POST":
         try:
             with transaction.atomic():
