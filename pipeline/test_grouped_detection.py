@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase
 
-from app.rule_groups import OFFICE_CATEGORY, validate_groups
+from app.rule_groups import OFFICE_CATEGORY, validate_groups, validate_threat_groups, threat_groups
 from pipeline.grouped_detection import analyze, priority_result
 
 
@@ -34,18 +34,45 @@ class GroupedDetectionTests(SimpleTestCase):
 
     @patch("pipeline.grouped_detection.ml_models", return_value={})
     @patch("pipeline.grouped_detection.local_prediction")
-    def test_large_table_uses_only_candidate_windows_and_keeps_exact_finding(self, predict, _):
-        predict.side_effect = lambda rule, *args: {"confidence": {"h": .2, "m": .9}[rule.id]}
+    def test_context_is_diagnostic_and_models_run_without_keyword(self, predict, _):
         exact = {"title": "Exact", "mode": "any", "rules": ["e"]}
         config = self.config(exact, self.group())
-        normal = analyze([("table", "table.xlsx", "normal row\n" * 1000)], config)
-        self.assertEqual(normal["trace"][1]["coverage"], "targeted")
-        self.assertEqual(normal["trace"][1]["windows"], [])
-        predict.assert_not_called()
-        hit = analyze([("table", "table.xlsx", "normal row\n" * 1000 + "marker")], config)
+        predict.return_value = {"confidence": .1}
+        negative = analyze([("body", "", "marker at a children's celebration")], config)
+        self.assertEqual(negative["findings"], [])
+        self.assertEqual(negative["trace"][0]["windows"][0]["state"], "diagnostic")
         self.assertEqual(predict.call_count, 2)
-        self.assertEqual(hit["findings"][0]["confirmation"], "detected")
-        self.assertEqual(hit["disputes"], [])
+        predict.return_value = {"confidence": .95}
+        positive = analyze([("body", "", "Synthetic benchmark content")], config)
+        self.assertTrue(positive["findings"])
+        self.assertEqual(predict.call_count, 4)
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction")
+    def test_keyword_does_not_cancel_llm_dispute(self, predict, _):
+        predict.side_effect = lambda rule, *args: {"confidence": {"h": .2, "m": .9}[rule.id]}
+        result = analyze([("body", "", "marker")], self.config(self.group()))
+        self.assertEqual(result["findings"], [])
+        self.assertEqual(len(result["disputes"]), 1)
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction")
+    def test_large_attachment_without_keyword_still_checked(self, predict, _):
+        predict.return_value = {"confidence": .1}
+        result = analyze([("table", "table.xlsx", "normal row\n" * 1000)], self.config(self.group()))
+        self.assertTrue(predict.called)
+        self.assertEqual(result["findings"], [])
+
+    def test_requires_active_neural_rule_and_configured_arbitrator(self):
+        rows = [{"id": "e", "kind": "keywords", "enabled": True}]
+        with self.assertRaises(ValueError):
+            validate_threat_groups(threat_groups({}, rows), rows, "")
+        rows += [{"id": "h", "kind": "horizon", "enabled": True},
+                 {"id": "m", "kind": "ml", "enabled": True}]
+        draft = threat_groups({"groups": [self.group()]}, rows, "connected")
+        self.assertEqual(validate_threat_groups(draft, rows, "connected")[1]["llm_model"], "connected")
+        with self.assertRaises(ValueError):
+            validate_threat_groups(draft, rows, "changed")
 
     @patch("pipeline.grouped_detection.ml_models", return_value={})
     @patch("pipeline.grouped_detection.local_prediction")
