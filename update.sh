@@ -23,6 +23,18 @@ ID = re.compile(r"sha256:[0-9a-f]{64}")
 REV = re.compile(r"[0-9a-f]{12}")
 FILES = {"manifest.json", "images.tar"}
 
+# Host-side release tools do not change the already built application images.
+# Keep runtime scripts such as scripts/native_resource_probe.sh out of this list.
+RELEASE_FILES = {
+    "VERSION", "AGENTS.md", "README.md", "build.sh", "deploy.sh", "clean-images.sh",
+    "prepare-update.sh", "update.sh", "export.sh", "export-deployment.sh",
+    "install.sh", "install-deployment.sh", "transfer-install",
+    "scripts/build_offline_images.py", "scripts/deployment_bundle.py",
+    "scripts/deployment_database.py", "scripts/apply_import_update.py",
+    "scripts/recover_offline_seed.py",
+}
+BUILD_PREFIX = "main-build-"
+
 def run(*args, **kwargs):
     return subprocess.run([str(x) for x in args], check=True, **kwargs)
 
@@ -39,7 +51,7 @@ def digest(path):
 def inspect(tag):
     return json.loads(capture("docker", "image", "inspect", tag))[0]
 
-def check_rows(rows):
+def check_rows(rows, *, complete=True):
     if not isinstance(rows, list):
         raise ValueError("Манифест должен содержать список прикладных образов")
     result = {}
@@ -55,7 +67,7 @@ def check_rows(rows):
             raise ValueError("Некорректный образ: " + str(tag))
         result[c] = {"component": c, "tag": tag, "id": row["id"]}
     missing = set(COMPONENTS) - result.keys()
-    if missing:
+    if complete and missing:
         raise ValueError("В манифесте отсутствуют образы " + ", ".join("mice-" + c for c in sorted(missing)))
     return result
 
@@ -178,18 +190,58 @@ def verify_saved(path, rows):
             raise ValueError(f"{tag}: манифест сборки ожидает {image_id}, в images.tar {observed}")
     return identities
 
-def prepare(output, build_revision=None):
-    rev = build_revision or capture("git", "rev-parse", "--short=12", "HEAD")
-    if not REV.fullmatch(rev):
-        raise ValueError("Неизвестная ревизия Git")
-    source = Path(".ml-performance/main-build-" + rev + "/images.json")
-    if not source.is_file():
-        raise ValueError(f"Нет манифеста сборки {source}. Выполните ./build.sh для текущей main.")
-    print(f"[1/5] Проверка образов сборки {rev}", flush=True)
-    rows = check_rows(json.loads(source.read_text()))
+def application_changes(*revisions):
+    names = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", *revisions, "--"])
+    return [name for name in os.fsdecode(names).split("\0") if name and name not in RELEASE_FILES
+            and not (name.startswith("docs/") and name.endswith(".md"))
+            and not re.fullmatch(r"scripts/test_[^/]+\.py", name)]
+
+def select_build():
+    history = capture("git", "rev-list", "--first-parent", "HEAD").splitlines()
+    head = history[0]
+    dirty = application_changes(head)
+    if dirty:
+        raise ValueError("Есть незакоммиченные изменения прикладных файлов: "
+                         + ", ".join(dirty[:5]) + ". Сначала синхронизируйте main и выполните ./build.sh.")
+
+    candidates = {path.parent.name[len(BUILD_PREFIX):]: path
+                  for path in Path(".ml-performance").glob(BUILD_PREFIX + "*/images.json")}
+    rejected = None
+    for revision in history:
+        short = revision[:12]
+        source = candidates.get(short)
+        if source is None:
+            continue
+        marker = source.with_name("source-revision.txt")
+        if not marker.is_file() or marker.read_text().strip() != revision:
+            raise ValueError(f"{source}: ревизия сборки не подтверждена файлом source-revision.txt.")
+        try:
+            rows = check_rows(json.loads(source.read_text()), complete=False)
+        except (ValueError, KeyError) as exc:
+            raise ValueError(f"{source}: {exc}") from exc
+        missing = set(COMPONENTS) - rows.keys()
+        if missing:
+            print(f"Пропущена неполная сборка {short}. Отсутствуют " + ", ".join(sorted(missing)), flush=True)
+            continue
+        changed = application_changes(revision, head)
+        if changed:
+            if rejected is None:
+                rejected = (short, changed)
+            continue
+        return short, rows
+    if rejected:
+        short, changed = rejected
+        raise ValueError(f"Сборка {short} устарела. Изменились прикладные файлы: "
+                         + ", ".join(changed[:5]) + ". Выполните ./build.sh.")
+    raise ValueError("Полная сборка в истории текущей ветки не найдена. Выполните ./build.sh.")
+
+def prepare(output):
+    rev, rows = select_build()
+    version = capture("git", "show", rev + ":VERSION")
+    print(f"Выбрана сборка MICE {version} · ревизия {rev}", flush=True)
+    print("[1/5] Проверка образов", flush=True)
     for row in rows.values():
         verify_image(row)
-    version = capture("git", "show", rev + ":VERSION")
     dest = Path(output or ("MICE-update-" + version + ".tar.gz")).resolve()
     if dest.exists():
         raise ValueError("Архив уже существует: " + str(dest))
@@ -458,13 +510,10 @@ def main():
     parser.add_argument("archive", nargs="?")
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--output")
-    parser.add_argument("--build-revision", help="12-символьная ревизия готовой сборки для --prepare")
     parser.add_argument("--yes", action="store_true")
     args = parser.parse_args()
     if args.prepare:
-        prepare(args.output, args.build_revision)
-    elif args.build_revision:
-        parser.error("--build-revision используется только с --prepare")
+        prepare(args.output)
     elif args.archive:
         apply(Path(args.archive).resolve(), args.yes)
     else:

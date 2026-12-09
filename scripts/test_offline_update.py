@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 import tarfile
 import tempfile
@@ -85,14 +86,60 @@ class OfflineUpdateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "mice-runtime.*файл .* отсутствует"):
                 self.updater["verify_saved"](path, classic_rows)
 
+    def test_selects_latest_complete_compatible_commit_and_rejects_application_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path.cwd()
+            os.chdir(tmp)
+            self.addCleanup(os.chdir, previous)
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], text=True).strip()
+
+            def commit(path, contents):
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+                Path(path).write_text(contents)
+                git("add", path)
+                git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "commit", "-qm", path)
+                return git("rev-parse", "HEAD")
+
+            def manifest(revision, rows):
+                path = Path(".ml-performance") / ("main-build-" + revision[:12])
+                path.mkdir(parents=True)
+                (path / "images.json").write_bytes(encode(list(rows)))
+                (path / "source-revision.txt").write_text(revision + "\n")
+
+            git("init", "-q")
+            initial = commit("app/feature.py", "original")
+            complete = commit("update.sh", "first")
+            latest = commit("prepare-update.sh", "second")
+            manifest(initial, self.rows.values())
+            manifest(complete, self.rows.values())
+            manifest(latest, [self.rows["nginx"]])
+            # File timestamps can disagree with the order of Git commits.
+            os.utime(f".ml-performance/main-build-{initial[:12]}/images.json", (2_000_000_000,) * 2)
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                revision, rows = self.updater["select_build"]()
+            self.assertEqual(revision, complete[:12])
+            self.assertEqual(set(rows), set(self.rows))
+            self.assertIn(f"Пропущена неполная сборка {latest[:12]}", output.getvalue())
+
+            Path("app/feature.py").write_text("unsaved change")
+            with self.assertRaisesRegex(ValueError, "незакоммиченные.*app/feature.py"):
+                self.updater["select_build"]()
+
+            commit("app/feature.py", "new implementation")
+            with contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(ValueError, "устарела.*app/feature.py.*build.sh"):
+                    self.updater["select_build"]()
+
+            os.chdir(previous)
+
     def test_prepare_and_apply_containerd_archive_to_classic_store(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as output:
             previous = Path.cwd()
             os.chdir(tmp)
             self.addCleanup(os.chdir, previous)
-            source = Path(f".ml-performance/main-build-{REVISION}/images.json")
-            source.parent.mkdir(parents=True)
-            source.write_bytes(encode(list(self.rows.values())))
             by_tag = {row["tag"]: row for row in self.rows.values()}
             loaded = False
             calls = []
@@ -137,13 +184,15 @@ class OfflineUpdateTests(unittest.TestCase):
                 return json.loads(Path(base[base.index("-f") + 1]).read_text())
 
             with patch.dict(self.updater, inspect=inspect, capture=capture, run=run, resolved=resolved,
+                            select_build=lambda: (REVISION, self.rows),
                             database_identity=lambda *_: ("target-container", "target-db"),
                             check_migration_direction=lambda *_: None, health=lambda *_: None):
-                self.updater["prepare"](None, REVISION)
+                self.updater["prepare"](None)
                 archive = Path("MICE-update-2026.12.09.4.tar.gz")
                 self.assertTrue(archive.is_file())
-                self.assertEqual([line[:5] for line in output.getvalue().splitlines()[:5]],
-                                 [f"[{i}/5]" for i in range(1, 6)])
+                lines = output.getvalue().splitlines()
+                self.assertIn(f"2026.12.09.4 · ревизия {REVISION}", lines[0])
+                self.assertEqual([line[:5] for line in lines[1:6]], [f"[{i}/5]" for i in range(1, 6)])
                 loaded = True  # Simulate the classic store already containing the same tags.
                 self.updater["apply"](archive, yes=True)
 
