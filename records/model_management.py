@@ -285,7 +285,11 @@ def queue_training(actor, values):
 
 
 class ReviewExampleForm(LabelForm):
-    pass
+    def clean_labels(self):
+        labels = super().clean_labels()
+        if Category.objects.filter(active=True, pk__in=labels).count() != len(labels):
+            raise forms.ValidationError("Выберите действующие категории.")
+        return labels
 
 
 @transaction.atomic
@@ -294,7 +298,11 @@ def review_example(actor, identifier, values):
         raise PermissionError("Недостаточно прав")
     row = get_object_or_404(TrainingExample.objects.select_for_update(), pk=identifier, dataset__isnull=True)
     before = {"labels": row.labels, "approved": row.approved}
-    row.labels = values["labels"]
+    labels = sorted(set(values["labels"]))
+    if (not 1 <= len(labels) <= 20 or ("NORMAL" in labels and len(labels) != 1)
+            or Category.objects.filter(active=True, pk__in=labels).count() != len(labels)):
+        raise ValueError("Выберите действующие категории.")
+    row.labels = labels
     row.approved = values["approved"]
     row.reviewed_by_ref_id = actor.pk if row.approved else None
     row.save(update_fields=["labels", "approved", "reviewed_by_ref"])
@@ -330,7 +338,7 @@ def approve_examples(actor, identifiers):
 def example_filters(request):
     return {"category": request.GET.get("category", "")[:64],
             "source": request.GET.get("source", "")[:80],
-            "approval": request.GET.get("approval", "")}
+            "approval": request.GET.get("approval", "")[:16]}
 
 
 def examples_url(request, *, page=True):
@@ -377,8 +385,12 @@ def models(request):
                 review_row = get_object_or_404(TrainingExample, pk=request.POST.get("example_id"), dataset__isnull=True)
                 review_form = ReviewExampleForm(request.POST, initial={"labels": review_row.labels})
                 if review_form.is_valid():
-                    review_example(request.user, review_row.pk, review_form.cleaned_data)
-                    return redirect(examples_url(request))
+                    try:
+                        review_example(request.user, review_row.pk, review_form.cleaned_data)
+                    except ValueError as exc:
+                        review_form.add_error(None, str(exc))
+                    else:
+                        return redirect(examples_url(request))
         elif action == "example":
             if not can_label:
                 return HttpResponseForbidden("Требуется доступ к обучающим примерам")
@@ -425,7 +437,7 @@ def models(request):
                 if denied is not None:
                     return denied
                 remove_example(request.user, request.POST.get("example_id"))
-                return tab_redirect("examples")
+                return redirect(examples_url(request))
             elif action in {"publish", "rollback", "deactivate", "delete"}:
                 try:
                     model_action(request.user, request.POST.get("model_id"), action)
