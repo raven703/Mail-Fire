@@ -136,7 +136,7 @@ def parse(raw):
             if (cat['id'] == OFFICE_CATEGORY and isinstance(groups, list)
                     and any(isinstance(group, dict) and 'role' in group for group in groups)):
                 # Endpoint settings and secrets are deliberately excluded from this package.
-                validate_threat_groups(groups, category_rules, model=None)
+                validate_threat_groups(groups, category_rules)
             else:
                 validate_groups(groups, {r['id'] for r in category_rules})
         elif cat['match_mode'] == 'priority':

@@ -345,19 +345,19 @@ def approve_examples(actor, identifiers, *, approved=True):
                 .only("pk", "approved", "labels").order_by("pk"))
     if len(rows) != len(ids):
         raise ValueError("Выбранные примеры недоступны. Примеры из датасетов проверяются в разделе наборов данных.")
-    if approved:
+    changed = [row for row in rows if row.approved != approved]
+    if approved and changed:
         valid = set(Category.objects.filter(active=True).values_list("pk", flat=True))
-        for row in rows:
+        for row in changed:
             labels = row.labels
             if not (isinstance(labels, list) and 1 <= len(labels) <= 20 and
                     all(isinstance(label, str) and label in valid for label in labels) and
                     ("NORMAL" not in labels or len(labels) == 1)):
                 raise ValueError("В выбранных примерах есть недоступные или некорректные метки. Исправьте разметку.")
-    changed = [row.pk for row in rows if row.approved != approved]
-    TrainingExample.objects.filter(pk__in=changed).update(
+    TrainingExample.objects.filter(pk__in=[row.pk for row in changed]).update(
         approved=approved, reviewed_by_ref_id=actor.pk if approved else None)
-    Audit.objects.bulk_create([Audit(actor=actor.pk, action="ml_example_review", target=key,
-                                    details={"approved": approved, "bulk": True}) for key in changed])
+    Audit.objects.bulk_create([Audit(actor=actor.pk, action="ml_example_review", target=row.pk,
+                                    details={"approved": approved, "bulk": True}) for row in changed])
     return len(changed)
 
 

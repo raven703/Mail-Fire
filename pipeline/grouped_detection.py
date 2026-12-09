@@ -618,11 +618,6 @@ def adjudicate(job):
                 result["findings"].extend(dispute["hits"])
             if state != "disputed":
                 continue
-        if category["id"] == OFFICE_CATEGORY and group.get("llm_model") and group["llm_model"] != options.get("model"):
-            result["trace"][a]["coverage"] = "incomplete"
-            observation["state"] = "review"
-            observation["llm"] = {"status": "unavailable"}
-            continue
         if arbitration_count >= MAX_DISPUTES or deadline - monotonic() < 2 or not current_matches(options):
             result["trace"][a]["coverage"] = "incomplete"
             observation["state"] = "review"

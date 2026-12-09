@@ -56,7 +56,7 @@ def grouped(bucket):
     return bucket["category"]["id"] == OFFICE_CATEGORY or bool(bucket["category"].get("combination", {}).get("groups"))
 
 
-def threat_groups(combination, rules, model=""):
+def threat_groups(combination, rules):
     """Project legacy groups onto the two fixed stages without modifying the DB."""
     groups = combination.get("groups", [])
     context = [r["id"] for r in rules if r["kind"] in CONTEXT_KINDS]
@@ -84,7 +84,7 @@ def threat_groups(combination, rules, model=""):
     return [{"title": "Подготовка контекста", "role": "context", "mode": "any", "rules": context}, detection]
 
 
-def validate_threat_groups(value, rules, model):
+def validate_threat_groups(value, rules):
     if not isinstance(value, list) or len(value) != 2 or not all(isinstance(g, dict) for g in value):
         raise ValueError("Необходимы два этапа анализа.")
     if [g.get("role") for g in value] != ["context", "neural"]:
@@ -103,10 +103,12 @@ def validate_threat_groups(value, rules, model):
         raise ValueError("Добавьте хотя бы одно включённое нейросетевое правило.")
     if any(r["kind"] not in CONTEXT_KINDS | NEURAL_KINDS and r.get("enabled", True) for r in rules):
         raise ValueError("Отключите правила, не поддерживаемые двухэтапным анализом.")
-    if context.get("mode") != "any" or neural.get("mode") not in {"any", "priority"}:
+    if context.get("mode") != "any" or neural.get("mode") not in ("any", "priority"):
         raise ValueError("Допустимы OR и приоритетное обнаружение.")
     if neural["mode"] == "priority":
-        if active != {neural.get("leader"), neural.get("supporter")} or len(active) != 2:
+        leader, supporter = neural.get("leader"), neural.get("supporter")
+        if (len(active) != 2 or not isinstance(leader, str) or not isinstance(supporter, str)
+                or active != {leader, supporter}):
             raise ValueError("Выберите два включённых детектора: ведущий и подтверждающий.")
         # Arbitration is automatic if an allowed LLM is available, otherwise skipped.
         neural = {**neural, "llm": True, "strong_action": "review", "llm_model": "",

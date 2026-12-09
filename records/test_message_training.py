@@ -178,22 +178,39 @@ class MessageTrainingTests(TestCase):
         self.assertTrue(Audit.objects.filter(action="ml_example_review", target=row.pk).exists())
         self.assertEqual(self.client.get(url).context["example_counts"]["total"], 0)
 
-    def test_approved_example_is_selectable_and_can_be_excluded_in_bulk(self):
+    def test_mixed_selection_admits_and_excludes_without_revalidating_unchanged_examples(self):
         self.submit()
-        row = TrainingExample.objects.get()
+        approved = TrainingExample.objects.get()
+        approved.labels = ["archived-label"]
+        approved.save(update_fields=["labels"])
+        pending = TrainingExample.objects.create(text="Synthetic pending content", group_sha="c" * 64,
+            labels=[self.category.pk], source="manual", approved=False)
         url = reverse("models-page") + "?tab=examples"
         response = self.client.get(url)
         self.assertTrue(response.context["selectable_examples"])
-        self.assertContains(response, 'name="example_ids" value="' + row.pk + '"')
+        for row, state in ((approved, "approved"), (pending, "pending")):
+            self.assertContains(response, f'name="example_ids" value="{row.pk}" data-example-state="{state}"')
         self.assertContains(response, "Исключить из обучения")
-        response = self.client.post(url, {"action": "unapprove_examples", "example_ids": [row.pk]})
+
+        selection = [approved.pk, pending.pk]
+        response = self.client.post(url, {"action": "approve_examples", "example_ids": selection})
         self.assertEqual(response.status_code, 302)
-        row.refresh_from_db()
-        self.assertFalse(row.approved)
-        self.assertIsNone(row.reviewed_by_ref_id)
-        self.assertTrue(Audit.objects.filter(action="ml_example_review", target=row.pk,
-            details={"approved": False, "bulk": True}).exists())
-        self.assertEqual(row.labels, [self.category.pk])
+        pending.refresh_from_db()
+        self.assertTrue(pending.approved)
+        self.assertTrue(Audit.objects.filter(action="ml_example_review", target=pending.pk,
+            details={"approved": True, "bulk": True}).exists())
+        self.assertFalse(Audit.objects.filter(action="ml_example_review", target=approved.pk,
+            details={"approved": True, "bulk": True}).exists())
+
+        response = self.client.post(url, {"action": "unapprove_examples", "example_ids": selection})
+        self.assertEqual(response.status_code, 302)
+        for row, labels in ((approved, ["archived-label"]), (pending, [self.category.pk])):
+            row.refresh_from_db()
+            self.assertFalse(row.approved)
+            self.assertIsNone(row.reviewed_by_ref_id)
+            self.assertEqual(row.labels, labels)
+            self.assertTrue(Audit.objects.filter(action="ml_example_review", target=row.pk,
+                details={"approved": False, "bulk": True}).exists())
 
     def test_edit_existing_example_and_unapprove(self):
         self.submit()
