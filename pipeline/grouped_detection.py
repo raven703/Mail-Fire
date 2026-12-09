@@ -20,6 +20,9 @@ OFFICE_EXTENSIONS = {".xls", ".xlsx", ".xlsm", ".csv", ".doc", ".docx", ".odt"}
 MAX_TEXT = 250_000
 MAX_WINDOWS = 24
 MAX_DISPUTES = 8
+OFFICE_MIN_CHARS = 4000
+OFFICE_FALLBACK_WINDOWS = 2
+OCR_MIN_CONFIDENCE = .60
 EXACT = {"keywords", "regex", "reference"}
 
 
@@ -92,6 +95,45 @@ def local_prediction(rule, text, category, models, settings):
     return None
 
 
+def filter_ocr_text(text, details):
+    """Mask unreliable OCR blocks without changing offsets or native PDF text."""
+    from app.ocr_evidence import pages
+    records = pages(details or {})
+    if not records:
+        return text, None
+    cursor = 0
+    pieces = list(text)
+    skipped = accepted = 0
+    for page in records:
+        blocks = [b for b in (page.get("blocks") or []) if isinstance(b, dict) and
+                  isinstance(b.get("text"), str) and b["text"].strip()]
+        if not blocks:
+            continue
+        separator = " " if (page.get("engine") or page.get("backend")) == "tesseract" else "\n"
+        # Locate whole OCR page before masking individual blocks; never search
+        # and remove a single matching phrase from native text.
+        page_text = separator.join(b["text"] for b in blocks)
+        start = text.find(page_text, cursor)
+        if start < 0:
+            # Extraction may have normalized the combined document. Do not send
+            # text with an unverified OCR/native boundary to the threat models.
+            return "", {"reason": "ocr_alignment_unknown", "skipped": skipped + len(blocks), "accepted": 0}
+        offset = start
+        for block in blocks:
+            value = block["text"]
+            confidence = block.get("confidence")
+            if type(confidence) not in (int, float) or not OCR_MIN_CONFIDENCE <= confidence <= 1:
+                pieces[offset:offset + len(value)] = " " * len(value)
+                skipped += 1
+            else:
+                accepted += 1
+            offset += len(value) + len(separator)
+        cursor = start + len(page_text)
+    filtered = "".join(pieces)
+    return filtered, {"reason": "ocr_low_confidence" if skipped else "ocr_empty" if not filtered.strip() else "",
+                      "skipped": skipped, "accepted": accepted}
+
+
 def analyze(parts, config, references=()):
     from app.evidence import map_finding, normalization_safe_regex, normalized_variant
     from app.text_match import CompiledRuleSet, PreparedDocument, excluded
@@ -104,22 +146,37 @@ def analyze(parts, config, references=()):
     compiled = CompiledRuleSet()
     window_budget = MAX_WINDOWS
     threat_budget = MAX_WINDOWS
-    for identifier, filename, original in parts:
-        if not original.strip():
-            continue
+    for identifier, filename, original in sorted(parts, key=lambda p: {"subject": 0, "body": 1}.get(p[0], 2)):
         text = original[:MAX_TEXT]
-        prepared = PreparedDocument(text)
         normalizer = settings.get("normalizer", {})
-        variant = normalized_variant(text, normalizer.get("sensitivity", "medium")) if (
-            normalizer.get("enabled") and flags.get("normalizer", True)) else None
-        variant_prepared = PreparedDocument(variant[0]) if variant else None
         local_refs = [{**hit, "reference_id": hit.get("reference_id", hit.get("rule_id"))} for hit in references
                       if hit.get("document_id") == identifier and hit.get("source") in {"fingerprint", "custom-reference"}]
         for bucket in buckets:
+            text = original[:MAX_TEXT]
             category = SimpleNamespace(**bucket["category"])
             rules = {row["id"]: SimpleNamespace(**row) for row in bucket["rules"]}
             threat = category.id == OFFICE_CATEGORY
             groups = threat_groups(category.combination, bucket["rules"]) if threat else category.combination["groups"]
+            ocr = None
+            if threat:
+                # Match OCR against the full extracted text before applying the
+                # normal input cap; preserve native text and original offsets.
+                filtered, ocr = filter_ocr_text(original, config.get("attachment_ocr", {}).get(identifier, {}))
+                text = filtered[:MAX_TEXT]
+                if not text.strip():
+                    if ocr:
+                        trace.append({"category": category.id, "group": "Нейросетевое обнаружение", "role": "neural",
+                            "document_id": identifier, "document": filename or "Письмо",
+                            "coverage": "incomplete" if ocr["reason"] != "ocr_empty" else "targeted",
+                            "ocr": ocr, "chars": len(original), "windows": [],
+                            "windows_total": 0, "windows_selected": 0})
+                    continue
+            elif not text.strip():
+                continue
+            prepared = PreparedDocument(text)
+            variant = normalized_variant(text, normalizer.get("sensitivity", "medium")) if (
+                normalizer.get("enabled") and flags.get("normalizer", True)) else None
+            variant_prepared = PreparedDocument(variant[0]) if variant else None
             exact, exact_times = {}, {}
             for rule in rules.values():
                 if rule.kind not in EXACT or (threat and rule.kind not in {"keywords", "regex"}) or not flags.get(rule.kind, True):
@@ -133,14 +190,23 @@ def analyze(parts, config, references=()):
                             hits.append(mapped)
                 exact[rule.id] = hits
                 exact_times[rule.id] = round((monotonic() - tick) * 1000, 2)
-            office = category.id == OFFICE_CATEGORY and len(text) > 4000 and PurePath(filename.lower()).suffix in OFFICE_EXTENSIONS
+            office = category.id == OFFICE_CATEGORY and len(text) > OFFICE_MIN_CHARS and PurePath(filename.lower()).suffix in OFFICE_EXTENSIONS
             candidates = dict(chunks(text))
+            candidates = {start: fragment for start, fragment in candidates.items() if fragment.strip()}
+            total_windows = len(candidates)
             if threat:
-                # A keyword hit only changes the order of the normal overlapping windows.
-                # No hit must never prevent a neural check.
                 hits = [hit for rows in exact.values() for hit in rows]
-                candidates = dict(sorted(candidates.items(), key=lambda item: not any(
-                    hit["start"] < item[0] + len(item[1]) and hit["end"] > item[0] for hit in hits)))
+                marked = {start: fragment for start, fragment in candidates.items() if any(
+                    hit["start"] < start + len(fragment) and hit["end"] > start for hit in hits)}
+                if office and total_windows > OFFICE_FALLBACK_WINDOWS:
+                    if marked:
+                        candidates = marked
+                    else:
+                        # Two deterministic sample windows, even without keywords.
+                        starts = list(candidates)
+                        candidates = {start: candidates[start] for start in (starts[0], starts[-1])}
+                else:
+                    candidates = {**marked, **candidates}
             predictions, prediction_times = {}, {}
             for group in groups:
                 members = [rules[key] for key in group["rules"] if key in rules]
@@ -159,12 +225,16 @@ def analyze(parts, config, references=()):
                 budget = threat_budget if threat else window_budget
                 exact_only = all(rule.kind in EXACT for rule in members)
                 spans = [(0, text)] if exact_only else list(candidates.items())
-                coverage = "incomplete" if len(original) > len(text) or not exact_only and len(spans) > budget else "full"
+                coverage = "incomplete" if len(original) > MAX_TEXT or (not exact_only and len(spans) > budget) or (ocr and ocr["reason"] not in {"", "ocr_empty"}) else (
+                    "targeted" if office and not exact_only and len(spans) < total_windows else "full")
                 step = {"category": category.id, "category_name": category.name, "group": group["title"],
                         "document_id": identifier, "document": filename or ("Тема" if identifier == "subject" else "Тело письма"),
                         "coverage": coverage, "chars": len(original), "windows": [],
                         "role": group.get("role") or ("exact" if exact_only else "neural"), "mode": group["mode"],
-                        "windows_total": len(spans), "windows_selected": min(len(spans), budget) if not exact_only else len(spans)}
+                        "windows_total": len(spans) if exact_only else total_windows,
+                        "windows_selected": min(len(spans), budget) if not exact_only else len(spans)}
+                if ocr:
+                    step["ocr"] = ocr
                 trace.append(step)
                 selected_spans = spans if exact_only else spans[:budget]
                 if not exact_only:
@@ -355,7 +425,12 @@ def read_inputs(job):
     message = Message.objects.select_related("content").get(pk=job.payload["message_id"])
     if not same_generation(message, source):
         return None
-    return [("subject", "", message.subject), *documents(source, message.pk)], source.analysis["configuration_snapshot"], source.analysis["findings"]
+    from records.models import Attachment
+    from app.ocr_evidence import pages
+    config = source.analysis["configuration_snapshot"]
+    ocr = {row.pk: {"ocr": pages(row.details)} for row in
+           Attachment.objects.filter(message_id=message.pk).only("id", "details") if pages(row.details)}
+    return [("subject", "", message.subject), *documents(source, message.pk)], {**config, "attachment_ocr": ocr}, source.analysis["findings"]
 
 
 def run(job):
@@ -401,6 +476,8 @@ def adjudicate(job):
         return
     parts, config, _ = inputs
     texts = {identifier: text for identifier, _, text in parts}
+    threat_texts = {identifier: filter_ocr_text(text, config.get("attachment_ocr", {}).get(identifier, {}))[0]
+                    for identifier, text in texts.items()}
     subject, body = texts.get("subject", ""), texts.get("body", "")
     options = configuration()
     buckets = {b["category"]["id"]: b for b in config["groups"] if grouped(b)}
@@ -431,7 +508,7 @@ def adjudicate(job):
             finish(job.pk, job.token, {"superseded": True})
             return
         identifier = str(index)
-        text = texts[dispute["document_id"]]
+        text = (threat_texts if category["id"] == OFFICE_CATEGORY else texts)[dispute["document_id"]]
         context = text[max(0, dispute["start"]-200):dispute["end"]+200]
         limit = options["max_chars"]
         payload = subject[:limit // 8] + "\n" + context[:limit // 2] + "\n" + body
