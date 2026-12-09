@@ -9,7 +9,7 @@ from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 
-from app.rule_groups import validate_groups
+from app.rule_groups import OFFICE_CATEGORY, threat_groups, validate_groups, validate_threat_groups
 from pipeline.evidence import configuration
 from pipeline.models import WorkItem
 from pipeline.services import enqueue, finish, locked_current
@@ -94,7 +94,13 @@ def group_editor(request, category_id):
         return HttpResponseForbidden("Недостаточно прав")
     category = get_object_or_404(Category, pk=category_id, mode__in=("custom", "rules", "ml"))
     rules = list(CategoryRule.objects.filter(category=category).order_by("priority", "pk"))
-    allowed = {rule.pk for rule in rules if rule.kind != "llm"}
+    threat = category.pk == OFFICE_CATEGORY
+    from pipeline.llm_control import configuration, configured
+    options = configuration()
+    model = options["model"] if configured(options) else ""
+    rows = [{"id": r.pk, "title": r.title or r.kind, "kind": r.kind, "enabled": r.enabled}
+            for r in rules]
+    allowed = {rule.pk for rule in rules if threat or rule.kind != "llm"}
     initial = category.combination.get("groups")
     if initial is None:
         group = {"title": "Правила категории", "mode": category.match_mode,
@@ -102,11 +108,13 @@ def group_editor(request, category_id):
         if category.match_mode == "priority":
             group.update(category.combination, strong_action="incident", llm=False, llm_threshold=.75)
         initial = [group]
+    if threat:
+        initial = threat_groups(category.combination, rows, model)
     error = ""
     if request.method == "POST":
         try:
             submitted = json.loads(request.POST.get("groups", ""))
-            groups = validate_groups(submitted, allowed)
+            groups = validate_threat_groups(submitted, rows, model) if threat else validate_groups(submitted, allowed)
             initial = groups
             enabled = {r.pk for r in rules if r.enabled}
             if enabled - {identifier for group in groups for identifier in group["rules"]}:
@@ -122,11 +130,12 @@ def group_editor(request, category_id):
                 category.combination = {"groups": groups}
                 category.save(update_fields=["match_mode", "combination"])
                 Audit.objects.create(actor=request.user.pk, action="category_groups_update", target=category.pk)
-            return redirect("category-groups", category_id=category.pk)
+            return redirect("categories-page")
         except (ValueError, KeyError) as exc:
             error = str(exc)
     return render(request, "policy_engine/group_editor.html", {
         "category": category, "initial_groups": initial, "error": error,
+        "threat": threat, "llm_models": [model] if model else [],
         "rules": [{"id": r.pk, "title": r.title or r.kind, "kind": r.kind, "enabled": r.enabled}
                   for r in rules if r.pk in allowed],
         "messages": Message.objects.filter(status__in=("ANALYZED", "PARTIAL")).only("id", "subject").order_by("-created_at")[:50]
