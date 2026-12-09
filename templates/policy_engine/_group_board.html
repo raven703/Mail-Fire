@@ -1,4 +1,4 @@
-<div data-group-editor{% if embedded %} data-group-embedded{% endif %} data-rules="{{ rules_json }}" data-llm-model="{{ llm_model }}"{% if threat %} data-threat="true"{% endif %}{% if embedded and not groups_enabled %} hidden{% endif %}>
+<div data-group-editor{% if embedded %} data-group-embedded{% if form.is_bound %} data-group-draft-unsaved{% endif %}{% endif %} data-rules="{{ rules_json }}" data-llm-model="{{ llm_model }}"{% if threat %} data-threat="true"{% endif %}{% if embedded and not groups_enabled %} hidden{% endif %}>
   <input type="hidden" name="groups" value="{{ initial_groups_json }}">
   <noscript><p role="alert">Для редактора групп необходимо включить JavaScript.</p></noscript>
   {% if group_error %}<p role="alert" class="errorlist">{{ group_error }}</p>{% endif %}
@@ -14,7 +14,7 @@
   {% if perms.identity.view_originals %}
   <details class="group-trial ui-disclosure"{% if not embedded %} open{% endif %}>
     <summary>Пробный прогон</summary>
-    {% if embedded %}<p class="muted">Используются сохранённые правила и текущие настройки групп. Если меняли правила, сначала сохраните категорию. Результат откроется в новой вкладке.</p>{% endif %}
+    {% if embedded %}<p class="muted">Используются сохранённая категория и правила, а также текущие настройки групп. Если меняли основные настройки или правила, сначала сохраните категорию. Результат откроется в новой вкладке.</p>{% endif %}
     <div class="ui-form-grid">
       <label>Письмо из списка <select name="message"><option value="">Выберите письмо</option>{% for row in messages %}<option value="{{ row.pk }}"{% if row.pk == selected_message %} selected{% endif %}>{{ row.subject|default:'Без темы' }} · {{ row.pk }}</option>{% endfor %}</select></label>
       <label>Идентификатор письма <input name="message_id" maxlength="36"></label>
