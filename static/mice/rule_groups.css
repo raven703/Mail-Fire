@@ -182,3 +182,12 @@
 .group-settings-grid[hidden] {
   display: none;
 }
+
+.threat-board {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.group-stage-icon { color: var(--accent); font-size: 1.25rem; }
+.group-rule-kind { display: block; color: var(--muted); }
+@media (max-width: 720px) {
+  .threat-board { grid-template-columns: 1fr; }
+}
