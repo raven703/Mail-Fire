@@ -23,9 +23,9 @@
         {% if baseline %}<div><dt>Сохранённый риск всего письма</dt><dd>{{ baseline.risk }}/100</dd><small>Не обязательно совпадает с риском выбранной категории</small></div>{% endif %}
         <div><dt>Риск по пробному прогону</dt><dd>{{ output.decision.risk }}/100</dd>{% if output.decision.review %}<small>Предварительный результат</small>{% endif %}</div>
         <div><dt>Время с запуска</dt><dd>{% if output.elapsed_ms != None %}{% widthratio output.elapsed_ms 1000 1 %} с{% else %}—{% endif %}</dd><small>Включая очередь</small></div>
-        <div><dt>Покрытие</dt><dd>{% if output.decision.review %}Неполное / спорное{% elif output.decision.complete %}Полное{% else %}Не указано{% endif %}</dd></div>
+        <div><dt>Покрытие</dt><dd>{% if output.decision.limited %}Выборочное{% elif output.decision.review %}Неполное / спорное{% elif output.decision.complete %}Полное{% else %}Не указано{% endif %}</dd></div>
       </dl>
-      {% if output.decision.incident %}<p role="status"><span class="badge HIGH">Политика сработала</span> По результату выбранной категории был бы зарегистрирован инцидент.</p>{% elif output.decision.review %}<p role="status"><span class="badge MEDIUM">Требуется проверка</span> Нет окончательного отрицательного решения.</p>{% else %}<p role="status"><span class="badge LOW">Нет срабатываний политик</span></p>{% endif %}
+      {% if output.decision.incident %}<p role="status"><span class="badge HIGH">Политика сработала</span> По результату выбранной категории был бы зарегистрирован инцидент.</p>{% elif output.decision.review %}<p role="status"><span class="badge MEDIUM">Требуется проверка</span> Нет окончательного отрицательного решения.{% if output.decision.limited %} Большие документы или OCR проверены выборочно.{% endif %}</p>{% else %}<p role="status"><span class="badge LOW">Нет срабатываний политик</span></p>{% endif %}
       {% if output.decision.incident and output.decision.review %}<p role="status">Некоторые проверки не завершены; требуется ручная проверка.</p>{% endif %}
     </section>
     <details class="dlp-disclosure diagnostic-card">
