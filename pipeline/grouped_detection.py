@@ -158,6 +158,11 @@ def analyze(parts, config, references=()):
                             "coverage": "incomplete", "chars": len(original), "windows": [{"state": "review"}]})
                     continue
                 context_only = threat and group.get("role") == "context"
+                if threat and group["mode"] == "priority" and (
+                        len(members) != 2 or {r.id for r in members} != {group.get("leader"), group.get("supporter")}):
+                    trace.append({"category": category.id, "group": group["title"], "document_id": identifier,
+                        "document": filename or "Письмо", "coverage": "incomplete", "windows": [{"state": "review"}]})
+                    continue
                 budget = threat_budget if threat else window_budget
                 exact_only = all(rule.kind in EXACT for rule in members)
                 spans = [(0, text)] if exact_only else list(candidates.items())
@@ -209,7 +214,7 @@ def analyze(parts, config, references=()):
                         state = "detected" if exact_only else "confirmed"
                     else:
                         state = "incomplete" if len(scores) != len(members) else "negative"
-                    if state == "incomplete" or len(scores) + len(direct) != len(members):
+                    if (state == "incomplete" and not direct) or len(scores) + len(direct) != len(members):
                         step["coverage"] = "incomplete"
                     observed = (next(iter(hit for key in matched for hit in evidence.get(key, [])), None)
                                 if exact_only else None)
