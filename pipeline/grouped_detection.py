@@ -8,7 +8,7 @@ from django.db import transaction
 
 from app.categories import _hits, _make_finding
 from app.horizon import analyze_document, chunks, score_pairs
-from app.rule_groups import OFFICE_CATEGORY, grouped
+from app.rule_groups import OFFICE_CATEGORY, NEURAL_KINDS, grouped, threat_groups
 from pipeline.inference import enabled
 from pipeline.llm_detection import same_generation
 from pipeline.semantic_detection import documents
@@ -101,6 +101,7 @@ def analyze(parts, config, references=()):
     flags = settings.get("detectors", {})
     compiled = CompiledRuleSet()
     window_budget = MAX_WINDOWS
+    threat_budget = MAX_WINDOWS
     for identifier, filename, original in parts:
         if not original.strip():
             continue
@@ -115,6 +116,8 @@ def analyze(parts, config, references=()):
         for bucket in buckets:
             category = SimpleNamespace(**bucket["category"])
             rules = {row["id"]: SimpleNamespace(**row) for row in bucket["rules"]}
+            threat = category.id == OFFICE_CATEGORY
+            groups = threat_groups(category.combination, bucket["rules"]) if threat else category.combination["groups"]
             exact = {}
             for rule in rules.values():
                 if rule.kind not in EXACT or not flags.get(rule.kind, True):
@@ -128,7 +131,7 @@ def analyze(parts, config, references=()):
                 exact[rule.id] = hits
             office = category.id == OFFICE_CATEGORY and len(text) > 4000 and PurePath(filename.lower()).suffix in OFFICE_EXTENSIONS
             candidates = {}
-            if office:
+            if office and not threat:
                 for hit in (item for rows in exact.values() for item in rows):
                     if hit["end"] > hit["start"]:
                         start = max(0, hit["start"] - 200)
@@ -139,22 +142,39 @@ def analyze(parts, config, references=()):
                         candidates[start] = text[start:line if line > hit["end"] else end]
             else:
                 candidates = dict(chunks(text))
+            if threat:
+                # A keyword hit only changes the order of the normal overlapping windows.
+                # No hit must never prevent a neural check.
+                hits = [hit for rows in exact.values() for hit in rows]
+                candidates = dict(sorted(candidates.items(), key=lambda item: not any(
+                    hit["start"] < item[0] + len(item[1]) and hit["end"] > item[0] for hit in hits)))
             predictions = {}
-            for group in category.combination["groups"]:
+            for group in groups:
                 members = [rules[key] for key in group["rules"] if key in rules]
                 if not members:
+                    if threat and group.get("role") == "neural":
+                        trace.append({"category": category.id, "category_name": category.name,
+                            "group": group["title"], "document_id": identifier, "document": filename or "Письмо",
+                            "coverage": "incomplete", "chars": len(original), "windows": [{"state": "review"}]})
                     continue
+                context_only = threat and group.get("role") == "context"
+                budget = threat_budget if threat else window_budget
                 exact_only = all(rule.kind in EXACT for rule in members)
                 spans = [(0, text)] if exact_only else list(candidates.items())
-                coverage = "incomplete" if len(original) > len(text) or not exact_only and len(spans) > window_budget else (
-                    "targeted" if office and not exact_only else "full")
+                coverage = "incomplete" if len(original) > len(text) or not exact_only and len(spans) > budget else (
+                    "targeted" if office and not threat and not exact_only else "full")
                 step = {"category": category.id, "category_name": category.name, "group": group["title"],
                         "document_id": identifier, "document": filename or ("Тема" if identifier == "subject" else "Тело письма"),
                         "coverage": coverage, "chars": len(original), "windows": []}
                 trace.append(step)
-                selected_spans = spans if exact_only else spans[:window_budget]
+                selected_spans = spans if exact_only else spans[:budget]
                 if not exact_only:
-                    window_budget -= len(selected_spans)
+                    if threat:
+                        threat_budget -= len(selected_spans)
+                    else:
+                        window_budget -= len(selected_spans)
+                if threat and not exact_only and len(selected_spans) < len(spans):
+                    step["windows"].append({"state": "review"})
                 for start, fragment in selected_spans:
                     end = start + len(fragment)
                     scores, evidence, thresholds = {}, {}, {}
@@ -177,8 +197,11 @@ def analyze(parts, config, references=()):
                                     confidence=scores[rule.id]), "start": start, "end": end,
                                     **{k: prediction[k] for k in ("model_id", "model_sha256", "horizon_score")
                                        if k in prediction}}]
+                    direct = [rule.id for rule in members if threat and rule.kind == "llm"]
                     matched = {key for key, value in scores.items() if value >= thresholds[key]}
-                    if group["mode"] == "priority":
+                    if context_only:
+                        state = "diagnostic" if matched else "negative"
+                    elif group["mode"] == "priority":
                         state = priority_result(group, scores)
                         matched = {key for key, threshold in ((group["leader"], group["lower"]),
                                    (group["supporter"], group["support_threshold"])) if scores.get(key, -1) >= threshold}
@@ -186,7 +209,7 @@ def analyze(parts, config, references=()):
                         state = "detected" if exact_only else "confirmed"
                     else:
                         state = "incomplete" if len(scores) != len(members) else "negative"
-                    if state == "incomplete" or len(scores) != len(members):
+                    if state == "incomplete" or len(scores) + len(direct) != len(members):
                         step["coverage"] = "incomplete"
                     observed = (next(iter(hit for key in matched for hit in evidence.get(key, [])), None)
                                 if exact_only else None)
@@ -201,7 +224,20 @@ def analyze(parts, config, references=()):
                     accepted = [{**hit, "document_id": identifier, "filename": filename,
                                  "detection_group": group["title"], "confirmation": state}
                                 for key in matched for hit in evidence.get(key, [])]
-                    if state in {"confirmed", "incident", "detected"}:
+                    if direct:
+                        # Preserve local evidence while the existing LLM worker scores direct rules.
+                        if group["mode"] == "any" and accepted:
+                            findings.extend(accepted)
+                        if len(disputes) < MAX_DISPUTES:
+                            observation["state"] = "disputed"
+                            disputes.append({"category": category.id, "group": group, "document_id": identifier,
+                                "start": start, "end": end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1],
+                                "direct": direct, "scores": scores, "thresholds": thresholds, "evidence": evidence,
+                                "filename": filename})
+                        else:
+                            observation["state"] = "review"
+                            step["coverage"] = "incomplete"
+                    elif state in {"confirmed", "incident", "detected"}:
                         findings.extend(accepted)
                     elif state == "disputed":
                         if len(disputes) < MAX_DISPUTES:
@@ -209,13 +245,18 @@ def analyze(parts, config, references=()):
                                 "start": start, "end": end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1]})
                         else:
                             observation["state"] = "review"
+    for bucket in buckets:
+        if bucket["category"]["id"] == OFFICE_CATEGORY and not any(
+                step["category"] == OFFICE_CATEGORY and step["group"] == "Нейросетевое обнаружение" for step in trace):
+            trace.append({"category": OFFICE_CATEGORY, "group": "Нейросетевое обнаружение",
+                          "document": "Письмо", "coverage": "incomplete", "windows": [{"state": "review"}]})
     decided = {hit["category"] for hit in findings}
     for dispute in disputes:
-        if dispute["category"] in decided:
+        if dispute["category"] in decided and not dispute.get("direct"):
             a, b = dispute["trace"]
             trace[a]["windows"][b]["state"] = "diagnostic"
     return {"trace": trace, "findings": findings,
-            "disputes": [item for item in disputes if item["category"] not in decided]}
+            "disputes": [item for item in disputes if item.get("direct") or item["category"] not in decided]}
 
 
 def trial_result(job, result):
@@ -364,6 +405,48 @@ def adjudicate(job):
         payload = subject[:limit // 8] + "\n" + context[:limit // 2] + "\n" + body
         request_options = options | {"timeout_seconds": min(options["timeout_seconds"],
                                                                max(2, int(deadline - monotonic())))}
+        if dispute.get("direct"):
+            direct_rules = [r for r in bucket["rules"] if r["id"] in dispute["direct"]]
+            specs = [{"id": r["id"], "category": category["name"], "criterion": r["config"]["criterion"]}
+                     for r in direct_rules]
+            from app.text_normalizer import DEFAULTS as norm_defaults
+            fragment = text[dispute["start"]:dispute["end"]]
+            predictions, errors = score_rules(fragment, specs, request_options, norm_defaults | {"enabled": False})
+            scores, thresholds, evidence = dispute["scores"], dispute["thresholds"], dispute["evidence"]
+            for row in direct_rules:
+                key = row["id"]
+                prediction = predictions.get(key)
+                if errors or prediction is None:
+                    result["trace"][a]["coverage"] = "incomplete"
+                    continue
+                scores[key] = prediction["confidence"]
+                thresholds[key] = row["config"].get("min_confidence", .75)
+                evidence[key] = [{**_make_finding(SimpleNamespace(**category), SimpleNamespace(**row),
+                    fragment, "custom-llm", confidence=scores[key]), "start": dispute["start"],
+                    "end": dispute["end"], "model": prediction["model"]}]
+            for row, item in zip([r for key in group["rules"] for r in bucket["rules"] if r["id"] == key],
+                                 observation["rules"]):
+                item.update(score=scores.get(row["id"]), threshold=thresholds.get(row["id"]))
+            if group["mode"] == "priority":
+                state = priority_result(group, scores)
+                matched = {key for key, threshold in ((group["leader"], group["lower"]),
+                    (group["supporter"], group["support_threshold"])) if scores.get(key, -1) >= threshold}
+            else:
+                matched = {key for key, value in scores.items() if value >= thresholds[key]}
+                state = "confirmed" if matched else "review" if len(scores) != len(group["rules"]) else "negative"
+            dispute["hits"] = [{**hit, "document_id": dispute["document_id"], "filename": dispute["filename"],
+                "detection_group": group["title"], "confirmation": state}
+                for key in matched for hit in evidence.get(key, [])]
+            observation["state"] = state
+            if state in {"confirmed", "incident"}:
+                result["findings"].extend(dispute["hits"])
+            if state != "disputed":
+                continue
+        if category["id"] == OFFICE_CATEGORY and group.get("llm_model") and group["llm_model"] != options.get("model"):
+            result["trace"][a]["coverage"] = "incomplete"
+            observation["state"] = "review"
+            observation["llm"] = {"status": "unavailable"}
+            continue
         predictions, errors = score_rules(payload, [{"id": identifier, "category": category["name"],
             "criterion": group["llm_criterion"]}], request_options, DEFAULTS | {"enabled": False})
         prediction = predictions.get(identifier)
