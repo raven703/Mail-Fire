@@ -16,12 +16,12 @@
     <summary>Пробный прогон</summary>
     {% if embedded %}<p class="muted">Используются сохранённая категория и правила, а также текущие настройки групп. Если меняли основные настройки или правила, сначала сохраните категорию. Результат откроется в новой вкладке.</p>{% endif %}
     <div class="ui-form-grid">
-      <label>Письмо из списка <select name="message"><option value="">Выберите письмо</option>{% for row in messages %}<option value="{{ row.pk }}"{% if row.pk == selected_message %} selected{% endif %}>{{ row.subject|default:'Без темы' }} · {{ row.pk }}</option>{% endfor %}</select></label>
-      <label>Идентификатор письма <input name="message_id" maxlength="36"></label>
-      <label>Или загрузите письмо <input name="mail" type="file" accept=".eml"></label>
-      <label class="group-trial-llm"><input name="allow_llm" type="checkbox"> Разрешить проверку подключённой LLM</label>
+      <label>Письмо из списка <select name="message"{% if embedded %} form="category-trial-form"{% endif %}><option value="">Выберите письмо</option>{% for row in messages %}<option value="{{ row.pk }}"{% if row.pk == selected_message %} selected{% endif %}>{{ row.subject|default:'Без темы' }} · {{ row.pk }}</option>{% endfor %}</select></label>
+      <label>Идентификатор письма <input name="message_id"{% if embedded %} form="category-trial-form"{% endif %} maxlength="36"></label>
+      <label>Или загрузите письмо <input name="mail"{% if embedded %} form="category-trial-form"{% endif %} type="file" accept=".eml"></label>
+      <label class="group-trial-llm"><input name="allow_llm"{% if embedded %} form="category-trial-form"{% endif %} type="checkbox"> Разрешить проверку подключённой LLM</label>
     </div>
-    <button name="action" value="trial" type="submit" disabled{% if embedded %} formaction="{% url 'category-groups' category.pk %}" formtarget="_blank" formnovalidate{% endif %}>Проверить письмо</button>
+    <button name="action" value="trial"{% if embedded %} form="category-trial-form"{% endif %} type="submit" disabled>Проверить письмо</button>
   </details>
   {% endif %}
 </div>

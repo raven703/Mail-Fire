@@ -1,25 +1,4 @@
-{% if groups_required %}
-<input type="hidden" name="{{ form.match_mode.html_name }}" value="any">
-{% else %}
-<div data-legacy-logic{% if groups_enabled %} hidden{% endif %} class="category-section ui-form-grid">
-  {% include 'ui/field.html' with field=form.match_mode label='Объединение результатов обнаружения' %}
-  <fieldset class="priority-settings ui-span-full" data-priority-fields{% if form.match_mode.value != 'priority' %} hidden{% endif %}>
-    <legend>Приоритетное обнаружение</legend>
-    <div class="priority-rules">
-      {% include 'ui/field.html' with field=form.leader label='Ведущее правило *' %}
-      {% include 'ui/field.html' with field=form.supporter label='Подтверждающее правило *' %}
-    </div>
-    <div class="priority-thresholds">
-      {% include 'ui/field.html' with field=form.upper label='Верхний порог *' %}
-      {% include 'ui/field.html' with field=form.lower label='Нижний порог ведущего *' %}
-      {% include 'ui/field.html' with field=form.support_threshold label='Порог подтверждения *' %}
-    </div>
-    <p class="muted priority-help">Все поля обязательны. Пороги от 0 до 1.</p>
-    <p class="muted" data-priority-warning role="status" hidden></p>
-  </fieldset>
-
-</div>
-{% endif %}
+{% include "policy_engine/_category_legacy_logic.html" %}
 {% if group_tab %}
   {% if not groups_required %}<label class="category-group-toggle"><input type="checkbox" name="use_rule_groups" data-use-rule-groups{% if groups_enabled %} checked{% endif %}> Использовать группы правил</label><p class="muted category-compact-help">Без групп действует прежняя логика категории. Группы включаются только при сохранении.</p>{% endif %}
   {% include 'policy_engine/_group_board.html' with embedded=True %}

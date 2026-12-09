@@ -69,7 +69,7 @@ def start_trial(request, category, groups):
     trial, config = trial_settings(request), draft_config(category, groups)
     trial["category_id"] = category.pk
     upload = request.FILES.get("mail")
-    identifier = (request.POST.get("message_id") or request.POST.get("message", "")).strip()
+    identifier = request.POST.get("message_id", "").strip() or request.POST.get("message", "").strip()
     if bool(upload) == bool(identifier):
         raise ValueError("Выберите письмо или загрузите один файл.")
     key = "category-trial:" + uuid4().hex
@@ -102,7 +102,7 @@ def start_trial(request, category, groups):
                          "chars": len(content)} for key, name, content in parts]
     return enqueue(worker_kind(config), {"configuration": config, "trial": trial,
                    "parts": parts,
-                   "references": message.content.analysis["findings"]}, key, max_attempts=1)
+                   "references": message.content.analysis.get("findings", [])}, key, max_attempts=1)
 
 
 def group_rows(category):
@@ -127,8 +127,10 @@ def parse_groups(raw):
     if not raw or not raw.strip():
         raise ValueError("Настройки групп не переданы. Обновите страницу и повторите действие.")
     try:
-        return json.loads(raw)
-    except json.JSONDecodeError as exc:
+        groups = json.loads(raw)
+        json.dumps(groups, allow_nan=False)
+        return groups
+    except (ValueError, RecursionError) as exc:
         raise ValueError("Не удалось прочитать настройки групп. Обновите страницу и повторите действие.") from exc
 
 
@@ -185,12 +187,15 @@ def group_editor(request, category_id):
     error = ""
     initial = None
     try:
+        action = request.POST.get("action")
+        if action not in {"trial", "save"}:
+            raise ValueError("Выберите сохранение или пробный прогон.")
         submitted = parse_groups(request.POST.get("groups"))
         with transaction.atomic():
             category = Category.objects.select_for_update().get(pk=category.pk, mode__in=("custom", "rules", "ml"))
             groups = validate_group_submission(category, submitted, group_rows(category))
             initial = groups
-            if request.POST.get("action") == "trial":
+            if action == "trial":
                 if not request.user.has_perm("identity.view_originals"):
                     return HttpResponseForbidden("Недостаточно прав")
                 trial = start_trial(request, category, groups)

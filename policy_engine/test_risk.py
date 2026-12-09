@@ -331,6 +331,40 @@ class RiskDatabaseTests(TestCase):
         self.assertTrue(response.context["groups_required"])
         self.assertEqual(response.context["category_initial_tab"], "groups")
 
+        data.update({"mode": "ml", "name": "Updated grouped category", "base_risk": 42,
+                     "rules-INITIAL_FORMS": 2, "rules-1-id": added.pk, "rules-0-DELETE": "on"})
+        # The deleted rule is still referenced. Reject the entire edit.
+        data["groups"] = json.dumps(self.category.combination["groups"])
+        response = self.client.post(url, data, HTTP_HX_REQUEST="true")
+        self.assertEqual(response.status_code, 400)
+        self.category.refresh_from_db()
+        self.assertEqual(self.category.base_risk, 88)
+        self.assertTrue(CategoryRule.objects.filter(pk=self.rule.pk).exists())
+
+        data["groups"] = json.dumps([{"title": "Remaining", "mode": "any", "rules": [added.pk]}])
+        data["rules-1-title"] = "Updated ML category rule"
+        response = self.client.post(url, data, HTTP_HX_REQUEST="true")
+        self.assertEqual(response.status_code, 302)
+        self.category.refresh_from_db()
+        added.refresh_from_db()
+        self.assertEqual(self.category.mode, "ml")
+        self.assertEqual(self.category.name, "Updated grouped category")
+        self.assertEqual(self.category.base_risk, 42)
+        self.assertEqual(added.title, "Updated ML category rule")
+        self.assertFalse(CategoryRule.objects.filter(pk=self.rule.pk).exists())
+        self.assertEqual(self.category.combination["groups"], [
+            {"title": "Remaining", "mode": "any", "rules": [added.pk]},
+        ])
+
+        data.pop("groups")
+        data["base_risk"] = 0
+        data.pop("rules-0-DELETE")
+        data.update({"rules-TOTAL_FORMS": 1, "rules-INITIAL_FORMS": 1, "rules-0-id": added.pk})
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 400)
+        self.category.refresh_from_db()
+        self.assertEqual(self.category.base_risk, 42)
+
     def test_bulk_inheritance_preserves_disabled_and_deleted_rules(self):
         from policy_engine.category_pages import CategoryForm, save_category
         from records.models import CategoryRule

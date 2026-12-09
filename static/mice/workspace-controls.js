@@ -254,7 +254,7 @@
           if (!window.confirm('Удалить правило «' + title + '»? Изменение применяется при сохранении категории.')) return;
           checkbox.checked = true;
           hideDeleted(details);
-          refresh();
+          checkbox.dispatchEvent(new Event('change', {bubbles: true}));
         }
         if (panel) panel.scrollTop = top;
       });
@@ -301,7 +301,7 @@
         if (badge) badge.textContent = '(' + count + ')';
         if (activeCount) activeCount.textContent = 'Активных: ' + active + ' из ' + count;
         if (priority && matchMode) {
-          const show = matchMode.value === 'priority';
+          const show = matchMode.value === 'priority' && !priority.closest('[data-legacy-logic]')?.hidden;
           priority.hidden = !show;
           priority.querySelectorAll('input, select').forEach(field => {
             field.disabled = !show;

@@ -4,6 +4,7 @@
   if (!board || board.dataset.groupsReady) return;
   const form = board.closest('form');
   const embedded = board.hasAttribute('data-group-embedded');
+  const trialForm = embedded ? document.getElementById('category-trial-form') : null;
   const threat = board.hasAttribute('data-threat');
   const groups = JSON.parse(form.elements.groups.value);
   const rules = JSON.parse(board.dataset.rules);
@@ -33,7 +34,7 @@
     });
   }
   function syncRules(force = false) {
-    if (!embedded || form.elements.mode?.value === 'ml') return false;
+    if (!embedded) return false;
     const all = draftRows();
     const next = all.filter(r => threat || r.kind !== 'llm');
     const before = JSON.stringify(rules);
@@ -66,14 +67,6 @@
     if (legacy) {
       legacy.hidden = enabled();
       const mode = legacy.querySelector('[name="match_mode"]');
-      if (enabled() && mode) {
-        if (mode.value === 'priority') mode.dataset.previousMode = 'priority';
-        else if (!mode.dataset.previousMode) mode.dataset.previousMode = mode.value;
-        mode.value = 'any';
-      } else if (mode?.dataset.previousMode) {
-        mode.value = mode.dataset.previousMode;
-        delete mode.dataset.previousMode;
-      }
       mode?.dispatchEvent(new Event('change', {bubbles:true}));
     }
     // Hidden group settings must not participate in HTML constraint validation.
@@ -91,7 +84,7 @@
   function groupProblem() {
     if (!groups.length || groups.some(g => !g.title?.trim() || !g.rules.length))
       return 'У каждой группы должно быть название и хотя бы одно правило.';
-    const all = embedded && form.elements.mode?.value !== 'ml' ? draftRows() : rules;
+    const all = embedded ? draftRows() : rules;
     if (all.some(r => r.enabled && !groups.some(g => g.rules.includes(r.id))))
       return 'Распределите все включённые правила по группам.';
     if (groups.some(g => g.mode === 'priority' && (g.rules.length !== 2 ||
@@ -149,11 +142,11 @@
     const node = element(type === 'textarea' ? 'textarea' : 'input');
     if (type !== 'textarea') node.type = type;
     if (type === 'number') {
-      node.min = '0.01';
+      node.min = '0';
       node.max = '1';
       node.step = 'any';
     }
-    if (group[key] == null) group[key] = fallback;
+    if (group[key] == null || (type === 'textarea' && typeof group[key] !== 'string')) group[key] = fallback;
     if (type === 'checkbox') node.checked = group[key];
     else node.value = group[key];
     node.addEventListener('input', () => {
@@ -561,11 +554,11 @@
   });
   if (embedded) {
     const rulesPanel = form.querySelector('[data-rule-formset]');
-    for (const event of ['input', 'change', 'click']) {
-      rulesPanel?.addEventListener(event, e => {
-        if (event === 'click' && !e.target.closest('[data-add-rule],[data-toggle-rule],[data-delete-rule]')) return;
+    for (const event of ['input', 'change']) {
+      rulesPanel?.addEventListener(event, () => {
         rulesChanged = true;
-        queueMicrotask(() => { refreshFromForm(); updateActions(); });
+        refreshFromForm();
+        updateActions();
       });
     }
     form.addEventListener('input', event => {
@@ -575,16 +568,18 @@
         updateActions();
       }
     });
-    form.elements.mode?.addEventListener('change', () => { rulesChanged = true; refreshFromForm(); updateActions(); });
+    form.addEventListener('change', event => {
+      if (event.target === form.elements.mode) { rulesChanged = true; updateActions(); }
+    });
     // The formset's controls are the source of truth even after an invalid POST.
     syncRules(true);
   }
   board.addEventListener('input', updateActions);
   board.addEventListener('change', updateActions);
-  form.addEventListener('submit', event => {
+  function submitGroups(event) {
     if (!enabled()) return;
     refreshFromForm();
-    const isTrial = event.submitter?.value === 'trial';
+    const isTrial = event.currentTarget === trialForm || event.submitter?.value === 'trial';
     if (!mergePanel.hidden || (threat ? !validate() : Boolean(groupProblem())) || (isTrial && !trialAllowed())) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -595,10 +590,10 @@
       return;
     }
     serialize();
-  }, true);
-  if (embedded) form.addEventListener('formdata', event => {
-    if (event.formData.get('action') !== 'trial') event.formData.delete('mail');
-  });
+    if (event.currentTarget === trialForm) trialForm.elements.groups.value = form.elements.groups.value;
+  }
+  form.addEventListener('submit', submitGroups, true);
+  trialForm?.addEventListener('submit', submitGroups, true);
   renderBoard();
   board.dataset.groupsReady = 'true';
   }

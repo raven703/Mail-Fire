@@ -20,7 +20,7 @@ from policy_engine.rule_forms import BuiltinContextRuleForm
 from policy_engine.rule_forms import StructuredRuleForm as RuleForm
 from records.models import Audit, Category, CategoryRule
 from app.rule_groups import OFFICE_CATEGORY, threat_rule_error
-from policy_engine.group_pages import group_editor_context, group_rows, parse_groups, validate_group_submission
+from policy_engine.group_pages import group_editor_context, group_rows, initial_groups, parse_groups, validate_group_submission
 
 
 class CategoryForm(forms.ModelForm):
@@ -67,6 +67,11 @@ class CategoryForm(forms.ModelForm):
         for key, value in (self.instance.combination or {}).items():
             if key in self.fields:
                 self.initial[key] = value
+        if self.grouping:
+            self.fields["match_mode"].required = False
+            for key in ("leader", "supporter", "upper", "lower", "support_threshold"):
+                self.fields[key].disabled = True
+                self.initial.pop(key, None)
         self.fields["description"].required = False
         if self.instance.mode == "rules":
             self.initial["mode"] = "custom"
@@ -179,11 +184,18 @@ def priority_rules_valid(form, rules):
 @transaction.atomic
 def save_category(actor, form, rules, groups=None):
     row = form.save(commit=False)
+    previous_groups = None
     if row.pk:
         current = Category.objects.select_for_update().get(pk=row.pk)
         if current.combination.get("groups") or current.pk == OFFICE_CATEGORY:
             row.combination = current.combination
             row.match_mode = current.match_mode
+            if groups is not None:
+                rows = group_rows(current)
+                try:
+                    previous_groups = validate_group_submission(current, initial_groups(current, rows), rows)
+                except (ValueError, KeyError, TypeError):
+                    pass  # An explicit valid edit can repair an older invalid group.
         if current.mode in {"builtin", "label"}:
             raise ValueError("Системные категории нельзя изменять")
     else:
@@ -206,10 +218,11 @@ def save_category(actor, form, rules, groups=None):
     if groups is not None:
         # Validate against the rows actually saved, under the category lock.
         groups = validate_group_submission(row, groups, group_rows(row))
-        row.combination = {"groups": groups}
-        row.match_mode = "any"
-        row.save(update_fields=["combination", "match_mode"])
-        Audit.objects.create(actor=actor.pk, action="category_groups_update", target=row.pk)
+        if groups != previous_groups:
+            row.combination = {"groups": groups}
+            row.match_mode = "any"
+            row.save(update_fields=["combination", "match_mode"])
+            Audit.objects.create(actor=actor.pk, action="category_groups_update", target=row.pk)
     Audit.objects.create(actor=actor.pk, action="category_update", target=row.pk)
     return row
 
@@ -346,7 +359,7 @@ def categories(request, category_id=None, rule_id=None):
                     return redirect(filtered_url("category-detail", category_id=category.pk))
         else:
             supports_groups = bool(category and category.mode in {"custom", "rules", "ml"})
-            use_groups = supports_groups and groups_enabled and data is not None and "groups" in data
+            use_groups = supports_groups and groups_enabled and data is not None
             form = CategoryForm(data, instance=category, grouping=use_groups)
             rules_form = category_rules(data, category)
             submitted = None
@@ -354,23 +367,24 @@ def categories(request, category_id=None, rule_id=None):
             if data is not None:
                 form_valid = form.is_valid()
                 needs_rules = data.get("mode") in {"custom", "rules"}
-                rules_form.require_enabled = form.cleaned_data.get("active", True) if form_valid else True
-                rules_valid = rules_form.is_valid() if needs_rules else True
+                submitted_rules = rules_form if needs_rules or "rules-TOTAL_FORMS" in data else None
+                rules_form.require_enabled = needs_rules and (form.cleaned_data.get("active", True) if form_valid else True)
+                rules_valid = submitted_rules is None or submitted_rules.is_valid()
                 if use_groups:
                     try:
                         candidate = parse_groups(data.get("groups"))
                         submitted = candidate
                         if rules_valid:
-                            draft_rows, aliases = draft_group_rows(category, rules_form if needs_rules else None)
+                            draft_rows, aliases = draft_group_rows(category, submitted_rules)
                             checked = validate_group_submission(category, candidate, draft_rows)
                             if form_valid:
-                                row = save_category(request.user, form, rules_form if needs_rules else None,
-                                                    remap_group_ids(checked, aliases))
+                                save_category(request.user, form, submitted_rules,
+                                              remap_group_ids(checked, aliases))
                                 return redirect(category_list_url)
                     except (ValueError, KeyError, TypeError) as exc:
                         group_error = str(exc)
-                elif form_valid and rules_valid and priority_rules_valid(form, rules_form if needs_rules else None):
-                    row = save_category(request.user, form, rules_form if needs_rules else None)
+                elif form_valid and rules_valid and priority_rules_valid(form, submitted_rules):
+                    save_category(request.user, form, submitted_rules)
                     return redirect(category_list_url)
             if supports_groups:
                 groups_context = group_editor_context(request, category, submitted, draft_rows)
