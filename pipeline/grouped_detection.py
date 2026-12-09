@@ -495,8 +495,11 @@ def run(job):
         for dispute in result.pop("disputes"):
             a, b = dispute["trace"]
             step = result["trace"][a]
+            # Optional arbitration is skipped if no LLM is available/allowed.
+            # An explicitly selected direct LLM detector remains a required check.
+            optional = dispute["category"] == OFFICE_CATEGORY and not dispute.get("direct")
             step["coverage"] = "incomplete"
-            step["windows"][b].update(state="review", llm={"status": "unavailable"})
+            step["windows"][b].update(state="review", llm={"status": "skipped" if optional else "unavailable"})
         persist(job, {**result, "disputes": []})
 
 
