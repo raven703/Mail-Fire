@@ -48,6 +48,8 @@ def prepare_trial(job):
         "ocr_enabled": ocr["enabled"], "ocr_provider": ocr["provider"],
     }).encode())
     parsed, rows, evidence = validate(result)
+    from app.ocr_evidence import pages
+    config = {**config, "attachment_ocr": {row["id"]: {"ocr": pages(row["details"])} for row in rows if pages(row["details"])}}
     trial = {**job.payload["trial"], "sender": parsed["sender"], "recipients": parsed["recipients"],
              "subject": parsed["subject"], "parse_ms": round((monotonic() - tick) * 1000, 2),
              "extraction": [{"document": row["name"], "status": row["status"], "chars": len(row["text"])} for row in rows]}
@@ -89,6 +91,9 @@ def start_trial(request, category, groups):
                  baseline={"incident": bool(incident and any(h.get("active") for h in incident.policy_hits)),
                            "exists": incident is not None, "risk": incident.risk if incident else 0})
     from records.models import Attachment
+    from app.ocr_evidence import pages
+    config = {**config, "attachment_ocr": {row.pk: {"ocr": pages(row.details)} for row in
+              Attachment.objects.filter(message=message).only("id", "details") if pages(row.details)}}
     trial["extraction"] = [{"document": item.name, "status": item.status, "chars": len(item.text)}
                            for item in Attachment.objects.filter(message=message)]
     parts = [("subject", "", message.subject), *documents(message.content, message.pk)]
