@@ -56,9 +56,9 @@ def check_rows(rows):
         result[c] = {"component": c, "tag": tag, "id": row["id"]}
     return result
 
-def verify_image(row):
+def verify_image(row, accepted_ids=None):
     info = inspect(row["tag"])
-    if info["Id"] != row["id"]:
+    if info["Id"] not in (accepted_ids or {row["id"]}):
         raise ValueError("Не совпадает ID образа: " + row["tag"])
     if info.get("Os") != "linux" or info.get("Architecture") != "amd64":
         raise ValueError("Требуется linux/amd64: " + row["tag"])
@@ -70,29 +70,66 @@ def verify_image(row):
     if not labels.get("org.opencontainers.image.revision", "").startswith(row["tag"].rsplit(":", 1)[1]):
         raise ValueError("Не совпадает ревизия образа: " + row["tag"])
 
+def archive_tag(tag):
+    for prefix in ("docker.io/library/", "docker.io/"):
+        if tag.startswith(prefix):
+            return tag[len(prefix):]
+    return tag
+
+def blob_path(image_id):
+    return "blobs/" + image_id.replace(":", "/")
+
 def verify_saved(path, rows):
     expected = {r["tag"]: r["id"] for r in rows.values()}
-    actual = {}
+    configs, layers, identities = {}, {}, {}
     with tarfile.open(str(path), "r:") as archive:
         manifest = json.load(archive.extractfile("manifest.json"))
         for entry in manifest:
             if len(entry["Layers"]) > 100:
                 raise ValueError("Превышен лимит слоёв в images.tar")
             config = archive.extractfile(entry["Config"]).read()
-            image_id = "sha256:" + hashlib.sha256(config).hexdigest()
-            for tag in entry.get("RepoTags") or []:
-                if tag.startswith("docker.io/library/"):
-                    tag = tag[len("docker.io/library/"):]
-                elif tag.startswith("docker.io/"):
-                    tag = tag[len("docker.io/"):]
-                if tag in actual:
+            config_id = "sha256:" + hashlib.sha256(config).hexdigest()
+            for repo_tag in entry.get("RepoTags") or []:
+                tag = archive_tag(repo_tag)
+                if tag in configs:
                     raise ValueError("Повторяющийся тег: " + tag)
-                actual[tag] = image_id
-    if actual != expected:
-        raise ValueError("Содержимое images.tar не соответствует манифесту")
+                configs[tag], layers[tag] = config_id, entry["Layers"]
+                identities[tag] = {config_id}
+        if configs.keys() != expected.keys():
+            raise ValueError("Теги в images.tar не соответствуют манифесту")
+        try:
+            index = archive.extractfile("index.json")
+        except KeyError:
+            index = None
+        if index is not None:
+            # Containerd reports the digest of the OCI manifest, while classic
+            # Docker reports the digest of the same image's config.
+            described = set()
+            for entry in json.load(index)["manifests"]:
+                annotations = entry.get("annotations", {})
+                tag = archive_tag(annotations.get("io.containerd.image.name")
+                                  or annotations.get("org.opencontainers.image.ref.name", ""))
+                if tag not in configs:
+                    continue
+                image_id = entry["digest"]
+                if tag in described or not ID.fullmatch(image_id):
+                    raise ValueError("Некорректная запись OCI для " + tag)
+                raw = archive.extractfile(blob_path(image_id)).read()
+                if "sha256:" + hashlib.sha256(raw).hexdigest() != image_id:
+                    raise ValueError("Не совпадает контрольная сумма манифеста OCI для " + tag)
+                descriptor = json.loads(raw)
+                if (descriptor["config"]["digest"] != configs[tag] or
+                        [blob_path(layer["digest"]) for layer in descriptor["layers"]] != layers[tag]):
+                    raise ValueError("Манифест OCI и Docker описывают разные образы для " + tag)
+                described.add(tag)
+                identities[tag].add(image_id)
+    for tag, image_id in expected.items():
+        if image_id not in identities[tag]:
+            raise ValueError("ID в images.tar не соответствует манифесту сборки: " + tag)
+    return identities
 
-def prepare(output):
-    rev = capture("git", "rev-parse", "--short=12", "HEAD")
+def prepare(output, build_revision=None):
+    rev = build_revision or capture("git", "rev-parse", "--short=12", "HEAD")
     if not REV.fullmatch(rev):
         raise ValueError("Неизвестная ревизия Git")
     source = Path(".ml-performance/main-build-" + rev + "/images.json")
@@ -101,7 +138,7 @@ def prepare(output):
     rows = check_rows(json.loads(source.read_text()))
     for row in rows.values():
         verify_image(row)
-    version = capture("git", "show", "HEAD:VERSION")
+    version = capture("git", "show", rev + ":VERSION")
     dest = Path(output or ("MICE-update-" + version + ".tar.gz")).resolve()
     if dest.exists():
         raise ValueError("Архив уже существует: " + str(dest))
@@ -142,8 +179,8 @@ def unpack(package, directory):
     rows = check_rows(manifest["images"])
     if digest(directory / "images.tar") != manifest["images_sha256"]:
         raise ValueError("Повреждён images.tar")
-    verify_saved(directory / "images.tar", rows)
-    return rows
+    identities = verify_saved(directory / "images.tar", rows)
+    return rows, identities
 
 def compose(config=None, env=None):
     base = ["docker", "compose", "--ansi", "never", "--project-directory", str(Path.cwd()),
@@ -274,7 +311,7 @@ def apply(package, yes):
             raise ValueError("Предыдущее обновление не завершено: " + pending.read_text())
         with tempfile.TemporaryDirectory(prefix="payload-", dir=str(state)) as tmp:
             directory = Path(tmp).resolve()
-            rows = unpack(package, directory)
+            rows, identities = unpack(package, directory)
             base = compose()
             old = resolved(base)
             cfg, env = candidate_files(old, rows, directory)
@@ -283,7 +320,7 @@ def apply(package, yes):
             # Do not silently overwrite an existing image tag.
             local = set(capture("docker", "image", "ls", "--format", "{{.Repository}}:{{.Tag}}").splitlines())
             for row in rows.values():
-                if row["tag"] in local and inspect(row["tag"])["Id"] != row["id"]:
+                if row["tag"] in local and inspect(row["tag"])["Id"] not in identities[row["tag"]]:
                     raise ValueError("Конфликт локального тега: " + row["tag"])
             run(*base, "exec", "-T", "db", "sh", "-c",
                 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"')
@@ -304,7 +341,7 @@ def apply(package, yes):
                 return
             run("docker", "load", "-i", directory / "images.tar")
             for row in rows.values():
-                verify_image(row)
+                verify_image(row, identities[row["tag"]])
             check_migration_direction(candidate)
             backup = Path(tempfile.mkdtemp(prefix="backup-", dir=str(state))).resolve()
             for name in (".env", "compose.yaml", "compose.override.yaml"):
@@ -365,10 +402,13 @@ def main():
     parser.add_argument("archive", nargs="?")
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--output")
+    parser.add_argument("--build-revision", help="12-символьная ревизия готовой сборки для --prepare")
     parser.add_argument("--yes", action="store_true")
     args = parser.parse_args()
     if args.prepare:
-        prepare(args.output)
+        prepare(args.output, args.build_revision)
+    elif args.build_revision:
+        parser.error("--build-revision используется только с --prepare")
     elif args.archive:
         apply(Path(args.archive).resolve(), args.yes)
     else:
