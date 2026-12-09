@@ -102,7 +102,7 @@ def filter_ocr_text(text, details):
     if not records:
         return text, None
     cursor = 0
-    pieces = list(text)
+    masked = []
     skipped = accepted = 0
     for page in records:
         blocks = [b for b in (page.get("blocks") or []) if isinstance(b, dict) and
@@ -123,12 +123,17 @@ def filter_ocr_text(text, details):
             value = block["text"]
             confidence = block.get("confidence")
             if type(confidence) not in (int, float) or not OCR_MIN_CONFIDENCE <= confidence <= 1:
-                pieces[offset:offset + len(value)] = " " * len(value)
+                masked.append((offset, offset + len(value)))
                 skipped += 1
             else:
                 accepted += 1
             offset += len(value) + len(separator)
         cursor = start + len(page_text)
+    pieces, cursor = [], 0
+    for start, end in masked:
+        pieces.extend((text[cursor:start], " " * (end - start)))
+        cursor = end
+    pieces.append(text[cursor:])
     filtered = "".join(pieces)
     return filtered, {"reason": "ocr_low_confidence" if skipped else "ocr_empty" if not filtered.strip() else "",
                       "skipped": skipped, "accepted": accepted}
@@ -361,13 +366,16 @@ def trial_result(job, result):
         result["elapsed_ms"] = round((timezone.now() - submitted_at).total_seconds() * 1000, 2)
     incomplete = (extraction_incomplete(trial.get("extraction", [])) or
                   any(step.get("coverage") != "full" for step in result["trace"]) or review_needed(result))
-    result["decision"] = {"complete": not incomplete, "incident": any(matches for matches, _ in evaluations),
+    limited = any(step.get("coverage") == "targeted" for step in result["trace"])
+    result["decision"] = {"limited": limited, "complete": not incomplete, "incident": any(matches for matches, _ in evaluations),
                           "risk": max((hit["risk"] for matches, _ in evaluations for hit in matches), default=0),
                           "review": incomplete,
                           "policies": [detail for _, detail in evaluations]}
     result.pop("findings", None)
     current = locked_current(job.pk, job.token)
     current.payload = {key: value for key, value in current.payload.items() if key not in {"parts", "references"}}
+    if "configuration" in current.payload:
+        current.payload["configuration"] = {k: v for k, v in current.payload["configuration"].items() if k != "attachment_ocr"}
     current.save(update_fields=["payload"])
     finish(job.pk, job.token, result)
 
@@ -454,6 +462,8 @@ def run(job):
                 current = locked_current(job.pk, job.token)
                 current.payload = {key: value for key, value in current.payload.items()
                                    if key not in {"parts", "references"}}
+                if "configuration" in current.payload:
+                    current.payload["configuration"] = {k: v for k, v in current.payload["configuration"].items() if k != "attachment_ocr"}
                 current.save(update_fields=["payload"])
             finish(job.pk, job.token, {"next_job": str(next_job.pk), "group_result": result})
     else:
