@@ -148,7 +148,15 @@ def group_editor_context(request, category, initial=None, rows=None):
     from pipeline.llm_control import configuration, active
     options = configuration()
     model = options["model"] if active(options) else ""
-    if initial is None:
+    # Invalid POSTs must never supply a malformed structure to the JS editor.
+    valid_shape = isinstance(initial, list) and len(initial) <= 24 and all(
+        isinstance(g, dict) and isinstance(g.get("title"), str)
+        and g.get("mode") in ("any", "all", "priority")
+        and isinstance(g.get("rules"), list) and all(isinstance(k, str) for k in g["rules"])
+        for g in initial)
+    if threat and valid_shape:
+        valid_shape = [g.get("role") for g in initial] == ["context", "neural"]
+    if not valid_shape:
         initial = initial_groups(category, rows)
     return {
         "initial_groups": initial, "threat": threat, "llm_model": model,
@@ -192,7 +200,7 @@ def group_editor(request, category_id):
             category.save(update_fields=["match_mode", "combination"])
             Audit.objects.create(actor=request.user.pk, action="category_groups_update", target=category.pk)
         return redirect("categories-page")
-    except (ValueError, KeyError) as exc:
+    except (ValueError, KeyError, TypeError) as exc:
         error = str(exc)
     return render(request, "policy_engine/group_editor.html", {
         "category": category, "error": error, **group_editor_context(request, category, initial),
