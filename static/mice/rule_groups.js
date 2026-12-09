@@ -16,7 +16,7 @@
   };
   const submitters = [...board.querySelectorAll('button[name="action"]')];
   const root = board.querySelector('[data-groups]');
-  for (const group of groups) group.rules = group.rules.filter(id => rules.some(rule => rule.id === id));
+  if (!embedded) for (const group of groups) group.rules = group.rules.filter(id => rules.some(rule => rule.id === id));
   const mergePanel = board.querySelector('[data-group-merge]');
   const status = board.querySelector('[data-group-status]');
   const add = board.querySelector('[data-add-group]');
@@ -32,12 +32,12 @@
         kind: kind.value, enabled: Boolean(field('enabled')?.checked)}];
     });
   }
-  function syncRules() {
+  function syncRules(force = false) {
     if (!embedded || form.elements.mode?.value === 'ml') return false;
     const all = draftRows();
     const next = all.filter(r => threat || r.kind !== 'llm');
     const before = JSON.stringify(rules);
-    if (before === JSON.stringify(next)) return false;
+    if (!force && before === JSON.stringify(next)) return false;
     const known = new Set(rules.map(r => r.id));
     rules.splice(0, rules.length, ...next);
     for (const group of groups) {
@@ -97,6 +97,8 @@
     if (groups.some(g => g.mode === 'priority' && (g.rules.length !== 2 ||
       !g.rules.includes(g.leader) || !g.rules.includes(g.supporter) || g.leader === g.supporter)))
       return 'Для приоритетной группы выберите два разных правила.';
+    if (groups.some(g => g.mode === 'priority' && (![g.lower,g.upper,g.support_threshold,g.llm_threshold].every(n => Number.isFinite(n) && n > 0 && n <= 1) || g.lower > g.upper || (g.llm && !g.llm_criterion?.trim()))))
+      return 'Проверьте пороги и критерий LLM в приоритетной группе.';
     return '';
   }
   function trialAllowed() {
@@ -105,7 +107,7 @@
     if (!embedded) return true;
     return !rulesChanged && !groups.some(g => g.rules.some(id => id.startsWith('draft:')));
   }
-  let rulesChanged = false;
+  let rulesChanged = board.hasAttribute('data-group-draft-unsaved');
   function refreshFromForm() {
     if (!enabled()) { serialize(); return; }
     if (syncRules()) {
@@ -566,9 +568,16 @@
         queueMicrotask(() => { refreshFromForm(); updateActions(); });
       });
     }
+    form.addEventListener('input', event => {
+      if (event.target.closest('[data-group-editor], [data-rule-formset], [data-legacy-logic]') || event.target === toggle) return;
+      if (event.target.matches('input, select, textarea')) {
+        rulesChanged = true;
+        updateActions();
+      }
+    });
     form.elements.mode?.addEventListener('change', () => { rulesChanged = true; refreshFromForm(); updateActions(); });
     // The formset's controls are the source of truth even after an invalid POST.
-    syncRules();
+    syncRules(true);
   }
   board.addEventListener('input', updateActions);
   board.addEventListener('change', updateActions);
@@ -580,7 +589,7 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       revealGroups();
-      if (isTrial && !trialAllowed()) status.textContent = 'Сначала сохраните изменения правил.';
+      if (isTrial && !trialAllowed()) status.textContent = 'Сначала сохраните изменения категории и правил.';
       else if (!mergePanel.hidden) mergePanel.querySelector('select')?.focus();
       else updateActions();
       return;
