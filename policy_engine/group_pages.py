@@ -112,9 +112,9 @@ def group_editor(request, category_id):
     category = get_object_or_404(Category, pk=category_id, mode__in=("custom", "rules", "ml"))
     rules = list(CategoryRule.objects.filter(category=category).order_by("priority", "pk"))
     threat = category.pk == OFFICE_CATEGORY
-    from pipeline.llm_control import configuration, configured
+    from pipeline.llm_control import configuration, active
     options = configuration()
-    model = options["model"] if configured(options) else ""
+    model = options["model"] if active(options) else ""
     rows = [{"id": r.pk, "title": r.title or r.kind, "kind": r.kind, "enabled": r.enabled}
             for r in rules]
     allowed = {rule.pk for rule in rules if threat or rule.kind != "llm"}
@@ -130,7 +130,13 @@ def group_editor(request, category_id):
     error = ""
     if request.method == "POST":
         try:
-            submitted = json.loads(request.POST.get("groups", ""))
+            raw_groups = request.POST.get("groups", "")
+            if not raw_groups.strip():
+                raise ValueError("Настройки групп не переданы. Обновите страницу и повторите действие.")
+            try:
+                submitted = json.loads(raw_groups)
+            except json.JSONDecodeError as exc:
+                raise ValueError("Не удалось прочитать настройки групп. Обновите страницу и повторите действие.") from exc
             groups = validate_threat_groups(submitted, rows, model) if threat else validate_groups(submitted, allowed)
             initial = threat_groups({"groups": groups}, rows, model) if threat else groups
             enabled = {r.pk for r in rules if r.enabled}
@@ -147,7 +153,7 @@ def group_editor(request, category_id):
                     live = [{"id": r.pk, "kind": r.kind, "enabled": r.enabled}
                             for r in CategoryRule.objects.filter(category=category)]
                     current_options = configuration()
-                    current_model = current_options["model"] if configured(current_options) else ""
+                    current_model = current_options["model"] if active(current_options) else ""
                     groups = validate_threat_groups(submitted, live, current_model)
                 category.match_mode = "any"
                 category.combination = {"groups": groups}
@@ -159,8 +165,10 @@ def group_editor(request, category_id):
     return render(request, "policy_engine/group_editor.html", {
         "category": category, "initial_groups": initial, "error": error,
         "threat": threat, "llm_models": [model] if model else [],
-        "rules": [{"id": r.pk, "title": r.title or r.kind, "kind": r.kind, "enabled": r.enabled}
-                  for r in rules if r.pk in allowed],
+        "initial_groups_json": json.dumps(initial, ensure_ascii=False),
+        "llm_models_json": json.dumps([model] if model else [], ensure_ascii=False),
+        "rules_json": json.dumps([row for row in rows if row["id"] in allowed], ensure_ascii=False),
+        "rules": [row for row in rows if row["id"] in allowed],
         "messages": Message.objects.filter(status__in=("ANALYZED", "PARTIAL")).only("id", "subject").order_by("-created_at")[:50]
                     if request.user.has_perm("identity.view_originals") else (),
         "selected_message": request.GET.get("message", ""),
