@@ -205,11 +205,10 @@ class UnifiedCatalogTests(TestCase):
         data = {"name": "СНИЛС сотрудника", "group_name": "Персональные данные",
                 "mode": "rules", "match_mode": "any", "active": "on"}
         form = CategoryForm(data)
-        self.assertFalse(form.is_valid())
-        self.assertIn("Возможный дубль", str(form.errors))
-        form = CategoryForm({**data, "confirm_distinct": "on"})
         self.assertTrue(form.is_valid(), form.errors)
+        self.assertNotIn("confirm_distinct", form.fields)
         self.assertEqual(form.cleaned_data["mode"], "custom")
+        self.assertFalse(CategoryForm({**data, "name": Category.objects.get(pk="RU_SNILS").name}).is_valid())
 
     def test_context_rule_lifecycle_and_export(self):
         import json

@@ -54,14 +54,15 @@ def ml_models(buckets):
     bindings = {r["config"]["model_sha256"] for b in buckets for r in b["rules"]
                 if r["kind"] == "ml" and r["config"].get("model_sha256")}
     from django.db.models import Q
-    uses_global = any(r["kind"] == "ml" and not r["config"].get("model_sha256")
-                      for b in buckets for r in b["rules"])
+    automatic_categories = {b["category"]["id"] for b in buckets for r in b["rules"]
+                            if r["kind"] == "ml" and not r["config"].get("model_sha256")}
     selection = Q(artifact_sha256__in=bindings)
-    if uses_global:
-        selection |= Q(active=True, engine="tfidf", category_id__isnull=True)
+    if automatic_categories:
+        selection |= Q(active=True) & (Q(engine="tfidf", category_id__isnull=True)
+                                      | Q(category_id__in=automatic_categories))
     rows = MLModel.objects.filter(selection, eligible=True).defer("artifact").order_by("created_at", "pk")
-    return {(row.artifact_sha256 if row.artifact_sha256 in bindings else None): SimpleNamespace(
-            id=row.pk, name=row.name, engine=row.engine, metrics=row.metrics, active=row.engine == "tfidf" and row.active,
+    return {row.artifact_sha256: SimpleNamespace(
+            id=row.pk, name=row.name, engine=row.engine, metrics=row.metrics, active=row.active,
             eligible=True, category_id=row.category_id,
             artifact=ArtifactRef(row.artifact_sha256, row.artifact_size)) for row in rows}
 
@@ -72,21 +73,28 @@ def local_prediction(rule, text, category, models, settings):
     if not flags.get(rule.kind, True):
         return None
     if rule.kind == "ml" and enabled("ml"):
-        model = models.get(rule.config.get("model_sha256"))
-        if model:
-            config = dict(rule.config)
-            if not config.get("model_sha256"):
-                from app.ml_thresholds import effective_threshold
-                predictions, _ = infer_models([model], text)
-                prediction = next((p for p in predictions if p["category"] == category.id), None)
-                if prediction is not None:
+        config = dict(rule.config)
+        sha = config.get("model_sha256")
+        if not sha:
+            from app.ml_thresholds import effective_threshold
+            active_models = [model for model in models.values() if model.active
+                             and model.category_id in (None, category.id)]
+            predictions, _ = infer_models(active_models, text)
+            resolved = []
+            for prediction in predictions:
+                if prediction["category"] == category.id:
                     threshold, source = effective_threshold(config, prediction)
-                    return {**prediction, "threshold": threshold, "threshold_source": source}
-                return None
+                    resolved.append({**prediction, "threshold": threshold, "threshold_source": source})
+            # A matching model cannot be hidden by another model's higher raw
+            # score but higher individual threshold.
+            return max(resolved, key=lambda p: (p["confidence"] >= p["threshold"], p["confidence"]), default=None)
+        model = models.get(sha)
+        if model and model.category_id in (None, category.id):
             if model.engine in {"rubert", "setfit"} and "context" not in config:
                 config["context"] = {"text_mode": "windows", "context_size": 512, "overlap": .25}
             predictions, _ = infer_models([model], text, rules=[{**vars(rule), "config": config}])
-            return next(iter(predictions), None)
+            return next((p for p in predictions if p.get("category") == category.id
+                         and p.get("rule_id") == rule.id), None)
     if rule.kind == "horizon" and enabled("horizon"):
         predictions, errors = analyze_document(text, [rule], scorer=partial(
             score_pairs, device=settings.get("horizon_detection", {}).get("device", "cpu")))
@@ -342,7 +350,7 @@ def analyze(parts, config, references=()):
                             findings.extend(accepted)
                         if sum(bool(item.get("direct")) for item in disputes) < MAX_WINDOWS:
                             observation["state"] = "disputed"
-                            disputes.append({"category": category.id, "group": group, "document_id": identifier,
+                            disputes.append({"category": category.id, "group": {**group, "rules": [r.id for r in members]}, "document_id": identifier,
                                 "start": start, "end": end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1],
                                 "direct": direct, "scores": scores, "thresholds": thresholds, "evidence": evidence,
                                 "filename": filename})

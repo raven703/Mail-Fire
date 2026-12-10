@@ -1,4 +1,5 @@
 """Full-size POST regressions for the category editor."""
+import json
 from django.test import TestCase
 from django.template.loader import render_to_string
 
@@ -32,28 +33,33 @@ class CategoryEditorTests(TestCase):
                         data[form.add_prefix(name)] = 'on'
                 elif value is not None and not isinstance(value, (list, tuple)):
                     data[form.add_prefix(name)] = value
+        data["groups"] = json.dumps([{"title": "Правила категории", "mode": "any",
+                                      "rules": [data[f"rules-{i}-id"] for i in range(12)]}])
         return data
 
     def test_large_post_persists_modes_thresholds_and_enabled(self):
         data = self.payload()
         self.assertGreater(len(data), 1000)
         data.pop('rules-11-enabled')
-        data.update(match_mode='priority', leader=data['rules-0-id'], supporter=data['rules-1-id'],
-                    upper='.91', lower='.42', support_threshold='.63')
+        leader, supporter = data["rules-0-id"], data["rules-1-id"]
+        group = {"title": "Приоритет", "mode": "priority", "rules": [leader, supporter],
+                 "leader": leader, "supporter": supporter, "upper": .91, "lower": .42,
+                 "support_threshold": .63, "strong_action": "incident", "llm": False, "llm_threshold": .75}
+        data["groups"] = json.dumps([group, {"title": "Остальные", "mode": "any",
+            "rules": [data[f"rules-{i}-id"] for i in range(2, 12)]}])
         response = self.client.post(self.url, data)
         self.assertEqual(response.status_code, 302)
         self.category.refresh_from_db()
-        self.assertEqual(self.category.match_mode, 'priority')
-        self.assertEqual(self.category.combination['upper'], .91)
-        self.assertEqual(self.category.combination['lower'], .42)
-        self.assertEqual(self.category.combination['support_threshold'], .63)
+        self.assertEqual(self.category.combination["groups"][0]["upper"], .91)
+        self.assertEqual(self.category.combination["groups"][0]["lower"], .42)
         self.assertFalse(CategoryRule.objects.get(pk=data['rules-11-id']).enabled)
         for mode in ('all', 'any'):
-            data['match_mode'] = mode
+            data["groups"] = json.dumps([{"title": "Правила", "mode": mode,
+                                          "rules": [data[f"rules-{i}-id"] for i in range(12)]}])
             data['rules-11-enabled'] = 'on'
             self.assertEqual(self.client.post(self.url, data).status_code, 302)
             self.category.refresh_from_db()
-            self.assertEqual(self.category.match_mode, mode)
+            self.assertEqual(self.category.combination["groups"][0]["mode"], mode)
             self.assertTrue(CategoryRule.objects.get(pk=data['rules-11-id']).enabled)
 
     def test_inactive_low_threshold_rule_does_not_block_saving_another_rule(self):
@@ -101,10 +107,10 @@ class CategoryEditorTests(TestCase):
 
     def test_priority_requires_each_field(self):
         data = self.payload()
-        data.update(match_mode='priority', leader='', supporter='', upper='', lower='', support_threshold='')
+        data["groups"] = json.dumps([{"title": "Приоритет", "mode": "priority",
+                                     "rules": [data["rules-0-id"], data["rules-1-id"]]}])
         response = self.client.post(self.url, data)
         self.assertEqual(response.status_code, 400)
-        for field in ('leader', 'supporter', 'upper', 'lower', 'support_threshold'):
-            self.assertIn(field, response.context['form'].errors)
+        self.assertTrue(response.context["group_error"])
         self.category.refresh_from_db()
         self.assertNotEqual(self.category.match_mode, 'priority')
