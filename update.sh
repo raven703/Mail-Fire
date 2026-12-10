@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 077
+export MICE_UPDATE_SCRIPT_PATH="${BASH_SOURCE[0]}"
 exec python3 /dev/fd/3 "$@" 3<<'PY'
 import argparse
 import copy
@@ -22,6 +23,18 @@ PROTECTED = {"db", "rabbitmq", "converter"}
 ID = re.compile(r"sha256:[0-9a-f]{64}")
 REV = re.compile(r"[0-9a-f]{12}")
 FILES = {"manifest.json", "images.tar"}
+PAYLOAD_NAME = "update.tar.gz"
+# Fixed, non-configurable allowlist. No local settings, application data,
+# arbitrary paths, Git metadata or host-specific files enter an update.
+TOOL_FILES = {
+    "update.sh", "install.sh", "install-deployment.sh", "transfer-install",
+    "prepare-update.sh", "export.sh", "export-deployment.sh",
+    "scripts/deployment_bundle.py", "scripts/deployment_database.py",
+    "scripts/apply_import_update.py", "VERSION",
+}
+TOOL_LIMIT = 16 * 1024 * 1024
+RELEASE_VERSION = re.compile(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+")
+FULL_REV = re.compile(r"[0-9a-f]{40}")
 
 # Host-side release tools do not change the already built application images.
 # Keep runtime scripts such as scripts/native_resource_probe.sh out of this list.
@@ -196,8 +209,8 @@ def application_changes(*revisions):
             and not (name.startswith("docs/") and name.endswith(".md"))
             and not re.fullmatch(r"scripts/test_[^/]+\.py", name)]
 
-def select_build():
-    history = capture("git", "rev-list", "--first-parent", "HEAD").splitlines()
+def select_build(head="HEAD"):
+    history = capture("git", "rev-list", "--first-parent", head).splitlines()
     head = history[0]
     dirty = application_changes(head)
     if dirty:
@@ -235,14 +248,33 @@ def select_build():
                          + ", ".join(changed[:5]) + ". Выполните ./build.sh.")
     raise ValueError("Полная сборка в истории текущей ветки не найдена. Выполните ./build.sh.")
 
+def package_tools(directory, revision, application_version):
+    """Read published release tools, not local working-tree modifications."""
+    for name in sorted(TOOL_FILES):
+        target = directory / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        content = ((application_version + "\n").encode() if name == "VERSION"
+                   else subprocess.check_output(["git", "show", revision + ":" + name]))
+        if not content or len(content) > TOOL_LIMIT:
+            raise ValueError(f"{name}: недопустимый размер служебного файла")
+        target.write_bytes(content)
+        target.chmod(0o755 if name.endswith(".sh") or name == "transfer-install" else 0o644)
+    return {name: digest(directory / name) for name in sorted(TOOL_FILES)}
+
+
 def prepare(output):
-    rev, rows = select_build()
+    tools_revision = capture("git", "rev-parse", "HEAD")
+    rev, rows = select_build(tools_revision)
     version = capture("git", "show", rev + ":VERSION")
-    print(f"Выбрана сборка MICE {version} · ревизия {rev}", flush=True)
+    release = capture("git", "show", tools_revision + ":VERSION")
+    if not FULL_REV.fullmatch(tools_revision) or not all(
+            RELEASE_VERSION.fullmatch(v) for v in (version, release)):
+        raise ValueError("Некорректная версия выпуска")
+    print(f"Выбрана сборка MICE {version} · ревизия {rev}; пакет {release}, скрипты {tools_revision[:12]}", flush=True)
     print("[1/5] Проверка образов", flush=True)
     for row in rows.values():
         verify_image(row)
-    dest = Path(output or ("MICE-update-" + version + ".tar.gz")).resolve()
+    dest = Path(output or ("MICE-update-" + release + ".tar.gz")).resolve()
     if dest.exists():
         raise ValueError("Архив уже существует: " + str(dest))
     with tempfile.TemporaryDirectory(prefix=".mice-update-", dir=str(dest.parent)) as tmp:
@@ -254,41 +286,153 @@ def prepare(output):
         verify_saved(images, rows)
         for row in rows.values():
             verify_image(row)
-        manifest = {"version": 1, "revision": rev, "images": list(rows.values()),
-                    "images_sha256": digest(images)}
+        manifest = {"version": 2, "revision": rev, "images": list(rows.values()),
+                    "images_sha256": digest(images),
+                    "application_version": version, "release_version": release,
+                    "tools_revision": tools_revision,
+                    "tools": package_tools(tmp, tools_revision, version)}
         (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        payload = tmp / PAYLOAD_NAME
         part = tmp / "package.tar.gz"
         print("[4/5] Сжатие пакета обновления", flush=True)
-        with tarfile.open(str(part), "w:gz") as archive:
-            for name in sorted(FILES):
+        with tarfile.open(str(payload), "w:gz") as archive:
+            for name in sorted(FILES | TOOL_FILES):
                 archive.add(str(tmp / name), arcname=name, recursive=False)
+        # Reclaim the large uncompressed image archive before wrapping.
+        images.unlink()
+        # The inner payload is already compressed. Keep the familiar .tar.gz
+        # transport format without spending CPU compressing it a second time.
+        with tarfile.open(str(part), "w:gz", compresslevel=0) as archive:
+            archive.add(str(tmp / "update.sh"), arcname="update.sh", recursive=False)
+            archive.add(str(payload), arcname=PAYLOAD_NAME, recursive=False)
         print("[5/5] Расчёт SHA-256 пакета", flush=True)
         package_hash = digest(part)
         # Atomic publication without overwriting an existing archive.
         os.link(str(part), str(dest))
     print("Архив обновления: " + str(dest))
     print("SHA256: " + package_hash)
-    print("Перенесите архив и update.sh на целевой хост.")
+    print("Перенесите архив, распакуйте в отдельный подкаталог установки и запустите bash update.sh.")
 
 def unpack(package, directory):
     seen = set()
     with tarfile.open(str(package), "r:gz") as archive:
         for member in archive:
-            if member.name not in FILES or member.name in seen or not member.isfile():
+            if member.name == PAYLOAD_NAME:
+                raise ValueError("Это внешний архив. Распакуйте его в отдельный подкаталог установки и запустите bash update.sh.")
+            if member.name not in FILES | TOOL_FILES or member.name in seen or not member.isfile():
                 raise ValueError("Недопустимый файл в архиве: " + member.name)
+            if member.name != "images.tar" and not 0 < member.size <= TOOL_LIMIT:
+                raise ValueError("Недопустимый размер файла: " + member.name)
             seen.add(member.name)
-            with archive.extractfile(member) as source, (directory / member.name).open("wb") as target:
-                shutil.copyfileobj(source, target, 1024 * 1024)
-    if seen != FILES:
+            target = directory / member.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.extractfile(member) as source, target.open("xb") as target_file:
+                shutil.copyfileobj(source, target_file, 1024 * 1024)
+    if not FILES <= seen:
         raise ValueError("Неполный архив обновления")
     manifest = json.loads((directory / "manifest.json").read_text())
-    if manifest["version"] != 1 or not REV.fullmatch(manifest["revision"]):
+    if not REV.fullmatch(manifest["revision"]):
+        raise ValueError("Некорректная ревизия обновления")
+    if manifest["version"] == 1:
+        if seen != FILES:
+            raise ValueError("Лишние файлы в пакете старого формата")
+    elif manifest["version"] == 2:
+        if seen != FILES | TOOL_FILES or not isinstance(manifest.get("tools"), dict) or set(manifest["tools"]) != TOOL_FILES:
+            raise ValueError("Неполный набор служебных скриптов")
+        if not FULL_REV.fullmatch(manifest["tools_revision"]) or not all(
+                RELEASE_VERSION.fullmatch(manifest[k]) for k in ("application_version", "release_version")):
+            raise ValueError("Некорректная версия служебных скриптов")
+        for name, expected in manifest["tools"].items():
+            if digest(directory / name) != expected:
+                raise ValueError("Не совпадает SHA-256 служебного файла: " + name)
+        if (directory / "VERSION").read_text().strip() != manifest["application_version"]:
+            raise ValueError("VERSION не соответствует версии прикладных образов")
+    else:
         raise ValueError("Неподдерживаемый формат обновления")
     rows = check_rows(manifest["images"])
     if digest(directory / "images.tar") != manifest["images_sha256"]:
         raise ValueError("Повреждён images.tar")
     identities = verify_saved(directory / "images.tar", rows)
     return rows, identities
+
+
+def tool_targets(directory):
+    """Only verified paths may be installed; refuse symlinks and special files."""
+    if not (directory / "update.sh").is_file():
+        return []
+    targets = sorted(TOOL_FILES)
+    scripts = Path("scripts")
+    if scripts.is_symlink() or (scripts.exists() and not scripts.is_dir()):
+        raise ValueError("Небезопасный каталог служебных скриптов: scripts")
+    for name in targets:
+        target = Path(name)
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise ValueError("Небезопасный путь служебного файла: " + name)
+    return targets
+
+
+def backup_tools(targets, backup):
+    existing = []
+    for name in targets:
+        if Path(name).is_file():
+            dest = backup / "release-tools" / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(name, dest)
+            existing.append(name)
+    if targets:
+        (backup / "release-tools.json").write_text(json.dumps(existing))
+    return set(existing)
+
+
+def replace_file(source, target, mode):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".mice-tool-", dir=str(target.parent))
+    os.close(fd)
+    try:
+        shutil.copyfile(source, temporary)
+        os.chmod(temporary, mode)
+        if os.geteuid() == 0 and target.exists():
+            owner = target.stat()
+            os.chown(temporary, owner.st_uid, owner.st_gid)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def publish_tools(directory, targets, backup, existing):
+    if not targets:
+        return
+    if tool_targets(directory) != targets:
+        raise ValueError("Изменились пути служебных файлов")
+    print("Обновление служебных скриптов из проверенного пакета", flush=True)
+    changed = []
+    try:
+        # The updater itself is replaced last, after its dependencies.
+        for name in [n for n in targets if n != "update.sh"] + ["update.sh"]:
+            target = Path(name)
+            mode = 0o755 if name.endswith(".sh") or name == "transfer-install" else 0o644
+            replace_file(directory / name, target, mode)
+            changed.append(name)
+    except (OSError, KeyboardInterrupt) as error:
+        # Keep the recovery journal and the original backups even if a
+        # second filesystem error prevents restoring one of the files.
+        rollback_errors = []
+        for name in reversed(changed):
+            try:
+                if name in existing:
+                    source = backup / "release-tools" / name
+                    replace_file(source, Path(name), source.stat().st_mode & 0o777)
+                else:
+                    Path(name).unlink()
+            except OSError as exc:
+                rollback_errors.append(f"{name}: {exc}")
+        if rollback_errors:
+            raise OSError("Ошибка замены служебных файлов: " + str(error)
+                          + ". Проверьте копии в " + str(backup / "release-tools")
+                          + ". Ошибки восстановления: " + ", ".join(rollback_errors)) from error
+        raise
+
 
 def compose(config=None, env=None):
     base = ["docker", "compose", "--ansi", "never", "--project-directory", str(Path.cwd()),
@@ -306,33 +450,74 @@ def component(image):
 
 def candidate_files(old, rows, directory):
     # The production exporter writes Compose JSON; retain every non-image field.
-    source = Path("compose.yaml").read_text()
+    source = Path("compose.yaml").read_bytes()
+    env_source = Path(".env").read_bytes()
     try:
         doc = json.loads(source)
     except ValueError:
         # Source checkout YAML uses revision variables. Do not rewrite YAML
         # or guess its syntax: the effective-config check below is mandatory.
-        pass
-    else:
+        doc = None
+    if doc is not None:
+        changed = False
         for name, spec in doc["services"].items():
             c = component(old["services"][name]["image"])
             if c and name not in PROTECTED and component(spec.get("image", "")) == c:
-                spec["image"] = rows[c]["tag"]
-        source = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+                if spec["image"] != rows[c]["tag"]:
+                    spec["image"] = rows[c]["tag"]
+                    changed = True
+        if changed:
+            source = (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode()
     config = directory / "candidate.compose.yaml"
-    config.write_text(source)
-    updates = {"MICE_" + c.upper() + "_REVISION": row["tag"].rsplit(":", 1)[1]
+    config.write_bytes(source)
+
+    updates = {("MICE_" + c.upper() + "_REVISION").encode(): row["tag"].rsplit(":", 1)[1].encode()
                for c, row in rows.items()}
-    updates["MICE_WEB_REVISION"] = updates["MICE_RUNTIME_REVISION"]
-    lines = []
-    for line in Path(".env").read_text().splitlines():
-        match = re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
-        if not match or match[1] not in updates:
-            lines.append(line)
-    lines += [key + "=" + value for key, value in updates.items()]
+    updates[b"MICE_WEB_REVISION"] = updates[b"MICE_RUNTIME_REVISION"]
+    # A production Compose with literal image tags needs no dotenv edits.
+    # Check overrides too, since they can use the revision variables.
+    override = Path("compose.override.yaml")
+    config_bytes = source + (override.read_bytes() if override.is_file() else b"")
+    updates = {key: value for key, value in updates.items()
+               if re.search(rb"\$\{?" + key + rb"\b", config_bytes)}
+    if updates:
+        env_source = update_revisions(env_source, updates)
     env = directory / "candidate.env"
-    env.write_text("\n".join(lines) + "\n")
+    env.write_bytes(env_source)
     return config, env
+
+def update_revisions(source, updates):
+    assignment = re.compile(rb"^([ \t]*(?:export[ \t]+)?)([A-Za-z_][A-Za-z0-9_]*)([ \t]*=[ \t]*)(.*)$")
+    value = re.compile(rb"""(?:'([^']*)'|"([^"]*)"|([^'"# \t]*))([ \t]*(?:#.*)?)""")
+    newline = b"\r\n" if b"\r\n" in source else b"\n"
+    lines, seen = [], set()
+    multiline = b""
+    for line in source.splitlines(keepends=True):
+        content = line.rstrip(b"\r\n")
+        if multiline:
+            if multiline in re.findall(rb"\\.|.", content):
+                multiline = b""
+            lines.append(line)
+            continue
+        match = assignment.fullmatch(content)
+        if match:
+            start = match[4][:1]
+            if start in (b"'", b'"') and start not in re.findall(rb"\\.|.", match[4][1:]):
+                multiline = start
+            if match[2] in updates:
+                current = value.fullmatch(match[4])
+                if not current:
+                    raise ValueError(f"{match[2].decode()}: не удалось прочитать значение в .env")
+                quote = start if current[1] is not None or current[2] is not None else b""
+                key = match[2]
+                line = match[1] + key + match[3] + quote + updates[key] + quote + current[4] + line[len(content):]
+                seen.add(key)
+        lines.append(line)
+    extra = [key + b"=" + val + newline for key, val in updates.items() if key not in seen]
+    if extra and lines and not lines[-1].endswith(b"\n"):
+        lines.append(newline)
+    return b"".join(lines + extra)
+
 
 def verify_config(old, new, rows):
     expected = copy.deepcopy(old)
@@ -407,10 +592,12 @@ def check_migration_direction(base):
     run(*base, "run", "--rm", "-T", "--no-deps", "--pull", "never",
         "--entrypoint", "python", "web", "manage.py", "migrate", "--plan")
 
-def apply(package, yes):
+def apply(package, yes, bootstrap=None):
     if not Path(".env").is_file() or not Path("compose.yaml").is_file():
         raise ValueError("Запустите update.sh из каталога существующей установки MICE")
     state = Path(".mice-update")
+    if state.is_symlink():
+        raise ValueError("Каталог резервных копий .mice-update не должен быть ссылкой")
     state.mkdir(exist_ok=True, mode=0o700)
     with (state / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -419,7 +606,14 @@ def apply(package, yes):
             raise ValueError("Предыдущее обновление не завершено: " + pending.read_text())
         with tempfile.TemporaryDirectory(prefix="payload-", dir=str(state)) as tmp:
             directory = Path(tmp).resolve()
+            print(f"[1/7] Проверка архива {package.name}", flush=True)
             rows, identities = unpack(package, directory)
+            if bootstrap is not None:
+                bundled = directory / "update.sh"
+                if not bundled.is_file() or digest(bootstrap) != digest(bundled):
+                    raise ValueError("update.sh не соответствует пакету update.tar.gz. Распакуйте внешний архив заново.")
+            targets = tool_targets(directory)
+            print(f"[2/7] Проверка установки {Path.cwd()}", flush=True)
             base = compose()
             old = resolved(base)
             cfg, env = candidate_files(old, rows, directory)
@@ -447,10 +641,12 @@ def apply(package, yes):
             print("Будут временно остановлены: " + ", ".join(app))
             if not yes and input("Продолжить? [y/N]: ").strip().lower() not in ("y", "yes", "да"):
                 return
+            print("[3/7] Загрузка образов и проверка плана миграций", flush=True)
             run("docker", "load", "-i", directory / "images.tar")
             for row in rows.values():
                 verify_image(row, identities[row["tag"]])
             check_migration_direction(candidate)
+            print("[4/7] Резервное копирование настроек, скриптов и БД", flush=True)
             backup = Path(tempfile.mkdtemp(prefix="backup-", dir=str(state))).resolve()
             for name in (".env", "compose.yaml", "compose.override.yaml"):
                 if Path(name).is_file():
@@ -459,6 +655,7 @@ def apply(package, yes):
             shutil.copy2(str(env), str(backup / "candidate.env"))
             (backup / "running.json").write_text(json.dumps(app))
             (backup / "database-identity.json").write_text(json.dumps(db_identity))
+            existing_tools = backup_tools(targets, backup)
             pending.write_text(str(backup) + "\n")
             print("Резервная копия: " + str(backup), flush=True)
             # First stop ingress, then workers and the rest of the application.
@@ -472,6 +669,7 @@ def apply(package, yes):
             with (backup / "database.dump").open("rb") as dump:
                 run(*base, "exec", "-T", "db", "pg_restore", "-f", "/dev/null", stdin=dump)
             (backup / "database.sha256").write_text(digest(backup / "database.dump") + "\n")
+            print("[5/7] Миграции БД и применение ревизий", flush=True)
             run(*candidate, "up", "--no-deps", "--no-build", "--pull", "never",
                 "--force-recreate", "--exit-code-from", "migrate", "migrate")
             run(*candidate, "run", "--rm", "-T", "--no-deps", "--pull", "never",
@@ -480,14 +678,11 @@ def apply(package, yes):
             for src, dst in ((cfg, Path("compose.yaml")), (env, Path(".env"))):
                 if src.read_bytes() == dst.read_bytes():
                     continue
-                fd, temp = tempfile.mkstemp(prefix=".mice-config-", dir=".")
-                os.close(fd)
-                shutil.copy2(str(src), temp)
-                os.chmod(temp, 0o600)
-                os.replace(temp, str(dst))
+                replace_file(src, dst, dst.stat().st_mode & 0o777)
             verify_config(old, resolved(base), rows)
             if database_identity(base, old) != db_identity:
                 raise ValueError("Контейнер или том PostgreSQL изменился")
+            print("[6/7] Запуск сервисов и проверка API", flush=True)
             # Start each service in dependency order, serially on Astra.
             waiting = set(app)
             while waiting:
@@ -502,8 +697,42 @@ def apply(package, yes):
                 "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=10).read()")
             if database_identity(base, old) != db_identity:
                 raise ValueError("Контейнер или том PostgreSQL изменился")
+            print("[7/7] Завершение обновления", flush=True)
+            publish_tools(directory, targets, backup, existing_tools)
             pending.unlink()
             print("Обновление завершено. БД и настройки сохранены. Резервная копия: " + str(backup))
+
+def installation_directory(path):
+    return (path / ".env").is_file() and (path / "compose.yaml").is_file()
+
+
+def resolve_update(args, script_path, current):
+    """No-argument launch from an extracted package or its installation."""
+    current = current.resolve()
+    script = Path(script_path).resolve() if script_path else None
+    if args.archive:
+        archive = Path(args.archive).resolve()
+        target = Path(args.directory).resolve() if args.directory else current
+        return archive, target, None
+    if script is None or not script.is_file():
+        raise ValueError("Запустите update.sh из распакованного архива")
+    archive = script.parent / PAYLOAD_NAME
+    if not archive.is_file():
+        raise ValueError(f"Рядом с {script.name} отсутствует {PAYLOAD_NAME}. Распакуйте внешний архив в отдельный каталог.")
+    if args.directory:
+        target = Path(args.directory).resolve()
+    else:
+        # Anchor the choice to the package location. In particular, invoking
+        # a package by absolute path from another installation must not update it.
+        target = next((path for path in script.parents if installation_directory(path)), None)
+        if target is None and installation_directory(current):
+            target = current
+        if target is None:
+            raise ValueError("Не найден каталог установки MICE. Распакуйте пакет в его отдельный подкаталог или запустите update.sh из каталога установки.")
+    if not installation_directory(target):
+        raise ValueError("Каталог существующей установки MICE не найден: " + str(target))
+    return archive, target, script
+
 
 def main():
     parser = argparse.ArgumentParser(description="Офлайн-обновление прикладных образов MICE")
@@ -511,19 +740,23 @@ def main():
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--output")
     parser.add_argument("--yes", action="store_true")
+    parser.add_argument("--directory", help="Каталог существующей установки MICE (по умолчанию текущий)")
     args = parser.parse_args()
     if args.prepare:
+        if args.directory:
+            parser.error("--directory используется только для применения обновления")
         prepare(args.output)
-    elif args.archive:
-        apply(Path(args.archive).resolve(), args.yes)
     else:
-        parser.error("Укажите архив обновления")
+        archive, target, bootstrap = resolve_update(
+            args, os.environ.get("MICE_UPDATE_SCRIPT_PATH"), Path.cwd())
+        os.chdir(target)
+        apply(archive, args.yes, bootstrap=bootstrap)
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, TypeError, OSError, EOFError, subprocess.CalledProcessError, tarfile.TarError) as error:
-        print("Ошибка обновления: " + str(error), file=sys.stderr)
+    except (ValueError, KeyError, TypeError, OSError, EOFError, subprocess.CalledProcessError, tarfile.TarError, KeyboardInterrupt) as error:
+        print("Ошибка обновления: " + (str(error) or "операция прервана"), file=sys.stderr)
         if "--prepare" not in sys.argv[1:]:
             print("Если обновление началось, проверьте .mice-update/in-progress и резервную копию. Автоматический откат БД не выполняется.", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(130 if isinstance(error, KeyboardInterrupt) else 1)
 PY
