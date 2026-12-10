@@ -33,8 +33,11 @@ class CategoryEditorTests(TestCase):
                         data[form.add_prefix(name)] = 'on'
                 elif value is not None and not isinstance(value, (list, tuple)):
                     data[form.add_prefix(name)] = value
-        data["groups"] = json.dumps([{"title": "Правила категории", "mode": "any",
-                                      "rules": [data[f"rules-{i}-id"] for i in range(12)]}])
+        data["groups"] = json.dumps([
+            {"title": "Подготовка контекста", "role": "context", "mode": "any", "context_only": False,
+             "rules": [data[f"rules-{i}-id"] for i in range(12)]},
+            {"title": "Нейросетевое обнаружение", "role": "neural", "mode": "any", "rules": []},
+        ])
         return data
 
     def test_large_post_persists_modes_thresholds_and_enabled(self):
@@ -45,17 +48,19 @@ class CategoryEditorTests(TestCase):
         group = {"title": "Приоритет", "mode": "priority", "rules": [leader, supporter],
                  "leader": leader, "supporter": supporter, "upper": .91, "lower": .42,
                  "support_threshold": .63, "strong_action": "incident", "llm": False, "llm_threshold": .75}
-        data["groups"] = json.dumps([group, {"title": "Остальные", "mode": "any",
-            "rules": [data[f"rules-{i}-id"] for i in range(2, 12)]}])
+        group["role"] = "neural"
+        data["groups"] = json.dumps([{"title": "Остальные", "role": "context", "mode": "any",
+            "context_only": False, "rules": [data[f"rules-{i}-id"] for i in range(2, 12)]}, group])
         response = self.client.post(self.url, data)
         self.assertEqual(response.status_code, 302)
         self.category.refresh_from_db()
-        self.assertEqual(self.category.combination["groups"][0]["upper"], .91)
-        self.assertEqual(self.category.combination["groups"][0]["lower"], .42)
+        self.assertEqual(self.category.combination["groups"][1]["upper"], .91)
+        self.assertEqual(self.category.combination["groups"][1]["lower"], .42)
         self.assertFalse(CategoryRule.objects.get(pk=data['rules-11-id']).enabled)
         for mode in ('all', 'any'):
-            data["groups"] = json.dumps([{"title": "Правила", "mode": mode,
-                                          "rules": [data[f"rules-{i}-id"] for i in range(12)]}])
+            groups = json.loads(self.payload()["groups"])
+            groups[0]["mode"] = mode
+            data["groups"] = json.dumps(groups)
             data['rules-11-enabled'] = 'on'
             self.assertEqual(self.client.post(self.url, data).status_code, 302)
             self.category.refresh_from_db()
@@ -105,6 +110,16 @@ class CategoryEditorTests(TestCase):
         self.assertRegex(html, r'workspace-controls\.js\?v=[0-9a-f]{16}')
         self.assertRegex(html, r'controls\.css\?v=[0-9a-f]{16}')
 
+    def test_reject_third_group_and_preserve_existing_settings(self):
+        data = self.payload()
+        groups = json.loads(data["groups"])
+        groups.append({"title": "Extra", "role": "context", "mode": "any", "rules": []})
+        data["groups"] = json.dumps(groups)
+        before = self.category.combination
+        self.assertEqual(self.client.post(self.url, data).status_code, 400)
+        self.category.refresh_from_db()
+        self.assertEqual(self.category.combination, before)
+
     def test_priority_requires_each_field(self):
         data = self.payload()
         data["groups"] = json.dumps([{"title": "Приоритет", "mode": "priority",
@@ -145,7 +160,8 @@ class CategoryEditorTests(TestCase):
                 data["groups"] = json.dumps(response.context["initial_groups"])
                 self.assertEqual(self.client.post(self.url, data).status_code, 302)
                 self.category.refresh_from_db()
-                group = self.category.combination["groups"][0]
+                self.assertEqual([g["role"] for g in self.category.combination["groups"]], ["context", "neural"])
+                group = self.category.combination["groups"][1]
                 self.assertEqual(group["scope"], "document")
                 self.assertEqual(len(group["rules"]), len(rows))
                 self.assertEqual(configuration(), before)

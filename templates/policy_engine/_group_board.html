@@ -1,13 +1,12 @@
-<div data-group-editor{% if embedded %} data-group-embedded{% if form.is_bound %} data-group-draft-unsaved{% endif %}{% endif %} data-rules="{{ rules_json }}" data-llm-model="{{ llm_model }}">
+<div data-group-editor{% if embedded %} data-group-embedded{% if form.is_bound %} data-group-draft-unsaved{% endif %}{% endif %} data-rules="{{ rules_json }}" data-llm-model="{{ llm_model }}"{% if group_layout_error %} data-group-layout-error="{{ group_layout_error }}"{% endif %}>
   <input type="hidden" name="groups" value="{{ initial_groups_json }}">
   <noscript><p role="alert">Для редактора групп необходимо включить JavaScript.</p></noscript>
   {% if group_error %}<p role="alert" class="errorlist">{{ group_error }}</p>{% endif %}
   <div class="group-board-actions">
-    <p class="muted">Два этапа анализа. Контекстные правила могут обнаруживать самостоятельно, если это разрешено в правиле или настройках группы. Нейросетевой этап необязателен.</p>
+    <p class="muted">Две группы. Новые правила попадают слева. Перетаскивайте активные правила между колонками. Контекст может обнаруживать самостоятельно согласно настройкам правила и группы.</p>
     {% if not embedded %}<button class="primary" name="action" value="save" type="submit" disabled>Сохранить</button>{% endif %}
   </div>
   <p data-group-status role="status" class="group-status"></p>
-  <section class="group-board-card group-merge-panel" data-group-merge hidden></section>
   <div data-groups></div>
   {% if has_group_trial and perms.identity.view_originals %}
   <details class="group-trial ui-disclosure"{% if not embedded %} open{% endif %}>

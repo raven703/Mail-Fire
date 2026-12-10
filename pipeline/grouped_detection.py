@@ -9,7 +9,7 @@ from django.db import transaction
 
 from app.categories import _hits, _make_finding
 from app.horizon import analyze_document, chunks, score_pairs
-from app.rule_groups import grouped, staged_groups
+from app.rule_groups import grouped, effective_groups
 from pipeline.inference import enabled
 from pipeline.evidence import same_generation
 from pipeline.parser_client import call
@@ -188,7 +188,7 @@ def analyze(parts, config, references=()):
             text = original
             category = SimpleNamespace(**bucket["category"])
             rules = {row["id"]: SimpleNamespace(**row) for row in bucket["rules"]}
-            groups = staged_groups(bucket["category"], bucket["rules"])
+            groups = effective_groups(bucket["category"], bucket["rules"])
             if identifier == "subject":
                 groups = [group for group in groups if group.get("scope") != "document"]
                 if not groups:
@@ -591,7 +591,7 @@ def adjudicate(job):
         live = {r.pk: (r.kind, r.config) for r in CategoryRule.objects.filter(
             category=current, enabled=True, pk__in=group["rules"])} if current else {}
         if (not current or live != frozen or len(live) != len(group["rules"]) or deadline - monotonic() < 2
-                or ("trial" not in job.payload and staged_groups({"id": current.pk, "combination": current.combination, "match_mode": current.match_mode}, list(CategoryRule.objects.filter(category=current).order_by("priority", "created_at", "id").values("id", "kind", "enabled"))) != staged_groups(category, bucket["rules"]))
+                or ("trial" not in job.payload and effective_groups({"id": current.pk, "combination": current.combination, "match_mode": current.match_mode}, list(CategoryRule.objects.filter(category=current).order_by("priority", "created_at", "id").values("id", "kind", "enabled"))) != effective_groups(category, bucket["rules"]))
                 or (group.get("llm_model") and group["llm_model"] != options.get("model"))
                 or fingerprint(options) != job.payload["configuration_fingerprint"] or not current_matches(options)
                 or ("trial" in job.payload and not job.payload["trial"]["allow_llm"])):
@@ -602,7 +602,7 @@ def adjudicate(job):
             finish(job.pk, job.token, {"superseded": True})
             return
         identifier = str(index)
-        use_filtered = all(g.get("scope") != "document" for g in staged_groups(category, bucket["rules"]))
+        use_filtered = all(g.get("scope") != "document" for g in effective_groups(category, bucket["rules"]))
         text = (filtered_texts if use_filtered else texts)[dispute["document_id"]]
         fragment = text[dispute["start"]:dispute["end"]]
         limit = options["max_chars"]
