@@ -2,7 +2,7 @@
 {% block body %}
 <main class="management">
   <header class="ui-page-header">
-    <h1>{% if threat %}Обнаружение угроз{% else %}Группы правил{% endif %} · {{ category.name }}</h1>
+    <h1>Группы правил · {{ category.name }}</h1>
     <a class="action-button" href="{% url 'categories-page' %}">Категории</a>
   </header>
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}

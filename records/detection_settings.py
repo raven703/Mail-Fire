@@ -128,20 +128,16 @@ def parse(raw):
         rules[rule['id']] = rule
     for cat in categories.values():
         if 'groups' in cat['combination']:
-            from app.rule_groups import OFFICE_CATEGORY, validate_groups, validate_threat_groups
+            from app.rule_groups import staged_groups, validate_staged_groups
             if cat['mode'] == 'builtin' or cat['match_mode'] != 'any':
                 raise ValueError('Invalid grouped category')
             groups = cat['combination']['groups']
             category_rules = [r for r in rules.values() if r['category_id'] == cat['id']]
-            if groups == [] and cat['id'] != OFFICE_CATEGORY and not any(r['enabled'] for r in category_rules):
-                continue
-            if (cat['id'] == OFFICE_CATEGORY and isinstance(groups, list)
-                    and any(isinstance(group, dict) and 'role' in group for group in groups)):
-                # Endpoint settings and secrets are deliberately excluded from this package.
-                validate_threat_groups(groups, category_rules)
-            else:
-                validate_groups(groups, {r['id'] for r in category_rules},
-                                enabled_ids={r['id'] for r in category_rules if r['enabled']})
+            if isinstance(groups, list) and all(isinstance(group, dict) for group in groups):
+                # Old packages remain readable; staged groups are validated exactly.
+                if any("role" not in group for group in groups):
+                    groups = staged_groups(cat, category_rules)
+            validate_staged_groups(groups, category_rules)
         elif cat['match_mode'] == 'priority':
             validate_combination(cat['combination'], [r['id'] for r in rules.values() if r['category_id'] == cat['id'] and r['enabled']])
     if pack['version'] == 2:

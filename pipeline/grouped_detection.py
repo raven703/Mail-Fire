@@ -251,6 +251,13 @@ def analyze(parts, config, references=()):
                                         for hit in exact.get(rule.id, []))
                 context_only = group.get("role") == "context" and group.get("context_only", True)
                 whole = group.get("scope") == "document"
+                if group.get("legacy_priority") and not context_only:
+                    # Historical priority ignored rules outside the selected pair.
+                    members = [r for r in members if r.id in {group.get("leader"), group.get("supporter")}]
+                    if not members:
+                        trace.append({"category": category.id, "group": group["title"], "role": group.get("role"),
+                                      "document_id": identifier, "coverage": "incomplete", "windows": [{"state": "review"}]})
+                        continue
                 if not context_only and not group.get("legacy_priority") and group["mode"] == "priority" and (
                         len(members) != 2 or {r.id for r in members} != {group.get("leader"), group.get("supporter")}):
                     trace.append({"category": category.id, "group": group["title"], "role": group.get("role"), "mode": group["mode"], "document_id": identifier,
@@ -332,10 +339,11 @@ def analyze(parts, config, references=()):
                                    "end": observed["end"] if observed else end, "state": state,
                                    "excerpt": (observed.get("excerpt", "") if observed else fragment[:500])
                                               if not exact_only or observed else "",
-                                   "input_excerpt": fragment if not exact_only else "",
+                                   "input_excerpt": fragment[:8000] if not exact_only else "",
                                    "first_line": text.count("\n", 0, start) + 1 if office else None,
                                    "rules": [{"id": rule.id, "title": rule.title or rule.kind, "kind": rule.kind,
                                               "score": scores.get(rule.id),
+                                              "independent_detection": rule.config.get("independent_detection") is True,
                                               "threshold": (group["lower"] if rule.id == group.get("leader") else
                                                   group["support_threshold"] if rule.id == group.get("supporter") else
                                                   thresholds.get(rule.id)) if group["mode"] == "priority" else thresholds.get(rule.id),

@@ -22,6 +22,33 @@ class GroupedDetectionTests(SimpleTestCase):
                             "rules": [{"id": key, "title": key, "kind": kind, "risk": 95, "config": config}
                                       for key, kind, config in rule_data]}], "settings": {}}
 
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction", return_value={"confidence": .95})
+    def test_context_and_neural_stages_work_for_ordinary_category(self, predict, _):
+        context = {"title": "Context", "role": "context", "mode": "any", "context_only": True, "rules": ["e"]}
+        neural = {"title": "Models", "role": "neural", "mode": "all", "rules": ["h", "m"]}
+        config = self.config(context, neural)
+        config["groups"][0]["category"]["id"] = "CUSTOM_generic"
+        result = analyze([("body", "", "marker")], config)
+        self.assertEqual({hit["rule_id"] for hit in result["findings"]}, {"h", "m"})
+        self.assertEqual(predict.call_count, 2)
+        predict.return_value = {"confidence": .1}
+        self.assertFalse(analyze([("body", "", "marker")], config)["findings"])
+        config["groups"][0]["rules"][-1]["config"]["independent_detection"] = True
+        self.assertEqual({hit["rule_id"] for hit in analyze([("body", "", "marker")], config)["findings"]}, {"e"})
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction")
+    def test_exact_only_category_needs_no_neural_worker(self, predict, _):
+        config = self.config({"title": "Context", "role": "context", "mode": "any", "context_only": True, "rules": ["e"]})
+        bucket = config["groups"][0]
+        bucket["category"]["id"] = "CUSTOM_exact"
+        bucket["rules"] = [bucket["rules"][-1]]
+        self.assertFalse(analyze([("body", "", "marker")], config)["findings"])
+        bucket["rules"][0]["config"]["independent_detection"] = True
+        self.assertEqual(len(analyze([("body", "", "marker")], config)["findings"]), 1)
+        predict.assert_not_called()
+
     def test_strong_signal_and_optional_final_decision(self):
         group = validate_groups([self.group()], {"h", "m"})[0]
         self.assertEqual(priority_result(group, {"h": .2, "m": .9}), "disputed")
