@@ -11,7 +11,7 @@ from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 
-from app.rule_groups import OFFICE_CATEGORY, PRIORITY_KEYS, document_group, threat_groups, validate_groups, validate_threat_groups
+from app.rule_groups import staged_groups, validate_staged_groups
 from pipeline.evidence import configuration
 from pipeline.models import WorkItem
 from pipeline.services import enqueue, finish, locked_current
@@ -19,8 +19,6 @@ from records.models import Audit, Category, CategoryRule, Message, Policy
 
 
 def draft_config(category, groups):
-    if document_group(groups):
-        raise ValueError("Для группы с анализом целого документа проверьте контрольное письмо через полный переанализ.")
     config = configuration()
     bucket = next((b for b in config["groups"] if b["category"]["id"] == category.pk), None)
     if bucket is None:
@@ -115,18 +113,8 @@ def group_rows(category):
 
 
 def initial_groups(category, rows):
-    if category.pk == OFFICE_CATEGORY:
-        return threat_groups(category.combination, rows)
-    initial = category.combination.get("groups")
-    if initial is None:
-        group = {"title": "Правила категории", "mode": category.match_mode,
-                 "rules": [r["id"] for r in rows]}
-        if category.pk:
-            group["scope"] = "document"
-        if category.match_mode == "priority":
-            group.update({key: category.combination.get(key) for key in PRIORITY_KEYS})
-        initial = [group] if rows else []
-    return initial
+    return staged_groups({"id": category.pk, "combination": category.combination,
+                          "match_mode": category.match_mode}, rows)
 
 
 def parse_groups(raw):
@@ -141,21 +129,15 @@ def parse_groups(raw):
 
 
 def validate_group_submission(category, submitted, rows):
-    threat = category.pk == OFFICE_CATEGORY
-    allowed = {r["id"] for r in rows}
-    enabled = {r["id"] for r in rows if r["enabled"]}
-    if not threat and submitted == [] and not enabled:
-        return []
-    groups = (validate_threat_groups(submitted, rows) if threat
-              else validate_groups(submitted, allowed, enabled_ids=enabled))
-    if enabled - {identifier for group in groups for identifier in group["rules"]}:
-        raise ValueError("Распределите все включённые правила по группам.")
-    return groups
+    # Accept an already opened legacy form without changing its logical groups.
+    if isinstance(submitted, list) and all(isinstance(item, dict) for item in submitted):
+        if any("role" not in item for item in submitted):
+            submitted = staged_groups({"id": None, "combination": {"groups": submitted}}, rows)
+    return validate_staged_groups(submitted, rows)
 
 
 def group_editor_context(request, category, initial=None, rows=None):
     rows = group_rows(category) if rows is None else rows
-    threat = category.pk == OFFICE_CATEGORY
     from pipeline.llm_control import configuration, active
     options = configuration()
     model = options["model"] if active(options) else ""
@@ -165,12 +147,10 @@ def group_editor_context(request, category, initial=None, rows=None):
         and g.get("mode") in ("any", "all", "priority")
         and isinstance(g.get("rules"), list) and all(isinstance(k, str) for k in g["rules"])
         for g in initial)
-    if threat and valid_shape:
-        valid_shape = [g.get("role") for g in initial] == ["context", "neural"]
     if not valid_shape:
         initial = initial_groups(category, rows)
     return {
-        "initial_groups": initial, "threat": threat, "llm_model": model,
+        "initial_groups": initial, "llm_model": model,
         "initial_groups_json": json.dumps(initial, ensure_ascii=False),
         "rules_json": json.dumps(rows, ensure_ascii=False),
         "messages": Message.objects.filter(status__in=("ANALYZED", "PARTIAL")).only("id", "subject").order_by("-created_at")[:50]

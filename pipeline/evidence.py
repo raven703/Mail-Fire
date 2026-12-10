@@ -1,7 +1,7 @@
 """Snapshot ORM configuration; evaluate proven algorithms in secret-free sandbox."""
 
 from records.models import Category, CategoryRule, Reference, Setting
-from app.rule_groups import detection_combination
+from app.rule_groups import staged_groups
 
 
 def configuration():
@@ -12,9 +12,9 @@ def configuration():
     ):
         category = rule.category
         bucket = groups.setdefault(category.pk, {
-            "category": detection_combination({"id": category.pk, "name": category.name, "mode": category.mode,
+            "category": {"id": category.pk, "name": category.name, "mode": category.mode,
                          "match_mode": category.match_mode, "combination": category.combination,
-                         "base_risk": category.base_risk}),
+                         "base_risk": category.base_risk},
             "rules": [],
         })
         bucket["rules"].append({
@@ -22,12 +22,11 @@ def configuration():
             "inherit_risk": rule.inherit_risk,
             "version": str(rule.created_at.isoformat()),
         })
-    from app.rule_groups import OFFICE_CATEGORY
-    threat = Category.objects.filter(pk=OFFICE_CATEGORY, active=True).first()
-    if threat and threat.pk not in groups:
-        groups[threat.pk] = {"category": {"id": threat.pk, "name": threat.name,
-            "mode": threat.mode, "match_mode": threat.match_mode, "combination": threat.combination,
-            "base_risk": threat.base_risk}, "rules": []}
+    for bucket in groups.values():
+        category = bucket["category"]
+        if category["mode"] in {"custom", "rules", "ml"}:
+            category["combination"] = {"groups": staged_groups(category, bucket["rules"])}
+            category["match_mode"] = "any"
     return {
         "inactive_categories": list(Category.objects.filter(active=False).values_list("pk", flat=True)),
         "settings": settings,

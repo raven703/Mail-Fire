@@ -2,7 +2,7 @@
 from math import isfinite
 
 OFFICE_CATEGORY = "pack-ru2-explosive-threat"
-CONTEXT_KINDS = {"keywords", "regex"}
+CONTEXT_KINDS = {"keywords", "regex", "reference"}
 NEURAL_KINDS = {"ml", "horizon", "llm"}
 ACTIONS = {"incident", "review", "diagnostic"}
 DEFAULT_THREAT_CRITERION = "Определить наличие угрозы взрыва или минирования с учётом контекста."
@@ -37,15 +37,15 @@ def validate_groups(value, rule_ids, *, stages=False, enabled_ids=None):
         if not isinstance(title, str) or not title.strip() or len(title) > 160 or mode not in ("any", "all", "priority"):
             raise ValueError("Укажите название и режим каждой группы.")
         role = group.get("role")
-        if role is not None and (not stages or role not in ("context", "neural")):
+        if role is not None and role not in ("context", "neural"):
             raise ValueError("Недопустимый этап анализа для категории.")
-        if (not isinstance(rules, list) or (not rules and role != "context") or any(
+        if (not isinstance(rules, list) or (not rules and role not in {"context", "neural"}) or any(
                 not isinstance(rule, str) or rule not in rule_ids for rule in rules)
                 or len(set(rules)) != len(rules) or assigned.intersection(rules)):
             raise ValueError("Каждое правило должно принадлежать только одной группе.")
         assigned.update(rules)
         item = {"title": title.strip(), "mode": mode, "rules": rules}
-        if not stages and group is document_group(value):
+        if not stages and group.get("scope") == "document" and role is None:
             if enabled_ids is not None and enabled_ids - set(rules):
                 raise ValueError("Распределите все включённые правила по группам.")
             if mode == "priority":
@@ -56,6 +56,19 @@ def validate_groups(value, rule_ids, *, stages=False, enabled_ids=None):
             continue
         if role:
             item["role"] = role
+            if role == "context":
+                if type(group.get("context_only", True)) is not bool:
+                    raise ValueError("Некорректное назначение контекстной группы.")
+                item["context_only"] = group.get("context_only", True)
+            if group.get("scope") == "document":
+                item["scope"] = "document"
+                if mode == "priority" and group.get("legacy_priority") is True:
+                    from app.detector_combination import validate
+                    item.update(validate({key: group.get(key) for key in PRIORITY_KEYS},
+                                         set(rules) & (enabled_ids if enabled_ids is not None else set(rule_ids))))
+                    item["legacy_priority"] = True
+                    clean.append(item)
+                    continue
         if mode == "priority":
             leader, supporter = group.get("leader"), group.get("supporter")
             if leader not in rules or supporter not in rules or leader == supporter or len(rules) != 2:
@@ -79,7 +92,9 @@ def validate_groups(value, rule_ids, *, stages=False, enabled_ids=None):
 
 
 def grouped(bucket):
-    return bucket["category"]["id"] == OFFICE_CATEGORY or bool(bucket["category"].get("combination", {}).get("groups"))
+    category = bucket["category"]
+    groups = category.get("combination", {}).get("groups", [])
+    return category.get("mode") not in {"builtin", "label"} and (bool(groups) or category["id"] == OFFICE_CATEGORY)
 
 
 def threat_groups(combination, rules):
@@ -156,3 +171,77 @@ def threat_rule_error(combination, rows):
     if group["mode"] == "priority" and (len(active) != 2 or active != {group.get("leader"), group.get("supporter")}):
         return "Сначала измените ведущий и подтверждающий детекторы или выберите OR в настройках обнаружения."
     return ""
+
+
+def staged_groups(category, rules):
+    """Project existing settings losslessly into the common stage contract.
+
+    A logical group remains a unit: an AND/priority group that mixes exact
+    and neural rules is a decision group with linked context conditions.
+    Only pre-stage data uses the historical category ID for compatibility.
+    """
+    combination = category.get("combination") or {}
+    stored = combination.get("groups")
+    if category.get("id") == OFFICE_CATEGORY and not any(g.get("role") for g in stored or []):
+        stored = threat_groups(combination, rules)
+        # Existing threat settings intentionally use targeted office analysis.
+    if stored is None:
+        stored = []
+        if rules:
+            group = {"title": "Правила категории", "mode": category.get("match_mode", "any"),
+                     "rules": [r["id"] for r in rules], "scope": "document"}
+            if group["mode"] == "priority":
+                group.update({key: combination.get(key) for key in PRIORITY_KEYS})
+            stored.append(group)
+    kinds = {r["id"]: r["kind"] for r in rules}
+    result = []
+    assigned = set()
+    for source in stored:
+        group = dict(source)
+        # Keep disabled members in persisted configuration; snapshots carry
+        # only enabled rows, so do not strip unknown IDs here.
+        members = group["rules"] = list(source["rules"])
+        known = [kinds[key] for key in members if key in kinds]
+        role = group.get("role") or ("neural" if any(k in NEURAL_KINDS for k in known) else "context")
+        group["role"] = role
+        if role == "context":
+            # Old exact-only OR/AND categories already created findings.
+            # Preserve this explicitly rather than enabling every rule.
+            group.setdefault("context_only", bool(source.get("role")))
+        if source.get("scope") == "document" and group["mode"] == "priority":
+            group.setdefault("legacy_priority", "strong_action" not in source)
+        assigned.update(members)
+        result.append(group)
+    for role, kinds_set, title in (("context", CONTEXT_KINDS, "Подготовка контекста"),
+                                   ("neural", NEURAL_KINDS, "Нейросетевое обнаружение")):
+        remaining = [r["id"] for r in rules if r["id"] not in assigned and r["kind"] in kinds_set]
+        if remaining:
+            target = next((g for g in result if g["role"] == role and g["mode"] != "priority"
+                           and g.get("scope") != "document"), None)
+            if target:
+                target["rules"].extend(remaining)
+            else:
+                group = {"title": title, "mode": "any", "role": role, "rules": remaining}
+                if role == "context":
+                    group["context_only"] = True
+                result.append(group)
+    return result
+
+
+def validate_staged_groups(value, rows):
+    kinds = {r["id"]: r["kind"] for r in rows}
+    enabled = {r["id"] for r in rows if r.get("enabled", True)}
+    if value == [] and not enabled:
+        return []
+    clean = validate_groups(value, set(kinds), enabled_ids=enabled)
+    if enabled - {key for group in clean for key in group["rules"]}:
+        raise ValueError("Распределите все включённые правила по группам.")
+    for group in clean:
+        role = group.get("role")
+        if role not in {"context", "neural"}:
+            raise ValueError("Укажите этап каждой группы.")
+        if role == "context" and any(kinds[key] not in CONTEXT_KINDS for key in group["rules"]):
+            raise ValueError("Нейросетевые правила должны находиться на втором этапе.")
+        if group["mode"] == "priority" and not {group["leader"], group["supporter"]} <= enabled:
+            raise ValueError("Выберите два включённых детектора.")
+    return clean
