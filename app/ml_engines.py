@@ -161,10 +161,13 @@ def _scores(engine, model, texts, tokenizer=None):
 
 def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size=8,
                  epochs=None, max_steps=None, show_progress=False, seed=42,
-                 parent_artifact=None, parent_metrics=None):
+                 parent_artifact=None, parent_metrics=None, training_options=None):
     """Train using native artifact formats; CPU remains the server default."""
     if engine not in {"setfit", "rubert"}:
         raise ValueError("Неизвестный нейросетевой движок")
+    if training_options is not None and engine != "rubert":
+        raise ValueError("Training profiles currently support RuBERT only")
+    advanced_metrics = {}
     if device not in {"auto", "cpu", "cuda"}:
         raise ValueError("device must be auto, cpu or cuda")
     if not 0 <= min_f1 <= 1:
@@ -200,8 +203,15 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
                 path, labels=["negative", "positive"], device=device, local_files_only=True
             )
             data = Dataset.from_dict({"text": x_train, "label": list(map(int, y_train))})
-            args = TrainingArguments(
-                seed=seed,
+            if training_options is not None:
+                from app.ml_training_options import fit_rubert
+
+                model, advanced_metrics = fit_rubert(model, tokenizer, splits, Path(tmp), training_options,
+                    device=device, seed=seed, batch_size=batch_size, epochs=epochs, max_steps=max_steps,
+                    show_progress=show_progress)
+            else:
+                args = TrainingArguments(
+                    seed=seed,
                 batch_size=batch_size,
                 num_epochs=epochs if epochs is not None else 1,
                 max_steps=max_steps if max_steps is not None else 120,
@@ -275,7 +285,7 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
                 use_cpu=device == "cpu",
                 disable_tqdm=not show_progress,
             )
-            Trainer(model=model, args=args, train_dataset=BinaryData(x_train, y_train)).train()
+                Trainer(model=model, args=args, train_dataset=BinaryData(x_train, y_train)).train()
             model.save_pretrained(str(output), safe_serialization=True)
             tokenizer.save_pretrained(str(output))
         metrics = {
@@ -298,6 +308,7 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
 
         metrics["split_group_hashes"] = split_history(
             {name: [group_hash(text) for text in texts] for name, (texts, _) in splits.items()}, parent_metrics)
+        metrics.update(advanced_metrics)
         thresholds = [0.3, 0.4, 0.5, 0.6, 0.7]
         vx, vy = splits["validation"]
         if engine == "rubert":
@@ -310,7 +321,12 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
                 vy, val_scores >= cutoff, average="binary", zero_division=0
             )
             ranked.append((float(f), float(r), cutoff))
-        threshold = max(ranked)[2]
+        if training_options is not None:
+            from app.ml_training_options import select_threshold
+
+            threshold = select_threshold(vy, val_scores, training_options)
+        else:
+            threshold = max(ranked)[2]
         metrics["threshold"] = threshold
         for split in ("validation", "test"):
             texts, targets = splits[split]

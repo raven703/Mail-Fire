@@ -359,3 +359,15 @@ MICE policy. Production integration is a later task.
 ## Research and product assembly
 
 See [PRIORITY-WORKFLOW.md](PRIORITY-WORKFLOW.md). Research stays on the training PC; only approved runtime artifacts move to the assembly PC.
+
+## Opt-in RuBERT training profiles (trainer branch)
+
+Use the existing train command with --profile tools/mice-trainer/profiles/small-dataset.yaml.
+Without a profile the previous behavior is preserved. JSON job files can optionally include
+"profile" (relative to the job file); explicit job epochs/batch_size/max_steps take precedence.
+Profile runs evaluate each epoch, retain the best validation average precision checkpoint,
+stop after patience epochs, support weighted loss or train-only oversampling, freeze BERT
+encoder layers, and choose a validation-only operating threshold at target recall.
+Automatic batch reduction is delegated to Transformers on CUDA; it does not guarantee
+that the requested effective batch size remains unchanged. No runtime format changes.
+Keep outputs outside the checkout. The test corpus is not for tuning.
