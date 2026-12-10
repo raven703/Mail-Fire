@@ -1,5 +1,7 @@
 """Admin-only deployment settings. The web process never controls Docker."""
 import os
+import time
+from uuid import uuid4
 
 from django import forms
 from django.conf import settings
@@ -47,6 +49,16 @@ def declared():
     }
 
 
+def setting_value(key):
+    row = Setting.objects.filter(pk=key).first()
+    return row.value if row and isinstance(row.value, dict) else {}
+
+
+def host_available():
+    stamp = setting_value("performance_host").get("at")
+    return type(stamp) in (int, float) and 0 <= time.time() - stamp <= 180
+
+
 def env_text(values):
     return "\n".join(f"{key}={str(values[key]).lower()}" for key in KEYS) + "\n"
 
@@ -62,17 +74,34 @@ def performance(request):
     form = PerformanceForm(request.POST if request.method == "POST" else None, initial=initial)
     if request.method == "POST" and form.is_valid():
         with transaction.atomic():
-            Setting.objects.update_or_create(pk="performance_deployment", defaults={"value": form.cleaned_data})
-            Audit.objects.create(actor=request.user.pk, action="performance_deployment_update",
-                                 target="performance_deployment", details=form.cleaned_data)
-        return redirect("performance-page")
+            task, _ = Setting.objects.select_for_update().get_or_create(pk="performance_apply", defaults={"value": {}})
+            action = request.POST.get("action", "save")
+            if task.value.get("state") in {"queued", "applying"}:
+                form.add_error(None, "Дождитесь завершения применения настроек.")
+            elif action not in {"save", "apply"}:
+                form.add_error(None, "Неизвестное действие.")
+            elif action == "apply" and not host_available():
+                form.add_error(None, "Автоматическое применение на хосте не подключено.")
+            else:
+                Setting.objects.update_or_create(pk="performance_deployment", defaults={"value": form.cleaned_data})
+                Audit.objects.create(actor=request.user.pk, action="performance_deployment_update",
+                                     target="performance_deployment", details=form.cleaned_data)
+                if action == "apply":
+                    task.value = {"id": uuid4().hex, "state": "queued", "values": form.cleaned_data}
+                    task.save(update_fields=["value"])
+                    Audit.objects.create(actor=request.user.pk, action="performance_apply_requested",
+                                         target="performance_deployment", details=form.cleaned_data)
+                return redirect("performance-page")
     if request.method == "GET" and request.GET.get("download") == "env":
         checked = PerformanceForm(initial)
         if checked.is_valid():
             response = HttpResponse(env_text(checked.cleaned_data), content_type="text/plain; charset=utf-8")
             response["Content-Disposition"] = 'attachment; filename="mice-performance.env"'
             return response
+    application = setting_value("performance_apply")
     return render(request, "records/performance.html", {
+        "host_available": host_available(), "application": application,
+        "applying": application.get("state") in {"queued", "applying"},
         "form": form, "declared_env": env_text(effective), "desired_env": env_text(initial),
         "pending": any(initial[key] != effective[key] for key in KEYS),
     }, status=400 if form.is_bound else 200)

@@ -30,7 +30,7 @@ TOOL_FILES = {
     "update.sh", "install.sh", "install-deployment.sh", "transfer-install",
     "prepare-update.sh", "export.sh", "export-deployment.sh",
     "scripts/deployment_bundle.py", "scripts/deployment_database.py",
-    "scripts/apply_import_update.py", "VERSION",
+    "scripts/apply_import_update.py", "scripts/apply_performance.py", "VERSION",
 }
 TOOL_LIMIT = 16 * 1024 * 1024
 RELEASE_VERSION = re.compile(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+")
@@ -44,7 +44,7 @@ RELEASE_FILES = {
     "install.sh", "install-deployment.sh", "transfer-install",
     "scripts/build_offline_images.py", "scripts/deployment_bundle.py",
     "scripts/deployment_database.py", "scripts/apply_import_update.py",
-    "scripts/recover_offline_seed.py",
+    "scripts/recover_offline_seed.py", "scripts/apply_performance.py",
 }
 BUILD_PREFIX = "main-build-"
 

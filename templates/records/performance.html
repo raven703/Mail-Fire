@@ -5,7 +5,17 @@
   <form method="post">
     {% csrf_token %}
     {% include 'records/_settings_fields.html' with form=form %}
-    <div class="actions settings-actions"><button class="primary" type="submit">Сохранить конфигурацию</button></div>
+    <div class="actions settings-actions">
+      <button type="submit" name="action" value="save"{% if applying %} disabled{% endif %}>Сохранить конфигурацию</button>
+      <button class="primary" type="submit" name="action" value="apply"{% if applying or not host_available %} disabled{% endif %}>Применить и перезапустить</button>
+      <a class="action-button" href="{% url 'performance-page' %}">Обновить статус</a>
+    </div>
+    {% if application.state == 'queued' %}<p role="status">Ожидание применения на хосте и завершения текущих заданий.</p>
+    {% elif application.state == 'applying' %}<p role="status">Применение настроек. Сервисы могут быть временно недоступны.</p>
+    {% elif application.state == 'done' %}<p role="status">Последнее применение завершено. Пересоздано сервисов: {{ application.count }}.</p>
+    {% elif application.state == 'failed' %}<p role="alert">Применение не завершено. Проверьте журнал задачи на хосте и резервную копию настроек.</p>{% endif %}
+    {% if not host_available %}<p class="muted">Автоматическое применение не подключено или хост недоступен. Администратор может настроить запуск scripts/apply_performance.py по таймеру или применить .env вручную.</p>{% endif %}
+    <p class="muted">Применение сохраняет параметры и пересоздаёт только работающие прикладные сервисы, окружение которых изменилось. База данных и тома не пересоздаются.</p>
   </form>
   <p class="muted settings-note">Рекомендуемая конфигурация после benchmark-350: единый анализ включён, параллелизм 2/2. Лимит адресного пространства не равен RSS и не гарантирует отсутствие OOM контейнера.</p>
 </section>
@@ -16,6 +26,6 @@
     <div><h3>Сохранённая конфигурация</h3><pre>{{ desired_env }}</pre></div>
     <div><h3>Объявленные параметры веб-процесса</h3><pre>{{ declared_env }}</pre></div>
   </div>
-  <p class="muted settings-note">Значения читаются при запуске. Для применения перенесите параметры в существующий .env (не заменяйте файл целиком), завершите текущие задания и пересоздайте контейнеры штатным способом. Параметры веб-процесса не подтверждают фактическое состояние удалённого parser.</p>
+  <p class="muted settings-note">Значения читаются при запуске. При ручном применении перенесите только эти параметры в существующий .env и пересоздайте затронутые сервисы. Параметры веб-процесса не подтверждают фактическое состояние удалённого parser.</p>
 </section>
 {% endblock %}
