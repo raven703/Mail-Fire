@@ -173,7 +173,9 @@ class OfflineUpdateTests(unittest.TestCase):
 
             def capture(*args):
                 if args[:2] == ("git", "show"):
-                    return "2026.12.09.4"
+                    return "2026.12.09.4" if args[2].startswith(REVISION) else "2026.12.10.1"
+                if args == ("git", "rev-parse", "HEAD"):
+                    return "a" * 40
                 if args[:3] == ("docker", "image", "ls"):
                     return "\n".join(by_tag)  # Existing target tags have classic IDs.
                 if args[-4:] == ("ps", "--status", "running", "--services"):
@@ -183,12 +185,36 @@ class OfflineUpdateTests(unittest.TestCase):
             def resolved(base):
                 return json.loads(Path(base[base.index("-f") + 1]).read_text())
 
+            Path("update.sh").write_text("old updater")
+            Path("install.sh").write_text("old installer")
+            Path("VERSION").write_text("2026.12.09.3\n")
+
+            def package_tools(directory, revision, version):
+                self.assertEqual(revision, "a" * 40)
+                self.assertEqual(version, "2026.12.09.4")
+                for name in self.updater["TOOL_FILES"]:
+                    target = directory / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(version + "\n" if name == "VERSION" else "new " + name)
+                return {name: self.updater["digest"](directory / name)
+                        for name in self.updater["TOOL_FILES"]}
+
             with patch.dict(self.updater, inspect=inspect, capture=capture, run=run, resolved=resolved,
+                            package_tools=package_tools,
                             select_build=lambda: (REVISION, self.rows),
                             database_identity=lambda *_: ("target-container", "target-db"),
                             check_migration_direction=lambda *_: None, health=lambda *_: None):
                 self.updater["prepare"](None)
-                archive = Path("MICE-update-2026.12.09.4.tar.gz")
+                archive = Path("MICE-update-2026.12.10.1.tar.gz")
+                with tarfile.open(str(archive), "r:gz") as payload:
+                    self.assertEqual(payload.getnames()[0], "update.sh")
+                    self.assertEqual(set(payload.getnames()),
+                                     self.updater["FILES"] | self.updater["TOOL_FILES"])
+                    manifest = json.load(payload.extractfile("manifest.json"))
+                    self.assertEqual(manifest["version"], 2)
+                    self.assertEqual(manifest["application_version"], "2026.12.09.4")
+                    self.assertEqual(manifest["release_version"], "2026.12.10.1")
+                    self.assertEqual(manifest["tools_revision"], "a" * 40)
                 self.assertTrue(archive.is_file())
                 lines = output.getvalue().splitlines()
                 self.assertIn(f"2026.12.09.4 · ревизия {REVISION}", lines[0])
@@ -202,4 +228,97 @@ class OfflineUpdateTests(unittest.TestCase):
             self.assertEqual(json.loads(Path("compose.yaml").read_text())["services"]["db"], services["db"])
             self.assertIn("TEST_SETTING=original", Path(".env").read_text())
             self.assertFalse(Path(".mice-update/in-progress").exists())
+            self.assertEqual(Path("update.sh").read_text(), "new update.sh")
+            self.assertEqual(Path("install.sh").read_text(), "new install.sh")
+            self.assertEqual(Path("VERSION").read_text(), "2026.12.09.4\n")
+            self.assertTrue(os.access("update.sh", os.X_OK))
+            self.assertEqual(Path("scripts/deployment_bundle.py").read_text(),
+                             "new scripts/deployment_bundle.py")
+            backup, = Path(".mice-update").glob("backup-*")
+            self.assertEqual((backup / "release-tools/update.sh").read_text(), "old updater")
+            self.assertEqual((backup / "release-tools/install.sh").read_text(), "old installer")
             os.chdir(previous)
+
+    def test_package_tools_use_committed_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with patch.dict(self.updater, subprocess=self.updater["subprocess"]):
+                with patch.object(subprocess, "check_output",
+                                  side_effect=lambda args: ("committed " + args[2]).encode()) as git:
+                    hashes = self.updater["package_tools"](directory, "a" * 40, "2026.12.09.4")
+            self.assertEqual(set(hashes), self.updater["TOOL_FILES"])
+            self.assertEqual((directory / "VERSION").read_text(), "2026.12.09.4\n")
+            self.assertEqual((directory / "update.sh").read_text(), "committed " + "a" * 40 + ":update.sh")
+            self.assertEqual(git.call_count, len(hashes) - 1)
+
+    def test_legacy_and_tampered_packages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            images = root / "images.tar"
+            self.write_tar(images)
+            manifest = {"version": 1, "revision": REVISION, "images": list(self.rows.values()),
+                        "images_sha256": self.updater["digest"](images)}
+            def package(name, metadata, extra):
+                dest = root / name
+                with tarfile.open(str(dest), "w:gz") as archive:
+                    archive.add(str(images), arcname="images.tar")
+                    for path, content in {"manifest.json": encode(metadata), **extra}.items():
+                        member = tarfile.TarInfo(path)
+                        member.size = len(content)
+                        archive.addfile(member, io.BytesIO(content))
+                return dest
+
+            legacy = root / "legacy"
+            legacy.mkdir()
+            rows, _ = self.updater["unpack"](package("v1.tar.gz", manifest, {}), legacy)
+            self.assertEqual(rows, self.rows)
+            self.assertEqual(self.updater["tool_targets"](legacy), [])
+            files = {name: b"original" for name in self.updater["TOOL_FILES"]}
+            files["VERSION"] = b"2026.12.09.4\n"
+            metadata = dict(manifest, version=2, application_version="2026.12.09.4",
+                            release_version="2026.12.10.1", tools_revision="a" * 40,
+                            tools={name: hashlib.sha256(value).hexdigest() for name, value in files.items()})
+            files["update.sh"] = b"changed"
+            tampered = root / "tampered"
+            tampered.mkdir()
+            with self.assertRaisesRegex(ValueError, "SHA-256.*update.sh"):
+                self.updater["unpack"](package("v2.tar.gz", metadata, files), tampered)
+            unsafe = root / "unsafe"
+            unsafe.mkdir()
+            with self.assertRaisesRegex(ValueError, "Недопустимый файл"):
+                self.updater["unpack"](package("unsafe.tar.gz", manifest, {"../escape": b"bad"}), unsafe)
+            self.assertFalse((root / "escape").exists())
+
+    def test_tool_publish_rolls_back_on_failure_and_rejects_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path.cwd()
+            try:
+                os.chdir(tmp)
+                payload = Path("payload")
+                backup = Path("backup")
+                backup.mkdir()
+                for name in self.updater["TOOL_FILES"]:
+                    target = payload / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text("new")
+                Path("update.sh").write_text("old")
+                Path("install.sh").write_text("old installer")
+                Path("scripts").symlink_to(payload / "scripts")
+                with self.assertRaisesRegex(ValueError, "Небезопасный каталог"):
+                    self.updater["tool_targets"](payload)
+                Path("scripts").unlink()
+                targets = self.updater["tool_targets"](payload)
+                existing = self.updater["backup_tools"](targets, backup)
+                replace = self.updater["replace_tool"]
+                def fail_last(source, target, mode):
+                    if target == Path("update.sh"):
+                        raise OSError("simulated failure")
+                    replace(source, target, mode)
+                with patch.dict(self.updater, replace_tool=fail_last):
+                    with self.assertRaisesRegex(OSError, "simulated failure"):
+                        self.updater["publish_tools"](payload, targets, backup, existing)
+                self.assertEqual(Path("update.sh").read_text(), "old")
+                self.assertEqual(Path("install.sh").read_text(), "old installer")
+                self.assertFalse(Path("VERSION").exists())
+            finally:
+                os.chdir(previous)
