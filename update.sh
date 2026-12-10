@@ -317,6 +317,8 @@ def unpack(package, directory):
     seen = set()
     with tarfile.open(str(package), "r:gz") as archive:
         for member in archive:
+            if member.name == PAYLOAD_NAME:
+                raise ValueError("Это внешний архив. Распакуйте его в отдельный подкаталог установки и запустите bash update.sh.")
             if member.name not in FILES | TOOL_FILES or member.name in seen or not member.isfile():
                 raise ValueError("Недопустимый файл в архиве: " + member.name)
             if member.name != "images.tar" and not 0 < member.size <= TOOL_LIMIT:
