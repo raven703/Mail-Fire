@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 077
+export MICE_UPDATE_SCRIPT_PATH="${BASH_SOURCE[0]}"
 exec python3 /dev/fd/3 "$@" 3<<'PY'
 import argparse
 import copy
@@ -22,6 +23,7 @@ PROTECTED = {"db", "rabbitmq", "converter"}
 ID = re.compile(r"sha256:[0-9a-f]{64}")
 REV = re.compile(r"[0-9a-f]{12}")
 FILES = {"manifest.json", "images.tar"}
+PAYLOAD_NAME = "update.tar.gz"
 # Fixed, non-configurable allowlist. No local settings, application data,
 # arbitrary paths, Git metadata or host-specific files enter an update.
 TOOL_FILES = {
@@ -290,20 +292,26 @@ def prepare(output):
                     "tools_revision": tools_revision,
                     "tools": package_tools(tmp, tools_revision, version)}
         (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        payload = tmp / PAYLOAD_NAME
         part = tmp / "package.tar.gz"
         print("[4/5] Сжатие пакета обновления", flush=True)
-        with tarfile.open(str(part), "w:gz") as archive:
-            # Put the small bootstrap first so it can be extracted without
-            # unpacking images.tar into a separate directory.
-            for name in ["update.sh", "manifest.json"] + sorted(TOOL_FILES - {"update.sh"}) + ["images.tar"]:
+        with tarfile.open(str(payload), "w:gz") as archive:
+            for name in sorted(FILES | TOOL_FILES):
                 archive.add(str(tmp / name), arcname=name, recursive=False)
+        # Reclaim the large uncompressed image archive before wrapping.
+        images.unlink()
+        # The inner payload is already compressed. Keep the familiar .tar.gz
+        # transport format without spending CPU compressing it a second time.
+        with tarfile.open(str(part), "w:gz", compresslevel=0) as archive:
+            archive.add(str(tmp / "update.sh"), arcname="update.sh", recursive=False)
+            archive.add(str(payload), arcname=PAYLOAD_NAME, recursive=False)
         print("[5/5] Расчёт SHA-256 пакета", flush=True)
         package_hash = digest(part)
         # Atomic publication without overwriting an existing archive.
         os.link(str(part), str(dest))
     print("Архив обновления: " + str(dest))
     print("SHA256: " + package_hash)
-    print("Перенесите только архив на целевой хост. Используйте update.sh из пакета.")
+    print("Перенесите архив, распакуйте в отдельный подкаталог установки и запустите bash update.sh.")
 
 def unpack(package, directory):
     seen = set()
@@ -530,7 +538,7 @@ def check_migration_direction(base):
     run(*base, "run", "--rm", "-T", "--no-deps", "--pull", "never",
         "--entrypoint", "python", "web", "manage.py", "migrate", "--plan")
 
-def apply(package, yes):
+def apply(package, yes, bootstrap=None):
     if not Path(".env").is_file() or not Path("compose.yaml").is_file():
         raise ValueError("Запустите update.sh из каталога существующей установки MICE")
     state = Path(".mice-update")
@@ -543,6 +551,10 @@ def apply(package, yes):
         with tempfile.TemporaryDirectory(prefix="payload-", dir=str(state)) as tmp:
             directory = Path(tmp).resolve()
             rows, identities = unpack(package, directory)
+            if bootstrap is not None:
+                bundled = directory / "update.sh"
+                if not bundled.is_file() or digest(bootstrap) != digest(bundled):
+                    raise ValueError("update.sh не соответствует пакету update.tar.gz. Распакуйте внешний архив заново.")
             targets = tool_targets(directory)
             base = compose()
             old = resolved(base)
@@ -631,6 +643,36 @@ def apply(package, yes):
             pending.unlink()
             print("Обновление завершено. БД и настройки сохранены. Резервная копия: " + str(backup))
 
+def installation_directory(path):
+    return (path / ".env").is_file() and (path / "compose.yaml").is_file()
+
+
+def resolve_update(args, script_path, current):
+    """No-argument launch from an extracted package or its installation."""
+    current = current.resolve()
+    script = Path(script_path).resolve() if script_path else None
+    if args.archive:
+        archive = Path(args.archive).resolve()
+        target = Path(args.directory).resolve() if args.directory else current
+        return archive, target, None
+    if script is None or not script.is_file():
+        raise ValueError("Запустите update.sh из распакованного архива")
+    archive = script.parent / PAYLOAD_NAME
+    if not archive.is_file():
+        raise ValueError(f"Рядом с {script.name} отсутствует {PAYLOAD_NAME}. Распакуйте внешний архив в отдельный каталог.")
+    if args.directory:
+        target = Path(args.directory).resolve()
+    elif installation_directory(current):
+        target = current
+    elif current == script.parent and installation_directory(script.parent.parent):
+        target = script.parent.parent
+    else:
+        raise ValueError("Не найден каталог установки MICE. Распакуйте пакет в его отдельный подкаталог или запустите update.sh из каталога установки.")
+    if not installation_directory(target):
+        raise ValueError("Каталог существующей установки MICE не найден: " + str(target))
+    return archive, target, script
+
+
 def main():
     parser = argparse.ArgumentParser(description="Офлайн-обновление прикладных образов MICE")
     parser.add_argument("archive", nargs="?")
@@ -643,13 +685,11 @@ def main():
         if args.directory:
             parser.error("--directory используется только для применения обновления")
         prepare(args.output)
-    elif args.archive:
-        archive = Path(args.archive).resolve()
-        if args.directory:
-            os.chdir(Path(args.directory).resolve())
-        apply(archive, args.yes)
     else:
-        parser.error("Укажите архив обновления")
+        archive, target, bootstrap = resolve_update(
+            args, os.environ.get("MICE_UPDATE_SCRIPT_PATH"), Path.cwd())
+        os.chdir(target)
+        apply(archive, args.yes, bootstrap=bootstrap)
 if __name__ == "__main__":
     try:
         main()
