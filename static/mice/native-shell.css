@@ -8,7 +8,7 @@ aside button{display:block;width:100%;text-align:left;border-color:transparent;f
 .workspace{min-width:0}
 .topbar{padding:14px 30px;background:var(--card);border-bottom:1px solid var(--border);flex-wrap:nowrap;justify-content:flex-end;min-height:var(--toolbar-height);gap:14px;position:sticky;top:0;z-index:10;height:var(--toolbar-height)}
 .global-search{display:flex;gap:.4rem;margin-right:auto;flex:0 1 310px;max-width:310px;margin:0}
-.global-search input{width:100%;font-size:12px;background:var(--bg)}
+.global-search input{width:100%;font-size:0.8571429rem;background:var(--bg)}
 .topbar button,.topbar select{font-size:.8rem}
 .user-menu{position:relative;font-size:.85rem}
 @media(max-width:1000px){.layout{grid-template-columns:190px minmax(0,1fr)}
@@ -22,13 +22,13 @@ aside button{width:auto;display:inline-block}
 .global-search{min-width:100%}}
 .layout>aside{background:var(--card);color:var(--muted);border:0;position:sticky;top:0;height:100vh;overflow-y:auto;padding:24px 13px 18px;border-right:1px solid var(--border)}
 .layout>aside .logo{padding:0 10px;margin-bottom:24px;color:var(--text)}
-.layout>aside .logo small{color:#8f9db1;font-size:11px}
-.layout>aside h3{font-size:10px;color:#8190a8;letter-spacing:1px;margin-top:25px}
-.layout>aside button{background:transparent;color:var(--muted);display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:8px;min-height:40px;font-size:13px}
+.layout>aside .logo small{color:#8f9db1;font-size:0.7857143rem}
+.layout>aside h3{font-size:0.7142857rem;color:#8190a8;letter-spacing:1px;margin-top:25px}
+.layout>aside button{background:transparent;color:var(--muted);display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:8px;min-height:40px;font-size:0.9285714rem}
 .layout>aside button.selected{background:var(--selected);color:var(--accent);box-shadow:inset 2px 0 var(--accent);border-color:transparent}
 .nav-icon{width:19px;height:19px;display:inline-flex;flex-shrink:0}
 .nav-icon svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
-.breadcrumbs{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px;margin-right:auto}
+.breadcrumbs{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:0.8571429rem;margin-right:auto}
 .breadcrumbs span{opacity:.5}
 .breadcrumbs b{font-weight:600;color:var(--text)}
 .user-menu summary{cursor:pointer}
@@ -37,7 +37,7 @@ aside button{width:auto;display:inline-block}
 .global-search{margin-right:auto}
 .layout{grid-template-columns:230px minmax(0,1fr)}}
 @media(max-width:850px){.layout{grid-template-columns:190px minmax(0,1fr)}
-.layout>aside button{font-size:12px;padding:9px 7px;gap:7px}}
+.layout>aside button{font-size:0.8571429rem;padding:9px 7px;gap:7px}}
 @media(max-width:650px){.layout{display:block}
 .layout>aside{position:static;height:auto;padding:12px}
 .layout>aside button{display:inline-flex}
@@ -50,7 +50,7 @@ aside button{width:auto;display:inline-block}
 .health-dot{width:11px;height:11px;border-radius:50%;background:#8b96a5;box-shadow:0 0 0 4px #8b96a51a}
 .health-dot.ok{background:#28a879;box-shadow:0 0 0 4px #28a8791a}
 .health-dot.error{background:#dc5363;box-shadow:0 0 0 4px #dc53631a}
-.user-avatar{width:36px;height:36px;display:grid;place-items:center;border-radius:50%;background:#e8e1ff;color:#7355c4;font-size:12px;font-weight:700;list-style:none}
+.user-avatar{width:36px;height:36px;display:grid;place-items:center;border-radius:50%;background:#e8e1ff;color:#7355c4;font-size:0.8571429rem;font-weight:700;list-style:none}
 .user-avatar::-webkit-details-marker{display:none}
 .layout>aside .logo small,.layout>aside h3{color:var(--muted)}
 @media(max-width:850px){.topbar{gap:7px;padding:10px}
@@ -80,7 +80,7 @@ aside button{width:auto;display:inline-block}
 .so-spark-column{display:flex;flex-direction:column;align-items:center}
 .so-metric{text-decoration:none}
 dl{overflow-wrap:anywhere}
-.mice-navigation h3{font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin:1.2rem .8rem .4rem}
+.mice-navigation h3{font-size:0.7142857rem;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin:1.2rem .8rem .4rem}
 .navigation-collapsed .mice-navigation nav{display:block}
 .navigation-collapsed .layout{grid-template-columns:90px 1fr}
 .navigation-collapsed .mice-navigation .logo strong{display:none}
