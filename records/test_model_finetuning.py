@@ -127,6 +127,17 @@ class ModelFinetuningTests(TestCase):
         with self.assertRaisesMessage(ValueError, "corpus changed"):
             train_job(SimpleNamespace(kind="training.model", payload=payload))
 
+    def test_invalid_finetune_keeps_form_and_errors(self):
+        from pipeline.models import WorkItem
+        before = WorkItem.objects.count()
+        response = self.client.post(reverse("models-page") + "?tab=training", {
+            "action": "train", "mode": "finetune", "name": "Version",
+            "parent_model": "", "min_f1": .7})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Выберите исходную модель")
+        self.assertContains(response, 'data-training-options')
+        self.assertEqual(WorkItem.objects.count(), before)
+
     def test_training_ui_and_permission_checks(self):
         url = reverse("models-page")
         response = self.client.get(url + "?tab=training")

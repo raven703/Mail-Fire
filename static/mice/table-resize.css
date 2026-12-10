@@ -2,6 +2,6 @@
 .ui-table-resizable{table-layout:fixed;min-width:100%}
 .ui-table-resizable th.table-resizable-heading{position:relative;padding-right:16px}
 .table-resize-handle{position:absolute;top:0;right:-5px;bottom:0;width:11px;cursor:col-resize;z-index:2;touch-action:none;user-select:none}
-.table-resize-handle::after{content:'';position:absolute;top:22%;bottom:22%;left:5px;border-right:2px solid transparent}
-.table-resize-handle:hover::after{border-right-color:var(--accent)}
+.table-resize-handle::after{content:'';position:absolute;top:22%;bottom:22%;left:5px;border-right:2px solid var(--muted);opacity:.7}
+.table-resize-handle:hover::after,.table-column-resizing .table-resize-handle::after{border-right-color:var(--accent);opacity:1}
 .table-column-resizing,.table-column-resizing *{cursor:col-resize!important;user-select:none!important}

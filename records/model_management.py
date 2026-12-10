@@ -484,7 +484,13 @@ def models(request):
                 return HttpResponseBadRequest("Неизвестное действие")
     if tab == "training" and admin and request.user.has_perm("identity.view_originals") and request.GET.get("new"):
         mode = "finetune" if request.GET.get("mode") == "finetune" else "new"
-        train_form = train_form or TrainingForm(initial={"mode": mode, "parent_model": request.GET.get("parent")})
+        if train_form is None:
+            initial = {"mode": mode, "parent_model": request.GET.get("parent")}
+            if mode == "finetune" and initial["parent_model"]:
+                parent = MLModel.objects.filter(pk=initial["parent_model"]).only("name").first()
+                if parent:
+                    initial["name"] = parent.name[:85] + " — дообучение"
+            train_form = TrainingForm(initial=initial)
     if tab == "label" and admin:
         label_form = label_form or TrainingLabelForm()
     if tab == "label" and request.GET.get("new"):
@@ -537,4 +543,7 @@ def models(request):
         context["models"] = rows[:100]
         if request.GET.get("metrics"):
             context["metric_model"] = get_object_or_404(rows, pk=request.GET["metrics"])
-    return render(request, "records/models.html", context, status=400 if request.method == "POST" and not (action == "preview_training" and preview_stats is not None) else 200)
+    # Training validation is an ordinary form response, not a failed navigation.
+    # Keep the bound modal (including its input and all errors) visible.
+    status = 400 if request.method == "POST" and action not in {"train", "preview_training"} else 200
+    return render(request, "records/models.html", context, status=status)

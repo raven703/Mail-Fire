@@ -1,0 +1,16 @@
+{% extends 'records/settings_base.html' %}
+{% block settings_content %}
+<section class="ui-panel settings-panel">
+  <header><div><h2>Внешний вид</h2><p class="muted">Настройки сохраняются в вашем профиле.</p></div></header>
+  <div class="settings-fields"><div class="settings-field">
+    <div class="settings-field-label"><label for="appearance-font">Размер шрифта</label><small class="muted">Размер текста во всём интерфейсе. Таблицы сохраняют горизонтальную прокрутку; кнопки и формы могут переноситься на следующую строку.</small></div>
+    <div class="settings-field-control"><select id="appearance-font" data-font-scale-setting>
+      {% for scale in font_scales %}<option value="{{ scale }}"{% if scale == font_scale %} selected{% endif %}>{{ scale }} %{% if scale == 100 %} (стандартный){% endif %}</option>{% endfor %}
+    </select></div>
+  </div></div>
+  <div class="settings-actions actions"><button type="button" data-font-scale-reset>По умолчанию</button><span data-font-scale-status role="status" aria-live="polite"></span></div>
+  <p>Пример текста письма: коммерческие условия и результаты анализа.</p>
+  <p class="muted">Дополнительная информация и подписи полей.</p>
+  <noscript><p>Для интерактивной настройки размера шрифта требуется JavaScript.</p></noscript>
+</section>
+{% endblock %}

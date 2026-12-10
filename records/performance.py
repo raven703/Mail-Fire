@@ -6,7 +6,7 @@ from django.conf import settings
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_GET
 
 from records.models import Audit, Setting
 from records.operations import admin_access
@@ -17,11 +17,15 @@ KEYS = ("MICE_UNIFIED_ANALYSIS_ENABLED", "MICE_ANALYSIS_CONCURRENCY",
 
 
 class PerformanceForm(forms.Form):
-    MICE_UNIFIED_ANALYSIS_ENABLED = forms.BooleanField(required=False, label="Единый конвейер анализа")
-    MICE_ANALYSIS_CONCURRENCY = forms.IntegerField(min_value=1, max_value=32, label="Параллельных заданий analysis")
-    MICE_PARSER_CONCURRENCY = forms.IntegerField(min_value=1, max_value=32, label="Параллельных sandbox")
+    MICE_UNIFIED_ANALYSIS_ENABLED = forms.BooleanField(required=False, label="Единый конвейер анализа",
+        help_text="Включено: разбор письма, извлечение текста вложений, OCR и детерминированные проверки выполняются одним заданием анализа. Выключено: эти этапы выполняют отдельные очереди. Нейросети и политики остаются отдельными этапами.")
+    MICE_ANALYSIS_CONCURRENCY = forms.IntegerField(min_value=1, max_value=32, label="Одновременных заданий анализа",
+        help_text="Сколько писем может обрабатываться одновременно в едином конвейере. Больше заданий — больше потребление памяти и CPU.")
+    MICE_PARSER_CONCURRENCY = forms.IntegerField(min_value=1, max_value=32, label="Одновременных изолированных обработчиков",
+        help_text="Лимит параллельной обработки в контейнере parser.")
     MICE_SANDBOX_ADDRESS_LIMIT_MIB = forms.IntegerField(min_value=512, max_value=2048,
-                                                       label="Адресное пространство sandbox, МиБ")
+                                                       label="Лимит адресного пространства обработчика, МиБ",
+        help_text="Лимит виртуальной памяти одного изолированного процесса; это не размер фактически занятой ОЗУ.")
 
     def clean(self):
         values = super().clean()
@@ -72,3 +76,16 @@ def performance(request):
         "form": form, "declared_env": env_text(effective), "desired_env": env_text(initial),
         "pending": any(initial[key] != effective[key] for key in KEYS),
     }, status=400 if form.is_bound else 200)
+
+@require_GET
+def appearance(request):
+    error = admin_access(request)
+    if error is not None:
+        return error
+    saved = Setting.objects.filter(pk="ui:" + request.user.pk).first()
+    value = saved.value if saved and isinstance(saved.value, dict) else {}
+    scales = (90, 100, 110, 120, 130)
+    scale = value.get("font_scale", 100)
+    return render(request, "records/appearance.html", {
+        "font_scales": scales, "font_scale": scale if scale in scales else 100,
+    })

@@ -1,7 +1,7 @@
 {% extends 'records/settings_base.html' %}
 {% block settings_content %}
 <section class="ui-panel settings-panel">
-  <header><div><h2>Производительность</h2><p class="muted">Параллелизм и лимиты единого конвейера preload + fork.</p></div></header>
+  <header><div><h2>Производительность</h2><p class="muted">Настройки очередей анализа и ограничения памяти изолированных обработчиков. Изменения окружения требуют пересоздания затронутых контейнеров.</p></div></header>
   <form method="post">
     {% csrf_token %}
     {% include 'records/_settings_fields.html' with form=form %}
