@@ -24,7 +24,7 @@ from records.ocr_settings import page as ocr_page
 from records.smtp_settings import page as smtp_page
 from records.ocr_settings import preview as ocr_preview
 from records.operations import audit, configuration
-from records.performance import performance
+from records.performance import performance, appearance
 from records.reanalysis import bulk_reanalyze
 from records.references import references
 from records.retention import legal_hold, retention
@@ -58,6 +58,7 @@ urlpatterns = [
     path("attachments/<str:attachment_id>/download/", attachment, {"action": "download"}, name="attachment-download"),
     path("settings/", configuration, name="configuration-page"),
     path("settings/performance/", performance, name="performance-page"),
+    path("settings/appearance/", appearance, name="appearance-page"),
     path("settings/ocr/", ocr_page, name="ocr-page"),
     path("settings/mail-intake/", smtp_page, name="smtp-settings-page"),
     path("settings/ocr/preview/", ocr_preview, name="ocr-preview"),

@@ -2,16 +2,16 @@
 .weighted-terms { margin-top: 16px; }
 .rule-editor-dialog { width: min(1200px, calc(100vw - 32px)); max-width: 1200px; }
 .weighted-terms-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.weighted-terms-settings label { margin: 0; font-size: 13px; }
+.weighted-terms-settings label { margin: 0; font-size:0.9285714rem; }
 .weighted-terms-settings input { width: 100%; box-sizing: border-box; min-height: 32px; height: 32px; padding: 5px 11px; }
 .weighted-terms-order { margin: 12px 0 18px; }
 .weighted-terms-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border); padding-top: 18px; margin-bottom: 10px; }
-.weighted-terms-heading h4 { margin: 0; font-size: 14px; }
-.weighted-terms-heading > span, .weighted-terms-summary { font-size: 12px; }
+.weighted-terms-heading h4 { margin: 0; font-size:1rem; }
+.weighted-terms-heading > span, .weighted-terms-summary { font-size:0.8571429rem; }
 .weighted-terms-scroll { overflow-x: auto; container-type: inline-size; }
 .weighted-terms-table { width: 100%; table-layout: fixed; border-collapse: collapse; min-width: 280px; display: block; }
 .weighted-terms-table thead { background: transparent; }
-.weighted-terms-table th { color: var(--muted); font-size: 11px; font-weight: 400; padding: 8px 8px; padding-top: 6px; padding-bottom: 6px; text-align: left; }
+.weighted-terms-table th { color: var(--muted); font-size:0.7857143rem; font-weight: 400; padding: 8px 8px; padding-top: 6px; padding-bottom: 6px; text-align: left; }
 .weighted-terms-table td { padding: 6px 8px; vertical-align: middle; }
 .weighted-terms-table :is(th, td):first-child { padding-left: 0; }
 .weighted-terms-table :is(th, td):last-child { padding-right: 0; }
@@ -22,8 +22,8 @@
 .weighted-terms-table button.term-remove { display: inline-grid; place-items: center; width: 28px; height: 30px; min-height: 30px; padding: 5px; color: var(--muted); }
 .weighted-terms-table button.term-remove:hover { color: var(--text); background: var(--selected); }
 .weighted-terms-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
-.weighted-terms-empty { margin: 12px 0; font-size: 13px; }
-.weighted-terms .errorlist { margin: 4px 0 0; padding-left: 16px; font-size: 12px; color: var(--high); }
+.weighted-terms-empty { margin: 12px 0; font-size:0.9285714rem; }
+.weighted-terms .errorlist { margin: 4px 0 0; padding-left: 16px; font-size:0.8571429rem; color: var(--high); }
 .weighted-terms-table colgroup { display: none; }
 .weighted-terms-table :is(thead, tbody) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 24px; }
 .weighted-terms-table tr { display: grid; grid-template-columns: minmax(0, 1fr) 56px 42px 30px; align-items: center; min-width: 0; border-radius: 7px; }

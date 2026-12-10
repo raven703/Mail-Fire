@@ -46,7 +46,7 @@
   {% elif tab == 'training' %}
   <section>
     <header><div><h2>Контролируемое обучение</h2><p class="muted">Раздельные train, validation и test. Публикация модели выполняется отдельно.</p></div>
-    {% if admin and perms.identity.view_originals %}<div class="actions"><a class="action-button primary" href="?tab=training&amp;new=1">＋ Обучить новую модель</a><a class="action-button" href="?tab=training&amp;new=1&amp;mode=finetune">Дообучить существующую</a></div>{% endif %}</header>
+    {% if admin and perms.identity.view_originals %}<div class="actions"><a class="action-button primary" hx-boost="false" href="?tab=training&amp;new=1">＋ Обучить новую модель</a><a class="action-button" hx-boost="false" href="?tab=training&amp;new=1&amp;mode=finetune">Дообучить существующую</a></div>{% endif %}</header>
     <p>Допущено к обучению: {{ approved_count }}. Ожидает подтверждения: {{ pending_count }}. {% if can_label %}<a class="action-button" href="?tab=examples&amp;approval=pending">Проверить разметку</a>.{% endif %} Нужно минимум 30 разных текстов; для RuBERT/SetFit — минимум 6 положительных и 6 отрицательных. Повторяющиеся тексты учитываются один раз.</p>
     <div class="ui-table-scroll" role="region" aria-label="Таблица данных" tabindex="0"><table class="ui-data-table"><thead><tr><th>Задание</th><th>Движок</th><th>Статус</th><th>Попытки</th><th>Ошибка</th></tr></thead><tbody>
       {% for job in jobs %}<tr><td>{{ job.created_at }} · {{ job.pk }} · {{ job.payload.name }}{% if job.payload.parent_model_id %} · Дообучение{% else %} · Новая модель{% endif %}</td><td>{{ job.payload.engine }}</td><td>{{ job.status }}</td><td>{{ job.attempts }} / {{ job.max_attempts }}</td><td>{{ job.error|default:'—' }}</td></tr>
@@ -68,7 +68,7 @@
       <div class="policy-info"><strong>{{ row.name }}</strong><p>{{ row.created_at }} · {{ row.engine }} · {{ row.category.name|default:'Общая модель' }}{% if row.metrics.labels %} · {{ row.metrics.labels|join:', ' }}{% endif %}</p>{% if row.metrics.parent_model_id %}<p>Дообучена из: {{ row.metrics.parent_model_name }} · {{ row.metrics.parent_model_id }}</p>{% endif %}</div>
       <span class="badge {% if row.active %}OK{% endif %}">{% if row.active %}Опубликована{% elif row.eligible %}Прошла контроль{% else %}Не прошла контроль{% endif %}</span>
       <a class="action-button" href="?metrics={{ row.pk|urlencode }}">Метрики</a>
-      {% if admin and perms.identity.view_originals %}<a class="action-button" href="?tab=training&amp;new=1&amp;mode=finetune&amp;parent={{ row.pk|urlencode }}">Дообучить</a>{% endif %}
+      {% if admin and perms.identity.view_originals %}<a class="action-button" hx-boost="false" href="?tab=training&amp;new=1&amp;mode=finetune&amp;parent={{ row.pk|urlencode }}">Дообучить</a>{% endif %}
       {% if admin %}<div class="actions">
         <a class="action-button" href="?tab=models&amp;rename={{ row.pk|urlencode }}">Переименовать</a>
         {% if row.eligible and not row.active %}<form method="post" hx-confirm="Опубликовать эту версию вместо текущей?">{% csrf_token %}<input type="hidden" name="model_id" value="{{ row.pk }}"><button name="action" value="publish">Опубликовать / откатить</button></form>{% endif %}
@@ -99,10 +99,10 @@
 
   {% if train_form %}
   <dialog class="editor-dialog editor-dialog-wide" data-editor data-close-url="{% url 'models-page' %}?tab=training" aria-labelledby="training-title">
-    <form method="post" data-training-options class="editor-dialog-layout" hx-boost="false">{% csrf_token %}
+    <form method="post" action="{% url 'models-page' %}?tab=training" data-training-options class="editor-dialog-layout" hx-boost="false">{% csrf_token %}
       <header class="editor-dialog-header"><h2 id="training-title">{% if train_form.mode.value == 'finetune' %}Дообучить существующую модель{% else %}Обучить новую модель{% endif %}</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
       <div class="editor-dialog-body ml-training-options">
-        {{ train_form.non_field_errors }}{{ train_form.mode }}{{ train_form.mode.errors }}{{ train_form.name.as_field_group }}
+        {% if train_form.errors %}<div class="settings-notice" role="alert"><strong>Не удалось выполнить действие. Проверьте параметры обучения:</strong>{{ train_form.errors }}</div>{% endif %}{{ train_form.mode }}{{ train_form.mode.errors }}{{ train_form.name.as_field_group }}
         {% if train_form.mode.value == 'finetune' %}
         {{ train_form.parent_model.as_field_group }}
         <p class="muted">Движок и категория наследуются от исходной модели. RuBERT продолжает обучение сохранённых весов. SetFit дообучает сохранённый энкодер и заново подбирает классификационную голову на выбранных данных. TF-IDF сохраняет словарь и дообучает классификаторы без добавления категорий.</p>

@@ -4,6 +4,7 @@
   {% build_revision as revision %}<header class="ui-page-header"><div class="settings-build-heading"><h1>Настройки</h1><span class="muted build-revision" title="{{ revision }}">{% if revision %}Сборка #{{ revision|slice:':12' }}{% else %}Сборка не указана{% endif %}</span></div></header>
   <div class="settings-layout">
     <nav class="ui-panel settings-navigation" aria-label="Разделы настроек">
+      <a href="{% url 'appearance-page' %}"{% if request.resolver_match.url_name == 'appearance-page' %} aria-current="page"{% endif %}>Внешний вид</a>
       <a href="{% url 'performance-page' %}"{% if request.resolver_match.url_name == 'performance-page' %} aria-current="page"{% endif %}>Производительность</a>
       <a href="{% url 'smtp-settings-page' %}"{% if request.resolver_match.url_name == 'smtp-settings-page' %} aria-current="page"{% endif %}>Приём почты</a>
       <a href="{% url 'ocr-page' %}"{% if request.resolver_match.url_name == 'ocr-page' %} aria-current="page"{% endif %}>OCR</a>
