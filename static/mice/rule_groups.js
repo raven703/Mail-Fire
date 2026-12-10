@@ -8,8 +8,7 @@
   const threat = board.hasAttribute('data-threat');
   const groups = JSON.parse(form.elements.groups.value);
   const rules = JSON.parse(board.dataset.rules);
-  const toggle = form.querySelector('[data-use-rule-groups]');
-  const enabled = () => !toggle || toggle.checked;
+  const enabled = () => true;
   const groupCount = form.querySelector('[data-group-count]');
   const serialize = () => {
     form.elements.groups.value = JSON.stringify(groups);
@@ -36,7 +35,8 @@
   function syncRules(force = false) {
     if (!embedded) return false;
     const all = draftRows();
-    const next = all.filter(r => threat || r.kind !== 'llm');
+    const next = all;
+    if (!threat && !groups.length && next.length) groups.push({title: 'Правила категории', mode: 'any', rules: []});
     const before = JSON.stringify(rules);
     if (!force && before === JSON.stringify(next)) return false;
     const known = new Set(rules.map(r => r.id));
@@ -82,7 +82,7 @@
     serialize();
   }
   function groupProblem() {
-    if (!groups.length || groups.some(g => !g.title?.trim() || !g.rules.length))
+    if (groups.some(g => !g.title?.trim() || !g.rules.length))
       return 'У каждой группы должно быть название и хотя бы одно правило.';
     const all = embedded ? draftRows() : rules;
     if (all.some(r => r.enabled && !groups.some(g => g.rules.includes(r.id))))
@@ -548,10 +548,6 @@
     updateVisibility();
     updateActions();
   }
-  toggle?.addEventListener('change', () => {
-    if (toggle.checked) syncRules();
-    renderBoard();
-  });
   if (embedded) {
     const rulesPanel = form.querySelector('[data-rule-formset]');
     for (const event of ['input', 'change']) {
@@ -562,7 +558,7 @@
       });
     }
     form.addEventListener('input', event => {
-      if (event.target.closest('[data-group-editor], [data-rule-formset], [data-legacy-logic]') || event.target === toggle) return;
+      if (event.target.closest('[data-group-editor], [data-rule-formset], [data-legacy-logic]')) return;
       if (event.target.matches('input, select, textarea')) {
         rulesChanged = true;
         updateActions();

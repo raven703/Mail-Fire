@@ -15,7 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
-from app.category_catalog import CONTEXT_CATEGORIES, CONTEXT_MARKER, LEGACY_ALIASES, possible_duplicates
+from app.category_catalog import CONTEXT_CATEGORIES, CONTEXT_MARKER, LEGACY_ALIASES
 from policy_engine.rule_forms import BuiltinContextRuleForm
 from policy_engine.rule_forms import StructuredRuleForm as RuleForm
 from records.models import Audit, Category, CategoryRule
@@ -26,7 +26,6 @@ from policy_engine.group_pages import group_editor_context, group_rows, initial_
 class CategoryForm(forms.ModelForm):
     base_risk = forms.IntegerField(required=False, min_value=0, max_value=100, initial=70)
     inherit_all = forms.BooleanField(required=False, label='Использовать базовый риск для всех правил')
-    confirm_distinct = forms.BooleanField(required=False, label="Это другая категория, несмотря на похожее название")
     leader = forms.ChoiceField(required=False, label='Ведущее правило')
     supporter = forms.ChoiceField(required=False, label='Подтверждающее правило')
     upper = forms.FloatField(required=False, min_value=0, max_value=1, label='Верхний порог самостоятельного обнаружения')
@@ -40,21 +39,17 @@ class CategoryForm(forms.ModelForm):
         rows = list(Category.objects.filter(active=True).exclude(mode="label").values_list("pk", "name"))
         if any(name.casefold() == value.casefold() and pk != self.instance.pk for pk, name in rows):
             raise forms.ValidationError("Категория с таким названием уже существует.")
-        duplicates = possible_duplicates(value, rows, self.instance.pk)
-        if duplicates and not self.fields["confirm_distinct"].to_python(self.data.get(self.add_prefix("confirm_distinct"))):
-            raise forms.ValidationError("Возможный дубль: " + ", ".join(name for _, name in duplicates[:5])
-                + ". Используйте существующую категорию или подтвердите, что нужна другая.")
         return value
 
     def __init__(self, *args, **kwargs):
-        self.grouping = kwargs.pop("grouping", False)
+        self.grouping = kwargs.pop("grouping", True)
         if kwargs.get("instance") is None:
             kwargs["instance"] = Category(mode="custom", group_name="Конфиденциальные данные")
         super().__init__(*args, **kwargs)
-        from pipeline.inference import enabled
-        self.fields['mode'].widget.choices = [
-            ('custom', 'Правила'),
-            ('ml', 'ML' if enabled('ml') else 'ML (выключен в конфигурации развёртывания)')]
+        self.fields["mode"].widget = forms.HiddenInput()
+        self.fields["mode"].disabled = True
+        self.fields["match_mode"].widget = forms.HiddenInput()
+        self.fields["match_mode"].disabled = True
         # During POST the same formset can enable a previously disabled rule.
         # Only existing rules from this category may be selected; effective
         # enabled/deleted state is validated against the submitted formset.
@@ -215,6 +210,8 @@ def save_category(actor, form, rules, groups=None):
     if form.cleaned_data.get('inherit_all'):
         count = CategoryRule.objects.filter(category=row).exclude(config__contains={'builtin_context': True}).update(inherit_risk=True)
         Audit.objects.create(actor=actor.pk, action='category_inherit_all', target=row.pk, details={'rules': count})
+    if groups is None:
+        groups = initial_groups(row, group_rows(row))
     if groups is not None:
         # Validate against the rows actually saved, under the category lock.
         groups = validate_group_submission(row, groups, group_rows(row))
@@ -283,8 +280,8 @@ def categories(request, category_id=None, rule_id=None):
     editing = admin and (editing_rule or action == "save" or request.GET.get("new") == "1" or request.GET.get("edit") == "1")
     form = rules_form = None
     groups_context = {}
-    groups_required = bool(category and (category.pk == OFFICE_CATEGORY or category.combination.get("groups")))
-    groups_enabled = bool(groups_required or (data is not None and data.get("use_rule_groups") == "on"))
+    groups_required = bool(category and category.mode in {"custom", "rules", "ml"})
+    groups_enabled = groups_required
     group_error = ""
     builtin_risk_edit = bool(category and category.mode == 'builtin' and not editing_rule and editing)
     if request.method == "POST" and system and not builtin_risk_edit and not (context_allowed and editing_rule and action in {"save", "delete_context"}):
@@ -359,15 +356,15 @@ def categories(request, category_id=None, rule_id=None):
                     return redirect(filtered_url("category-detail", category_id=category.pk))
         else:
             supports_groups = bool(category and category.mode in {"custom", "rules", "ml"})
-            use_groups = supports_groups and groups_enabled and data is not None
-            form = CategoryForm(data, instance=category, grouping=use_groups)
+            use_groups = supports_groups and data is not None
+            form = CategoryForm(data, instance=category, grouping=True)
             rules_form = category_rules(data, category)
             submitted = None
             draft_rows = None
             if data is not None:
                 form_valid = form.is_valid()
-                needs_rules = data.get("mode") in {"custom", "rules"}
-                submitted_rules = rules_form if needs_rules or "rules-TOTAL_FORMS" in data else None
+                needs_rules = category is None or category.mode in {"custom", "rules"}
+                submitted_rules = rules_form
                 rules_form.require_enabled = needs_rules and (form.cleaned_data.get("active", True) if form_valid else True)
                 rules_valid = submitted_rules is None or submitted_rules.is_valid()
                 if use_groups:
@@ -463,8 +460,8 @@ def category_picker_add(request):
         needs_rules = form.cleaned_data["mode"] in {"custom", "rules"}
         if not form.cleaned_data["active"]:
             form.add_error("active", "Для выбора в разметке категория должна быть активной")
-        elif (not needs_rules or rules.is_valid()) and priority_rules_valid(form, rules if needs_rules else None):
-            row = save_category(request.user, form, rules if needs_rules else None)
+        elif rules.is_valid():
+            row = save_category(request.user, form, rules)
             response = HttpResponse(status=204)
             response["HX-Trigger"] = json.dumps({"mice:category-created": {"id": row.pk, "name": row.name,
                                                                          "group": row.group_name}})

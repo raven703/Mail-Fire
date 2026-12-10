@@ -1,13 +1,12 @@
-<div data-group-editor{% if embedded %} data-group-embedded{% if form.is_bound %} data-group-draft-unsaved{% endif %}{% endif %} data-rules="{{ rules_json }}" data-llm-model="{{ llm_model }}"{% if threat %} data-threat="true"{% endif %}{% if embedded and not groups_enabled %} hidden{% endif %}>
+<div data-group-editor{% if embedded %} data-group-embedded{% if form.is_bound %} data-group-draft-unsaved{% endif %}{% endif %} data-rules="{{ rules_json }}" data-llm-model="{{ llm_model }}"{% if threat %} data-threat="true"{% endif %}>
   <input type="hidden" name="groups" value="{{ initial_groups_json }}">
   <noscript><p role="alert">Для редактора групп необходимо включить JavaScript.</p></noscript>
   {% if group_error %}<p role="alert" class="errorlist">{{ group_error }}</p>{% endif %}
   <div class="group-board-actions">
-    <p class="muted">{% if threat %}Контекст и нейросетевое решение. Совпадения слов не создают инцидент.{% else %}Объединяйте правила в группы. Категория срабатывает при обнаружении в любой группе.{% endif %}</p>
+    <p class="muted">{% if threat %}Контекст и нейросетевое решение. Контекст не создаёт самостоятельной находки, кроме явно разрешённых точных правил.{% else %}Объединяйте правила в группы. Категория срабатывает при обнаружении в любой группе.{% endif %}</p>
     {% if not threat %}<button type="button" data-add-group>＋ Группа</button>{% endif %}
     {% if not embedded %}<button class="primary" name="action" value="save" type="submit" disabled>Сохранить</button>{% endif %}
   </div>
-  {% if has_direct_llm and not threat %}<p class="muted">Прямые правила LLM недоступны в обычных группах. Для арбитража используйте приоритетную группу.</p>{% endif %}
   <p data-group-status role="status" class="group-status"></p>
   <section class="group-board-card group-merge-panel" data-group-merge hidden></section>
   <div data-groups></div>

@@ -261,11 +261,21 @@ def evaluate_groups(groups, text, *, references=(), ml_scores=None, available_en
         if not getattr(category, "active", True) or category.mode in {"builtin", "label"}:
             continue
         if category.match_mode == 'priority':
+            from copy import copy
+            independent_category = copy(category)
+            independent_category.match_mode = "any"
+            independent_rules = [r for r in rules if r.kind in {"keywords", "regex", "reference"}
+                                 and r.config.get("independent_detection") is True]
+            independent_hits = evaluate_groups([{"category": independent_category, "rules": independent_rules}],
+                text, references=references, ml_scores=ml_scores, available_engines=available_engines,
+                normalized=normalized, compiled=compiled, prepared=prepared) if independent_rules else []
+            result.extend({**hit, "confirmation": "independent"} for hit in independent_hits)
             result.extend(_priority(bucket, text, references, ml_scores, available_engines, prepared, compiled)[:30])
             if len(result) >= MAX_FINDINGS:
                 return result[:MAX_FINDINGS]
             continue
         hits = []
+        independent_hits = []
         decisions = {}
         all_good = True
         for rule in rules:
@@ -292,10 +302,14 @@ def evaluate_groups(groups, text, *, references=(), ml_scores=None, available_en
                                   'score': max((h.get('confidence') if h.get('confidence') is not None else 1.
                                                 for h in rule_hits), default=None)}
             hits.extend(rule_hits)
+            if rule.kind in {"keywords", "regex", "reference"} and rule.config.get("independent_detection") is True:
+                independent_hits.extend(rule_hits)
         if hits and (category.match_mode == "any" or all_good):
             result.extend({**h, 'combination': {'mode': category.match_mode, 'scores': decisions,
                            'reason': 'any_detector_matched' if category.match_mode == 'any' else 'all_selected_matched'}}
                           for h in hits[:30])
+        elif independent_hits:
+            result.extend({**h, 'confirmation': 'independent'} for h in independent_hits[:30])
         if len(result) >= MAX_FINDINGS:
             return result[:MAX_FINDINGS]
     return result

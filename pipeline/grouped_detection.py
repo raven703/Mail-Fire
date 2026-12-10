@@ -232,6 +232,13 @@ def analyze(parts, config, references=()):
                             "group": group["title"], "role": group.get("role"), "mode": group["mode"], "document_id": identifier, "document": filename or "Письмо",
                             "coverage": "incomplete", "chars": len(original), "windows": [{"state": "review"}]})
                     continue
+                # Explicit exact detection is independent of the neural/group
+                # decision, but still goes through the normal policy engine.
+                for rule in members:
+                    if rule.kind in EXACT and rule.config.get("independent_detection") is True:
+                        findings.extend({**hit, "document_id": identifier, "filename": filename,
+                                         "detection_group": group["title"], "confirmation": "independent"}
+                                        for hit in exact.get(rule.id, []))
                 context_only = threat and group.get("role") == "context"
                 if threat and group["mode"] == "priority" and (
                         len(members) != 2 or {r.id for r in members} != {group.get("leader"), group.get("supporter")}):
@@ -294,7 +301,7 @@ def analyze(parts, config, references=()):
                                     confidence=scores[rule.id]), "start": start, "end": end,
                                     **{k: prediction[k] for k in ("model_id", "model_sha256", "horizon_score")
                                        if k in prediction}}]
-                    direct = [rule.id for rule in members if threat and rule.kind == "llm" and flags.get("llm", True)]
+                    direct = [rule.id for rule in members if rule.kind == "llm" and flags.get("llm", True)]
                     matched = {key for key, value in scores.items() if value >= thresholds[key]}
                     if context_only:
                         state = "diagnostic" if matched else "negative"
@@ -609,7 +616,8 @@ def adjudicate(job):
                     (group["supporter"], group["support_threshold"])) if scores.get(key, -1) >= threshold}
             else:
                 matched = {key for key, value in scores.items() if value >= thresholds[key]}
-                state = "confirmed" if matched else "review" if len(scores) != len(group["rules"]) else "negative"
+                state = ("confirmed" if matched and (group["mode"] == "any" or len(matched) == len(group["rules"]))
+                         else "review" if len(scores) != len(group["rules"]) else "negative")
             dispute["hits"] = [{**hit, "document_id": dispute["document_id"], "filename": dispute["filename"],
                 "detection_group": group["title"], "confirmation": state}
                 for key in matched for hit in evidence.get(key, [])]

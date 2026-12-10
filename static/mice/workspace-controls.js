@@ -197,6 +197,11 @@
         updateML();
       }
       const update = () => {
+        const independent = editor.querySelector('[data-independent-detection]');
+        if (independent) {
+          independent.hidden = !['keywords', 'regex', 'reference'].includes(kind.value);
+          independent.querySelector('input').disabled = independent.hidden;
+        }
         editor.querySelectorAll('[data-rule-kind]').forEach(panel => {
           panel.hidden = panel.dataset.ruleKind !== kind.value;
           // Hidden controls still participate in native constraint validation.

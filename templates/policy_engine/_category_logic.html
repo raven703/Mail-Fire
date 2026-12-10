@@ -1,7 +1,5 @@
-{% include "policy_engine/_category_legacy_logic.html" %}
 {% if group_tab %}
-  {% if not groups_required %}<label class="category-group-toggle"><input type="checkbox" name="use_rule_groups" data-use-rule-groups{% if groups_enabled %} checked{% endif %}> Использовать группы правил</label><p class="muted category-compact-help">Без групп действует прежняя логика категории. Группы включаются только при сохранении.</p>{% endif %}
   {% include 'policy_engine/_group_board.html' with embedded=True %}
 {% else %}
-  <p class="muted">Настройка групп доступна после создания категории.</p>
+  <p class="muted">После первого сохранения правила автоматически объединяются в группу OR. Затем можно настроить группы.</p>
 {% endif %}

@@ -160,3 +160,6 @@
 .editor-dialog.category-editor-expanded :is(select, input, textarea) { max-width:100%; }
 .editor-dialog.category-editor-expanded .editor-dialog-actions { width:auto; flex:none; }
 @media(max-width:650px){ .editor-dialog.category-editor-expanded { width:calc(100vw - 12px); } .editor-dialog-body > [data-category-tabs] > .tabs { flex-wrap:wrap; padding-inline:12px; } .category-section.ui-form-grid { grid-template-columns:1fr; } }
+
+.rule-detection-options { display:grid; gap:4px; margin-block:8px; }
+.rule-detection-options [data-independent-detection] p { margin:2px 0 8px 29px; font-size:12px; }

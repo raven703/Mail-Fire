@@ -48,6 +48,17 @@ class GroupedDetectionTests(SimpleTestCase):
         self.assertEqual(predict.call_count, 4)
 
     @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction", return_value=None)
+    def test_explicit_independent_rule_without_neural_confirmation(self, predict, _):
+        config = self.config(self.group())
+        exact = config["groups"][0]["rules"][-1]
+        exact["config"]["independent_detection"] = True
+        result = analyze([("body", "", "marker")], config)
+        self.assertTrue(any(hit.get("confirmation") == "independent" for hit in result["findings"]))
+        exact["config"]["independent_detection"] = False
+        self.assertFalse(analyze([("body", "", "marker")], config)["findings"])
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
     @patch("pipeline.grouped_detection.local_prediction")
     def test_keyword_does_not_cancel_llm_dispute(self, predict, _):
         predict.side_effect = lambda rule, *args: {"confidence": {"h": .2, "m": .9}[rule.id]}

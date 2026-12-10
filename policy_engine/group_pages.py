@@ -116,10 +116,11 @@ def initial_groups(category, rows):
     initial = category.combination.get("groups")
     if initial is None:
         group = {"title": "Правила категории", "mode": category.match_mode,
-                 "rules": [r["id"] for r in rows if r["kind"] != "llm"]}
+                 "rules": [r["id"] for r in rows]}
         if category.match_mode == "priority":
             group.update(category.combination, strong_action="incident", llm=False, llm_threshold=.75)
-        initial = [group]
+            group["rules"] = [key for key in (group.get("leader"), group.get("supporter")) if key]
+        initial = [group] if rows else []
     return initial
 
 
@@ -136,11 +137,13 @@ def parse_groups(raw):
 
 def validate_group_submission(category, submitted, rows):
     threat = category.pk == OFFICE_CATEGORY
-    allowed = {r["id"] for r in rows if threat or r["kind"] != "llm"}
+    allowed = {r["id"] for r in rows}
+    if not threat and submitted == [] and not any(r["enabled"] for r in rows):
+        return []
     groups = validate_threat_groups(submitted, rows) if threat else validate_groups(submitted, allowed)
     enabled = {r["id"] for r in rows if r["enabled"]}
     if enabled - {identifier for group in groups for identifier in group["rules"]}:
-        raise ValueError("Распределите все включённые правила. Для внешней LLM используйте решение спорных случаев в группе.")
+        raise ValueError("Распределите все включённые правила по группам.")
     return groups
 
 
@@ -163,7 +166,7 @@ def group_editor_context(request, category, initial=None, rows=None):
     return {
         "initial_groups": initial, "threat": threat, "llm_model": model,
         "initial_groups_json": json.dumps(initial, ensure_ascii=False),
-        "rules_json": json.dumps([r for r in rows if threat or r["kind"] != "llm"], ensure_ascii=False),
+        "rules_json": json.dumps(rows, ensure_ascii=False),
         "messages": Message.objects.filter(status__in=("ANALYZED", "PARTIAL")).only("id", "subject").order_by("-created_at")[:50]
                     if request.user.has_perm("identity.view_originals") else (),
         "selected_message": request.POST.get("message", request.GET.get("message", "")),
