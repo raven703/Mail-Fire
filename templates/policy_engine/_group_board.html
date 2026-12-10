@@ -10,7 +10,7 @@
   <p data-group-status role="status" class="group-status"></p>
   <section class="group-board-card group-merge-panel" data-group-merge hidden></section>
   <div data-groups></div>
-  {% if perms.identity.view_originals %}
+  {% if has_group_trial and perms.identity.view_originals %}
   <details class="group-trial ui-disclosure"{% if not embedded %} open{% endif %}>
     <summary>Пробный прогон</summary>
     {% if embedded %}<p class="muted">Используются сохранённая категория и правила, а также текущие настройки групп. Если меняли основные настройки или правила, сначала сохраните категорию. Результат откроется в новой вкладке.</p>{% endif %}

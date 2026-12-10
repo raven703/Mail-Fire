@@ -114,3 +114,50 @@ class CategoryEditorTests(TestCase):
         self.assertTrue(response.context["group_error"])
         self.category.refresh_from_db()
         self.assertNotEqual(self.category.match_mode, 'priority')
+
+    def test_existing_modes_keep_identical_detection_and_risk_snapshots_after_save(self):
+        from app.categories import evaluate_groups
+        from pipeline.evidence import configuration, without_grouped
+        from policy_engine.risk import risk_snapshot
+        from types import SimpleNamespace
+
+        rows = list(CategoryRule.objects.filter(category=self.category).order_by("priority", "pk"))
+        rows[1].kind = "ml"
+        rows[1].config = {"min_confidence": .42}
+        rows[1].save()
+        rows[2].kind = "llm"
+        rows[2].config = {"criterion": "Classify the synthetic message", "min_confidence": .77}
+        rows[2].save()
+        rows[-1].enabled = False
+        rows[-1].save()
+        before_rules = list(CategoryRule.objects.filter(category=self.category).order_by("pk").values())
+
+        for mode in ("any", "all", "priority"):
+            with self.subTest(mode=mode):
+                settings = ({"leader": rows[1].pk, "supporter": rows[0].pk, "upper": .91, "lower": 0,
+                             "support_threshold": .63} if mode == "priority" else {})
+                Category.objects.filter(pk=self.category.pk).update(match_mode=mode, combination=settings)
+                self.category.refresh_from_db()
+                before = configuration()
+                before_risk = risk_snapshot()
+                data = self.payload()
+                response = self.client.get(self.url)
+                data["groups"] = json.dumps(response.context["initial_groups"])
+                self.assertEqual(self.client.post(self.url, data).status_code, 302)
+                self.category.refresh_from_db()
+                group = self.category.combination["groups"][0]
+                self.assertEqual(group["scope"], "document")
+                self.assertEqual(len(group["rules"]), len(rows))
+                self.assertEqual(configuration(), before)
+                self.assertEqual(risk_snapshot(), before_risk)
+                self.assertEqual(list(CategoryRule.objects.filter(category=self.category).order_by("pk").values()),
+                                 before_rules)
+                bucket = next(b for b in without_grouped(configuration())["groups"]
+                              if b["category"]["id"] == self.category.pk)
+                if mode == "priority":
+                    groups = [{"category": SimpleNamespace(**bucket["category"]),
+                               "rules": [SimpleNamespace(**r) for r in bucket["rules"]]}]
+                    for text, score, expected in (("public", .95, True), ("public", .6, False),
+                                                  ("secret", .6, True), ("secret", None, False)):
+                        predictions = {self.category.pk: {"confidence": score}} if score is not None else {}
+                        self.assertEqual(bool(evaluate_groups(groups, text, ml_scores=predictions)), expected)

@@ -1,6 +1,1 @@
-{% if group_tab %}
-  {% if not category.combination.groups %}<p class="muted">Прежние настройки представлены как группа. После сохранения категория использует групповой анализ; проверьте результат на контрольном письме.</p>{% endif %}
-  {% include 'policy_engine/_group_board.html' with embedded=True %}
-{% else %}
-  <p class="muted">После первого сохранения правила автоматически объединяются в группу OR. Затем можно настроить группы.</p>
-{% endif %}
+{% include 'policy_engine/_group_board.html' with embedded=True %}

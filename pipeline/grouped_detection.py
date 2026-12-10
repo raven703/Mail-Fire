@@ -371,7 +371,7 @@ def analyze(parts, config, references=()):
                 step["category"] == OFFICE_CATEGORY and step["group"] == "Нейросетевое обнаружение" for step in trace):
             trace.append({"category": OFFICE_CATEGORY, "group": "Нейросетевое обнаружение",
                           "document": "Письмо", "role": "neural", "coverage": "incomplete", "windows": [{"state": "review"}]})
-    decided = {hit["category"] for hit in findings}
+    decided = {hit["category"] for hit in findings if hit.get("confirmation") != "independent"}
     local_threat_disputes = sorted((item for item in disputes if item["category"] == OFFICE_CATEGORY
                                    and not item.get("direct")), key=lambda item: not item["strong"])
     allowed_threat = {tuple(item["trace"]) for item in local_threat_disputes[:MAX_DISPUTES]}

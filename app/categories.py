@@ -256,21 +256,35 @@ def evaluate_groups(groups, text, *, references=(), ml_scores=None, available_en
     ml_scores = ml_scores or {}
     if available_engines is None:
         available_engines = {"keywords", "regex", "reference", "ml"}
+
+    def rule_evidence(rule, category):
+        hits = _hits(rule, category, text, references, ml_scores, prepared=prepared, compiled=compiled)
+        if normalized and rule.kind in {"keywords", "regex"}:
+            from app.evidence import map_finding, normalization_safe_regex
+            from app.text_match import excluded
+            variant, spans, transforms = normalized
+            if rule.kind == "keywords" or normalization_safe_regex(rule.config.get("pattern", "")):
+                for hit in _hits(rule, category, variant, references, ml_scores, prepared=variant_prepared, compiled=compiled):
+                    mapped = map_finding(hit, text, spans, transforms)
+                    if not excluded(text, mapped["start"], mapped["end"], rule.config.get("exclude_phrases", [])):
+                        hits.append(mapped)
+        return hits
+
+    def independent(rule):
+        return (rule.kind in {"keywords", "regex", "reference"}
+                and rule.config.get("independent_detection") is True
+                and not rule.config.get("builtin_context"))
+
     for bucket in groups:
         category, rules = bucket["category"], bucket["rules"]
         if not getattr(category, "active", True) or category.mode in {"builtin", "label"}:
             continue
         if category.match_mode == 'priority':
-            from copy import copy
-            independent_category = copy(category)
-            independent_category.match_mode = "any"
-            independent_rules = [r for r in rules if r.kind in {"keywords", "regex", "reference"}
-                                 and r.config.get("independent_detection") is True]
-            independent_hits = evaluate_groups([{"category": independent_category, "rules": independent_rules}],
-                text, references=references, ml_scores=ml_scores, available_engines=available_engines,
-                normalized=normalized, compiled=compiled, prepared=prepared) if independent_rules else []
-            result.extend({**hit, "confirmation": "independent"} for hit in independent_hits)
             result.extend(_priority(bucket, text, references, ml_scores, available_engines, prepared, compiled)[:30])
+            independent_hits = [hit for rule in rules if independent(rule) and rule.kind in available_engines
+                                and getattr(rule, "enabled", True) and not getattr(rule, "deleted_at", None)
+                                for hit in rule_evidence(rule, category)]
+            result.extend({**hit, "confirmation": "independent"} for hit in independent_hits[:30])
             if len(result) >= MAX_FINDINGS:
                 return result[:MAX_FINDINGS]
             continue
@@ -286,23 +300,14 @@ def evaluate_groups(groups, text, *, references=(), ml_scores=None, available_en
                 all_good = False
                 decisions[rule.id] = {'available': False, 'matched': False}
                 continue
-            rule_hits = _hits(rule, category, text, references, ml_scores, prepared=prepared, compiled=compiled)
-            if normalized and rule.kind in {"keywords", "regex"}:
-                from app.evidence import map_finding, normalization_safe_regex
-                variant, spans, transforms = normalized
-                if rule.kind == "keywords" or normalization_safe_regex(rule.config.get("pattern", "")):
-                    for hit in _hits(rule, category, variant, references, ml_scores, prepared=variant_prepared, compiled=compiled):
-                        mapped = map_finding(hit, text, spans, transforms)
-                        from app.text_match import excluded
-                        if not excluded(text, mapped["start"], mapped["end"], rule.config.get("exclude_phrases", [])):
-                            rule_hits.append(mapped)
+            rule_hits = rule_evidence(rule, category)
             if not rule_hits:
                 all_good = False
             decisions[rule.id] = {'available': True, 'matched': bool(rule_hits),
                                   'score': max((h.get('confidence') if h.get('confidence') is not None else 1.
                                                 for h in rule_hits), default=None)}
             hits.extend(rule_hits)
-            if rule.kind in {"keywords", "regex", "reference"} and rule.config.get("independent_detection") is True:
+            if independent(rule):
                 independent_hits.extend(rule_hits)
         if hits and (category.match_mode == "any" or all_good):
             result.extend({**h, 'combination': {'mode': category.match_mode, 'scores': decisions,

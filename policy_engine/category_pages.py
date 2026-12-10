@@ -19,18 +19,13 @@ from app.category_catalog import CONTEXT_CATEGORIES, CONTEXT_MARKER, LEGACY_ALIA
 from policy_engine.rule_forms import BuiltinContextRuleForm
 from policy_engine.rule_forms import StructuredRuleForm as RuleForm
 from records.models import Audit, Category, CategoryRule
-from app.rule_groups import OFFICE_CATEGORY, threat_rule_error
+from app.rule_groups import OFFICE_CATEGORY, detection_combination, document_group, threat_rule_error
 from policy_engine.group_pages import group_editor_context, group_rows, initial_groups, parse_groups, validate_group_submission
 
 
 class CategoryForm(forms.ModelForm):
     base_risk = forms.IntegerField(required=False, min_value=0, max_value=100, initial=70)
     inherit_all = forms.BooleanField(required=False, label='Использовать базовый риск для всех правил')
-    leader = forms.ChoiceField(required=False, label='Ведущее правило')
-    supporter = forms.ChoiceField(required=False, label='Подтверждающее правило')
-    upper = forms.FloatField(required=False, min_value=0, max_value=1, label='Верхний порог самостоятельного обнаружения')
-    lower = forms.FloatField(required=False, min_value=0, max_value=1, label='Нижний порог ведущего')
-    support_threshold = forms.FloatField(required=False, min_value=0, max_value=1, label='Порог подтверждения')
 
     def clean_name(self):
         value = self.cleaned_data["name"]
@@ -42,85 +37,18 @@ class CategoryForm(forms.ModelForm):
         return value
 
     def __init__(self, *args, **kwargs):
-        self.grouping = kwargs.pop("grouping", True)
         if kwargs.get("instance") is None:
             kwargs["instance"] = Category(mode="custom", group_name="Конфиденциальные данные")
         super().__init__(*args, **kwargs)
-        self.fields["mode"].widget = forms.HiddenInput()
-        self.fields["mode"].disabled = True
-        self.fields["match_mode"].widget = forms.HiddenInput()
-        self.fields["match_mode"].disabled = True
-        # During POST the same formset can enable a previously disabled rule.
-        # Only existing rules from this category may be selected; effective
-        # enabled/deleted state is validated against the submitted formset.
-        rows = CategoryRule.objects.filter(category_id=self.instance.pk)
-        if not self.is_bound or self.data.get(self.add_prefix("mode")) not in {"custom", "rules"}:
-            rows = rows.filter(enabled=True)
-        rows = list(rows.values_list('pk', 'title')) if self.instance.pk else []
-        for key in ('leader', 'supporter'):
-            self.fields[key].choices = [('', '— Выберите правило —')] + rows
-        for key, value in (self.instance.combination or {}).items():
-            if key in self.fields:
-                self.initial[key] = value
-        if self.grouping:
-            self.fields["match_mode"].required = False
-            for key in ("leader", "supporter", "upper", "lower", "support_threshold"):
-                self.fields[key].disabled = True
-                self.initial.pop(key, None)
         self.fields["description"].required = False
-        if self.instance.mode == "rules":
-            self.initial["mode"] = "custom"
 
     class Meta:
         model = Category
-        fields = ["name", "group_name", "description", "mode", "match_mode", "active", "base_risk"]
-        widgets = {
-            "mode": forms.Select(choices=[("custom", "Правила"), ("ml", "ML (выключен)")]),
-            "match_mode": forms.Select(choices=[("any", "Любое правило — OR"), ("all", "Все включённые правила — AND"), ('priority', 'Приоритетное обнаружение')]),
-        }
+        fields = ["name", "group_name", "description", "active", "base_risk"]
 
-    def clean_mode(self):
-        value = self.cleaned_data["mode"]
-        if self.instance.pk and self.instance.mode == "builtin":
-            return "builtin"
-        if value == "rules":
-            value = "custom"
-        if value not in {"custom", "ml"}:
-            raise forms.ValidationError("Неизвестный режим категории")
-        return value
-
-    def clean_match_mode(self):
-        if self.grouping:
-            return "any"
-        value = self.cleaned_data["match_mode"]
-        if value not in {"any", "all", 'priority'}:
-            raise forms.ValidationError("Неизвестная логика")
-        return value
-
-    def clean(self):
-        values = super().clean()
-        if values.get('base_risk') is None:
-            values['base_risk'] = self.instance.base_risk
-        if not self.grouping and values.get('match_mode') == 'priority' and not self.instance.combination.get("groups"):
-            for key in ('leader', 'supporter', 'upper', 'lower', 'support_threshold'):
-                if key not in self.errors and values.get(key) in (None, ''):
-                    self.add_error(key, "Обязательное поле для приоритетного обнаружения.")
-            if self.errors:
-                return values
-            if values['leader'] == values['supporter']:
-                self.add_error('supporter', "Выберите другое подтверждающее правило.")
-                return values
-            if values['lower'] > values['upper']:
-                self.add_error('lower', "Нижний порог не должен превышать верхний.")
-                return values
-            from app.detector_combination import validate
-            try:
-                self.instance.combination = validate({k: values.get(k) for k in
-                    ('leader', 'supporter', 'upper', 'lower', 'support_threshold')},
-                    [v for v, _ in self.fields['leader'].choices if v])
-            except ValueError as exc:
-                raise forms.ValidationError(str(exc)) from exc
-        return values
+    def clean_base_risk(self):
+        value = self.cleaned_data["base_risk"]
+        return self.instance.base_risk if value is None else value
 
 
 class CategoryRuleSet(BaseModelFormSet):
@@ -153,48 +81,28 @@ def category_rules(data, category=None, *, prefix="rules"):
     return CategoryRules(data, queryset=rows.order_by("priority", "pk"), prefix=prefix)
 
 
-def priority_rules_valid(form, rules):
-    if form.instance.pk == OFFICE_CATEGORY:
-        if rules is not None:
-            rows = [{"id": f.instance.pk, "kind": f.cleaned_data.get("kind"), "enabled": f.cleaned_data.get("enabled")}
-                    for f in rules.forms if f.cleaned_data and not f.cleaned_data.get("DELETE")]
-        else:
-            rows = [{"id": r.pk, "kind": r.kind, "enabled": r.enabled}
-                    for r in CategoryRule.objects.filter(category=form.instance)]
-        error = threat_rule_error(form.instance.combination, rows)
-        if error:
-            form.add_error(None, error)
-            return False
-    if form.instance.combination.get("groups") or form.cleaned_data.get("match_mode") != "priority" or rules is None:
-        return True
-    selected = {f.instance.pk for f in rules.forms
-                if f.cleaned_data.get("enabled") and not f.cleaned_data.get("DELETE")}
-    required = {form.cleaned_data["leader"], form.cleaned_data["supporter"]}
-    if not required <= selected:
-        form.add_error(None, "Ведущее и подтверждающее правила должны остаться включёнными.")
-        return False
-    return True
-
-
 @transaction.atomic
 def save_category(actor, form, rules, groups=None):
     row = form.save(commit=False)
-    previous_groups = None
-    if row.pk:
+    creating = not row.pk
+    saved_groups = None
+    if not creating:
         current = Category.objects.select_for_update().get(pk=row.pk)
-        if current.combination.get("groups") or current.pk == OFFICE_CATEGORY:
-            row.combination = current.combination
-            row.match_mode = current.match_mode
-            if groups is not None:
-                rows = group_rows(current)
-                try:
-                    previous_groups = validate_group_submission(current, initial_groups(current, rows), rows)
-                except (ValueError, KeyError, TypeError):
-                    pass  # An explicit valid edit can repair an older invalid group.
         if current.mode in {"builtin", "label"}:
             raise ValueError("Системные категории нельзя изменять")
+        row.mode = current.mode
+        row.combination = current.combination
+        row.match_mode = current.match_mode
+        if "groups" in current.combination:
+            previous_rows = group_rows(current)
+            try:
+                saved_groups = validate_group_submission(current, initial_groups(current, previous_rows), previous_rows)
+            except ValueError:
+                pass  # Saving valid settings can repair an invalid definition.
     else:
         row.pk = "CUSTOM_" + uuid4().hex
+        if groups is None:
+            groups = []
     row.save()
     if rules is not None:
         instances = rules.save(commit=False)
@@ -210,16 +118,20 @@ def save_category(actor, form, rules, groups=None):
     if form.cleaned_data.get('inherit_all'):
         count = CategoryRule.objects.filter(category=row).exclude(config__contains={'builtin_context': True}).update(inherit_risk=True)
         Audit.objects.create(actor=actor.pk, action='category_inherit_all', target=row.pk, details={'rules': count})
+    rows = group_rows(row)
     if groups is None:
-        groups = initial_groups(row, group_rows(row))
-    if groups is not None:
-        # Validate against the rows actually saved, under the category lock.
-        groups = validate_group_submission(row, groups, group_rows(row))
-        if groups != previous_groups:
-            row.combination = {"groups": groups}
-            row.match_mode = "any"
-            row.save(update_fields=["combination", "match_mode"])
-            Audit.objects.create(actor=actor.pk, action="category_groups_update", target=row.pk)
+        groups = initial_groups(row, rows)
+        document = document_group(groups)
+        if document:
+            groups = [{**document, "rules": [r["id"] for r in rows]}] if rows else []
+    elif groups == [] and creating:
+        groups = [{"title": "Правила категории", "mode": "any", "rules": [r["id"] for r in rows]}] if rows else []
+    groups = validate_group_submission(row, groups, rows)
+    if groups != saved_groups:
+        row.combination = {"groups": groups}
+        row.match_mode = "any"
+        row.save(update_fields=["combination", "match_mode"])
+        Audit.objects.create(actor=actor.pk, action="category_groups_update", target=row.pk)
     Audit.objects.create(actor=actor.pk, action="category_update", target=row.pk)
     return row
 
@@ -280,8 +192,6 @@ def categories(request, category_id=None, rule_id=None):
     editing = admin and (editing_rule or action == "save" or request.GET.get("new") == "1" or request.GET.get("edit") == "1")
     form = rules_form = None
     groups_context = {}
-    groups_required = bool(category and category.mode in {"custom", "rules", "ml"})
-    groups_enabled = groups_required
     group_error = ""
     builtin_risk_edit = bool(category and category.mode == 'builtin' and not editing_rule and editing)
     if request.method == "POST" and system and not builtin_risk_edit and not (context_allowed and editing_rule and action in {"save", "delete_context"}):
@@ -341,10 +251,11 @@ def categories(request, category_id=None, rule_id=None):
                                 for r in CategoryRule.objects.filter(category=current).exclude(pk=item.pk)]
                         rows.append({"id": item.pk, "kind": item.kind, "enabled": item.enabled})
                         threat_error = threat_rule_error(current.combination, rows)
+                    runtime = detection_combination({"match_mode": current.match_mode, "combination": current.combination})
                     if threat_error:
                         form.add_error(None, threat_error)
-                    elif (current.match_mode == "priority" and
-                            item.pk in {current.combination.get("leader"), current.combination.get("supporter")}
+                    elif (runtime["match_mode"] == "priority" and
+                            item.pk in {runtime["combination"].get("leader"), runtime["combination"].get("supporter")}
                             and not item.enabled):
                         form.add_error("enabled", "Сначала измените ведущее или подтверждающее правило в настройках категории.")
                     else:
@@ -355,38 +266,37 @@ def categories(request, category_id=None, rule_id=None):
                 if not form.errors:
                     return redirect(filtered_url("category-detail", category_id=category.pk))
         else:
-            supports_groups = bool(category and category.mode in {"custom", "rules", "ml"})
-            use_groups = supports_groups and data is not None
-            form = CategoryForm(data, instance=category, grouping=True)
+            form = CategoryForm(data, instance=category)
+            use_groups = data is not None and (category is not None or "groups" in data)
             rules_form = category_rules(data, category)
             submitted = None
             draft_rows = None
             if data is not None:
                 form_valid = form.is_valid()
                 needs_rules = category is None or category.mode in {"custom", "rules"}
-                submitted_rules = rules_form
                 rules_form.require_enabled = needs_rules and (form.cleaned_data.get("active", True) if form_valid else True)
-                rules_valid = submitted_rules is None or submitted_rules.is_valid()
+                rules_valid = rules_form.is_valid()
                 if use_groups:
                     try:
                         candidate = parse_groups(data.get("groups"))
                         submitted = candidate
                         if rules_valid:
-                            draft_rows, aliases = draft_group_rows(category, submitted_rules)
-                            checked = validate_group_submission(category, candidate, draft_rows)
+                            draft_rows, aliases = draft_group_rows(category, rules_form)
+                            checked = validate_group_submission(form.instance, candidate, draft_rows)
                             if form_valid:
-                                save_category(request.user, form, submitted_rules,
+                                save_category(request.user, form, rules_form,
                                               remap_group_ids(checked, aliases))
                                 return redirect(category_list_url)
                     except (ValueError, KeyError, TypeError) as exc:
                         group_error = str(exc)
-                elif form_valid and rules_valid and priority_rules_valid(form, submitted_rules):
-                    save_category(request.user, form, submitted_rules)
-                    return redirect(category_list_url)
-            if supports_groups:
-                groups_context = group_editor_context(request, category, submitted, draft_rows)
-                groups_context.update(groups_required=groups_required, groups_enabled=groups_enabled,
-                                      group_error=group_error, group_tab=True)
+                elif form_valid and rules_valid:
+                    try:
+                        save_category(request.user, form, rules_form)
+                        return redirect(category_list_url)
+                    except (ValueError, KeyError, TypeError) as exc:
+                        form.add_error(None, str(exc))
+            groups_context = group_editor_context(request, form.instance, submitted, draft_rows)
+            groups_context.update(group_error=group_error)
     rows = Category.objects.order_by("group_name", "name")
     rows = rows.exclude(pk__in=LEGACY_ALIASES).exclude(mode="label")
     if kind == "system":
@@ -457,7 +367,6 @@ def category_picker_add(request):
     form = CategoryForm(data)
     rules = category_rules(data)
     if data is not None and form.is_valid():
-        needs_rules = form.cleaned_data["mode"] in {"custom", "rules"}
         if not form.cleaned_data["active"]:
             form.add_error("active", "Для выбора в разметке категория должна быть активной")
         elif rules.is_valid():

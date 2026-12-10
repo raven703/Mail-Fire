@@ -6,9 +6,26 @@ CONTEXT_KINDS = {"keywords", "regex"}
 NEURAL_KINDS = {"ml", "horizon", "llm"}
 ACTIONS = {"incident", "review", "diagnostic"}
 DEFAULT_THREAT_CRITERION = "Определить наличие угрозы взрыва или минирования с учётом контекста."
+PRIORITY_KEYS = ("leader", "supporter", "upper", "lower", "support_threshold")
 
 
-def validate_groups(value, rule_ids, *, stages=False):
+def document_group(groups):
+    if len(groups) == 1 and groups[0].get("scope") == "document":
+        return groups[0]
+    return None
+
+
+def detection_combination(category):
+    """Keep the original detector routing and snapshot for a document group."""
+    combination = category["combination"]
+    group = document_group(combination.get("groups", []))
+    if group is None:
+        return category
+    settings = {key: group[key] for key in PRIORITY_KEYS} if group["mode"] == "priority" else {}
+    return {**category, "match_mode": group["mode"], "combination": settings}
+
+
+def validate_groups(value, rule_ids, *, stages=False, enabled_ids=None):
     if not isinstance(value, list) or not 1 <= len(value) <= 24:
         raise ValueError("Добавьте от 1 до 24 групп.")
     assigned = set()
@@ -28,6 +45,15 @@ def validate_groups(value, rule_ids, *, stages=False):
             raise ValueError("Каждое правило должно принадлежать только одной группе.")
         assigned.update(rules)
         item = {"title": title.strip(), "mode": mode, "rules": rules}
+        if not stages and group is document_group(value):
+            if enabled_ids is not None and enabled_ids - set(rules):
+                raise ValueError("Распределите все включённые правила по группам.")
+            if mode == "priority":
+                from app.detector_combination import validate
+                item.update(validate({key: group.get(key) for key in PRIORITY_KEYS},
+                                     set(rules) & (enabled_ids if enabled_ids is not None else set(rule_ids))))
+            clean.append({**item, "scope": "document"})
+            continue
         if role:
             item["role"] = role
         if mode == "priority":

@@ -95,7 +95,7 @@ def parse(raw):
             raise ValueError("Категория без правил")
         for rule in rules:
             metadata = {"kind", "title", "enabled", "risk", "priority", 'inherit_risk'}
-            allowed = metadata | {"phrases", "match_type", "terms", "min_score", "window", "ordered", "pattern", "reference_ids", "min_similarity", "min_confidence", "exclude_phrases"}
+            allowed = metadata | {"phrases", "match_type", "terms", "min_score", "window", "ordered", "pattern", "reference_ids", "min_similarity", "min_confidence", "exclude_phrases", "independent_detection"}
             if set(rule) - allowed:
                 raise ValueError("Неизвестные поля правила")
             rule["title"] = text(rule.get("title", ""), 0, 160)
@@ -105,7 +105,8 @@ def parse(raw):
             rule["priority"] = number(rule.get("priority", 100), 0, 10000)
             if context and rule.get("kind") not in CONTEXT_KINDS:
                 raise ValueError("Встроенный контекст: только keywords и regex")
-            config = validate_config(rule.get("kind"), {key: value for key, value in rule.items() if key not in metadata})
+            values = {key: value for key, value in rule.items() if key not in metadata}
+            config = validate_config(rule.get("kind"), {**values, CONTEXT_MARKER: True} if context else values)
             if context:
                 rule["risk"] = 0
                 config[CONTEXT_MARKER] = True
@@ -237,11 +238,14 @@ def apply(pack, actor, update=False):
 
 
 def export():
+    from app.rule_groups import detection_combination
+
     categories = []
     for row in Category.objects.filter(mode__in=["custom", "rules"]).order_by("pk"):
         rules = [{"kind": rule.kind, "title": rule.title, "enabled": rule.enabled, "risk": rule.risk, 'inherit_risk': rule.inherit_risk, "priority": rule.priority, **rule.config} for rule in CategoryRule.objects.filter(category=row).order_by("priority", "pk")]
         if rules:
-            categories.append({"id": row.pk, "name": row.name, "group_name": row.group_name, "description": row.description, "active": row.active, 'base_risk': row.base_risk, "match_mode": row.match_mode, "rules": rules})
+            settings = detection_combination({"match_mode": row.match_mode, "combination": row.combination})
+            categories.append({"id": row.pk, "name": row.name, "group_name": row.group_name, "description": row.description, "active": row.active, 'base_risk': row.base_risk, "match_mode": settings["match_mode"], "rules": rules})
     for row in Category.objects.filter(mode="builtin", pk__in=CONTEXT_CATEGORIES).order_by("pk"):
         rules = [{"kind": rule.kind, "title": rule.title, "enabled": rule.enabled, "risk": 0, "priority": rule.priority,
                   **{key: value for key, value in rule.config.items() if key != CONTEXT_MARKER}}

@@ -1,11 +1,12 @@
 """Frozen risk settings and explanatory policy decisions (no inference)."""
 from app.evidence import ALIASES, evidence_count
+from app.rule_groups import detection_combination
 from policy_engine.rules import policy_matches
 
 
 def risk_snapshot():
     from records.models import Category, CategoryRule
-    categories = {r['id']: r for r in Category.objects.values(
+    categories = {r['id']: detection_combination(r) for r in Category.objects.values(
         'id', 'mode', 'base_risk', 'override_builtin_risk', 'active', 'match_mode', 'combination')}
     rules = {r.pk: {'category_id': r.category_id, 'risk': r.risk, 'inherit_risk': r.inherit_risk,
                    'active': r.enabled and r.deleted_at is None,

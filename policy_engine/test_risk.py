@@ -286,7 +286,7 @@ class RiskDatabaseTests(TestCase):
         with self.assertRaises(ValueError):
             parse(json.dumps(bundle))
 
-    def test_category_tabs_keep_legacy_logic_until_groups_are_enabled(self):
+    def test_category_tabs_preserve_document_analysis_until_groups_change(self):
         import json
         from django.urls import reverse
         from records.models import CategoryRule
@@ -297,7 +297,7 @@ class RiskDatabaseTests(TestCase):
         response = self.client.get(url)
         self.assertContains(response, "category-editor-expanded")
         self.assertContains(response, "Группы правил")
-        self.assertFalse(response.context["groups_enabled"])
+        self.assertEqual(response.context["initial_groups"][0]["scope"], "document")
         self.assertContains(response, "data-risk-range")
         data = {
             "action": "save", "name": self.category.name, "group_name": self.category.group_name,
@@ -311,9 +311,12 @@ class RiskDatabaseTests(TestCase):
         response = self.client.post(url, data)
         self.assertEqual(response.status_code, 302)
         self.category.refresh_from_db()
-        self.assertEqual(self.category.match_mode, "all")
-        self.assertEqual(self.category.combination, {})
-        data.update({"use_rule_groups": "on", "match_mode": "any", "base_risk": 88,
+        from app.rule_groups import detection_combination
+        snapshot = detection_combination({"match_mode": self.category.match_mode,
+                                          "combination": self.category.combination})
+        self.assertEqual(snapshot, {"match_mode": "all", "combination": {}})
+        self.assertEqual(self.category.combination["groups"][0]["scope"], "document")
+        data.update({"base_risk": 88,
                      "rules-TOTAL_FORMS": 2, "rules-1-id": "", "rules-1-kind": "keywords",
                      "rules-1-title": "Second synthetic rule", "rules-1-priority": 101,
                      "rules-1-risk": 70, "rules-1-enabled": "on", "rules-1-inherit_risk": "on",
@@ -328,7 +331,7 @@ class RiskDatabaseTests(TestCase):
         self.assertEqual(self.category.combination["groups"][0]["rules"], [self.rule.pk, added.pk])
         self.assertEqual(self.category.combination["groups"][0]["mode"], "all")
         response = self.client.get(url + "&tab=groups")
-        self.assertTrue(response.context["groups_required"])
+        self.assertContains(response, "data-group-editor")
         self.assertEqual(response.context["category_initial_tab"], "groups")
 
         data.update({"mode": "ml", "name": "Updated grouped category", "base_risk": 42,
@@ -347,7 +350,7 @@ class RiskDatabaseTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.category.refresh_from_db()
         added.refresh_from_db()
-        self.assertEqual(self.category.mode, "ml")
+        self.assertEqual(self.category.mode, "custom")
         self.assertEqual(self.category.name, "Updated grouped category")
         self.assertEqual(self.category.base_risk, 42)
         self.assertEqual(added.title, "Updated ML category rule")
