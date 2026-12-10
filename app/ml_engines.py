@@ -161,10 +161,13 @@ def _scores(engine, model, texts, tokenizer=None):
 
 def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size=8,
                  epochs=None, max_steps=None, show_progress=False, seed=42,
-                 parent_artifact=None, parent_metrics=None, training_options=None):
+                 parent_artifact=None, parent_metrics=None, training_options=None,
+                 evaluate_test=True, prediction_sink=None):
     """Train using native artifact formats; CPU remains the server default."""
     if engine not in {"setfit", "rubert"}:
         raise ValueError("Неизвестный нейросетевой движок")
+    if not evaluate_test and (engine != "rubert" or training_options is None):
+        raise ValueError("Development-only runs require a RuBERT profile")
     if training_options is not None and engine != "rubert":
         raise ValueError("Training profiles currently support RuBERT only")
     advanced_metrics = {}
@@ -328,9 +331,9 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
         else:
             threshold = max(ranked)[2]
         metrics["threshold"] = threshold
-        for split in ("validation", "test"):
+        for split in ("validation", "test") if evaluate_test else ("validation",):
             texts, targets = splits[split]
-            scores = _scores(engine, model, texts, tokenizer if engine == "rubert" else None)
+            scores = val_scores if split == "validation" else _scores(engine, model, texts, tokenizer if engine == "rubert" else None)
             p, r, f, _ = precision_recall_fscore_support(
                 targets, scores >= threshold, average="binary", zero_division=0
             )
@@ -342,7 +345,15 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
                     "support": int(sum(targets)),
                 }
             }
-        eligible = all(metrics[split][category]["f1"] >= min_f1 for split in ("validation", "test"))
+            if training_options is not None:
+                from app.ml_training_options import binary_metrics
+
+                metrics[split][category].update(binary_metrics(targets, scores, threshold))
+            if prediction_sink is not None:
+                prediction_sink(split, texts, targets, scores, threshold)
+        if not evaluate_test:
+            metrics["development_only"] = True
+        eligible = evaluate_test and all(metrics[split][category]["f1"] >= min_f1 for split in ("validation", "test"))
         artifact = _bundle(output, engine, category)
         return artifact, metrics, eligible
 

@@ -143,3 +143,23 @@ def fit_rubert(model, tokenizer, splits, tmp, options, *, device, seed, batch_si
                            "best_validation_average_precision": trainer.state.best_metric,
                            "best_checkpoint": Path(trainer.state.best_model_checkpoint).name,
                            "training_history": history}
+
+
+def binary_metrics(labels, scores, threshold):
+    """Metrics at the frozen threshold, including ranking quality and raw counts."""
+    labels = np.asarray(labels, dtype=int)
+    scores = np.asarray(scores, dtype=float)
+    if labels.shape != scores.shape or set(labels.tolist()) != {0, 1}:
+        raise ValueError("Evaluation requires both classes and one score per row")
+    if not np.isfinite(scores).all() or np.any((scores < 0) | (scores > 1)):
+        raise ValueError("Invalid classifier scores")
+    hit = scores >= threshold
+    tp = int(np.sum(hit & (labels == 1)))
+    fp = int(np.sum(hit & (labels == 0)))
+    fn = int(np.sum(~hit & (labels == 1)))
+    tn = int(np.sum(~hit & (labels == 0)))
+    return {"tp": tp, "fp": fp, "fn": fn, "tn": tn,
+            "precision": tp / max(1, tp + fp), "recall": tp / (tp + fn),
+            "f1": 2 * tp / max(1, 2 * tp + fp + fn),
+            "support": tp + fn, "average_precision": float(average_precision_score(labels, scores)),
+            "false_positive_rate": fp / (fp + tn)}

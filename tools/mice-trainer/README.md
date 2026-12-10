@@ -393,3 +393,31 @@ stratified group folds (3 train, 1 validation, 1 test) and fails when groups lac
 The output SHA-256 identifies dataset versions. No originals are overwritten; keep all mail
 and derived datasets/reports outside Git. CSV exports contain raw mail text: treat as confidential
 and do not open as an executable spreadsheet with untrusted formula cells.
+
+## Agent-driven experiments and locked final evaluation
+
+```bash
+python tools/mice-trainer/trainer.py experiment run --dataset /path/to/locked.jsonl --category CATEGORY \\
+  --profiles tools/mice-trainer/profiles/baseline.yaml tools/mice-trainer/profiles/small-dataset.yaml \\
+  --device cuda --folds 5 --output /path/to/new-suite
+python tools/mice-trainer/trainer.py experiment compare --suite /path/to/new-suite
+# Select a single profile from development metrics before evaluating test:
+python tools/mice-trainer/trainer.py experiment finalize --suite /path/to/new-suite --profile-index 1
+python tools/mice-trainer/trainer.py experiment runs --root /path/to/suites
+```
+The suite snapshots dataset, resolved profiles and fold assignments with SHA-256 hashes.
+Folds=1 uses the original train/validation split. Folds=3 or 5 perform grouped CV on
+train+validation only; every fold preserves the original test set. Development training
+never scores test, does not create an import package, and is ineligible for deployment.
+Profile comparisons report per-fold and mean validation average precision, recall,
+precision and confusion counts. Select a profile explicitly, not by inspecting test.
+Finalization writes a selection lock before training/scoring, and cannot be repeated
+in the same suite. In CV mode it refits the selected profile on the original train split
+and selects checkpoint and threshold on original validation. The final model is tested
+once, using native CPU scoring with the locked threshold. Only if the predeclared F1
+and recall gates pass on validation and test is the native models.zip written.
+This is a procedural holdout, not access control: the agent must not read test labels
+or start fresh suites to tune against a spent holdout. Use new independently collected
+mail for subsequent unbiased acceptance. IDs, scores, false positives/negatives and
+all local files remain outside Git. Near-duplicate audits are not semantic guarantees.
+Run tests locally in the Trainer environment; no GitHub Actions or server changes.

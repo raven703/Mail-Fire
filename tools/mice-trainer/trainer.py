@@ -136,6 +136,9 @@ def training(args):
     from app.trainer_package import versions
 
     profile_path = getattr(args, "profile", None)
+    development_only = getattr(args, "development_only", False)
+    if development_only and (profile_path is None or args.engine != "rubert"):
+        raise ValueError("Development-only runs require a RuBERT profile")
     opts = None
     if profile_path is not None:
         from app.ml_training_options import read_profile
@@ -182,6 +185,14 @@ def training(args):
         filename = "model.pkl"
     else:
         extra = {"training_options": opts} if opts is not None else {}
+        if opts is not None:
+            from experiment_tools import write_predictions
+
+            by_hash = {group_hash(row["text"]): row for row in rows}
+            def sink(split, texts, targets, scores, threshold):
+                ordered = [by_hash[group_hash(text)] for text in texts]
+                write_predictions(args.output, split, ordered, targets, scores, threshold)
+            extra.update(evaluate_test=not development_only, prediction_sink=sink)
         artifact, metrics, eligible = train_binary(
             rows, args.engine, args.category, args.min_f1, device=args.device,
             batch_size=args.batch_size, epochs=args.epochs, max_steps=args.max_steps, show_progress=True, seed=args.seed, **extra)
@@ -199,7 +210,7 @@ def training(args):
     (args.output / filename).write_bytes(artifact)
     dump(args.output / "training.json", meta)
     print(json.dumps({"eligible": bool(eligible), "validation": metrics["validation"],
-                      "test": metrics["test"], "output": str(args.output)}, ensure_ascii=False, indent=2))
+                      "test": metrics.get("test"), "output": str(args.output)}, ensure_ascii=False, indent=2))
 
 
 def load_model(folder):
@@ -290,8 +301,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     from dataset_tools import register_dataset_commands
+    from experiment_tools import register_experiment_commands
 
     register_dataset_commands(sub, read_rows)
+    register_experiment_commands(sub, read_rows, training, BASE)
     p = sub.add_parser("run-job")
     p.add_argument("job", type=Path)
     p.add_argument("--dry-run", action="store_true")
@@ -317,6 +330,7 @@ def main():
     p.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     p.add_argument("--batch-size", type=int)
     p.add_argument("--profile", type=Path, help="Local YAML/JSON RuBERT training profile")
+    p.add_argument("--development-only", action="store_true", help="Do not evaluate held-out test or mark export eligible")
     p.add_argument("--epochs", type=int)
     p.add_argument("--max-steps", type=int)
     p.add_argument("--min-f1", type=float, default=0.7)
