@@ -1,6 +1,6 @@
 """Short pure-Python checks for category projection, independent of Docker/ML."""
 import unittest
-from app.rule_groups import staged_groups, validate_staged_groups
+from app.rule_groups import staged_groups, validate_staged_groups, fixed_groups, validate_fixed_groups, effective_groups
 
 
 class StageContractTests(unittest.TestCase):
@@ -46,3 +46,41 @@ class StageContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_staged_groups([{"title": "Context", "role": "context", "mode": "any",
                                      "rules": ["e", "m", "h"]}], self.rules)
+
+
+class FixedStageTests(unittest.TestCase):
+    def setUp(self):
+        self.rules = [{"id": "e", "kind": "regex", "enabled": True},
+                      {"id": "m", "kind": "ml", "enabled": True},
+                      {"id": "h", "kind": "horizon", "enabled": False}]
+    def test_new_rules_default_left_and_can_move_both_ways(self):
+        category = {"combination": {"groups": []}}
+        groups = fixed_groups(category, self.rules)
+        self.assertEqual([g["role"] for g in groups], ["context", "neural"])
+        self.assertEqual(groups[0]["rules"], ["e", "m", "h"])
+        self.assertEqual(groups[1]["rules"], [])
+        groups[0]["rules"].remove("m")
+        groups[1]["rules"].append("m")
+        saved = validate_fixed_groups(groups, self.rules)
+        reopened = fixed_groups({"combination": {"groups": saved}}, self.rules)
+        self.assertEqual(reopened, saved)
+        reopened[1]["rules"].remove("m")
+        reopened[0]["rules"].append("m")
+        self.assertEqual(validate_fixed_groups(reopened, self.rules), reopened)
+
+    def test_existing_mixed_group_keeps_scope_membership_and_thresholds(self):
+        category = {"id": "old", "match_mode": "priority", "combination": {
+            "leader": "m", "supporter": "e", "upper": .91, "lower": 0, "support_threshold": .63}}
+        before = effective_groups(category, self.rules)
+        saved = validate_fixed_groups(fixed_groups(category, self.rules), self.rules)
+        self.assertEqual(saved[0]["rules"], [])
+        self.assertEqual(saved[1]["rules"], ["e", "m", "h"])
+        self.assertEqual(effective_groups({"combination": {"groups": saved}}, self.rules), before)
+
+    def test_incompatible_multiple_groups_not_silently_combined(self):
+        group = {"title": "A", "role": "context", "mode": "any", "rules": ["e"]}
+        other = {"title": "B", "role": "context", "mode": "all", "rules": ["m"]}
+        with self.assertRaises(ValueError):
+            fixed_groups({"combination": {"groups": [group, other]}}, self.rules)
+        with self.assertRaises(ValueError):
+            validate_fixed_groups([group, other], self.rules)

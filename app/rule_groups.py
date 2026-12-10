@@ -257,7 +257,7 @@ def fixed_groups(category, rows):
     decisions could change. Existing analysis stays intact in that case.
     """
     stored = (category.get("combination") or {}).get("groups")
-    if stored is None:
+    if stored is None or any(not group.get('role') for group in stored):
         stored = staged_groups(category, rows)
     by_role = {}
     live = {row["id"] for row in rows}
