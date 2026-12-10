@@ -289,6 +289,9 @@ def main():
         return module["main"](sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    from dataset_tools import register_dataset_commands
+
+    register_dataset_commands(sub, read_rows)
     p = sub.add_parser("run-job")
     p.add_argument("job", type=Path)
     p.add_argument("--dry-run", action="store_true")

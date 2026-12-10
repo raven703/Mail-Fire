@@ -371,3 +371,25 @@ encoder layers, and choose a validation-only operating threshold at target recal
 Automatic batch reduction is delegated to Transformers on CUDA; it does not guarantee
 that the requested effective batch size remains unchanged. No runtime format changes.
 Keep outputs outside the checkout. The test corpus is not for tuning.
+
+## Local dataset CLI (trainer branch)
+
+```bash
+python tools/mice-trainer/trainer.py dataset import --format eml --input ~/mail/positive --label CATEGORY --output ~/mice-trainer-data/datasets/positive.jsonl
+python tools/mice-trainer/trainer.py dataset import --format eml --input ~/mail/negative --negative --output ~/mice-trainer-data/datasets/negative.jsonl
+python tools/mice-trainer/trainer.py dataset merge --inputs positive.jsonl negative.jsonl --output merged.jsonl
+python tools/mice-trainer/trainer.py dataset audit --input merged.jsonl --output audit.json --grouped-output grouped.jsonl
+python tools/mice-trainer/trainer.py dataset inspect --input grouped.jsonl
+python tools/mice-trainer/trainer.py dataset split --input grouped.jsonl --category CATEGORY --output locked.jsonl
+```
+All paths must be local and outputs must not exist. EML import uses decoded subject and
+one plain/HTML body, not attachments; thread IDs are grouping hints, not proof of independence.
+Labels must be supplied by a trusted annotator. CSV expects labels as a JSON list unless
+explicit defaults are supplied. Exact duplicates are merged and conflicting labels rejected.
+Audit reports character n-gram similarity candidates, not semantic equivalence; review
+clusters manually before locking the split. Optional grouped-output joins candidate groups
+transitively and refuses to regroup an existing split. The single-category split uses five
+stratified group folds (3 train, 1 validation, 1 test) and fails when groups lack class coverage.
+The output SHA-256 identifies dataset versions. No originals are overwritten; keep all mail
+and derived datasets/reports outside Git. CSV exports contain raw mail text: treat as confidential
+and do not open as an executable spreadsheet with untrusted formula cells.
