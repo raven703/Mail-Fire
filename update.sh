@@ -209,8 +209,8 @@ def application_changes(*revisions):
             and not (name.startswith("docs/") and name.endswith(".md"))
             and not re.fullmatch(r"scripts/test_[^/]+\.py", name)]
 
-def select_build():
-    history = capture("git", "rev-list", "--first-parent", "HEAD").splitlines()
+def select_build(head="HEAD"):
+    history = capture("git", "rev-list", "--first-parent", head).splitlines()
     head = history[0]
     dirty = application_changes(head)
     if dirty:
@@ -263,9 +263,9 @@ def package_tools(directory, revision, application_version):
 
 
 def prepare(output):
-    rev, rows = select_build()
-    version = capture("git", "show", rev + ":VERSION")
     tools_revision = capture("git", "rev-parse", "HEAD")
+    rev, rows = select_build(tools_revision)
+    version = capture("git", "show", rev + ":VERSION")
     release = capture("git", "show", tools_revision + ":VERSION")
     if not FULL_REV.fullmatch(tools_revision) or not all(
             RELEASE_VERSION.fullmatch(v) for v in (version, release)):
@@ -384,13 +384,16 @@ def backup_tools(targets, backup):
     return set(existing)
 
 
-def replace_tool(source, target, mode):
+def replace_file(source, target, mode):
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=".mice-tool-", dir=str(target.parent))
     os.close(fd)
     try:
         shutil.copyfile(source, temporary)
         os.chmod(temporary, mode)
+        if os.geteuid() == 0 and target.exists():
+            owner = target.stat()
+            os.chown(temporary, owner.st_uid, owner.st_gid)
         os.replace(temporary, target)
     finally:
         if os.path.exists(temporary):
@@ -409,17 +412,25 @@ def publish_tools(directory, targets, backup, existing):
         for name in [n for n in targets if n != "update.sh"] + ["update.sh"]:
             target = Path(name)
             mode = 0o755 if name.endswith(".sh") or name == "transfer-install" else 0o644
-            replace_tool(directory / name, target, mode)
+            replace_file(directory / name, target, mode)
             changed.append(name)
-    except OSError:
-        # Roll back tool files only. The existing recovery journal remains
-        # active; never attempt an automatic database downgrade.
+    except (OSError, KeyboardInterrupt) as error:
+        # Keep the recovery journal and the original backups even if a
+        # second filesystem error prevents restoring one of the files.
+        rollback_errors = []
         for name in reversed(changed):
-            if name in existing:
-                source = backup / "release-tools" / name
-                replace_tool(source, Path(name), source.stat().st_mode & 0o777)
-            else:
-                Path(name).unlink()
+            try:
+                if name in existing:
+                    source = backup / "release-tools" / name
+                    replace_file(source, Path(name), source.stat().st_mode & 0o777)
+                else:
+                    Path(name).unlink()
+            except OSError as exc:
+                rollback_errors.append(f"{name}: {exc}")
+        if rollback_errors:
+            raise OSError("Ошибка замены служебных файлов: " + str(error)
+                          + ". Проверьте копии в " + str(backup / "release-tools")
+                          + ". Ошибки восстановления: " + ", ".join(rollback_errors)) from error
         raise
 
 
@@ -439,33 +450,74 @@ def component(image):
 
 def candidate_files(old, rows, directory):
     # The production exporter writes Compose JSON; retain every non-image field.
-    source = Path("compose.yaml").read_text()
+    source = Path("compose.yaml").read_bytes()
+    env_source = Path(".env").read_bytes()
     try:
         doc = json.loads(source)
     except ValueError:
         # Source checkout YAML uses revision variables. Do not rewrite YAML
         # or guess its syntax: the effective-config check below is mandatory.
-        pass
-    else:
+        doc = None
+    if doc is not None:
+        changed = False
         for name, spec in doc["services"].items():
             c = component(old["services"][name]["image"])
             if c and name not in PROTECTED and component(spec.get("image", "")) == c:
-                spec["image"] = rows[c]["tag"]
-        source = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+                if spec["image"] != rows[c]["tag"]:
+                    spec["image"] = rows[c]["tag"]
+                    changed = True
+        if changed:
+            source = (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode()
     config = directory / "candidate.compose.yaml"
-    config.write_text(source)
-    updates = {"MICE_" + c.upper() + "_REVISION": row["tag"].rsplit(":", 1)[1]
+    config.write_bytes(source)
+
+    updates = {("MICE_" + c.upper() + "_REVISION").encode(): row["tag"].rsplit(":", 1)[1].encode()
                for c, row in rows.items()}
-    updates["MICE_WEB_REVISION"] = updates["MICE_RUNTIME_REVISION"]
-    lines = []
-    for line in Path(".env").read_text().splitlines():
-        match = re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
-        if not match or match[1] not in updates:
-            lines.append(line)
-    lines += [key + "=" + value for key, value in updates.items()]
+    updates[b"MICE_WEB_REVISION"] = updates[b"MICE_RUNTIME_REVISION"]
+    # A production Compose with literal image tags needs no dotenv edits.
+    # Check overrides too, since they can use the revision variables.
+    override = Path("compose.override.yaml")
+    config_bytes = source + (override.read_bytes() if override.is_file() else b"")
+    updates = {key: value for key, value in updates.items()
+               if re.search(rb"\$\{?" + key + rb"\b", config_bytes)}
+    if updates:
+        env_source = update_revisions(env_source, updates)
     env = directory / "candidate.env"
-    env.write_text("\n".join(lines) + "\n")
+    env.write_bytes(env_source)
     return config, env
+
+def update_revisions(source, updates):
+    assignment = re.compile(rb"^([ \t]*(?:export[ \t]+)?)([A-Za-z_][A-Za-z0-9_]*)([ \t]*=[ \t]*)(.*)$")
+    value = re.compile(rb"""(?:'([^']*)'|"([^"]*)"|([^'"# \t]*))([ \t]*(?:#.*)?)""")
+    newline = b"\r\n" if b"\r\n" in source else b"\n"
+    lines, seen = [], set()
+    multiline = b""
+    for line in source.splitlines(keepends=True):
+        content = line.rstrip(b"\r\n")
+        if multiline:
+            if multiline in re.findall(rb"\\.|.", content):
+                multiline = b""
+            lines.append(line)
+            continue
+        match = assignment.fullmatch(content)
+        if match:
+            start = match[4][:1]
+            if start in (b"'", b'"') and start not in re.findall(rb"\\.|.", match[4][1:]):
+                multiline = start
+            if match[2] in updates:
+                current = value.fullmatch(match[4])
+                if not current:
+                    raise ValueError(f"{match[2].decode()}: не удалось прочитать значение в .env")
+                quote = start if current[1] is not None or current[2] is not None else b""
+                key = match[2]
+                line = match[1] + key + match[3] + quote + updates[key] + quote + current[4] + line[len(content):]
+                seen.add(key)
+        lines.append(line)
+    extra = [key + b"=" + val + newline for key, val in updates.items() if key not in seen]
+    if extra and lines and not lines[-1].endswith(b"\n"):
+        lines.append(newline)
+    return b"".join(lines + extra)
+
 
 def verify_config(old, new, rows):
     expected = copy.deepcopy(old)
@@ -544,6 +596,8 @@ def apply(package, yes, bootstrap=None):
     if not Path(".env").is_file() or not Path("compose.yaml").is_file():
         raise ValueError("Запустите update.sh из каталога существующей установки MICE")
     state = Path(".mice-update")
+    if state.is_symlink():
+        raise ValueError("Каталог резервных копий .mice-update не должен быть ссылкой")
     state.mkdir(exist_ok=True, mode=0o700)
     with (state / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -552,12 +606,14 @@ def apply(package, yes, bootstrap=None):
             raise ValueError("Предыдущее обновление не завершено: " + pending.read_text())
         with tempfile.TemporaryDirectory(prefix="payload-", dir=str(state)) as tmp:
             directory = Path(tmp).resolve()
+            print(f"[1/7] Проверка архива {package.name}", flush=True)
             rows, identities = unpack(package, directory)
             if bootstrap is not None:
                 bundled = directory / "update.sh"
                 if not bundled.is_file() or digest(bootstrap) != digest(bundled):
                     raise ValueError("update.sh не соответствует пакету update.tar.gz. Распакуйте внешний архив заново.")
             targets = tool_targets(directory)
+            print(f"[2/7] Проверка установки {Path.cwd()}", flush=True)
             base = compose()
             old = resolved(base)
             cfg, env = candidate_files(old, rows, directory)
@@ -585,10 +641,12 @@ def apply(package, yes, bootstrap=None):
             print("Будут временно остановлены: " + ", ".join(app))
             if not yes and input("Продолжить? [y/N]: ").strip().lower() not in ("y", "yes", "да"):
                 return
+            print("[3/7] Загрузка образов и проверка плана миграций", flush=True)
             run("docker", "load", "-i", directory / "images.tar")
             for row in rows.values():
                 verify_image(row, identities[row["tag"]])
             check_migration_direction(candidate)
+            print("[4/7] Резервное копирование настроек, скриптов и БД", flush=True)
             backup = Path(tempfile.mkdtemp(prefix="backup-", dir=str(state))).resolve()
             for name in (".env", "compose.yaml", "compose.override.yaml"):
                 if Path(name).is_file():
@@ -611,6 +669,7 @@ def apply(package, yes, bootstrap=None):
             with (backup / "database.dump").open("rb") as dump:
                 run(*base, "exec", "-T", "db", "pg_restore", "-f", "/dev/null", stdin=dump)
             (backup / "database.sha256").write_text(digest(backup / "database.dump") + "\n")
+            print("[5/7] Миграции БД и применение ревизий", flush=True)
             run(*candidate, "up", "--no-deps", "--no-build", "--pull", "never",
                 "--force-recreate", "--exit-code-from", "migrate", "migrate")
             run(*candidate, "run", "--rm", "-T", "--no-deps", "--pull", "never",
@@ -619,14 +678,11 @@ def apply(package, yes, bootstrap=None):
             for src, dst in ((cfg, Path("compose.yaml")), (env, Path(".env"))):
                 if src.read_bytes() == dst.read_bytes():
                     continue
-                fd, temp = tempfile.mkstemp(prefix=".mice-config-", dir=".")
-                os.close(fd)
-                shutil.copy2(str(src), temp)
-                os.chmod(temp, 0o600)
-                os.replace(temp, str(dst))
+                replace_file(src, dst, dst.stat().st_mode & 0o777)
             verify_config(old, resolved(base), rows)
             if database_identity(base, old) != db_identity:
                 raise ValueError("Контейнер или том PostgreSQL изменился")
+            print("[6/7] Запуск сервисов и проверка API", flush=True)
             # Start each service in dependency order, serially on Astra.
             waiting = set(app)
             while waiting:
@@ -641,6 +697,7 @@ def apply(package, yes, bootstrap=None):
                 "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=10).read()")
             if database_identity(base, old) != db_identity:
                 raise ValueError("Контейнер или том PostgreSQL изменился")
+            print("[7/7] Завершение обновления", flush=True)
             publish_tools(directory, targets, backup, existing_tools)
             pending.unlink()
             print("Обновление завершено. БД и настройки сохранены. Резервная копия: " + str(backup))
@@ -664,12 +721,14 @@ def resolve_update(args, script_path, current):
         raise ValueError(f"Рядом с {script.name} отсутствует {PAYLOAD_NAME}. Распакуйте внешний архив в отдельный каталог.")
     if args.directory:
         target = Path(args.directory).resolve()
-    elif installation_directory(current):
-        target = current
-    elif current == script.parent and installation_directory(script.parent.parent):
-        target = script.parent.parent
     else:
-        raise ValueError("Не найден каталог установки MICE. Распакуйте пакет в его отдельный подкаталог или запустите update.sh из каталога установки.")
+        # Anchor the choice to the package location. In particular, invoking
+        # a package by absolute path from another installation must not update it.
+        target = next((path for path in script.parents if installation_directory(path)), None)
+        if target is None and installation_directory(current):
+            target = current
+        if target is None:
+            raise ValueError("Не найден каталог установки MICE. Распакуйте пакет в его отдельный подкаталог или запустите update.sh из каталога установки.")
     if not installation_directory(target):
         raise ValueError("Каталог существующей установки MICE не найден: " + str(target))
     return archive, target, script
@@ -695,9 +754,9 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, TypeError, OSError, EOFError, subprocess.CalledProcessError, tarfile.TarError) as error:
-        print("Ошибка обновления: " + str(error), file=sys.stderr)
+    except (ValueError, KeyError, TypeError, OSError, EOFError, subprocess.CalledProcessError, tarfile.TarError, KeyboardInterrupt) as error:
+        print("Ошибка обновления: " + (str(error) or "операция прервана"), file=sys.stderr)
         if "--prepare" not in sys.argv[1:]:
             print("Если обновление началось, проверьте .mice-update/in-progress и резервную копию. Автоматический откат БД не выполняется.", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(130 if isinstance(error, KeyboardInterrupt) else 1)
 PY

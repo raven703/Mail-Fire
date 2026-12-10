@@ -202,7 +202,7 @@ class OfflineUpdateTests(unittest.TestCase):
 
             with patch.dict(self.updater, inspect=inspect, capture=capture, run=run, resolved=resolved,
                             package_tools=package_tools,
-                            select_build=lambda: (REVISION, self.rows),
+                            select_build=lambda revision: (REVISION, self.rows),
                             database_identity=lambda *_: ("target-container", "target-db"),
                             check_migration_direction=lambda *_: None, health=lambda *_: None):
                 self.updater["prepare"](None)
@@ -245,7 +245,8 @@ class OfflineUpdateTests(unittest.TestCase):
             self.assertTrue(any(args[:2] == ("docker", "load") for args in calls[:stop]))
             self.assertFalse(any(args[-1] in {"db", "rabbitmq"} for args in calls if "stop" in args))
             self.assertEqual(json.loads(Path("compose.yaml").read_text())["services"]["db"], services["db"])
-            self.assertIn("TEST_SETTING=original", Path(".env").read_text())
+            self.assertEqual(Path(".env").read_text(), "# target settings\nTEST_SETTING=original\n")
+            self.assertIn("[7/7] Завершение обновления", output.getvalue())
             self.assertFalse(Path(".mice-update/in-progress").exists())
             self.assertEqual(Path("update.sh").read_text(), "new update.sh")
             self.assertEqual(Path("install.sh").read_text(), "new install.sh")
@@ -276,12 +277,52 @@ class OfflineUpdateTests(unittest.TestCase):
             payload.touch()
             self.assertEqual(resolve(args, script, extracted), (payload, target, script))
             self.assertEqual(resolve(args, script, target), (payload, target, script))
-            with self.assertRaisesRegex(ValueError, "Не найден каталог"):
-                resolve(args, script, root)
+            self.assertEqual(resolve(args, script, root), (payload, target, script))
+            other = root / "other-installation"
+            other.mkdir()
+            (other / ".env").touch()
+            (other / "compose.yaml").touch()
+            self.assertEqual(resolve(args, script, other), (payload, target, script))
             args.directory = str(target)
             self.assertEqual(resolve(args, script, root), (payload, target, script))
             args.archive = str(payload)
             self.assertEqual(resolve(args, script, root), (payload, target, None))
+
+    def test_launch_from_another_directory_finds_package_installation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "mice"
+            extracted = target / "incoming" / "release"
+            extracted.mkdir(parents=True)
+            (target / ".env").touch()
+            (target / "compose.yaml").touch()
+            script = extracted / "update.sh"
+            script.write_bytes(SCRIPT.read_bytes())
+            with tarfile.open(str(extracted / "update.tar.gz"), "w:gz"):
+                pass
+            result = subprocess.run(["bash", str(script)], cwd=root, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Неполный архив обновления", result.stderr)
+            self.assertTrue((target / ".mice-update" / "lock").exists())
+            self.assertFalse((root / ".mice-update").exists())
+
+    def test_yaml_and_dotenv_preserve_target_contents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path.cwd()
+            try:
+                os.chdir(tmp)
+                yaml = b"services:\r\n  web: &web\r\n    image: mice-runtime:${MICE_RUNTIME_REVISION}\r\n"
+                dotenv = (b"# Local settings\r\nOTHER='multi-line\r\n"
+                          b"MICE_RUNTIME_REVISION=independent text\r\n'\r\n"
+                          b"export MICE_RUNTIME_REVISION = 'abcdefabcdef' # local comment\r\n"
+                          b"MICE_IMAGE_REVISION=123456abcdef")
+                Path("compose.yaml").write_bytes(yaml)
+                Path(".env").write_bytes(dotenv)
+                cfg, env = self.updater["candidate_files"]({}, self.rows, Path("."))
+                self.assertEqual(cfg.read_bytes(), yaml)
+                self.assertEqual(env.read_bytes(), dotenv.replace(b"'abcdefabcdef'", b"'" + REVISION.encode() + b"'"))
+            finally:
+                os.chdir(previous)
 
     def test_package_tools_use_committed_content(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -353,12 +394,12 @@ class OfflineUpdateTests(unittest.TestCase):
                 Path("scripts").unlink()
                 targets = self.updater["tool_targets"](payload)
                 existing = self.updater["backup_tools"](targets, backup)
-                replace = self.updater["replace_tool"]
+                replace = self.updater["replace_file"]
                 def fail_last(source, target, mode):
                     if target == Path("update.sh"):
                         raise OSError("simulated failure")
                     replace(source, target, mode)
-                with patch.dict(self.updater, replace_tool=fail_last):
+                with patch.dict(self.updater, replace_file=fail_last):
                     with self.assertRaisesRegex(OSError, "simulated failure"):
                         self.updater["publish_tools"](payload, targets, backup, existing)
                 self.assertEqual(Path("update.sh").read_text(), "old")
