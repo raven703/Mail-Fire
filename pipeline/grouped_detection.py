@@ -175,15 +175,18 @@ def analyze(parts, config, references=()):
     compiled = CompiledRuleSet()
     budgets = {b['category']['id']: MAX_WINDOWS for b in buckets}
     for identifier, filename, original in sorted(parts, key=lambda p: {"subject": 0, "body": 1}.get(p[0], 2)):
-        text = original[:MAX_TEXT]
         normalizer = settings.get("normalizer", {})
         local_refs = [{**hit, "reference_id": hit.get("reference_id", hit.get("rule_id"))} for hit in references
                       if hit.get("document_id") == identifier and hit.get("source") in {"fingerprint", "custom-reference"}]
         for bucket in buckets:
-            text = original[:MAX_TEXT]
+            text = original
             category = SimpleNamespace(**bucket["category"])
             rules = {row["id"]: SimpleNamespace(**row) for row in bucket["rules"]}
             groups = staged_groups(bucket["category"], bucket["rules"])
+            if identifier == "subject":
+                groups = [group for group in groups if group.get("scope") != "document"]
+                if not groups:
+                    continue
             # New stage groups share the same OCR and window strategy.
             # Migrated document-scope groups retain their full-document inputs.
             windowed = any(g.get("scope") != "document" for g in groups)
@@ -192,7 +195,7 @@ def analyze(parts, config, references=()):
                 # Match OCR against the full extracted text before applying the
                 # normal input cap; preserve native text and original offsets.
                 filtered, ocr = filter_ocr_text(original, config.get("attachment_ocr", {}).get(identifier, {}), filename)
-                text = filtered[:MAX_TEXT]
+                text = filtered
                 if not text.strip():
                     if ocr:
                         trace.append({"category": category.id, "group": "Нейросетевое обнаружение", "role": "neural",
@@ -221,7 +224,7 @@ def analyze(parts, config, references=()):
                 exact[rule.id] = hits
                 exact_times[rule.id] = round((monotonic() - tick) * 1000, 2)
             office = windowed and len(text) > OFFICE_MIN_CHARS and PurePath(filename.lower()).suffix in OFFICE_EXTENSIONS
-            candidates = dict(chunks(text))
+            candidates = dict(chunks(text[:MAX_TEXT])) if windowed else {}
             candidates = {start: fragment for start, fragment in candidates.items() if fragment.strip()}
             total_windows = len(candidates)
             if windowed:
@@ -266,7 +269,7 @@ def analyze(parts, config, references=()):
                 budget = budgets[category.id]
                 exact_only = all(rule.kind in EXACT for rule in members)
                 spans = [(0, text)] if exact_only or whole else list(candidates.items())
-                coverage = "incomplete" if len(original) > MAX_TEXT or (not exact_only and not whole and len(spans) > budget) or (ocr and ocr["reason"] not in {"", "ocr_empty"}) else (
+                coverage = "incomplete" if (not exact_only and not whole and (len(original) > MAX_TEXT or len(spans) > budget)) or (ocr and ocr["reason"] not in {"", "ocr_empty"}) else (
                     "targeted" if office and not exact_only and not whole and len(spans) < total_windows else "full")
                 step = {"category": category.id, "category_name": category.name, "group": group["title"],
                         "document_id": identifier, "document": filename or ("Тема" if identifier == "subject" else "Тело письма"),
@@ -278,6 +281,13 @@ def analyze(parts, config, references=()):
                     step["ocr"] = ocr
                 trace.append(step)
                 selected_spans = spans if exact_only or whole else spans[:budget]
+                if not exact_only and not whole and not context_only and group["mode"] == "any":
+                    for rule in members:
+                        findings.extend({**hit, "document_id": identifier, "filename": filename,
+                                         "detection_group": group["title"], "confirmation": "detected"}
+                                        for hit in exact.get(rule.id, []) if not any(
+                                            hit["start"] < start + len(fragment) and hit["end"] > start
+                                            for start, fragment in selected_spans))
                 if not exact_only and not whole:
                     budgets[category.id] -= len(selected_spans)
                 if not exact_only and len(selected_spans) < len(spans):
@@ -290,7 +300,7 @@ def analyze(parts, config, references=()):
                             hits = exact[rule.id] if exact_only or whole else [hit for hit in exact[rule.id]
                                 if rule.kind == "reference" or (hit["start"] < end and hit["end"] > start)]
                             scores[rule.id], thresholds[rule.id] = (max((h.get("confidence") if h.get("confidence") is not None else 1. for h in hits), default=0.) if group.get("legacy_priority") else float(bool(hits))), 1
-                            evidence[rule.id] = hits
+                            evidence[rule.id] = hits[:1] if group.get("legacy_priority") else hits
                             details[rule.id] = {"duration_ms": exact_times[rule.id] if exact_only else None,
                                 "match_count": len(hits), "matches": [{"start": h["start"], "end": h["end"],
                                 "excerpt": h.get("excerpt", "")[:500]} for h in hits[:10]]}
@@ -313,10 +323,18 @@ def analyze(parts, config, references=()):
                                 scores[rule.id] = prediction["confidence"]
                                 thresholds[rule.id] = prediction.get("threshold", rule.config.get("threshold", .5))
                                 source = "custom-" + rule.kind
-                                evidence[rule.id] = [{**_make_finding(category, rule, fragment, source,
-                                    confidence=scores[rule.id]), "start": start, "end": end,
-                                    **{k: prediction[k] for k in ("model_id", "model_sha256", "horizon_score")
-                                       if k in prediction}}]
+                                fragment_evidence = prediction.get("fragments", [])
+                                excerpt = prediction.get("excerpt", fragment)
+                                if rule.kind == "ml" and whole:
+                                    excerpt = max(fragment_evidence, key=lambda row: row["score"], default={}).get("excerpt", "")
+                                evidence[rule.id] = [{**_make_finding(category, rule, excerpt, source,
+                                    confidence=scores[rule.id]),
+                                    "start": prediction.get("start", 0 if whole else start),
+                                    "end": prediction.get("end", 0 if whole else end),
+                                    "threshold": thresholds[rule.id],
+                                    **{k: prediction[k] for k in ("model_id", "model_sha256", "horizon_score",
+                                                                 "fragments", "threshold_source") if k in prediction},
+                                    **({"ml_engine": prediction.get("engine")} if rule.kind == "ml" else {})}]
                     direct = [rule.id for rule in members if rule.kind == "llm" and flags.get("llm", True)]
                     matched = {key for key, value in scores.items() if value >= thresholds[key]}
                     if context_only:

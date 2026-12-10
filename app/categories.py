@@ -8,7 +8,6 @@ import re
 import subprocess
 
 MAX_FINDINGS = 200
-MAX_REGEX_TEXT = 100_000
 
 
 
@@ -106,7 +105,7 @@ def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=N
 
         output = []
         try:
-            spans = local_call("regex", text[:MAX_REGEX_TEXT].encode(), config["pattern"])
+            spans = local_call("regex", text.encode(), config["pattern"])
         except (RuntimeError, ValueError, subprocess.TimeoutExpired):
             return []
         for start, end in spans:

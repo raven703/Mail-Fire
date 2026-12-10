@@ -109,7 +109,7 @@ def group_rows(category):
     if not category.pk:
         return []
     return [{"id": r.pk, "title": r.title or r.kind, "kind": r.kind, "enabled": r.enabled}
-            for r in CategoryRule.objects.filter(category=category).order_by("priority", "pk")]
+            for r in CategoryRule.objects.filter(category=category).order_by("priority", "created_at", "pk")]
 
 
 def initial_groups(category, rows):

@@ -49,6 +49,38 @@ class GroupedDetectionTests(SimpleTestCase):
         self.assertEqual(len(analyze([("body", "", "marker")], config)["findings"]), 1)
         predict.assert_not_called()
 
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction", return_value={"confidence": .83, "threshold": .7})
+    def test_document_group_keeps_body_scope_and_distinct_evidence(self, predict, _):
+        from app.evidence import unique_findings
+
+        group = {"title": "Mixed", "role": "neural", "mode": "all",
+                 "rules": ["e", "m"], "scope": "document"}
+        config = self.config(group)
+        config["groups"][0]["category"]["id"] = "document-category"
+        config["groups"][0]["rules"] = [r for r in config["groups"][0]["rules"] if r["id"] in group["rules"]]
+        result = analyze([("subject", "", "marker"), ("body", "", "ordinary body")], config)
+        self.assertEqual(result["findings"], [])
+        self.assertEqual(predict.call_count, 1)
+        result = analyze([("body", "", "ordinary body with marker")], config)
+        hits = unique_findings(result["findings"])
+        self.assertCountEqual([row["source"] for row in hits], ["custom-keywords", "custom-ml"])
+        self.assertEqual(next(row["threshold"] for row in hits if row["source"] == "custom-ml"), .7)
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction", return_value=None)
+    def test_window_budget_does_not_limit_exact_rules(self, predict, _):
+        from pipeline.grouped_detection import MAX_TEXT
+
+        group = {"title": "Mixed", "role": "neural", "mode": "any", "rules": ["e", "m"]}
+        config = self.config(group)
+        config["groups"][0]["category"]["id"] = "window-category"
+        config["groups"][0]["rules"] = [r for r in config["groups"][0]["rules"] if r["id"] in group["rules"]]
+        result = analyze([("body", "", "x " * (MAX_TEXT // 2 + 1) + "marker")], config)
+        self.assertEqual([row["rule_id"] for row in result["findings"]], ["e"])
+        self.assertGreater(result["findings"][0]["start"], MAX_TEXT)
+        self.assertTrue(all(len(call.args[1]) < MAX_TEXT for call in predict.call_args_list))
+
     def test_strong_signal_and_optional_final_decision(self):
         group = validate_groups([self.group()], {"h", "m"})[0]
         self.assertEqual(priority_result(group, {"h": .2, "m": .9}), "disputed")
