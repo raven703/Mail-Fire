@@ -5,10 +5,12 @@
   const form = board.closest('form');
   const embedded = board.hasAttribute('data-group-embedded');
   const trialForm = embedded ? document.getElementById('category-trial-form') : null;
-  const threat = board.hasAttribute('data-threat');
   const groups = JSON.parse(form.elements.groups.value);
   const rules = JSON.parse(board.dataset.rules);
-  const documentGroup = group => groups.length === 1 && group.scope === 'document';
+  const documentGroup = group => group.scope === 'document';
+  const exact = rule => ['keywords', 'regex', 'reference'].includes(rule.kind);
+  const accepts = (group, rule) => group.role === 'neural' || exact(rule);
+  const newGroup = role => ({title: role === 'context' ? 'Подготовка контекста' : 'Нейросетевое обнаружение', role, mode: 'any', rules: [], ...(role === 'context' ? {context_only: true} : {})});
   const groupCount = form.querySelector('[data-group-count]');
   const serialize = () => {
     form.elements.groups.value = JSON.stringify(groups);
@@ -19,7 +21,6 @@
   if (!embedded) for (const group of groups) group.rules = group.rules.filter(id => rules.some(rule => rule.id === id));
   const mergePanel = board.querySelector('[data-group-merge]');
   const status = board.querySelector('[data-group-status]');
-  const add = board.querySelector('[data-add-group]');
   const kinds = {keywords: 'Ключевые слова', regex: 'Regex', reference: 'Эталоны', ml: 'ML', horizon: 'Horizon', llm: 'LLM'};
   let drag = null;
 
@@ -35,24 +36,24 @@
   function syncRules(force = false) {
     if (!embedded) return false;
     const next = draftRows();
-    if (!threat && !groups.length && next.length) groups.push({title: 'Правила категории', mode: 'any', rules: []});
     const before = JSON.stringify(rules);
     if (!force && before === JSON.stringify(next)) return false;
     const known = new Set(rules.map(r => r.id));
     rules.splice(0, rules.length, ...next);
     for (const group of groups) {
-      group.rules = group.rules.filter(id => next.some(r => r.id === id &&
-        (!threat || (group.role === 'context' ? ['keywords', 'regex'].includes(r.kind) : ['ml', 'horizon', 'llm'].includes(r.kind)))));
+      group.rules = group.rules.filter(id => next.some(r => r.id === id && accepts(group, r)));
     }
     for (const rule of next) {
       if (groups.some(g => g.rules.includes(rule.id))) continue;
-      if (threat) {
-        const role = ['keywords','regex'].includes(rule.kind) ? 'context' : ['ml','horizon','llm'].includes(rule.kind) ? 'neural' : '';
-        const group = groups.find(g => g.role === role);
-        if (group) group.rules.push(rule.id);
-      } else if (groups.length === 1 && !known.has(rule.id) && (groups[0].mode !== 'priority' || documentGroup(groups[0]))) {
-        groups[0].rules.push(rule.id);
+      if (!force && known.has(rule.id)) {
+        // Explicitly unassigned rows stay in the pool, except a changed
+        // rule kind that can no longer be placed in its previous stage.
+        continue;
       }
+      const role = exact(rule) ? 'context' : 'neural';
+      let group = groups.find(g => g.role === role && g.mode !== 'priority' && !documentGroup(g));
+      if (!group) { group = newGroup(role); groups.push(group); }
+      group.rules.push(rule.id);
     }
     return true;
   }
@@ -61,13 +62,13 @@
     if (panel) form.querySelector('[data-tab="' + panel.id + '"]')?.click();
   }
   function groupProblem() {
-    if (groups.some(g => !g.title?.trim() || !g.rules.length))
-      return 'У каждой группы должно быть название и хотя бы одно правило.';
+    if (groups.some(g => !g.title?.trim() || !['context', 'neural'].includes(g.role)))
+      return 'У каждой группы должно быть название и этап анализа.';
     const all = embedded ? draftRows() : rules;
     if (all.some(r => r.enabled && !groups.some(g => g.rules.includes(r.id))))
       return 'Распределите все включённые правила по группам.';
     for (const group of groups.filter(g => g.mode === 'priority')) {
-      const whole = documentGroup(group);
+      const whole = group.legacy_priority === true;
       const active = all.filter(rule => rule.enabled && group.rules.includes(rule.id)).map(rule => rule.id);
       if ((!whole && group.rules.length !== 2) || !active.includes(group.leader) ||
           !active.includes(group.supporter) || group.leader === group.supporter)
@@ -81,7 +82,6 @@
     return '';
   }
   function trialAllowed() {
-    if (groups.some(documentGroup)) return false;
     // A trial uses persisted rule configuration. Do not silently run new or
     // removed/changed rules against a different saved configuration.
     if (!embedded) return true;
@@ -89,10 +89,7 @@
   }
   let rulesChanged = board.hasAttribute('data-group-draft-unsaved');
   function refreshFromForm() {
-    if (syncRules()) {
-      if (threat) renderThreat();
-      else render();
-    }
+    if (syncRules()) render();
     serialize();
   }
 
@@ -178,6 +175,7 @@
     node.addEventListener('drop', event => {
       if (!drag || drag.kind !== kind || !accepts(drag.item)) return;
       event.preventDefault();
+      event.stopPropagation();
       const item = drag.item;
       endDrag();
       drop(item);
@@ -185,6 +183,7 @@
   }
 
   function moveRule(rule, destination) {
+    if (destination && !accepts(destination, rule)) return;
     for (const group of groups) group.rules = group.rules.filter(id => id !== rule.id);
     if (destination) destination.rules.push(rule.id);
     status.textContent = destination ? 'Правило перемещено в группу «' + destination.title + '».' :
@@ -201,7 +200,7 @@
   }
 
   function openMerge(source, destination) {
-    if (source === destination) return;
+    if (source === destination || source.role !== destination.role || source.scope !== destination.scope || source.context_only !== destination.context_only) return;
     mergePanel.hidden = false;
     mergePanel.replaceChildren(
       element('h2', 'Объединить группы'),
@@ -220,7 +219,8 @@
     const actions = element('div', '', 'group-board-actions');
     const apply = button('Объединить', () => {
       const index = groups.indexOf(destination);
-      const merged = {title: destination.title, mode, rules: [...destination.rules, ...source.rules]};
+      const merged = {...destination, mode, rules: [...destination.rules, ...source.rules]};
+      delete merged.legacy_priority;
       groups[index] = merged;
       groups.splice(groups.indexOf(source), 1);
       status.textContent = 'Группы объединены в «' + merged.title + '».';
@@ -256,7 +256,10 @@
     input(settings, 'Нижний порог ведущего', group, 'lower', 'number', 0.55);
     input(settings, 'Порог сильного сигнала ведущего', group, 'upper', 'number', 0.85);
     input(settings, 'Порог подтверждения', group, 'support_threshold', 'number', 0.55);
-    if (documentGroup(group)) return;
+    if (group.legacy_priority) {
+      settings.append(element('p', 'Сохранена прежняя логика ведущего детектора на целом документе.', 'muted'));
+      return;
+    }
     if (!group.strong_action) group.strong_action = 'review';
     select(settings, 'Действие при сильном одиночном сигнале', [
       ['incident', 'Считать находкой'], ['review', 'Отправить на проверку'],
@@ -271,6 +274,41 @@
     input(details, 'Порог решения LLM', group, 'llm_threshold', 'number', 0.75);
   }
 
+  // Shared visual row for ordinary groups and the two-stage threat board.
+  function ruleCard(rule) {
+    const card = element('article', '', 'group-rule-card');
+    const title = element('div', '', 'group-rule-title');
+    const info = element('div');
+    info.append(element('strong', rule.title), element('small', kinds[rule.kind] || rule.kind, 'group-rule-kind'));
+    title.append(handle('rule', rule, 'Перетащить правило «' + rule.title + '»', card), info);
+    card.append(title);
+    if (!rule.enabled) card.append(element('small', 'Выключено'));
+    return card;
+  }
+
+  function orderButtons(card, group, rule, move) {
+    const controls = element('div', '', 'group-rule-order');
+    const up = button('↑', () => move(-1));
+    const down = button('↓', () => move(1));
+    for (const [node, label] of [[up, 'Переместить выше'], [down, 'Переместить ниже']]) {
+      node.title = label;
+      node.setAttribute('aria-label', label + ': ' + rule.title);
+    }
+    up.disabled = group.rules[0] === rule.id;
+    down.disabled = group.rules[group.rules.length - 1] === rule.id;
+    controls.append(up, down);
+    card.append(controls);
+    return up.disabled ? down : up;
+  }
+
+  function placeOrdinary(rule, destination, before = null) {
+    if (!accepts(destination, rule) || (before && before.id === rule.id)) return;
+    for (const group of groups) group.rules = group.rules.filter(id => id !== rule.id);
+    const index = before ? destination.rules.indexOf(before.id) : -1;
+    destination.rules.splice(index < 0 ? destination.rules.length : index, 0, rule.id);
+    render({rule: rule.id});
+  }
+
   function render(focus = {}) {
     root.replaceChildren();
     mergePanel.hidden = true;
@@ -282,28 +320,44 @@
       const list = element('div', '', 'group-rule-list');
       parent.append(list);
       for (const rule of members) {
-        const card = element('article', '', 'group-rule-card');
-        const title = element('div', '', 'group-rule-title');
-        const info = element('div');
-        info.append(element('strong', rule.title), element('small', kinds[rule.kind] || rule.kind, 'group-rule-kind'));
-        title.append(handle('rule', rule, 'Перетащить правило «' + rule.title + '»', card), info);
-        card.append(title);
-        if (!rule.enabled) card.append(element('small', 'Выключено'));
+        const card = ruleCard(rule);
+        let orderFocus;
+        if (group) {
+          orderFocus = orderButtons(card, group, rule, delta => {
+            const index = group.rules.indexOf(rule.id);
+            const next = index + delta;
+            if (next < 0 || next >= group.rules.length) return;
+            [group.rules[index], group.rules[next]] = [group.rules[next], group.rules[index]];
+            render({rule: rule.id});
+          });
+          target(card, 'rule', source => source.id !== rule.id && accepts(group, source), source => placeOrdinary(source, group, rule));
+        }
         const actions = element('details', '', 'group-rule-actions');
         const menu = element('summary', 'Переместить');
         menu.setAttribute('aria-label', 'Переместить правило «' + rule.title + '»');
         actions.append(menu);
-        const destination = select(actions, 'Группа', destinations, current,
+        const destination = select(actions, 'Группа', destinations.filter(([value]) => value === '' || accepts(groups[Number(value)], rule)), current,
           value => moveRule(rule, value === '' ? null : groups[Number(value)]));
         destination.dataset.groupOptions = '';
         card.append(actions);
         list.append(card);
-        if (focus.rule === rule.id) focusNode = menu;
+        if (focus.rule === rule.id) focusNode = orderFocus && !orderFocus.disabled ? orderFocus : menu;
       }
     }
 
-    const grid = element('div', '', 'group-board-grid category-group-grid');
+    const grid = element('div', '', 'group-board-grid staged-board');
     root.append(grid);
+    const columns = {};
+    for (const [i, role] of ['context', 'neural'].entries()) {
+      const column = element('section', '', 'group-board-card group-stage-column');
+      column.dataset.stage = role;
+      const heading = element('div', '', 'group-card-heading');
+      heading.append(stageIcon(Boolean(i)), element('h2', i ? '2. Нейросетевое обнаружение' : '1. Подготовка контекста'));
+      column.append(heading, element('p', i ? 'Оценка содержания и подтверждение' :
+        'Выбор контекста и самостоятельное обнаружение по настройкам правил', 'muted'));
+      columns[role] = column;
+      grid.append(column);
+    }
     for (const [index, group] of groups.entries()) {
       const slot = element('div', '', 'group-board-slot');
       const reorder = element('div', 'Вставить группу здесь', 'group-drop-position');
@@ -311,49 +365,65 @@
       target(reorder, 'group', source => source !== group, source => moveGroup(source, group));
       const card = element('section', '', 'group-board-card');
       slot.append(card);
-      grid.append(slot);
+      columns[group.role].append(slot);
       const heading = element('div', '', 'group-card-heading');
-      const title = element('h2', group.title);
+      const members = group.rules.map(id => rules.find(rule => rule.id === id)).filter(Boolean);
+      const title = element('h2', (index + 1) + '. ' + group.title);
       heading.append(handle('group', group, 'Перетащить группу «' + group.title + '»', card), title);
       heading.append(element('span', {any: 'OR', all: 'AND', priority: 'Приоритет'}[group.mode], 'group-mode-tag'));
       card.append(heading);
-      ruleList(card, rules.filter(rule => group.rules.includes(rule.id)), group);
-      const rulesDrop = element('div', 'Перетащите правило сюда', 'group-rule-drop');
+      // Read the persisted group order, not the global rule formset order.
+      ruleList(card, members.filter(rule => group.role === 'context' || !exact(rule)), group);
+      if (group.role === 'neural' && members.some(exact)) {
+        card.append(element('p', 'Связанные условия из первого этапа: ' + members.filter(exact).map(rule => rule.title).join(', '), 'muted'));
+        const linked = element('section', '', 'group-board-card group-linked-context');
+        linked.append(element('h2', 'Условия группы «' + group.title + '»'));
+        ruleList(linked, members.filter(exact), group);
+        columns.context.append(linked);
+      }
+      const rulesDrop = element('div', group.role === 'context' ? 'Ключевые слова / Regex / Эталоны' : 'ML / Horizon / LLM', 'group-rule-drop');
       card.append(rulesDrop);
-      target(card, 'rule', rule => !group.rules.includes(rule.id), rule => moveRule(rule, group));
+      target(card, 'rule', rule => !group.rules.includes(rule.id) && accepts(group, rule), rule => moveRule(rule, group));
       const mergeDrop = element('div', 'Перетащите группу сюда, чтобы объединить', 'group-merge-drop');
       if (groups.length > 1) {
         card.append(mergeDrop);
-        target(mergeDrop, 'group', source => source !== group, source => openMerge(source, group));
+        target(mergeDrop, 'group', source => source !== group && source.role === group.role && source.scope === group.scope && source.context_only === group.context_only, source => openMerge(source, group));
       }
-      const settings = element('details', '', 'group-card-settings');
-      const settingsLabel = element('summary', 'Настройки группы');
-      settings.append(settingsLabel);
+      const settings = element('div', '', 'group-card-settings');
       card.append(settings);
-      if (focus.group === group) focusNode = settingsLabel;
-      const titleInput = input(settings, 'Название группы', group, 'title', 'text', 'Группа');
+      if (group.role === 'context') {
+        input(settings, 'Только подготовка контекста (без находки по логике группы)', group, 'context_only', 'checkbox', true);
+      }
+      if (documentGroup(group)) settings.append(element('p', 'Область анализа: целый документ (сохранённая настройка)', 'muted'));
+      const logic = select(settings, 'Логика обнаружения', [['any', 'Любое правило (OR)'], ['all', 'Все правила (AND)'],
+        ['priority', 'Приоритетное обнаружение']], group.mode, value => {
+        group.mode = value;
+        render({group, open: true});
+      });
+      if (group.mode === 'priority') priority(settings, group);
+
+      const extra = element('details', '', 'group-card-settings group-extra-settings');
+      const settingsLabel = element('summary', 'Управление группой');
+      extra.append(settingsLabel);
+      card.append(extra);
+      if (focus.group === group) focusNode = logic;
+      const titleInput = input(extra, 'Название группы', group, 'title', 'text', 'Группа');
       titleInput.maxLength = 160;
-      titleInput.addEventListener('input', () => { title.textContent = titleInput.value; });
+      titleInput.addEventListener('input', () => { title.textContent = (index + 1) + '. ' + titleInput.value; });
       titleInput.addEventListener('blur', () => {
         Array.from(root.querySelectorAll('[data-group-options]')).forEach(node => {
           const option = Array.from(node.options).find(item => item.value === String(index));
           if (option) option.textContent = titleInput.value;
         });
       });
-      select(settings, 'Логика', [['any', 'Любое правило (OR)'], ['all', 'Все правила (AND)'],
-        ['priority', 'Приоритетное обнаружение']], group.mode, value => {
-        group.mode = value;
-        render({group, open: true});
-      });
-      if (group.mode === 'priority') priority(settings, group);
-      if (focus.group === group && focus.open) settings.open = true;
+      if (focus.group === group && focus.open) extra.open = true;
 
       const actions = element('div', '', 'group-board-actions');
       if (index > 0) actions.append(button('Раньше', () => moveGroup(group, groups[index - 1])));
       if (index < groups.length - 1) actions.append(button('Позже', () => moveGroup(group, groups[index + 2])));
       if (groups.length > 1) {
         const mergeSelect = select(actions, 'Объединить с группой', [['', 'Выберите группу'],
-          ...destinations.filter(([value]) => value !== '' && value !== String(index))], '', value => {
+          ...destinations.filter(([value]) => value !== '' && value !== String(index) && groups[Number(value)].role === group.role && groups[Number(value)].scope === group.scope && groups[Number(value)].context_only === group.context_only)], '', value => {
           if (value !== '') openMerge(group, groups[Number(value)]);
         });
         mergeSelect.dataset.groupOptions = '';
@@ -362,11 +432,21 @@
         groups.splice(index, 1);
         status.textContent = 'Группа удалена. Её правила перемещены в блок «Без группы».';
         render();
-        add.focus();
+        root.querySelector('[data-stage="' + group.role + '"] [data-add-stage-group]')?.focus();
       }));
-      settings.append(actions);
+      extra.append(actions);
     }
 
+    for (const [role, column] of Object.entries(columns)) {
+      if (!groups.some(g => g.role === role)) column.append(element('p', 'Этап не настроен — необязателен.', 'muted'));
+      const add = button('＋ Группа', () => {
+        const group = newGroup(role);
+        groups.push(group);
+        render({group, open: true});
+      });
+      add.dataset.addStageGroup = '';
+      column.append(add);
+    }
     const pool = element('section', '', 'group-board-card group-board-pool' + (unassigned.length ? '' : ' group-pool-empty'));
     pool.append(element('h2', 'Правила без группы'));
     grid.append(pool);
@@ -380,38 +460,6 @@
     updateActions();
   }
 
-  const model = board.dataset.llmModel;
-    const [context, neural] = groups;
-    const accepts = (group, rule) => group === context ? ['keywords', 'regex'].includes(rule.kind) :
-      ['ml', 'horizon', 'llm'].includes(rule.kind);
-    const active = () => rules.filter(r => neural.rules.includes(r.id) && r.enabled);
-    function validate() {
-      const members = active();
-      let error = '';
-      if (!members.length) error = 'Добавьте хотя бы одно включённое нейросетевое правило.';
-      else if (rules.some(r => r.enabled && !groups.some(g => g.rules.includes(r.id))))
-        error = 'Есть включённые правила неподдерживаемого типа.';
-      else if (neural.mode === 'priority') {
-        if (members.length !== 2 || neural.leader === neural.supporter ||
-            !members.some(r => r.id === neural.leader) || !members.some(r => r.id === neural.supporter))
-          error = 'Выберите два включённых детектора.';
-        else if (!(neural.llm_criterion || "").trim()) error = 'Укажите критерий оценки LLM.';
-        else if (![neural.lower, neural.upper, neural.support_threshold, neural.llm_threshold]
-            .every(n => Number.isFinite(n) && n > 0 && n <= 1) || neural.lower > neural.upper)
-          error = 'Проверьте пороги обнаружения.';
-      }
-      submitters.forEach(node => { node.disabled = Boolean(error) || (node.value === 'trial' && !trialAllowed()); });
-      serialize();
-      status.textContent = error;
-      return !error;
-    }
-    function place(rule, group, before = null) {
-      if (!accepts(group, rule)) return;
-      for (const g of groups) g.rules = g.rules.filter(id => id !== rule.id);
-      const index = before ? group.rules.indexOf(before.id) : -1;
-      group.rules.splice(index < 0 ? group.rules.length : index, 0, rule.id);
-      renderThreat(rule.id);
-    }
     function stageIcon(neuralStage) {
       const ns = 'http://www.w3.org/2000/svg';
       const svg = document.createElementNS(ns, 'svg');
@@ -438,102 +486,15 @@
       }
       return svg;
     }
-    function renderThreat(focusId) {
-      root.replaceChildren();
-      const grid = element('div', '', 'group-board-grid threat-board');
-      root.append(grid);
-      let focusNode;
-      for (const [i, group] of groups.entries()) {
-        const card = element('section', '', 'group-board-card');
-        const heading = element('div', '', 'group-card-heading');
-        heading.append(stageIcon(Boolean(i)),
-                       element('h2', (i + 1) + '. ' + group.title));
-        card.append(heading, element('p', i ? 'Принятие решения о наличии угрозы' :
-          'Выбор контекста, без самостоятельного обнаружения', 'muted'));
-        const list = element('div', '', 'group-rule-list');
-        for (const id of group.rules) {
-          const rule = rules.find(r => r.id === id);
-          if (!rule) continue;
-          const item = element('article', '', 'group-rule-card');
-          const title = element('div', '', 'group-rule-title');
-          const info = element('div');
-          info.append(element('strong', rule.title), element('small', kinds[rule.kind] || rule.kind, 'group-rule-kind'));
-          title.append(handle('rule', rule, 'Перетащить правило «' + rule.title + '»', item), info);
-          item.append(title);
-          if (!rule.enabled) item.append(element('small', 'Выключено'));
-          const up = button('↑', () => {
-            const index = group.rules.indexOf(rule.id);
-            if (index > 0) place(rule, group, rules.find(r => r.id === group.rules[index - 1]));
-          });
-          up.title = 'Переместить выше'; up.setAttribute('aria-label', 'Переместить выше: ' + rule.title);
-          up.disabled = group.rules[0] === rule.id;
-          const down = button('↓', () => {
-            const index = group.rules.indexOf(rule.id);
-            if (index < group.rules.length - 1) place(rule, group, rules.find(r => r.id === group.rules[index + 2]));
-          });
-          down.title = 'Переместить ниже'; down.setAttribute('aria-label', 'Переместить ниже: ' + rule.title);
-          down.disabled = group.rules[group.rules.length - 1] === rule.id;
-          item.append(up, down);
-          if (focusId === rule.id) focusNode = up.disabled ? down : up;
-          target(item, 'rule', r => r.id !== rule.id && accepts(group, r), r => place(r, group, rule));
-          list.append(item);
-        }
-        card.append(list);
-        const drop = element('div', i ? 'ML / Horizon / LLM' : 'Keywords / Regex', 'group-rule-drop');
-        target(drop, 'rule', r => accepts(group, r), r => place(r, group));
-        card.append(drop);
-        if (!i) card.append(element('p', 'Без совпадений анализ продолжается. Большой текст проверяется фрагментами.', 'muted'));
-        else {
-          const settings = element('div', '', 'group-card-settings');
-          select(settings, 'Логика обнаружения', [['any', 'OR — любая модель'],
-            ['priority', 'Приоритетная (LLM при наличии)']], neural.mode, value => {
-              neural.mode = value; renderThreat();
-            });
-          if (neural.mode === 'priority') {
-            neural.llm = true; neural.strong_action = 'review'; neural.llm_model = '';
-            detectorRoles(settings, neural, active(),
-              ['Ведущий детектор', 'Подтверждающий детектор', 'Выберите детектор'], validate);
-            input(settings, 'Нижний порог', neural, 'lower', 'number', .55);
-            input(settings, 'Порог высокого приоритета арбитража', neural, 'upper', 'number', .85);
-            input(settings, 'Порог подтверждения', neural, 'support_threshold', 'number', .55);
-            settings.append(element('h3', 'Арбитраж LLM (необязательно)'));
-            settings.append(element('p', model ? 'Модель из настроек системы: ' + model :
-              'LLM не подключена. Приоритетный режим работает без неё; арбитраж пропускается.', 'muted'));
-            input(settings, 'Критерий оценки', neural, 'llm_criterion', 'textarea',
-              'Определить наличие угрозы взрыва или минирования с учётом контекста.').maxLength = 2000;
-            input(settings, 'Порог решения LLM', neural, 'llm_threshold', 'number', .75);
-            settings.append(element('p', 'LLM используется автоматически при наличии разрешённого подключения. При расхождении детекторов без LLM — ручная проверка.', 'muted'));
-          }
-          settings.addEventListener('input', validate);
-          card.append(settings);
-        }
-        grid.append(card);
-      }
-      const unsupported = rules.filter(r => !groups.some(g => g.rules.includes(r.id)));
-      if (unsupported.length) root.append(element('p', 'Неподдерживаемые правила: ' +
-        unsupported.map(r => r.title).join(', '), 'muted'));
-      validate();
-      if (focusNode) focusNode.focus();
-    }
-  add?.addEventListener('click', () => {
-    const group = {title: 'Новая группа', mode: 'any', rules: []};
-    groups.push(group);
-    status.textContent = 'Добавлена новая группа.';
-    render({group, open: true});
-  });
   function updateActions() {
-    if (threat) { validate(); return; }
     const error = groupProblem();
-    status.textContent = error || (groups.some(documentGroup)
-      ? 'Группа сохраняет анализ целого документа. Для проверки запустите полный переанализ контрольного письма.'
-      : '');
+    status.textContent = error;
     submitters.forEach(node => { node.disabled = Boolean(error) ||
       (node.value === 'trial' && !trialAllowed()); });
     serialize();
   }
   function renderBoard() {
-    if (threat) renderThreat();
-    else render();
+    render();
     updateActions();
   }
   if (embedded) {
@@ -560,13 +521,11 @@
   function submitGroups(event) {
     refreshFromForm();
     const isTrial = event.currentTarget === trialForm || event.submitter?.value === 'trial';
-    if (!mergePanel.hidden || (threat ? !validate() : Boolean(groupProblem())) || (isTrial && !trialAllowed())) {
+    if (!mergePanel.hidden || Boolean(groupProblem()) || (isTrial && !trialAllowed())) {
       event.preventDefault();
       event.stopImmediatePropagation();
       revealGroups();
-      if (isTrial && !trialAllowed()) status.textContent = groups.some(documentGroup)
-        ? 'Для анализа целого документа используйте полный переанализ контрольного письма.'
-        : 'Сначала сохраните изменения категории и правил.';
+      if (isTrial && !trialAllowed()) status.textContent = 'Сначала сохраните изменения категории и правил.';
       else if (!mergePanel.hidden) mergePanel.querySelector('select')?.focus();
       else updateActions();
       return;

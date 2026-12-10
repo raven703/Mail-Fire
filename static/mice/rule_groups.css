@@ -216,3 +216,20 @@
 [data-group-editor] .group-trial > button { margin-top:8px; }
 [data-group-editor] .group-trial-llm { display:flex; align-items:center; gap:6px; }
 @media(max-width:760px){ [data-group-editor] .group-board-grid { grid-template-columns:minmax(0,1fr); } }
+
+/* Shared rule rows: same ordering controls and visible detection settings
+   in ordinary categories and the two-stage threat category. */
+[data-group-editor] .group-stage-icon { flex:none; }
+[data-group-editor] .group-card-heading h2 { min-width:0; }
+[data-group-editor] .group-rule-order { display:flex; flex:none; gap:6px; margin-inline-start:auto; }
+[data-group-editor] .group-rule-title > div { min-width:0; overflow-wrap:anywhere; }
+[data-group-editor] .group-rule-actions { flex-basis:100%; margin:0; font-size:.85rem; }
+[data-group-editor] .group-extra-settings { border-top:1px solid var(--border); padding-top:8px; }
+[data-group-editor] .group-board-slot { min-width:0; }
+
+[data-group-editor] .group-stage-column { display:grid; gap:8px; align-content:start; }
+[data-group-editor] .group-stage-column > .muted { margin:0 0 4px; }
+[data-group-editor] .group-stage-column .group-board-card { background:var(--card); padding:8px; }
+[data-group-editor] .group-stage-column > button { justify-self:start; }
+[data-group-editor] .group-linked-context { border-style:dashed; }
+[data-group-editor] .staged-board > .group-board-pool { grid-column:1 / -1; }

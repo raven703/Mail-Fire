@@ -19,7 +19,7 @@ from app.category_catalog import CONTEXT_CATEGORIES, CONTEXT_MARKER, LEGACY_ALIA
 from policy_engine.rule_forms import BuiltinContextRuleForm
 from policy_engine.rule_forms import StructuredRuleForm as RuleForm
 from records.models import Audit, Category, CategoryRule
-from app.rule_groups import OFFICE_CATEGORY, detection_combination, document_group, threat_rule_error
+from app.rule_groups import staged_groups
 from policy_engine.group_pages import group_editor_context, group_rows, initial_groups, parse_groups, validate_group_submission
 
 
@@ -85,7 +85,6 @@ def category_rules(data, category=None, *, prefix="rules"):
 def save_category(actor, form, rules, groups=None):
     row = form.save(commit=False)
     creating = not row.pk
-    saved_groups = None
     if not creating:
         current = Category.objects.select_for_update().get(pk=row.pk)
         if current.mode in {"builtin", "label"}:
@@ -93,12 +92,6 @@ def save_category(actor, form, rules, groups=None):
         row.mode = current.mode
         row.combination = current.combination
         row.match_mode = current.match_mode
-        if "groups" in current.combination:
-            previous_rows = group_rows(current)
-            try:
-                saved_groups = validate_group_submission(current, initial_groups(current, previous_rows), previous_rows)
-            except ValueError:
-                pass  # Saving valid settings can repair an invalid definition.
     else:
         row.pk = "CUSTOM_" + uuid4().hex
         if groups is None:
@@ -119,15 +112,12 @@ def save_category(actor, form, rules, groups=None):
         count = CategoryRule.objects.filter(category=row).exclude(config__contains={'builtin_context': True}).update(inherit_risk=True)
         Audit.objects.create(actor=actor.pk, action='category_inherit_all', target=row.pk, details={'rules': count})
     rows = group_rows(row)
-    if groups is None:
+    if creating and not groups:
+        groups = staged_groups({"id": row.pk, "combination": {"groups": []}}, rows)
+    elif groups is None:
         groups = initial_groups(row, rows)
-        document = document_group(groups)
-        if document:
-            groups = [{**document, "rules": [r["id"] for r in rows]}] if rows else []
-    elif groups == [] and creating:
-        groups = [{"title": "Правила категории", "mode": "any", "rules": [r["id"] for r in rows]}] if rows else []
     groups = validate_group_submission(row, groups, rows)
-    if groups != saved_groups:
+    if row.combination != {"groups": groups} or row.match_mode != "any":
         row.combination = {"groups": groups}
         row.match_mode = "any"
         row.save(update_fields=["combination", "match_mode"])
@@ -245,23 +235,22 @@ def categories(request, category_id=None, rule_id=None):
                     elif current.mode in {"builtin", "label"}:
                         return HttpResponseForbidden("Категория изменилась")
                     item = form.save(commit=False)
-                    threat_error = ""
-                    if current.pk == OFFICE_CATEGORY:
-                        rows = [{"id": r.pk, "kind": r.kind, "enabled": r.enabled}
-                                for r in CategoryRule.objects.filter(category=current).exclude(pk=item.pk)]
+                    groups = None
+                    if not context_allowed:
+                        rows = [r for r in group_rows(current) if r["id"] != item.pk]
                         rows.append({"id": item.pk, "kind": item.kind, "enabled": item.enabled})
-                        threat_error = threat_rule_error(current.combination, rows)
-                    runtime = detection_combination({"match_mode": current.match_mode, "combination": current.combination})
-                    if threat_error:
-                        form.add_error(None, threat_error)
-                    elif (runtime["match_mode"] == "priority" and
-                            item.pk in {runtime["combination"].get("leader"), runtime["combination"].get("supporter")}
-                            and not item.enabled):
-                        form.add_error("enabled", "Сначала измените ведущее или подтверждающее правило в настройках категории.")
-                    else:
+                        try:
+                            groups = validate_group_submission(current, initial_groups(current, rows), rows)
+                        except (ValueError, KeyError, TypeError) as exc:
+                            form.add_error(None, "Проверьте группы правил категории: " + str(exc))
+                    if not form.errors:
                         item.category = current
                         item.created_at = timezone.now()
                         item.save()
+                        if groups is not None:
+                            current.combination = {"groups": groups}
+                            current.match_mode = "any"
+                            current.save(update_fields=["combination", "match_mode"])
                         Audit.objects.create(actor=request.user.pk, action="rule_update", target=item.pk)
                 if not form.errors:
                     return redirect(filtered_url("category-detail", category_id=category.pk))

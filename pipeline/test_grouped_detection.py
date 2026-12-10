@@ -18,9 +18,84 @@ class GroupedDetectionTests(SimpleTestCase):
         rule_data = [("h", "horizon", {}), ("m", "ml", {}),
                      ("e", "keywords", {"phrases": ["marker", "взрыв"], "match_type": "word"})]
         return {"groups": [{"category": {"id": OFFICE_CATEGORY, "name": "Category", "base_risk": 95,
-                                       "combination": {"groups": groups}},
+                                       "combination": {"groups": list(groups) if any(g.get("role") for g in groups)
+                                           else threat_groups({"groups": groups}, [
+                                               {"id": key, "kind": kind} for key, kind, _ in rule_data])}},
                             "rules": [{"id": key, "title": key, "kind": kind, "risk": 95, "config": config}
                                       for key, kind, config in rule_data]}], "settings": {}}
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction", return_value={"confidence": .95})
+    def test_context_and_neural_stages_work_for_ordinary_category(self, predict, _):
+        context = {"title": "Context", "role": "context", "mode": "any", "context_only": True, "rules": ["e"]}
+        neural = {"title": "Models", "role": "neural", "mode": "all", "rules": ["h", "m"]}
+        config = self.config(context, neural)
+        config["groups"][0]["category"]["id"] = "CUSTOM_generic"
+        result = analyze([("body", "", "marker")], config)
+        self.assertEqual({hit["rule_id"] for hit in result["findings"]}, {"h", "m"})
+        self.assertEqual(predict.call_count, 2)
+        predict.return_value = {"confidence": .1}
+        self.assertFalse(analyze([("body", "", "marker")], config)["findings"])
+        config["groups"][0]["rules"][-1]["config"]["independent_detection"] = True
+        self.assertEqual({hit["rule_id"] for hit in analyze([("body", "", "marker")], config)["findings"]}, {"e"})
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction")
+    def test_exact_only_category_needs_no_neural_worker(self, predict, _):
+        config = self.config({"title": "Context", "role": "context", "mode": "any", "context_only": True, "rules": ["e"]})
+        bucket = config["groups"][0]
+        bucket["category"]["id"] = "CUSTOM_exact"
+        bucket["rules"] = [bucket["rules"][-1]]
+        self.assertFalse(analyze([("body", "", "marker")], config)["findings"])
+        bucket["rules"][0]["config"]["independent_detection"] = True
+        self.assertEqual(len(analyze([("body", "", "marker")], config)["findings"]), 1)
+        predict.assert_not_called()
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction", return_value={"confidence": .83, "threshold": .7})
+    def test_document_group_keeps_body_scope_and_distinct_evidence(self, predict, _):
+        from app.evidence import unique_findings
+
+        group = {"title": "Mixed", "role": "neural", "mode": "all",
+                 "rules": ["e", "m"], "scope": "document"}
+        config = self.config(group)
+        config["groups"][0]["category"]["id"] = "document-category"
+        config["groups"][0]["rules"] = [r for r in config["groups"][0]["rules"] if r["id"] in group["rules"]]
+        result = analyze([("subject", "", "marker"), ("body", "", "ordinary body")], config)
+        self.assertEqual(result["findings"], [])
+        self.assertEqual(predict.call_count, 1)
+        result = analyze([("body", "", "ordinary body with marker")], config)
+        hits = unique_findings(result["findings"])
+        self.assertCountEqual([row["source"] for row in hits], ["custom-keywords", "custom-ml"])
+        self.assertEqual(next(row["threshold"] for row in hits if row["source"] == "custom-ml"), .7)
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction", return_value=None)
+    def test_window_budget_does_not_limit_exact_rules(self, predict, _):
+        from pipeline.grouped_detection import MAX_TEXT
+
+        group = {"title": "Mixed", "role": "neural", "mode": "any", "rules": ["e", "m"]}
+        config = self.config(group)
+        config["groups"][0]["category"]["id"] = "window-category"
+        config["groups"][0]["rules"] = [r for r in config["groups"][0]["rules"] if r["id"] in group["rules"]]
+        result = analyze([("body", "", "x " * (MAX_TEXT // 2 + 1) + "marker")], config)
+        self.assertEqual([row["rule_id"] for row in result["findings"]], ["e"])
+        self.assertGreater(result["findings"][0]["start"], MAX_TEXT)
+        self.assertTrue(all(len(call.args[1]) < MAX_TEXT for call in predict.call_args_list))
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.call")
+    def test_regex_receives_the_full_document(self, regex, _):
+        body = "к" * 250_001 + "marker"
+        regex.return_value = {"spans": [(250_001, 250_007)]}
+        config = self.config({"title": "Regex", "role": "context", "mode": "any", "rules": ["e"],
+                              "context_only": False})
+        config["groups"][0]["category"]["id"] = "regex-category"
+        config["groups"][0]["rules"] = [{"id": "e", "title": "Regex", "kind": "regex", "risk": 70,
+                                          "config": {"pattern": "marker"}}]
+        result = analyze([("body", "", body)], config)
+        regex.assert_called_once_with("regex", body.encode(), "marker")
+        self.assertEqual(result["findings"][0]["original_excerpt"], "marker")
 
     def test_strong_signal_and_optional_final_decision(self):
         group = validate_groups([self.group()], {"h", "m"})[0]
@@ -230,6 +305,12 @@ class GroupedTrialTests(TestCase):
         category = Category.objects.create(pk=OFFICE_CATEGORY, name="Synthetic threat", mode="custom")
         for key, kind in (("h", "horizon"), ("m", "ml")):
             CategoryRule.objects.create(pk=key, category=category, title=key, kind=kind)
+        stored = {"groups": [
+            {"title": "Context", "role": "context", "mode": "any", "context_only": True, "rules": []},
+            {"title": "Models", "role": "neural", "mode": "any", "rules": ["h", "m"]},
+        ]}
+        category.combination = stored
+        category.save(update_fields=["combination"])
         url = reverse("category-groups", args=[category.pk])
         raw = b"Subject: Synthetic\r\n\r\nBody"
         blob = Blob.objects.create(sha="a" * 64, data=raw, size=len(raw))
@@ -265,7 +346,7 @@ class GroupedTrialTests(TestCase):
             saved.refresh_from_db()
             self.assertEqual(saved.content_id, content.pk)
             category.refresh_from_db()
-            self.assertEqual(category.combination, {})
+            self.assertEqual(category.combination, stored)
             response = self.client.post(url, {"action": "save", "groups": json.dumps(draft)})
             self.assertEqual(response.status_code, 302)
         category.refresh_from_db()

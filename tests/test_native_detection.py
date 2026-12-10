@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.categories import evaluate_groups
+from tests.category_detection_oracle import evaluate_groups
 from app.detector_combination import decide, validate
 from app.ml_context import aggregate, fragments, spans
 from app.ml_context import validate as context_validate

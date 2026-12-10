@@ -128,20 +128,16 @@ def parse(raw):
         rules[rule['id']] = rule
     for cat in categories.values():
         if 'groups' in cat['combination']:
-            from app.rule_groups import OFFICE_CATEGORY, validate_groups, validate_threat_groups
+            from app.rule_groups import upgrade_groups, validate_staged_groups
             if cat['mode'] == 'builtin' or cat['match_mode'] != 'any':
                 raise ValueError('Invalid grouped category')
             groups = cat['combination']['groups']
             category_rules = [r for r in rules.values() if r['category_id'] == cat['id']]
-            if groups == [] and cat['id'] != OFFICE_CATEGORY and not any(r['enabled'] for r in category_rules):
-                continue
-            if (cat['id'] == OFFICE_CATEGORY and isinstance(groups, list)
-                    and any(isinstance(group, dict) and 'role' in group for group in groups)):
-                # Endpoint settings and secrets are deliberately excluded from this package.
-                validate_threat_groups(groups, category_rules)
-            else:
-                validate_groups(groups, {r['id'] for r in category_rules},
-                                enabled_ids={r['id'] for r in category_rules if r['enabled']})
+            if isinstance(groups, list) and all(isinstance(group, dict) for group in groups):
+                # Old packages remain readable; staged groups are validated exactly.
+                if any("role" not in group for group in groups):
+                    groups = upgrade_groups(cat, category_rules)
+            validate_staged_groups(groups, category_rules)
         elif cat['match_mode'] == 'priority':
             validate_combination(cat['combination'], [r['id'] for r in rules.values() if r['category_id'] == cat['id'] and r['enabled']])
     if pack['version'] == 2:
@@ -237,7 +233,12 @@ def apply_settings(pack, actor, *, stage_categories=False, overwrite=False):
                 raise ValueError('Native categories do not support custom combination')
             Category.objects.filter(pk=cat['id']).update(base_risk=cat.get('base_risk', 70), override_builtin_risk=cat.get('override_builtin_risk', False))
             continue
-        Category.objects.update_or_create(pk=cat['id'], defaults={k: v for k, v in cat.items() if k != 'id'})
+        from app.rule_groups import upgrade_groups, validate_staged_groups
+        members = [r for r in pack["rules"] if r["category_id"] == cat["id"]]
+        groups = validate_staged_groups(upgrade_groups(cat, members), members)
+        fields = {k: v for k, v in cat.items() if k != "id"}
+        fields.update(combination={"groups": groups}, match_mode="any")
+        Category.objects.update_or_create(pk=cat["id"], defaults=fields)
     for rule in pack['rules']:
         if Category.objects.get(pk=rule['category_id']).mode == 'builtin' and not rule['config'].get('builtin_context'):
             raise ValueError('Native categories accept context annotations only')

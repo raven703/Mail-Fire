@@ -34,7 +34,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     from app import text_match
-    from app.categories import evaluate_groups
+    from tests.category_detection_oracle import evaluate_groups
     from policy_engine.rules import policy_matches
 
     original_search = text_match.search

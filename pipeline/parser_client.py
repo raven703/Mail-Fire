@@ -12,7 +12,7 @@ from django.conf import settings
 def call(operation, data, name="", *, ocr=False, provider=None, force_ocr=False):
     if operation not in {
         "mail", "extract", "extract_native", "detect", "probe", "scan", "scan_configured", "preview",
-        "upload_members", "detection_evidence", "dataset_import", "analyze_message",
+        "upload_members", "detection_evidence", "dataset_import", "analyze_message", "regex",
     }:
         raise ValueError("Unsupported parser operation")
     url = settings.MICE_OCR_PARSER_URL if ocr else settings.MICE_PARSER_URL

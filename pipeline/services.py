@@ -68,14 +68,6 @@ def sync_terminal_analysis(job):
         from pipeline.grouped_detection import terminal_failure
         terminal_failure(job)
         return
-    if job.kind == 'llm.infer':
-        from pipeline.llm_detection import terminal_failure
-        terminal_failure(job)
-        return
-    if job.kind == 'horizon.infer':
-        from pipeline.horizon_detection import terminal_failure
-        terminal_failure(job)
-        return
     if job.kind == "semantic.detect":
         from pipeline.semantic_detection import persist
         persist(job, [], [{"engine": "semantic", "error": "worker_terminal_failure"}], "PARTIAL")
@@ -248,7 +240,7 @@ def retry(job_id):
     if job.status not in {WorkItem.Status.DEAD, WorkItem.Status.CANCELLED}:
         raise ValueError("Only dead or cancelled jobs may be retried")
     if not job.retryable:
-        raise ValueError("This maintenance run is terminal")
+        raise ValueError("This job can no longer be retried")
     if job.kind == "analysis.analyze":
         message = analysis_message(job)
         if message is None:

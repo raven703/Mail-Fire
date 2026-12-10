@@ -140,12 +140,6 @@ def probe_llm(job):
     run_probe(job)
 
 
-def infer_horizon(job):
-    from pipeline.horizon_detection import run
-
-    run(job)
-
-
 def import_models(job):
     from records.trainer_views import run_import
     run_import(job)
@@ -179,11 +173,9 @@ handlers = {
     "llm.grouped": ("llm", adjudicate_grouped),
     "analysis.group_trial": ("analysis", prepare_grouped_trial),
     'models.import': ('neural', import_models),
-    'horizon.infer': ('neural', infer_horizon),
     "analysis.analyze": ("analysis", analyze_message),
     "neural.infer": ("neural", infer_optional),
     "ml.infer": ("ml", infer_optional),
-    "llm.infer": ("llm", infer_optional),
     "llm.probe": ("llm", probe_llm),
     "maintenance.gc": ("maintenance", collect_garbage),
     "semantic.reindex": ("semantic", reindex_semantic),

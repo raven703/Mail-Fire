@@ -1,17 +1,24 @@
 """Frozen risk settings and explanatory policy decisions (no inference)."""
 from app.evidence import ALIASES, evidence_count
-from app.rule_groups import detection_combination
+from app.rule_groups import staged_groups
 from policy_engine.rules import policy_matches
 
 
 def risk_snapshot():
     from records.models import Category, CategoryRule
-    categories = {r['id']: detection_combination(r) for r in Category.objects.values(
+    categories = {r['id']: r for r in Category.objects.values(
         'id', 'mode', 'base_risk', 'override_builtin_risk', 'active', 'match_mode', 'combination')}
     rules = {r.pk: {'category_id': r.category_id, 'risk': r.risk, 'inherit_risk': r.inherit_risk,
                    'active': r.enabled and r.deleted_at is None,
                    'context': r.config.get('builtin_context', False), 'kind': r.kind, 'config': r.config}
              for r in CategoryRule.all_objects.all()}
+    live = {}
+    for r in CategoryRule.objects.order_by("priority", "created_at", "id").values("id", "category_id", "kind", "enabled"):
+        live.setdefault(r["category_id"], []).append(r)
+    for cid, category in categories.items():
+        if category["mode"] in {"custom", "rules", "ml"}:
+            category["combination"] = {"groups": staged_groups(category, live.get(cid, []))}
+            category["match_mode"] = "any"
     return {'categories': categories, 'rules': rules}
 
 

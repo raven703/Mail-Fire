@@ -10,7 +10,6 @@ from PIL import Image
 
 from app.analysis_status import classify_analysis
 from app.extraction import extract
-from pipeline.horizon_detection import schedule as horizon_schedule
 from pipeline.semantic_detection import schedule as semantic_schedule
 
 
@@ -21,24 +20,6 @@ class AnalysisCompletenessTests(SimpleTestCase):
                                 ("TIMEOUT", "PARTIAL")):
             with self.subTest(state=state):
                 self.assertEqual(classify_analysis([], [state], [], [])[0], expected)
-
-    def test_llm_empty_results_complete_but_real_errors_remain_partial(self):
-        from pipeline.llm_detection import persist
-
-        for errors in ([], [{"engine": "llm", "error": "TimeoutError"}]):
-            source = SimpleNamespace(pk="source", text="public", version="1", analysis={
-                "configuration_snapshot": {}, "findings": [], "engine_errors": []})
-            message = SimpleNamespace(pk="message", content_id="source", content=source,
-                                      status="ANALYZED", error=None, save=lambda **kwargs: None)
-            job = SimpleNamespace(pk="job", token="token", payload={"message_id": "message"})
-            with (patch("pipeline.llm_detection.locked_current"),
-                  patch("pipeline.llm_detection.Message.objects.select_for_update") as locked,
-                  patch("pipeline.llm_detection.Content.objects.get_or_create", return_value=(source, True)),
-                  patch("pipeline.llm_detection.finish"),
-                  patch("policy_engine.service.request_evaluation", return_value=SimpleNamespace(pk="policy"))):
-                locked.return_value.filter.return_value.first.return_value = message
-                persist(job, source, None, {}, errors)
-            self.assertEqual(message.status, "PARTIAL" if errors else "ANALYZED")
 
     def test_successful_empty_image_ocr_is_complete(self):
         output = io.BytesIO()
@@ -73,14 +54,12 @@ class AnalysisCompletenessTests(SimpleTestCase):
                     "app.ocr.recognize", return_value=(text, {"page": 1, "blocks": []})):
                 self.assertEqual(extract(data, "empty.pdf")[1], "ANALYZED")
 
-    def test_horizon_semantic_disabled_or_inapplicable_do_not_schedule(self):
-        for schedule, engine in ((horizon_schedule, "horizon"), (semantic_schedule, "semantic")):
-            for config in ({"settings": {"detectors": {engine: False}}}, {}):
-                with self.subTest(engine=engine, config=config), patch(
-                        "pipeline." + ("horizon_detection" if engine == "horizon" else "semantic_detection") + ".enqueue") as enqueue:
-                    message = SimpleNamespace(content=SimpleNamespace(analysis={"configuration_snapshot": config}))
-                    self.assertIsNone(schedule(message, "key"))
-                    enqueue.assert_not_called()
+    def test_semantic_disabled_or_inapplicable_does_not_schedule(self):
+        for config in ({"settings": {"detectors": {"semantic": False}}}, {}):
+            with self.subTest(config=config), patch("pipeline.semantic_detection.enqueue") as enqueue:
+                message = SimpleNamespace(content=SimpleNamespace(analysis={"configuration_snapshot": config}))
+                self.assertIsNone(semantic_schedule(message, "key"))
+                enqueue.assert_not_called()
 
     def test_partial_list_badge_has_no_explanatory_text(self):
         message = SimpleNamespace(pk="mail", is_read=True, processing={

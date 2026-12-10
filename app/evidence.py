@@ -74,24 +74,27 @@ def unique_findings(findings):
     """
     result = []
     indexed = {}
+    predictions = {"custom-horizon", "custom-ml", "custom-llm", "supervised-ml"}
     for item in findings:
         hit = dict(item)
         if hit.get("context_matches"):
             hit["context_matches"] = list(hit["context_matches"])
         hit["category"] = ALIASES.get(hit["category"], hit["category"])
         start, end = hit.get("start", 0), hit.get("end", 0)
-        if end > start and hit.get('source') != 'custom-horizon':
+        if end > start and hit.get('source') not in predictions:
             key = (hit.get("document_id", "message"), hit["category"], start, end)
         else:
             key = (hit.get("document_id", "message"), hit["category"], hit.get("source"),
                    hit.get("rule_id"), hit.get("filename"), hit.get("excerpt"))
+            if hit.get("source") in predictions:
+                key += (start, end, hit.get("model_id"))
         if key not in indexed:
-            if end > start and hit.get('source') != 'custom-horizon':
+            if end > start and hit.get('source') not in predictions:
                 # Different rules can describe the same minimal evidence with
                 # a wider context span. Containment is not an independent hit.
                 for prior_key, prior in indexed.items():
                     a, b = prior.get("start", 0), prior.get("end", 0)
-                    if (b > a and prior.get('source') != 'custom-horizon' and prior.get("document_id", "message") == hit.get("document_id", "message")
+                    if (b > a and prior.get('source') not in predictions and prior.get("document_id", "message") == hit.get("document_id", "message")
                             and prior["category"] == hit["category"]
                             and ((a <= start and end <= b) or (start <= a and b <= end))):
                         key = prior_key

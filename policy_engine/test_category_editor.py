@@ -116,10 +116,10 @@ class CategoryEditorTests(TestCase):
         self.assertNotEqual(self.category.match_mode, 'priority')
 
     def test_existing_modes_keep_identical_detection_and_risk_snapshots_after_save(self):
-        from app.categories import evaluate_groups
+        from unittest.mock import patch
+        from pipeline.grouped_detection import analyze
         from pipeline.evidence import configuration, without_grouped
         from policy_engine.risk import risk_snapshot
-        from types import SimpleNamespace
 
         rows = list(CategoryRule.objects.filter(category=self.category).order_by("priority", "pk"))
         rows[1].kind = "ml"
@@ -152,12 +152,15 @@ class CategoryEditorTests(TestCase):
                 self.assertEqual(risk_snapshot(), before_risk)
                 self.assertEqual(list(CategoryRule.objects.filter(category=self.category).order_by("pk").values()),
                                  before_rules)
-                bucket = next(b for b in without_grouped(configuration())["groups"]
-                              if b["category"]["id"] == self.category.pk)
+                self.assertFalse(any(b["category"]["id"] == self.category.pk
+                                     for b in without_grouped(configuration())["groups"]))
+                bucket = next(b for b in configuration()["groups"] if b["category"]["id"] == self.category.pk)
+                self.assertEqual(bucket["category"]["combination"]["groups"][0]["role"], "neural")
                 if mode == "priority":
-                    groups = [{"category": SimpleNamespace(**bucket["category"]),
-                               "rules": [SimpleNamespace(**r) for r in bucket["rules"]]}]
                     for text, score, expected in (("public", .95, True), ("public", .6, False),
                                                   ("secret", .6, True), ("secret", None, False)):
-                        predictions = {self.category.pk: {"confidence": score}} if score is not None else {}
-                        self.assertEqual(bool(evaluate_groups(groups, text, ml_scores=predictions)), expected)
+                        with patch("pipeline.grouped_detection.ml_models", return_value={}), \
+                             patch("pipeline.grouped_detection.local_prediction",
+                                   return_value={"confidence": score} if score is not None else None):
+                            result = analyze([("body", "", text)], {"groups": [bucket], "settings": {}})
+                        self.assertEqual(bool(result["findings"]), expected)

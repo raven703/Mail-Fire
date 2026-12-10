@@ -22,8 +22,9 @@ def horizon_status(flags):
         .first()
     )
     worker = service_state(sample, timezone.now())
-    latest = WorkItem.objects.filter(kind="horizon.infer").order_by("-created_at", "-pk").first()
-    tested = bool(latest and latest.status == "DONE" and latest.output.get("status") == "OK")
+    latest = WorkItem.objects.filter(kind__in=("analysis.grouped", "neural.grouped", "llm.grouped"),
+                                     output__has_key="horizon").order_by("-created_at", "-pk").first()
+    tested = bool(latest and latest.status == "DONE" and latest.output.get("horizon") == "OK")
     # Web and worker have different filesystems: only worker results are evidence.
     local_files = None
     options = Setting.objects.filter(pk="horizon_detection").first()
@@ -50,5 +51,5 @@ def horizon_status(flags):
         model=MODEL,
         last_job=latest.status if latest else "Нет заданий",
         device=device,
-        error="GPU/Horizon недоступен или анализ неполный; проверьте worker и выберите CPU" if latest and latest.output.get("status") == "PARTIAL" else "",
+        error="GPU/Horizon недоступен или анализ неполный; проверьте worker и выберите CPU" if latest and latest.output.get("horizon") == "PARTIAL" else "",
     )

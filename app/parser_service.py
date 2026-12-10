@@ -161,6 +161,7 @@ class Handler(BaseHTTPRequestHandler):
             if request.get("operation") not in {
                 "detect",
                 "detection_evidence",
+                "regex",
                 "dataset_import",
                 "upload_members",
                 "mail",
@@ -185,6 +186,8 @@ class Handler(BaseHTTPRequestHandler):
                 result["attachments"] = [
                     [n, m, base64.b64encode(d).decode()] for n, m, d in result["attachments"]
                 ]
+            if request["operation"] == "regex":
+                result = {"spans": result}
             payload = json.dumps(result).encode()
             from app.config import settings
 
