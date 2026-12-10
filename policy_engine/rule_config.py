@@ -3,7 +3,22 @@
 from app.categories import safe_regex
 
 
+INDEPENDENT_KINDS = {"keywords", "regex", "reference"}
+
+
 def validate_config(kind, config):
+    result = _validate_config(kind, config)
+    standalone = config.get("independent_detection", False)
+    if type(standalone) is not bool:
+        raise ValueError("Самостоятельное обнаружение должно быть логическим значением")
+    if standalone:
+        if kind not in INDEPENDENT_KINDS or config.get("builtin_context"):
+            raise ValueError("Самостоятельное обнаружение доступно только обычным точным правилам")
+        result["independent_detection"] = True
+    return result
+
+
+def _validate_config(kind, config):
     if kind == 'llm':
         from app.llm_analyzer import validate_rule
         return validate_rule(config)

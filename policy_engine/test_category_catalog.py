@@ -201,15 +201,14 @@ class UnifiedCatalogTests(TestCase):
         self.actor.save(update_fields=["originals"])
         self.assertEqual(self.client.get("/models/?tab=label").status_code, 403)
 
-    def test_duplicate_warning_and_legacy_mode(self):
+    def test_only_exact_duplicate_names_are_rejected(self):
         data = {"name": "СНИЛС сотрудника", "group_name": "Персональные данные",
                 "mode": "rules", "match_mode": "any", "active": "on"}
         form = CategoryForm(data)
-        self.assertFalse(form.is_valid())
-        self.assertIn("Возможный дубль", str(form.errors))
-        form = CategoryForm({**data, "confirm_distinct": "on"})
         self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data["mode"], "custom")
+        self.assertNotIn("confirm_distinct", form.fields)
+        self.assertEqual(form.instance.mode, "custom")
+        self.assertFalse(CategoryForm({**data, "name": Category.objects.get(pk="RU_SNILS").name}).is_valid())
 
     def test_context_rule_lifecycle_and_export(self):
         import json
@@ -235,29 +234,29 @@ class UnifiedCatalogTests(TestCase):
         self.assertEqual(Category.objects.values().get(pk="RU_SNILS"), before)
 
     def test_priority_choices_and_effective_rule_activity(self):
-        from types import SimpleNamespace
-        from policy_engine.category_pages import priority_rules_valid
+        from policy_engine.group_pages import group_rows, initial_groups, validate_group_submission
 
         category = Category.objects.create(pk="CUSTOM_priority_test", name="Priority test",
                                            mode="custom", group_name="Test")
         first = CategoryRule.objects.create(category=category, kind="keywords", title="First", enabled=True)
         second = CategoryRule.objects.create(category=category, kind="keywords", title="Second", enabled=False)
-        self.assertIn(first.pk, dict(CategoryForm(instance=category).fields["leader"].choices))
-        self.assertNotIn(second.pk, dict(CategoryForm(instance=category).fields["leader"].choices))
-        data = {"name": category.name, "group_name": category.group_name, "mode": "custom",
-                "match_mode": "priority", "active": "on", "leader": first.pk,
-                "supporter": second.pk, "upper": "0.85", "lower": "0.60",
-                "support_threshold": "0.70"}
-        form = CategoryForm(data, instance=category)
-        self.assertTrue(form.is_valid(), form.errors)
-        def rules(second_enabled, deleted=False):
-            return SimpleNamespace(forms=[
-                SimpleNamespace(instance=first, cleaned_data={"enabled": True}),
-                SimpleNamespace(instance=second, cleaned_data={"enabled": second_enabled, "DELETE": deleted}),
-            ])
-        self.assertTrue(priority_rules_valid(form, rules(True)))
-        self.assertFalse(priority_rules_valid(form, rules(False)))
-        self.assertFalse(priority_rules_valid(form, rules(True, True)))
+        category.match_mode = "priority"
+        category.combination = {"leader": first.pk, "supporter": second.pk, "upper": .85,
+                                "lower": 0, "support_threshold": .70}
+        category.save()
+        rows = group_rows(category)
+        groups = initial_groups(category, rows)
+        with self.assertRaises(ValueError):
+            validate_group_submission(category, groups, rows)
+        second.enabled = True
+        second.save(update_fields=["enabled"])
+        self.assertEqual(validate_group_submission(category, groups, group_rows(category)), groups)
+        second.deleted_at = second.created_at
+        second.save(update_fields=["deleted_at"])
+        with self.assertRaises(ValueError):
+            validate_group_submission(category, groups, group_rows(category))
+        second.deleted_at = None
+        second.save(update_fields=["deleted_at"])
         response = self.client.get(f"/categories/{category.pk}/?edit=1")
         self.assertContains(response, 'data-toggle-rule', count=3)  # includes the new-rule template
         self.assertContains(response, 'data-active-rule-count')

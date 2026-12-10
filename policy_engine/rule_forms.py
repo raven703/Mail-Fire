@@ -1,12 +1,13 @@
 """Structured controls for the unchanged category-rule configuration contract."""
 from django import forms
 
-from policy_engine.rule_config import validate_config
+from policy_engine.rule_config import INDEPENDENT_KINDS, validate_config
 from records.models import CategoryRule, MLModel, Reference
 
 
 class StructuredRuleForm(forms.ModelForm):
     risk = forms.IntegerField(required=False, min_value=0, max_value=100, initial=70)
+    independent_detection = forms.BooleanField(required=False, label='Самостоятельное обнаружение')
 
     def _get_validation_exclusions(self):
         # IntegerField and clean() validate this scalar locally; avoid a SQL
@@ -62,6 +63,7 @@ class StructuredRuleForm(forms.ModelForm):
             self.initial['risk'] = self.instance.risk
         self.fields["reference_ids"].choices = list(Reference.objects.order_by("name").values_list("pk", "name"))
         config = self.instance.config or {}
+        self.initial['independent_detection'] = config.get('independent_detection') is True
         import hashlib
         self._models = {}
         choices = [('', 'Автоматически — активные модели категории')]
@@ -171,6 +173,8 @@ class StructuredRuleForm(forms.ModelForm):
             config.update(threshold=values.get('horizon_threshold') if values.get('horizon_threshold') is not None else .5,
                           combine=values.get('combine') or 'mean', aggregation=values.get('aggregation') or 'max')
         try:
+            if values.get('independent_detection') and kind in INDEPENDENT_KINDS:
+                config['independent_detection'] = True
             validated = validate_config(kind, config)
             original = self.instance.config or {}
             if self.instance.pk and self.instance.kind == kind:
@@ -190,6 +194,8 @@ class StructuredRuleForm(forms.ModelForm):
                 self.instance.config = updated
             else:
                 self.instance.config = validated
+            if not validated.get('independent_detection'):
+                self.instance.config.pop('independent_detection', None)
         except (ValueError, TypeError, KeyError) as exc:
             raise forms.ValidationError(str(exc)) from exc
         if not 0 <= values.get("risk", -1) <= 100 or not 0 <= values.get("priority", -1) <= 10000:
@@ -206,6 +212,9 @@ class BuiltinContextRuleForm(StructuredRuleForm):
         self.fields["risk"].widget = forms.HiddenInput()
         self.fields["risk"].initial = 0
         self.fields['inherit_risk'].widget = forms.HiddenInput()
+        self.fields['independent_detection'].disabled = True
+        self.fields['independent_detection'].widget = forms.HiddenInput()
+        self.initial['independent_detection'] = False
 
     def clean(self):
         from app.category_catalog import CONTEXT_KINDS, CONTEXT_MARKER

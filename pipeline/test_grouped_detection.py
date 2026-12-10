@@ -48,6 +48,17 @@ class GroupedDetectionTests(SimpleTestCase):
         self.assertEqual(predict.call_count, 4)
 
     @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction", return_value=None)
+    def test_explicit_independent_rule_without_neural_confirmation(self, predict, _):
+        config = self.config(self.group())
+        exact = config["groups"][0]["rules"][-1]
+        exact["config"]["independent_detection"] = True
+        result = analyze([("body", "", "marker")], config)
+        self.assertTrue(any(hit.get("confirmation") == "independent" for hit in result["findings"]))
+        exact["config"]["independent_detection"] = False
+        self.assertFalse(analyze([("body", "", "marker")], config)["findings"])
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
     @patch("pipeline.grouped_detection.local_prediction")
     def test_keyword_does_not_cancel_llm_dispute(self, predict, _):
         predict.side_effect = lambda rule, *args: {"confidence": {"h": .2, "m": .9}[rule.id]}
@@ -163,6 +174,46 @@ class GroupedDetectionTests(SimpleTestCase):
 
 
 class GroupedTrialTests(TestCase):
+    def test_independent_match_still_requires_an_applicable_policy(self):
+        from pipeline.evidence import configuration
+        from pipeline.models import WorkItem
+        from pipeline.services import claim, enqueue
+        from pipeline.grouped_detection import run
+        from policy_engine.service import evaluate, request_evaluation
+        from records.models import Blob, Category, CategoryRule, Content, Incident, MailEvent, Message, Policy
+
+        category = Category.objects.create(pk="standalone-test", name="Standalone", mode="custom")
+        exact = CategoryRule.objects.create(category=category, kind="keywords", title="Exact",
+                                            config={"phrases": ["token"], "independent_detection": True})
+        other = CategoryRule.objects.create(category=category, kind="keywords", title="Confirmation",
+                                            config={"phrases": ["confirm"]})
+        category.combination = {"groups": [{"title": "AND", "mode": "all", "rules": [exact.pk, other.pk]}]}
+        category.save(update_fields=["combination"])
+        original = Blob.objects.create(sha="c" * 64, data=b"token", size=5)
+        content = Content.objects.create(normalized_sha="d" * 64, text="token", analysis={
+            "semantic_body_length": 5, "configuration_snapshot": configuration(), "findings": [],
+            "analysis_generation": "synthetic", "grouped_detection_pending": True})
+        message = Message.objects.create(original_sha_ref=original, content=content, format="eml", status="ANALYZED")
+        MailEvent.objects.create(message=message, source="test", source_key="independent-policy")
+        policy = Policy.objects.create(name="Standalone guard", enabled=True, shadow=True,
+                                       conditions={"categories": [category.pk], "min_risk": 95})
+        job = enqueue("analysis.grouped", {"message_id": message.pk, "content_id": content.pk}, "independent-test")
+        run(claim(job.pk, "test"))
+        message.refresh_from_db()
+        findings = message.content.analysis["findings"]
+        self.assertEqual([(h["rule_id"], h["confirmation"]) for h in findings], [(exact.pk, "independent")])
+        evaluation = WorkItem.objects.get(kind="policy.evaluate", payload__message_id=message.pk)
+        evaluate(claim(evaluation.pk, "test"))
+        self.assertFalse(Incident.objects.filter(message=message).exists())
+        policy.shadow = False
+        policy.save(update_fields=["shadow"])
+        evaluate(claim(request_evaluation(message.pk, "risk").pk, "test"))
+        self.assertFalse(Incident.objects.filter(message=message).exists())
+        policy.conditions["min_risk"] = 60
+        policy.save(update_fields=["conditions"])
+        evaluate(claim(request_evaluation(message.pk, "applicable").pk, "test"))
+        self.assertTrue(Incident.objects.filter(message=message, policy=policy).exists())
+
     def test_editor_posts_unsaved_settings_with_uploaded_and_saved_mail(self):
         import json
         from django.core.files.uploadedfile import SimpleUploadedFile

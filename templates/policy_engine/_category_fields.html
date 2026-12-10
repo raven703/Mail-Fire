@@ -5,9 +5,7 @@
   <div class="ui-form-grid">
     {% include 'ui/field.html' with field=form.name label='Название категории' field_class='ui-span-full' %}
     {% include 'ui/field.html' with field=form.group_name label='Группа' %}
-    {% include 'ui/field.html' with field=form.mode label='Режим обнаружения' %}
     {% include 'ui/field.html' with field=form.description label='Описание' field_class='ui-span-full ui-field-description' %}
-    {% if form.confirm_distinct %}<label class="ui-span-full">{{ form.confirm_distinct }} {{ form.confirm_distinct.label }}{{ form.confirm_distinct.errors }}</label>{% endif %}
   </div>
 </section>
 <section class="category-section category-risk-section">

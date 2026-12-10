@@ -8,12 +8,11 @@
   const threat = board.hasAttribute('data-threat');
   const groups = JSON.parse(form.elements.groups.value);
   const rules = JSON.parse(board.dataset.rules);
-  const toggle = form.querySelector('[data-use-rule-groups]');
-  const enabled = () => !toggle || toggle.checked;
+  const documentGroup = group => groups.length === 1 && group.scope === 'document';
   const groupCount = form.querySelector('[data-group-count]');
   const serialize = () => {
     form.elements.groups.value = JSON.stringify(groups);
-    if (groupCount) groupCount.textContent = enabled() ? '(' + groups.length + ')' : '';
+    if (groupCount) groupCount.textContent = '(' + groups.length + ')';
   };
   const submitters = [...board.querySelectorAll('button[name="action"]')];
   const root = board.querySelector('[data-groups]');
@@ -35,8 +34,8 @@
   }
   function syncRules(force = false) {
     if (!embedded) return false;
-    const all = draftRows();
-    const next = all.filter(r => threat || r.kind !== 'llm');
+    const next = draftRows();
+    if (!threat && !groups.length && next.length) groups.push({title: 'Правила категории', mode: 'any', rules: []});
     const before = JSON.stringify(rules);
     if (!force && before === JSON.stringify(next)) return false;
     const known = new Set(rules.map(r => r.id));
@@ -51,7 +50,7 @@
         const role = ['keywords','regex'].includes(rule.kind) ? 'context' : ['ml','horizon','llm'].includes(rule.kind) ? 'neural' : '';
         const group = groups.find(g => g.role === role);
         if (group) group.rules.push(rule.id);
-      } else if (groups.length === 1 && !known.has(rule.id) && groups[0].mode !== 'priority') {
+      } else if (groups.length === 1 && !known.has(rule.id) && (groups[0].mode !== 'priority' || documentGroup(groups[0]))) {
         groups[0].rules.push(rule.id);
       }
     }
@@ -61,40 +60,28 @@
     const panel = board.closest('[role="tabpanel"]');
     if (panel) form.querySelector('[data-tab="' + panel.id + '"]')?.click();
   }
-  function updateVisibility() {
-    board.hidden = !enabled();
-    const legacy = form.querySelector('[data-legacy-logic]');
-    if (legacy) {
-      legacy.hidden = enabled();
-      const mode = legacy.querySelector('[name="match_mode"]');
-      mode?.dispatchEvent(new Event('change', {bubbles:true}));
-    }
-    // Hidden group settings must not participate in HTML constraint validation.
-    board.querySelectorAll('input:not([type="hidden"]), select, textarea, button').forEach(node => {
-      if (!enabled() && !node.disabled) {
-        node.dataset.groupDisabled = 'true';
-        node.disabled = true;
-      } else if (enabled() && node.dataset.groupDisabled) {
-        node.disabled = false;
-        delete node.dataset.groupDisabled;
-      }
-    });
-    serialize();
-  }
   function groupProblem() {
-    if (!groups.length || groups.some(g => !g.title?.trim() || !g.rules.length))
+    if (groups.some(g => !g.title?.trim() || !g.rules.length))
       return 'У каждой группы должно быть название и хотя бы одно правило.';
     const all = embedded ? draftRows() : rules;
     if (all.some(r => r.enabled && !groups.some(g => g.rules.includes(r.id))))
       return 'Распределите все включённые правила по группам.';
-    if (groups.some(g => g.mode === 'priority' && (g.rules.length !== 2 ||
-      !g.rules.includes(g.leader) || !g.rules.includes(g.supporter) || g.leader === g.supporter)))
-      return 'Для приоритетной группы выберите два разных правила.';
-    if (groups.some(g => g.mode === 'priority' && (![g.lower,g.upper,g.support_threshold,g.llm_threshold].every(n => Number.isFinite(n) && n > 0 && n <= 1) || g.lower > g.upper || (g.llm && !g.llm_criterion?.trim()))))
-      return 'Проверьте пороги и критерий LLM в приоритетной группе.';
+    for (const group of groups.filter(g => g.mode === 'priority')) {
+      const whole = documentGroup(group);
+      const active = all.filter(rule => rule.enabled && group.rules.includes(rule.id)).map(rule => rule.id);
+      if ((!whole && group.rules.length !== 2) || !active.includes(group.leader) ||
+          !active.includes(group.supporter) || group.leader === group.supporter)
+        return 'Для приоритетной группы выберите два разных включённых правила.';
+      const thresholds = [group.lower, group.upper, group.support_threshold];
+      if (!whole) thresholds.push(group.llm_threshold);
+      if (!thresholds.every(n => Number.isFinite(n) && n >= (whole ? 0 : Number.MIN_VALUE) && n <= 1) ||
+          group.lower > group.upper || (!whole && group.llm && !group.llm_criterion?.trim()))
+        return 'Проверьте пороги и критерий LLM в приоритетной группе.';
+    }
     return '';
   }
   function trialAllowed() {
+    if (groups.some(documentGroup)) return false;
     // A trial uses persisted rule configuration. Do not silently run new or
     // removed/changed rules against a different saved configuration.
     if (!embedded) return true;
@@ -102,7 +89,6 @@
   }
   let rulesChanged = board.hasAttribute('data-group-draft-unsaved');
   function refreshFromForm() {
-    if (!enabled()) { serialize(); return; }
     if (syncRules()) {
       if (threat) renderThreat();
       else render();
@@ -265,14 +251,15 @@
   }
 
   function priority(settings, group) {
-    detectorRoles(settings, group, rules.filter(rule => group.rules.includes(rule.id)),
+    detectorRoles(settings, group, rules.filter(rule => rule.enabled && group.rules.includes(rule.id)),
       ['Ведущее правило', 'Подтверждающее правило', 'Выберите правило'], serialize);
     input(settings, 'Нижний порог ведущего', group, 'lower', 'number', 0.55);
     input(settings, 'Порог сильного сигнала ведущего', group, 'upper', 'number', 0.85);
     input(settings, 'Порог подтверждения', group, 'support_threshold', 'number', 0.55);
+    if (documentGroup(group)) return;
     if (!group.strong_action) group.strong_action = 'review';
     select(settings, 'Действие при сильном одиночном сигнале', [
-      ['incident', 'Достаточно для инцидента'], ['review', 'Отправить на проверку'],
+      ['incident', 'Считать находкой'], ['review', 'Отправить на проверку'],
       ['diagnostic', 'Только записать результат']
     ], group.strong_action, value => { group.strong_action = value; });
     const details = element('div', '', 'group-settings-grid');
@@ -413,7 +400,7 @@
             .every(n => Number.isFinite(n) && n > 0 && n <= 1) || neural.lower > neural.upper)
           error = 'Проверьте пороги обнаружения.';
       }
-      submitters.forEach(node => { node.disabled = !enabled() || Boolean(error) || (node.value === 'trial' && !trialAllowed()); });
+      submitters.forEach(node => { node.disabled = Boolean(error) || (node.value === 'trial' && !trialAllowed()); });
       serialize();
       status.textContent = error;
       return !error;
@@ -536,22 +523,19 @@
   });
   function updateActions() {
     if (threat) { validate(); return; }
-    const error = enabled() ? groupProblem() : '';
-    status.textContent = error;
-    submitters.forEach(node => { node.disabled = !enabled() || Boolean(error) ||
+    const error = groupProblem();
+    status.textContent = error || (groups.some(documentGroup)
+      ? 'Группа сохраняет анализ целого документа. Для проверки запустите полный переанализ контрольного письма.'
+      : '');
+    submitters.forEach(node => { node.disabled = Boolean(error) ||
       (node.value === 'trial' && !trialAllowed()); });
     serialize();
   }
   function renderBoard() {
     if (threat) renderThreat();
     else render();
-    updateVisibility();
     updateActions();
   }
-  toggle?.addEventListener('change', () => {
-    if (toggle.checked) syncRules();
-    renderBoard();
-  });
   if (embedded) {
     const rulesPanel = form.querySelector('[data-rule-formset]');
     for (const event of ['input', 'change']) {
@@ -562,14 +546,11 @@
       });
     }
     form.addEventListener('input', event => {
-      if (event.target.closest('[data-group-editor], [data-rule-formset], [data-legacy-logic]') || event.target === toggle) return;
+      if (event.target.closest('[data-group-editor], [data-rule-formset]')) return;
       if (event.target.matches('input, select, textarea')) {
         rulesChanged = true;
         updateActions();
       }
-    });
-    form.addEventListener('change', event => {
-      if (event.target === form.elements.mode) { rulesChanged = true; updateActions(); }
     });
     // The formset's controls are the source of truth even after an invalid POST.
     syncRules(true);
@@ -577,14 +558,15 @@
   board.addEventListener('input', updateActions);
   board.addEventListener('change', updateActions);
   function submitGroups(event) {
-    if (!enabled()) return;
     refreshFromForm();
     const isTrial = event.currentTarget === trialForm || event.submitter?.value === 'trial';
     if (!mergePanel.hidden || (threat ? !validate() : Boolean(groupProblem())) || (isTrial && !trialAllowed())) {
       event.preventDefault();
       event.stopImmediatePropagation();
       revealGroups();
-      if (isTrial && !trialAllowed()) status.textContent = 'Сначала сохраните изменения категории и правил.';
+      if (isTrial && !trialAllowed()) status.textContent = groups.some(documentGroup)
+        ? 'Для анализа целого документа используйте полный переанализ контрольного письма.'
+        : 'Сначала сохраните изменения категории и правил.';
       else if (!mergePanel.hidden) mergePanel.querySelector('select')?.focus();
       else updateActions();
       return;

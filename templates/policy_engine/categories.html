@@ -47,7 +47,7 @@
   {% if editing_rule %}{% with dialog_title='Правило' %}{% include 'ui/modal.html' with id='category' title=dialog_title dialog_class='editor-dialog-wide rule-editor-dialog' content_template='policy_engine/_category_editor_body.html' %}{% endwith %}{% elif category %}{% with dialog_title='Правила и настройки · '|add:category.name %}{% include 'ui/modal.html' with id='category' title=dialog_title dialog_class='editor-dialog-wide rule-editor-dialog' content_template='policy_engine/_category_editor_body.html' %}{% endwith %}{% else %}{% include 'ui/modal.html' with id='category' title='Новая категория' dialog_class='editor-dialog-wide rule-editor-dialog' content_template='policy_engine/_category_editor_body.html' %}{% endif %}
   {% endwith %}
   {% endif %}
-  {% if group_tab and perms.identity.view_originals %}
+  {% if has_group_trial and perms.identity.view_originals %}
   <form id="category-trial-form" method="post" action="{% url 'category-groups' category.pk %}" target="_blank" enctype="multipart/form-data" hx-boost="false" hidden>
     {% csrf_token %}
     <input type="hidden" name="groups" value="{{ initial_groups_json }}">

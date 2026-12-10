@@ -1,6 +1,7 @@
 """Snapshot ORM configuration; evaluate proven algorithms in secret-free sandbox."""
 
 from records.models import Category, CategoryRule, Reference, Setting
+from app.rule_groups import detection_combination
 
 
 def configuration():
@@ -11,9 +12,9 @@ def configuration():
     ):
         category = rule.category
         bucket = groups.setdefault(category.pk, {
-            "category": {"id": category.pk, "name": category.name, "mode": category.mode,
+            "category": detection_combination({"id": category.pk, "name": category.name, "mode": category.mode,
                          "match_mode": category.match_mode, "combination": category.combination,
-                         "base_risk": category.base_risk},
+                         "base_risk": category.base_risk}),
             "rules": [],
         })
         bucket["rules"].append({

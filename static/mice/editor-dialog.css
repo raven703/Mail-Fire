@@ -128,7 +128,7 @@
 .category-section .ui-form-grid label { margin:0; }
 .category-section .ui-field-description textarea { min-height:56px; height:64px; resize:vertical; }
 .category-risk-section { border-top:1px solid var(--border); padding-top:12px; }
-.category-inherit, .category-group-toggle { display:flex; align-items:center; gap:6px; margin:4px 0; }
+.category-inherit { display:flex; align-items:center; gap:6px; margin:4px 0; }
 .category-main-fields {
  display:grid;
  grid-template-columns:minmax(0,5fr) minmax(0,3fr);
@@ -156,10 +156,12 @@
 .category-main-fields .category-inherit { align-items:flex-start; margin:0; }
 .category-main-fields .category-inherit input { flex:none; }
 @media(max-width:820px) { .category-main-fields { grid-template-columns:minmax(0,1fr); } }
-.category-compact-help { margin:4px 0 8px; font-size:12px; }
 .category-section[hidden], [data-group-editor][hidden] { display:none !important; }
 .editor-dialog-body > [data-category-tabs] > [role="tabpanel"] { flex:1 1 auto; min-width:0; overflow-x:hidden; overflow-wrap:anywhere; }
 .editor-dialog.category-editor-expanded :is(.editor-dialog-header > div, fieldset, .ui-form-grid > label, .ui-field) { min-width:0; }
 .editor-dialog.category-editor-expanded :is(select, input, textarea) { max-width:100%; }
 .editor-dialog.category-editor-expanded .editor-dialog-actions { width:auto; flex:none; }
 @media(max-width:650px){ .editor-dialog.category-editor-expanded { width:calc(100vw - 12px); height:calc(100dvh - 12px); } .editor-dialog-body > [data-category-tabs] > .tabs { flex-wrap:wrap; padding-inline:12px; } .category-section.ui-form-grid { grid-template-columns:1fr; } }
+
+.rule-detection-options { display:grid; gap:4px; margin-block:8px; }
+.rule-detection-options [data-independent-detection] p { margin:2px 0 8px 29px; font-size:12px; }

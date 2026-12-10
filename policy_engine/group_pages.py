@@ -11,7 +11,7 @@ from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 
-from app.rule_groups import OFFICE_CATEGORY, threat_groups, validate_groups, validate_threat_groups
+from app.rule_groups import OFFICE_CATEGORY, PRIORITY_KEYS, document_group, threat_groups, validate_groups, validate_threat_groups
 from pipeline.evidence import configuration
 from pipeline.models import WorkItem
 from pipeline.services import enqueue, finish, locked_current
@@ -19,6 +19,8 @@ from records.models import Audit, Category, CategoryRule, Message, Policy
 
 
 def draft_config(category, groups):
+    if document_group(groups):
+        raise ValueError("Для группы с анализом целого документа проверьте контрольное письмо через полный переанализ.")
     config = configuration()
     bucket = next((b for b in config["groups"] if b["category"]["id"] == category.pk), None)
     if bucket is None:
@@ -106,6 +108,8 @@ def start_trial(request, category, groups):
 
 
 def group_rows(category):
+    if not category.pk:
+        return []
     return [{"id": r.pk, "title": r.title or r.kind, "kind": r.kind, "enabled": r.enabled}
             for r in CategoryRule.objects.filter(category=category).order_by("priority", "pk")]
 
@@ -116,10 +120,12 @@ def initial_groups(category, rows):
     initial = category.combination.get("groups")
     if initial is None:
         group = {"title": "Правила категории", "mode": category.match_mode,
-                 "rules": [r["id"] for r in rows if r["kind"] != "llm"]}
+                 "rules": [r["id"] for r in rows]}
+        if category.pk:
+            group["scope"] = "document"
         if category.match_mode == "priority":
-            group.update(category.combination, strong_action="incident", llm=False, llm_threshold=.75)
-        initial = [group]
+            group.update({key: category.combination.get(key) for key in PRIORITY_KEYS})
+        initial = [group] if rows else []
     return initial
 
 
@@ -136,11 +142,14 @@ def parse_groups(raw):
 
 def validate_group_submission(category, submitted, rows):
     threat = category.pk == OFFICE_CATEGORY
-    allowed = {r["id"] for r in rows if threat or r["kind"] != "llm"}
-    groups = validate_threat_groups(submitted, rows) if threat else validate_groups(submitted, allowed)
+    allowed = {r["id"] for r in rows}
     enabled = {r["id"] for r in rows if r["enabled"]}
+    if not threat and submitted == [] and not enabled:
+        return []
+    groups = (validate_threat_groups(submitted, rows) if threat
+              else validate_groups(submitted, allowed, enabled_ids=enabled))
     if enabled - {identifier for group in groups for identifier in group["rules"]}:
-        raise ValueError("Распределите все включённые правила. Для внешней LLM используйте решение спорных случаев в группе.")
+        raise ValueError("Распределите все включённые правила по группам.")
     return groups
 
 
@@ -163,11 +172,11 @@ def group_editor_context(request, category, initial=None, rows=None):
     return {
         "initial_groups": initial, "threat": threat, "llm_model": model,
         "initial_groups_json": json.dumps(initial, ensure_ascii=False),
-        "rules_json": json.dumps([r for r in rows if threat or r["kind"] != "llm"], ensure_ascii=False),
+        "rules_json": json.dumps(rows, ensure_ascii=False),
         "messages": Message.objects.filter(status__in=("ANALYZED", "PARTIAL")).only("id", "subject").order_by("-created_at")[:50]
                     if request.user.has_perm("identity.view_originals") else (),
         "selected_message": request.POST.get("message", request.GET.get("message", "")),
-        "has_direct_llm": any(r["kind"] == "llm" and r["enabled"] for r in rows),
+        "has_group_trial": bool(category.pk),
     }
 
 
