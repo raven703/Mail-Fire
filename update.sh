@@ -22,6 +22,17 @@ PROTECTED = {"db", "rabbitmq", "converter"}
 ID = re.compile(r"sha256:[0-9a-f]{64}")
 REV = re.compile(r"[0-9a-f]{12}")
 FILES = {"manifest.json", "images.tar"}
+# Fixed, non-configurable allowlist. No local settings, application data,
+# arbitrary paths, Git metadata or host-specific files enter an update.
+TOOL_FILES = {
+    "update.sh", "install.sh", "install-deployment.sh", "transfer-install",
+    "prepare-update.sh", "export.sh", "export-deployment.sh",
+    "scripts/deployment_bundle.py", "scripts/deployment_database.py",
+    "scripts/apply_import_update.py", "VERSION",
+}
+TOOL_LIMIT = 16 * 1024 * 1024
+RELEASE_VERSION = re.compile(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+")
+FULL_REV = re.compile(r"[0-9a-f]{40}")
 
 # Host-side release tools do not change the already built application images.
 # Keep runtime scripts such as scripts/native_resource_probe.sh out of this list.
@@ -235,14 +246,33 @@ def select_build():
                          + ", ".join(changed[:5]) + ". Выполните ./build.sh.")
     raise ValueError("Полная сборка в истории текущей ветки не найдена. Выполните ./build.sh.")
 
+def package_tools(directory, revision, application_version):
+    """Read published release tools, not local working-tree modifications."""
+    for name in sorted(TOOL_FILES):
+        target = directory / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        content = ((application_version + "\n").encode() if name == "VERSION"
+                   else subprocess.check_output(["git", "show", revision + ":" + name]))
+        if not content or len(content) > TOOL_LIMIT:
+            raise ValueError(f"{name}: недопустимый размер служебного файла")
+        target.write_bytes(content)
+        target.chmod(0o755 if name.endswith(".sh") or name == "transfer-install" else 0o644)
+    return {name: digest(directory / name) for name in sorted(TOOL_FILES)}
+
+
 def prepare(output):
     rev, rows = select_build()
     version = capture("git", "show", rev + ":VERSION")
-    print(f"Выбрана сборка MICE {version} · ревизия {rev}", flush=True)
+    tools_revision = capture("git", "rev-parse", "HEAD")
+    release = capture("git", "show", tools_revision + ":VERSION")
+    if not FULL_REV.fullmatch(tools_revision) or not all(
+            RELEASE_VERSION.fullmatch(v) for v in (version, release)):
+        raise ValueError("Некорректная версия выпуска")
+    print(f"Выбрана сборка MICE {version} · ревизия {rev}; пакет {release}, скрипты {tools_revision[:12]}", flush=True)
     print("[1/5] Проверка образов", flush=True)
     for row in rows.values():
         verify_image(row)
-    dest = Path(output or ("MICE-update-" + version + ".tar.gz")).resolve()
+    dest = Path(output or ("MICE-update-" + release + ".tar.gz")).resolve()
     if dest.exists():
         raise ValueError("Архив уже существует: " + str(dest))
     with tempfile.TemporaryDirectory(prefix=".mice-update-", dir=str(dest.parent)) as tmp:
@@ -254,13 +284,18 @@ def prepare(output):
         verify_saved(images, rows)
         for row in rows.values():
             verify_image(row)
-        manifest = {"version": 1, "revision": rev, "images": list(rows.values()),
-                    "images_sha256": digest(images)}
+        manifest = {"version": 2, "revision": rev, "images": list(rows.values()),
+                    "images_sha256": digest(images),
+                    "application_version": version, "release_version": release,
+                    "tools_revision": tools_revision,
+                    "tools": package_tools(tmp, tools_revision, version)}
         (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         part = tmp / "package.tar.gz"
         print("[4/5] Сжатие пакета обновления", flush=True)
         with tarfile.open(str(part), "w:gz") as archive:
-            for name in sorted(FILES):
+            # Put the small bootstrap first so it can be extracted without
+            # unpacking images.tar into a separate directory.
+            for name in ["update.sh", "manifest.json"] + sorted(TOOL_FILES - {"update.sh"}) + ["images.tar"]:
                 archive.add(str(tmp / name), arcname=name, recursive=False)
         print("[5/5] Расчёт SHA-256 пакета", flush=True)
         package_hash = digest(part)
@@ -268,27 +303,115 @@ def prepare(output):
         os.link(str(part), str(dest))
     print("Архив обновления: " + str(dest))
     print("SHA256: " + package_hash)
-    print("Перенесите архив и update.sh на целевой хост.")
+    print("Перенесите только архив на целевой хост. Используйте update.sh из пакета.")
 
 def unpack(package, directory):
     seen = set()
     with tarfile.open(str(package), "r:gz") as archive:
         for member in archive:
-            if member.name not in FILES or member.name in seen or not member.isfile():
+            if member.name not in FILES | TOOL_FILES or member.name in seen or not member.isfile():
                 raise ValueError("Недопустимый файл в архиве: " + member.name)
+            if member.name != "images.tar" and not 0 < member.size <= TOOL_LIMIT:
+                raise ValueError("Недопустимый размер файла: " + member.name)
             seen.add(member.name)
-            with archive.extractfile(member) as source, (directory / member.name).open("wb") as target:
-                shutil.copyfileobj(source, target, 1024 * 1024)
-    if seen != FILES:
+            target = directory / member.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.extractfile(member) as source, target.open("xb") as target_file:
+                shutil.copyfileobj(source, target_file, 1024 * 1024)
+    if not FILES <= seen:
         raise ValueError("Неполный архив обновления")
     manifest = json.loads((directory / "manifest.json").read_text())
-    if manifest["version"] != 1 or not REV.fullmatch(manifest["revision"]):
+    if not REV.fullmatch(manifest["revision"]):
+        raise ValueError("Некорректная ревизия обновления")
+    if manifest["version"] == 1:
+        if seen != FILES:
+            raise ValueError("Лишние файлы в пакете старого формата")
+    elif manifest["version"] == 2:
+        if seen != FILES | TOOL_FILES or not isinstance(manifest.get("tools"), dict) or set(manifest["tools"]) != TOOL_FILES:
+            raise ValueError("Неполный набор служебных скриптов")
+        if not FULL_REV.fullmatch(manifest["tools_revision"]) or not all(
+                RELEASE_VERSION.fullmatch(manifest[k]) for k in ("application_version", "release_version")):
+            raise ValueError("Некорректная версия служебных скриптов")
+        for name, expected in manifest["tools"].items():
+            if digest(directory / name) != expected:
+                raise ValueError("Не совпадает SHA-256 служебного файла: " + name)
+        if (directory / "VERSION").read_text().strip() != manifest["application_version"]:
+            raise ValueError("VERSION не соответствует версии прикладных образов")
+    else:
         raise ValueError("Неподдерживаемый формат обновления")
     rows = check_rows(manifest["images"])
     if digest(directory / "images.tar") != manifest["images_sha256"]:
         raise ValueError("Повреждён images.tar")
     identities = verify_saved(directory / "images.tar", rows)
     return rows, identities
+
+
+def tool_targets(directory):
+    """Only verified paths may be installed; refuse symlinks and special files."""
+    if not (directory / "update.sh").is_file():
+        return []
+    targets = sorted(TOOL_FILES)
+    scripts = Path("scripts")
+    if scripts.is_symlink() or (scripts.exists() and not scripts.is_dir()):
+        raise ValueError("Небезопасный каталог служебных скриптов: scripts")
+    for name in targets:
+        target = Path(name)
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise ValueError("Небезопасный путь служебного файла: " + name)
+    return targets
+
+
+def backup_tools(targets, backup):
+    existing = []
+    for name in targets:
+        if Path(name).is_file():
+            dest = backup / "release-tools" / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(name, dest)
+            existing.append(name)
+    if targets:
+        (backup / "release-tools.json").write_text(json.dumps(existing))
+    return set(existing)
+
+
+def replace_tool(source, target, mode):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".mice-tool-", dir=str(target.parent))
+    os.close(fd)
+    try:
+        shutil.copyfile(source, temporary)
+        os.chmod(temporary, mode)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def publish_tools(directory, targets, backup, existing):
+    if not targets:
+        return
+    if tool_targets(directory) != targets:
+        raise ValueError("Изменились пути служебных файлов")
+    print("Обновление служебных скриптов из проверенного пакета", flush=True)
+    changed = []
+    try:
+        # The updater itself is replaced last, after its dependencies.
+        for name in [n for n in targets if n != "update.sh"] + ["update.sh"]:
+            target = Path(name)
+            mode = 0o755 if name.endswith(".sh") or name == "transfer-install" else 0o644
+            replace_tool(directory / name, target, mode)
+            changed.append(name)
+    except OSError:
+        # Roll back tool files only. The existing recovery journal remains
+        # active; never attempt an automatic database downgrade.
+        for name in reversed(changed):
+            if name in existing:
+                source = backup / "release-tools" / name
+                replace_tool(source, Path(name), source.stat().st_mode & 0o777)
+            else:
+                Path(name).unlink()
+        raise
+
 
 def compose(config=None, env=None):
     base = ["docker", "compose", "--ansi", "never", "--project-directory", str(Path.cwd()),
@@ -420,6 +543,7 @@ def apply(package, yes):
         with tempfile.TemporaryDirectory(prefix="payload-", dir=str(state)) as tmp:
             directory = Path(tmp).resolve()
             rows, identities = unpack(package, directory)
+            targets = tool_targets(directory)
             base = compose()
             old = resolved(base)
             cfg, env = candidate_files(old, rows, directory)
@@ -459,6 +583,7 @@ def apply(package, yes):
             shutil.copy2(str(env), str(backup / "candidate.env"))
             (backup / "running.json").write_text(json.dumps(app))
             (backup / "database-identity.json").write_text(json.dumps(db_identity))
+            existing_tools = backup_tools(targets, backup)
             pending.write_text(str(backup) + "\n")
             print("Резервная копия: " + str(backup), flush=True)
             # First stop ingress, then workers and the rest of the application.
@@ -502,6 +627,7 @@ def apply(package, yes):
                 "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=10).read()")
             if database_identity(base, old) != db_identity:
                 raise ValueError("Контейнер или том PostgreSQL изменился")
+            publish_tools(directory, targets, backup, existing_tools)
             pending.unlink()
             print("Обновление завершено. БД и настройки сохранены. Резервная копия: " + str(backup))
 
@@ -511,11 +637,17 @@ def main():
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--output")
     parser.add_argument("--yes", action="store_true")
+    parser.add_argument("--directory", help="Каталог существующей установки MICE (по умолчанию текущий)")
     args = parser.parse_args()
     if args.prepare:
+        if args.directory:
+            parser.error("--directory используется только для применения обновления")
         prepare(args.output)
     elif args.archive:
-        apply(Path(args.archive).resolve(), args.yes)
+        archive = Path(args.archive).resolve()
+        if args.directory:
+            os.chdir(Path(args.directory).resolve())
+        apply(archive, args.yes)
     else:
         parser.error("Укажите архив обновления")
 if __name__ == "__main__":
