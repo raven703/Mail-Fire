@@ -102,10 +102,14 @@ class MessageTrainingTests(TestCase):
     def test_reader_attachments_and_escaped_body_follow_reference_layout(self):
         self.message.subject = '<script>alert("subject")</script>'
         self.message.save()
-        self.message.content.text = 'Добрый день!\n\n<script>alert("body")</script>'
+        body = 'Добрый день!\n\n<script>alert("body")</script>'
+        combined = body + '\nATTACHMENT EXTRACT'
+        self.message.content.text = combined
+        self.message.content.analysis = {"semantic_body_length": len(body)}
         self.message.content.save()
         Attachment.objects.create(message=self.message, blob_sha_ref=self.message.original_sha_ref,
-                                  name="Договор.pdf", mime="application/pdf", status="READY")
+                                  name="Договор.pdf", mime="application/pdf", status="READY",
+                                  text="ATTACHMENT EXTRACT")
         response = self.client.get(self.url)
         reader = response.content.decode().split('<article class="message-reader"', 1)[1].split('</article>', 1)[0]
         self.assertIn('Тема: &lt;script&gt;', reader)
@@ -113,8 +117,23 @@ class MessageTrainingTests(TestCase):
         self.assertIn('Договор.pdf</li>', reader)
         self.assertIn('Добрый день!\n\n&lt;script&gt;', reader)
         self.assertNotIn('<script>', reader)
+        self.assertNotIn("ATTACHMENT EXTRACT", reader)
+        self.message.content.refresh_from_db()
+        self.assertEqual(self.message.content.text, combined)
         self.assertLess(reader.index('message-reader-subject'), reader.index('message-reader-headers'))
         self.assertLess(reader.index('<dt>Вложения:</dt>'), reader.index('mail-text message-reader-body'))
+
+    def test_legal_hold_toolbar_posts_reason_and_audits(self):
+        response = self.client.get(self.url)
+        html = response.content.decode()
+        self.assertLess(html.index("Скачать оригинал"), html.index('data-page-help="message-hold-dialog"'))
+        response = self.client.post(reverse("message-hold", args=[self.message.pk]),
+                                    {"enabled": "true", "reason": "Проверка дела"})
+        self.assertRedirects(response, self.url, fetch_redirect_response=False)
+        self.message.refresh_from_db()
+        self.assertTrue(self.message.legal_hold)
+        self.assertEqual(Audit.objects.get(action="legal_hold", target=self.message.pk).details,
+                         {"enabled": True, "reason": "Проверка дела"})
 
     def test_linked_incident_scope_ignores_global_period_and_default_open_status(self):
         old = timezone.now() - timedelta(days=40)

@@ -151,7 +151,6 @@
 
 /* Legal hold is an ordinary toolbar action with a separate visual gap. */
 .detail-toolbar .message-hold-control { margin-inline-start: 12px; }
-.detail-toolbar .message-hold-control.is-held .toolbar-icon { color: var(--accent); }
 .message-reader-more { margin-top: 16px; }
 .message-reader-more > summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 .message-reader-more:not([open]) .message-reader-collapse,

@@ -238,8 +238,9 @@ class OfflineUpdateTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "update.sh не соответствует"):
                     self.updater["apply"](payload_path, yes=True, bootstrap=bootstrap)
                 self.assertFalse(any("stop" in call for call in calls))
-                bootstrap.write_bytes(original)
-                self.updater["apply"](payload_path, yes=True, bootstrap=bootstrap)
+                with contextlib.redirect_stderr(io.StringIO()) as warning:
+                    self.updater["apply"](payload_path, yes=True, bootstrap=bootstrap, skip_script_check=True)
+                self.assertIn("отключена сверка", warning.getvalue())
 
             stop = next(i for i, args in enumerate(calls) if "stop" in args)
             self.assertTrue(any(args[:2] == ("docker", "load") for args in calls[:stop]))
