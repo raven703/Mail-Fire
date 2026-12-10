@@ -1,7 +1,7 @@
 .group-board-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
-  align-items: start;
+  align-items: stretch;
   gap: 16px;
   margin-block: 16px 24px;
 }
