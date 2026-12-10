@@ -8,7 +8,7 @@ from policy_engine.models import AnalysisRevision, Evaluation
 from policy_engine.templatetags.dlp_ui import dlp_risk_band, risk_finding_row
 from policy_engine.evidence_presentation import (
     combination_display, configuration_labels, exact_excerpt_parts,
-    highlighted_body, method_label, prediction_display, score_text,
+    highlighted_body, reader_body_parts, method_label, prediction_display, score_text,
 )
 from records.models import Attachment, CategoryRule, Content, Incident, Message, Setting
 
@@ -207,6 +207,11 @@ def grouped_findings(context, findings):
 @register.simple_tag
 def message_highlights(text, analysis):
     return highlighted_body(text, analysis)
+
+
+@register.simple_tag
+def message_reader_parts(text, analysis, attachments):
+    return reader_body_parts(text, analysis, bool(attachments))
 
 
 @register.simple_tag

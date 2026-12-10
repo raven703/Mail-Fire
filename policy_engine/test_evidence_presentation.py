@@ -2,7 +2,7 @@ from unittest import TestCase
 from django.template.loader import render_to_string
 
 from policy_engine.evidence_presentation import (
-    combination_display, exact_excerpt_parts, highlighted_body, prediction_display,
+    combination_display, exact_excerpt_parts, highlighted_body, reader_body_parts, prediction_display,
 )
 
 
@@ -59,6 +59,19 @@ class EvidencePresentationTests(TestCase):
         parts = highlighted_body(text, analysis)
         self.assertEqual("".join(p["text"] for p in parts), text)
         self.assertEqual([p["text"] for p in parts if p["marked"]], ["secret"])
+
+    def test_reader_only_body_and_long_body_expansion(self):
+        text = "a" * 2998 + "secret" + "b" * 6996
+        combined = text + "\nEXTRACTED_ATTACHMENT"
+        analysis = {"semantic_body_length": len(text), "findings": [
+            {"document_id": "body", "source": "custom-regex", "start": 2998,
+             "end": 3004, "excerpt": "secret"}]}
+        result = reader_body_parts(combined, analysis, True)
+        self.assertEqual(len("".join(p["text"] for p in result["preview"])), 3000)
+        self.assertEqual("".join(p["text"] for p in result["preview"] + result["rest"]), text)
+        self.assertEqual("".join(p["text"] for p in result["preview"] + result["rest"] if p["marked"]), "secret")
+        self.assertTrue(reader_body_parts(combined, {}, True)["boundary_missing"])
+        self.assertEqual(reader_body_parts("short", {}, False)["rest"], [])
 
     def test_prediction_uses_snapshot_titles(self):
         analysis = {"configuration_snapshot": {"groups": [

@@ -20,7 +20,12 @@
         {% if reader_headers.bcc %}<div class="message-reader-field message-reader-wide"><dt>Скрытая копия:</dt><dd>{{ reader_headers.bcc }}</dd></div>{% endif %}
         {% if attachments %}<div class="message-reader-field message-reader-wide"><dt>Вложения:</dt><dd><ul class="message-reader-attachments">{% for attachment in attachments %}<li><svg class="message-reader-file-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h6"/></svg>{{ attachment.name }}</li>{% endfor %}</ul></dd></div>{% endif %}
       </dl>
-      {% message_highlights message.content.text message.content.analysis as body_parts %}<pre class="mail-text message-reader-body">{% for part in body_parts %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% empty %}Содержимое ещё не извлечено{% endfor %}</pre>
+      {% message_reader_parts message.content.text message.content.analysis attachments as body %}
+      {% if body.boundary_missing %}<p class="muted">Граница тела письма не сохранена. Выполните полный переанализ для отображения тела отдельно от вложений.</p>
+      {% else %}
+        <pre class="mail-text message-reader-body">{% for part in body.preview %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% empty %}Нет извлечённого текста письма{% endfor %}</pre>
+        {% if body.rest %}<details class="message-reader-more"><summary><span class="message-reader-expand">Показать остальную часть письма</span><span class="message-reader-collapse">Свернуть остальную часть письма</span></summary><pre class="mail-text message-reader-body">{% for part in body.rest %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</pre></details>{% endif %}
+      {% endif %}
     </article>
     {% else %}<p class="muted">Требуется доступ к оригиналам.</p>{% endif %}
   </section>
