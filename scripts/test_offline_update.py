@@ -1,5 +1,6 @@
 """Offline updater checks with synthetic archives and a mocked target Docker."""
 
+import argparse
 import contextlib
 import hashlib
 import io
@@ -206,10 +207,17 @@ class OfflineUpdateTests(unittest.TestCase):
                             check_migration_direction=lambda *_: None, health=lambda *_: None):
                 self.updater["prepare"](None)
                 archive = Path("MICE-update-2026.12.10.1.tar.gz")
-                with tarfile.open(str(archive), "r:gz") as payload:
-                    self.assertEqual(payload.getnames()[0], "update.sh")
+                extracted = Path("extracted")
+                extracted.mkdir()
+                with tarfile.open(str(archive), "r:gz") as outer:
+                    self.assertEqual(outer.getnames(), ["update.sh", "update.tar.gz"])
+                    for name in outer.getnames():
+                        (extracted / name).write_bytes(outer.extractfile(name).read())
+                with tarfile.open(str(extracted / "update.tar.gz"), "r:gz") as payload:
                     self.assertEqual(set(payload.getnames()),
                                      self.updater["FILES"] | self.updater["TOOL_FILES"])
+                    self.assertEqual(payload.extractfile("update.sh").read(),
+                                     (extracted / "update.sh").read_bytes())
                     manifest = json.load(payload.extractfile("manifest.json"))
                     self.assertEqual(manifest["version"], 2)
                     self.assertEqual(manifest["application_version"], "2026.12.09.4")
@@ -220,7 +228,18 @@ class OfflineUpdateTests(unittest.TestCase):
                 self.assertIn(f"2026.12.09.4 · ревизия {REVISION}", lines[0])
                 self.assertEqual([line[:5] for line in lines[1:6]], [f"[{i}/5]" for i in range(1, 6)])
                 loaded = True  # Simulate the classic store already containing the same tags.
-                self.updater["apply"](archive, yes=True)
+                args = argparse.Namespace(archive=None, directory=None)
+                payload_path, target, bootstrap = self.updater["resolve_update"](
+                    args, extracted / "update.sh", extracted)
+                self.assertEqual(target, Path.cwd())
+                self.assertEqual(payload_path, (extracted / "update.tar.gz").resolve())
+                original = bootstrap.read_bytes()
+                bootstrap.write_bytes(b"wrong bootstrap")
+                with self.assertRaisesRegex(ValueError, "update.sh не соответствует"):
+                    self.updater["apply"](payload_path, yes=True, bootstrap=bootstrap)
+                self.assertFalse(any("stop" in call for call in calls))
+                bootstrap.write_bytes(original)
+                self.updater["apply"](payload_path, yes=True, bootstrap=bootstrap)
 
             stop = next(i for i, args in enumerate(calls) if "stop" in args)
             self.assertTrue(any(args[:2] == ("docker", "load") for args in calls[:stop]))
@@ -238,6 +257,31 @@ class OfflineUpdateTests(unittest.TestCase):
             self.assertEqual((backup / "release-tools/update.sh").read_text(), "old updater")
             self.assertEqual((backup / "release-tools/install.sh").read_text(), "old installer")
             os.chdir(previous)
+
+    def test_resolve_update_without_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "mice"
+            extracted = target / "incoming"
+            extracted.mkdir(parents=True)
+            (target / ".env").touch()
+            (target / "compose.yaml").touch()
+            script = extracted / "update.sh"
+            script.touch()
+            payload = extracted / "update.tar.gz"
+            args = argparse.Namespace(archive=None, directory=None)
+            resolve = self.updater["resolve_update"]
+            with self.assertRaisesRegex(ValueError, "отсутствует update.tar.gz"):
+                resolve(args, script, extracted)
+            payload.touch()
+            self.assertEqual(resolve(args, script, extracted), (payload, target, script))
+            self.assertEqual(resolve(args, script, target), (payload, target, script))
+            with self.assertRaisesRegex(ValueError, "Не найден каталог"):
+                resolve(args, script, root)
+            args.directory = str(target)
+            self.assertEqual(resolve(args, script, root), (payload, target, script))
+            args.archive = str(payload)
+            self.assertEqual(resolve(args, script, root), (payload, target, None))
 
     def test_package_tools_use_committed_content(self):
         with tempfile.TemporaryDirectory() as tmp:
