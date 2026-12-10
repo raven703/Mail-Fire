@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase
 
-from app.categories import evaluate_groups
+from tests.category_detection_oracle import evaluate_groups
 from app.detection_evidence import analyze
 from app.detectors import detect, inn_valid
 from app.evidence import evidence_count, normalized_variant, unique_findings
@@ -131,14 +131,26 @@ class EngineRU3Tests(SimpleTestCase):
             "category": vars(bucket["category"]), "rules": [vars(r) for r in bucket["rules"]]}]}
         payload = {"text": "секрет клиент", "configuration": config, "attachments": [],
                    "documents": [{"id": "body", "text": "секрет"}, {"id": "file", "text": "клиент"}]}
-        self.assertFalse(analyze(payload)["findings"])
+        from pipeline.grouped_detection import analyze as analyze_groups
+        from app.rule_groups import staged_groups
+
+        def grouped_findings():
+            for item in config["groups"]:
+                category = item["category"]
+                if not category.get("combination", {}).get("groups"):
+                    category["combination"] = {"groups": staged_groups(category, item["rules"])}
+            with patch("pipeline.grouped_detection.ml_models", return_value={}):
+                return analyze_groups([(r["id"], "", r["text"]) for r in payload["documents"]],
+                                      config)["findings"]
+
+        self.assertFalse(grouped_findings())
         config["groups"][0]["rules"][0]["config"] = {"phrases": ["секрет"]}
         payload["documents"] = [{"id": "body", "text": "с\u200bекpет"}]
-        self.assertFalse(analyze(payload)["findings"])
+        self.assertFalse(grouped_findings())
         config["settings"]["normalizer"] = {"enabled": True}
-        self.assertEqual(len(analyze(payload)["findings"]), 1)
+        self.assertEqual(len(grouped_findings()), 1)
         config["settings"]["detectors"] = {"normalizer": False, "pii": False}
-        self.assertFalse(analyze(payload)["findings"])
+        self.assertFalse(grouped_findings())
         pii.reset_mock()
         analyze(payload)
         pii.assert_not_called()

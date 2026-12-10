@@ -25,13 +25,12 @@ class EvidenceTests(SimpleTestCase):
             },
         }
 
-    def test_any_matches_and_all_suppresses_unavailable_ml(self):
+    def test_parser_leaves_custom_category_decisions_to_the_grouped_worker(self):
         with patch("app.advanced_detectors.pii", return_value=[]):
-            any_result, all_result = analyze(self.payload()), analyze(self.payload("all"))
-        self.assertTrue(any(hit["category"] == "custom" for hit in any_result["findings"]))
-        self.assertFalse(any(hit["category"] == "custom" for hit in all_result["findings"]))
-        self.assertEqual(all_result["engine_errors"], [])
-        self.assertEqual(all_result["skipped_checks"], ["ml", "llm"])
+            result = analyze(self.payload())
+        self.assertFalse(any(hit["category"] == "custom" for hit in result["findings"]))
+        self.assertEqual(result["engine_errors"], [])
+        self.assertEqual(result["skipped_checks"], ["ml", "llm"])
 
     def test_reference_algorithm_and_normalizer_preserve_evidence(self):
         payload = self.payload()

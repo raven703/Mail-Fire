@@ -18,7 +18,9 @@ class GroupedDetectionTests(SimpleTestCase):
         rule_data = [("h", "horizon", {}), ("m", "ml", {}),
                      ("e", "keywords", {"phrases": ["marker", "взрыв"], "match_type": "word"})]
         return {"groups": [{"category": {"id": OFFICE_CATEGORY, "name": "Category", "base_risk": 95,
-                                       "combination": {"groups": groups}},
+                                       "combination": {"groups": list(groups) if any(g.get("role") for g in groups)
+                                           else threat_groups({"groups": groups}, [
+                                               {"id": key, "kind": kind} for key, kind, _ in rule_data])}},
                             "rules": [{"id": key, "title": key, "kind": kind, "risk": 95, "config": config}
                                       for key, kind, config in rule_data]}], "settings": {}}
 
@@ -80,6 +82,20 @@ class GroupedDetectionTests(SimpleTestCase):
         self.assertEqual([row["rule_id"] for row in result["findings"]], ["e"])
         self.assertGreater(result["findings"][0]["start"], MAX_TEXT)
         self.assertTrue(all(len(call.args[1]) < MAX_TEXT for call in predict.call_args_list))
+
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.call")
+    def test_regex_receives_the_full_document(self, regex, _):
+        body = "к" * 250_001 + "marker"
+        regex.return_value = {"spans": [(250_001, 250_007)]}
+        config = self.config({"title": "Regex", "role": "context", "mode": "any", "rules": ["e"],
+                              "context_only": False})
+        config["groups"][0]["category"]["id"] = "regex-category"
+        config["groups"][0]["rules"] = [{"id": "e", "title": "Regex", "kind": "regex", "risk": 70,
+                                          "config": {"pattern": "marker"}}]
+        result = analyze([("body", "", body)], config)
+        regex.assert_called_once_with("regex", body.encode(), "marker")
+        self.assertEqual(result["findings"][0]["original_excerpt"], "marker")
 
     def test_strong_signal_and_optional_final_decision(self):
         group = validate_groups([self.group()], {"h", "m"})[0]
@@ -289,6 +305,12 @@ class GroupedTrialTests(TestCase):
         category = Category.objects.create(pk=OFFICE_CATEGORY, name="Synthetic threat", mode="custom")
         for key, kind in (("h", "horizon"), ("m", "ml")):
             CategoryRule.objects.create(pk=key, category=category, title=key, kind=kind)
+        stored = {"groups": [
+            {"title": "Context", "role": "context", "mode": "any", "context_only": True, "rules": []},
+            {"title": "Models", "role": "neural", "mode": "any", "rules": ["h", "m"]},
+        ]}
+        category.combination = stored
+        category.save(update_fields=["combination"])
         url = reverse("category-groups", args=[category.pk])
         raw = b"Subject: Synthetic\r\n\r\nBody"
         blob = Blob.objects.create(sha="a" * 64, data=raw, size=len(raw))
@@ -324,7 +346,7 @@ class GroupedTrialTests(TestCase):
             saved.refresh_from_db()
             self.assertEqual(saved.content_id, content.pk)
             category.refresh_from_db()
-            self.assertEqual(category.combination, {})
+            self.assertEqual(category.combination, stored)
             response = self.client.post(url, {"action": "save", "groups": json.dumps(draft)})
             self.assertEqual(response.status_code, 302)
         category.refresh_from_db()

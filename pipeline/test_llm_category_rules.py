@@ -1,11 +1,9 @@
 from types import SimpleNamespace
-from unittest.mock import patch
 from django.test import SimpleTestCase
-from app.categories import evaluate_groups
+from tests.category_detection_oracle import evaluate_groups
 from app.evidence import evidence_count
 from app.llm_analyzer import validate_rule, DEFAULTS
-from pipeline.llm_control import has_rules, connection_options
-from pipeline.llm_detection import collect
+from pipeline.llm_control import connection_options
 
 
 class LLMCategoryRules(SimpleTestCase):
@@ -41,21 +39,5 @@ class LLMCategoryRules(SimpleTestCase):
         for value in ("", "x" * 2001):
             with self.assertRaises(ValueError):
                 validate_rule({"criterion": value})
-        self.assertFalse(has_rules({"groups": []}))
-        self.assertTrue(has_rules({"groups": [{"category": {"mode": "custom"},
-                             "rules": [{"kind": "llm", "id": "r"}]}]}))
-        self.assertFalse(has_rules({"groups": [{"category": {"mode": "builtin"},
-                             "rules": [{"kind": "llm", "id": "r"}]}]}))
         self.assertEqual(connection_options({"categories": ["old"], "routing": "both",
                                              "min_confidence": .8}), DEFAULTS)
-
-    @patch("pipeline.llm_detection.score_rules")
-    @patch("pipeline.llm_detection.authorized", return_value=False)
-    def test_no_external_transfer_on_revocation(self, authorize, score):
-        rule = {"id": "r", "kind": "llm", "config": {"criterion": "Financial plan"}}
-        source = SimpleNamespace(analysis={"configuration_snapshot": {"groups": [
-            {"category": {"id": "cat", "mode": "custom", "name": "Name"}, "rules": [rule]}]}})
-        predictions, errors = collect(SimpleNamespace(), source, [("body", "", "text")], DEFAULTS)
-        self.assertEqual(predictions, {"body": {}})
-        self.assertEqual(errors[0]["error"], "configuration_changed_or_disabled")
-        score.assert_not_called()

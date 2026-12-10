@@ -41,3 +41,10 @@ def configuration():
 def without_grouped(config):
     from app.rule_groups import grouped
     return {**config, "groups": [bucket for bucket in config.get("groups", []) if not grouped(bucket)]}
+
+
+def same_generation(message, source):
+    return (message.status != "PENDING" and message.content_id
+            and message.content.text == source.text
+            and message.content.analysis.get("analysis_generation") == source.analysis.get("analysis_generation")
+            and message.content.analysis.get("configuration_snapshot") == source.analysis.get("configuration_snapshot"))

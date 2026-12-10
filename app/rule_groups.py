@@ -93,10 +93,8 @@ def validate_groups(value, rule_ids, *, stages=False, enabled_ids=None):
 
 def grouped(bucket):
     category = bucket["category"]
-    groups = category.get("combination", {}).get("groups", [])
-    return category.get("mode") not in {"builtin", "label"} and (bool(groups) or (
-        "groups" not in category.get("combination", {}) and category["id"] == OFFICE_CATEGORY))
-
+    return (category.get("mode") not in {"builtin", "label"}
+            and bool(category.get("combination", {}).get("groups")))
 
 def threat_groups(combination, rules):
     """Project legacy groups onto the two fixed stages without modifying the DB."""
@@ -174,18 +172,19 @@ def threat_rule_error(combination, rows):
     return ""
 
 
-def staged_groups(category, rules):
-    """Project existing settings losslessly into the common stage contract.
-
-    A logical group remains a unit: an AND/priority group that mixes exact
-    and neural rules is a decision group with linked context conditions.
-    Only pre-stage data uses the historical category ID for compatibility.
-    """
+def upgrade_groups(category, rules):
+    """Convert persisted pre-stage settings during migration or import."""
     combination = category.get("combination") or {}
     stored = combination.get("groups")
     if category.get("id") == OFFICE_CATEGORY and stored != [] and not any(g.get("role") for g in stored or []):
-        stored = threat_groups(combination, rules)
-        # Existing threat settings intentionally use targeted office analysis.
+        category = {**category, "combination": {"groups": threat_groups(combination, rules)}}
+    return staged_groups(category, rules)
+
+
+def staged_groups(category, rules):
+    """Keep mixed logic intact when projecting rules into the editor stages."""
+    combination = category.get("combination") or {}
+    stored = combination.get("groups")
     if stored is None:
         stored = []
         if rules:

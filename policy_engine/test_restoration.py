@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from django.core.management import call_command
 from django.test import TestCase
 
-from app.categories import evaluate_groups
+from tests.category_detection_oracle import evaluate_groups
 from app.text_match import search
 from identity.models import User
 from policy_engine.restoration import compare, load_configuration, restore

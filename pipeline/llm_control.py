@@ -23,22 +23,6 @@ def connection_options(values):
     return {key: values.get(key, default) for key, default in DEFAULTS.items()}
 
 
-def rule_specs(config):
-    from pipeline.evidence import without_grouped
-    return [{"id": rule["id"], "category": bucket["category"]["name"],
-             "criterion": rule["config"]["criterion"]}
-            for bucket in without_grouped(config).get("groups", [])
-            if bucket.get("category", {}).get("mode") in {"custom", "rules", "ml"}
-            for rule in bucket["rules"]
-            if rule["kind"] == "llm" and rule.get("enabled", True)]
-
-
-def has_rules(config):
-    from pipeline.evidence import without_grouped
-    return any(rule["kind"] == "llm" and rule.get("enabled", True)
-               for bucket in without_grouped(config).get("groups", [])
-               if bucket.get("category", {}).get("mode") in {"custom", "rules", "ml"}
-               for rule in bucket["rules"])
 
 
 def deployment_allowed():

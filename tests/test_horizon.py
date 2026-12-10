@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from app.categories import evaluate_groups
+from tests.category_detection_oracle import evaluate_groups
 from app.evidence import evidence_count, unique_findings
 from app.horizon import aggregate, analyze_document, chunks, combine, fingerprint, validate
 

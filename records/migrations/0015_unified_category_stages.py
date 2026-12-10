@@ -3,14 +3,21 @@ from django.db import migrations
 
 
 def convert(apps, schema_editor):
-    from app.rule_groups import staged_groups, validate_staged_groups
+    from app.rule_groups import upgrade_groups, validate_staged_groups
     Category = apps.get_model("records", "Category")
     Rule = apps.get_model("records", "CategoryRule")
     alias = schema_editor.connection.alias
+    WorkItem = apps.get_model("pipeline", "WorkItem")
+    if WorkItem.objects.using(alias).filter(
+        kind__in=("horizon.infer", "llm.infer", "ml.infer", "neural.infer",
+                  "analysis.grouped", "neural.grouped", "llm.grouped"),
+        status__in=("PENDING", "RUNNING"),
+    ).exists():
+        raise ValueError("Дождитесь завершения активных заданий обнаружения перед обновлением.")
     for category in Category.objects.using(alias).filter(mode__in=("custom", "rules", "ml")).iterator():
         rows = list(Rule.objects.using(alias).filter(category_id=category.pk, deleted_at__isnull=True)
                     .order_by("priority", "created_at", "id").values("id", "kind", "enabled"))
-        groups = staged_groups({"id": category.pk, "match_mode": category.match_mode,
+        groups = upgrade_groups({"id": category.pk, "match_mode": category.match_mode,
                                 "combination": category.combination}, rows)
         # Deleted rules are no longer active group members. Keep disabled rules
         # and all decision parameters. Invalid existing priority bindings must
@@ -28,5 +35,5 @@ def convert(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("records", "0014_repair_missing_inference_artifacts")]
+    dependencies = [("records", "0014_repair_missing_inference_artifacts"), ("pipeline", "0001_initial")]
     operations = [migrations.RunPython(convert)]

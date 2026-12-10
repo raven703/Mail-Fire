@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 from django.test import TestCase
 
-from app.categories import evaluate_groups
+from tests.category_detection_oracle import evaluate_groups
 from identity.models import User
 from pipeline.evidence import configuration
 from policy_engine.category_pages import CategoryForm, category_rules, save_category

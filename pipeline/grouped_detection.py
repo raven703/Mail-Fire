@@ -11,7 +11,9 @@ from app.categories import _hits, _make_finding
 from app.horizon import analyze_document, chunks, score_pairs
 from app.rule_groups import grouped, staged_groups
 from pipeline.inference import enabled
-from pipeline.llm_detection import same_generation
+from pipeline.evidence import same_generation
+from pipeline.parser_client import call
+from pipeline.parser_errors import ParserError
 from pipeline.semantic_detection import documents
 from pipeline.services import enqueue, finish, locked_current
 from records.models import Category, CategoryRule, Content, Message, MLModel
@@ -162,6 +164,10 @@ def filter_ocr_text(text, details, filename=""):
                       "skipped": skipped, "accepted": accepted}
 
 
+def regex_spans(text, pattern):
+    return call("regex", text.encode(), pattern)["spans"]
+
+
 def analyze(parts, config, references=()):
     from app.evidence import map_finding, normalization_safe_regex, normalized_variant
     from app.text_match import CompiledRuleSet, PreparedDocument, excluded
@@ -215,12 +221,16 @@ def analyze(parts, config, references=()):
                 if rule.kind not in EXACT or not flags.get(rule.kind, True):
                     continue
                 tick = monotonic()
-                hits = _hits(rule, category, text, local_refs, {}, prepared=prepared, compiled=compiled)
-                if variant and (rule.kind == "keywords" or rule.kind == "regex" and normalization_safe_regex(rule.config.get("pattern", ""))):
-                    for hit in _hits(rule, category, variant[0], local_refs, {}, prepared=variant_prepared, compiled=compiled):
-                        mapped = map_finding(hit, text, variant[1], variant[2])
-                        if not excluded(text, mapped["start"], mapped["end"], rule.config.get("exclude_phrases", [])):
-                            hits.append(mapped)
+                try:
+                    hits = _hits(rule, category, text, local_refs, {}, prepared=prepared, compiled=compiled, regex_search=regex_spans)
+                    if variant and (rule.kind == "keywords" or rule.kind == "regex" and normalization_safe_regex(rule.config.get("pattern", ""))):
+                        for hit in _hits(rule, category, variant[0], local_refs, {}, prepared=variant_prepared, compiled=compiled, regex_search=regex_spans):
+                            mapped = map_finding(hit, text, variant[1], variant[2])
+                            if not excluded(text, mapped["start"], mapped["end"], rule.config.get("exclude_phrases", [])):
+                                hits.append(mapped)
+                except ParserError:
+                    # Missing evidence remains unavailable for AND and priority.
+                    continue
                 exact[rule.id] = hits
                 exact_times[rule.id] = round((monotonic() - tick) * 1000, 2)
             office = windowed and len(text) > OFFICE_MIN_CHARS and PurePath(filename.lower()).suffix in OFFICE_EXTENSIONS
@@ -489,7 +499,12 @@ def persist(job, result, *, terminal=False):
     from policy_engine.service import request_evaluation
     request_evaluation(message.pk, "grouped:" + str(job.pk))
     if not terminal:
-        finish(job.pk, job.token, {"content_id": content.pk, "needs_review": review_needed(result)})
+        horizon_scores = [rule.get("score") for step in result["trace"] for window in step["windows"]
+                          for rule in window.get("rules", []) if rule["kind"] == "horizon"]
+        output = {"content_id": content.pk, "needs_review": review_needed(result)}
+        if horizon_scores:
+            output["horizon"] = "OK" if all(score is not None for score in horizon_scores) else "PARTIAL"
+        finish(job.pk, job.token, output)
 
 
 def read_inputs(job):

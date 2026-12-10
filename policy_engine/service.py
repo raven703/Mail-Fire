@@ -237,7 +237,7 @@ def evaluate(job):
     trace = saved_analysis.get("grouped_detection", {}).get("trace", [])
     from pipeline.models import WorkItem
     pending = WorkItem.objects.filter(
-        kind__in=("ml.infer", "neural.infer", "horizon.infer", "llm.infer", "semantic.detect"),
+        kind__in=("ml.infer", "neural.infer", "semantic.detect"),
         status__in=("PENDING", "RUNNING"), payload__message_id=message.pk,
     ).exists()
     incomplete = (analysis.message_status != "ANALYZED" or pending or
