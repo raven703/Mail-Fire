@@ -13,7 +13,7 @@
   --mf-control-bg: var(--card);
   --mf-control-hover: var(--selected);
   --mf-control-fg: var(--text);
-  --mf-control-check: var(--text);
+  --mf-control-check: var(--ui-primary);
   --mf-control-disabled-opacity: .48;
   --mf-control-focus-ring: var(--accent);
   --ui-primary: #536df3;
@@ -148,8 +148,8 @@ input[type="checkbox"]::after {
   content: "";
   width: 9px;
   height: 5px;
-  border-bottom: 2px solid var(--card);
-  border-left: 2px solid var(--card);
+  border-bottom: 2px solid #fff;
+  border-left: 2px solid #fff;
   transform: translateY(-1px) rotate(-45deg) scale(0);
   transition: transform .12s ease;
 }
@@ -163,7 +163,7 @@ input[type="checkbox"]:indeterminate::after {
   width: 9px;
   height: 0;
   border-left: 0;
-  border-bottom: 2px solid var(--card);
+  border-bottom: 2px solid #fff;
   transform: none;
 }
 input[type="radio"] { border-radius: 50%; }
@@ -172,7 +172,7 @@ input[type="radio"]::after {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--card);
+  background: #fff;
   transform: scale(0);
   transition: transform .12s ease;
 }
@@ -229,7 +229,7 @@ label:has(> input[type="radio"]:disabled) { cursor: not-allowed; }
   height: 6px;
   border: 0;
   border-radius: 50%;
-  background: var(--card);
+  background: #fff;
   transform: scale(0);
 }
 .policy-category-option input[type="checkbox"]:checked::after,

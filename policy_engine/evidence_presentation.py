@@ -143,6 +143,35 @@ def highlighted_body(text, analysis):
     return result
 
 
+def reader_body_parts(text, analysis, has_attachments=False):
+    """Render only the actual body; leave combined evidence text untouched."""
+    text = text if isinstance(text, str) else ""
+    length = (analysis or {}).get("semantic_body_length")
+    if type(length) is int and 0 <= length <= len(text):
+        text = text[:length]
+    elif has_attachments:
+        # Legacy records lack a verified boundary: never expose attachment
+        # extraction as the body. Reanalysis can restore this metadata.
+        return {"preview": [], "rest": [], "boundary_missing": True}
+    parts = highlighted_body(text, analysis)
+    if len(text) <= 4000:
+        return {"preview": parts, "rest": [], "boundary_missing": False}
+    # Roughly 30%, with a cap for extremely large letters.
+    remaining = min(len(text) * 3 // 10, 6000)
+    preview, rest = [], []
+    for part in parts:
+        value = part["text"]
+        if remaining > 0:
+            head = value[:remaining]
+            if head:
+                preview.append({**part, "text": head})
+            remaining -= len(head)
+            value = value[len(head):]
+        if value:
+            rest.append({**part, "text": value})
+    return {"preview": preview, "rest": rest, "boundary_missing": False}
+
+
 def prediction_display(analysis):
     categories, rules = configuration_labels(analysis)
     for category in (analysis or {}).get("inference_snapshot", {}).get("categories", []):
