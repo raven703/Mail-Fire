@@ -1,10 +1,9 @@
-<div data-group-editor{% if embedded %} data-group-embedded{% if form.is_bound %} data-group-draft-unsaved{% endif %}{% endif %} data-rules="{{ rules_json }}" data-llm-model="{{ llm_model }}"{% if threat %} data-threat="true"{% endif %}>
+<div data-group-editor{% if embedded %} data-group-embedded{% if form.is_bound %} data-group-draft-unsaved{% endif %}{% endif %} data-rules="{{ rules_json }}" data-llm-model="{{ llm_model }}">
   <input type="hidden" name="groups" value="{{ initial_groups_json }}">
   <noscript><p role="alert">Для редактора групп необходимо включить JavaScript.</p></noscript>
   {% if group_error %}<p role="alert" class="errorlist">{{ group_error }}</p>{% endif %}
   <div class="group-board-actions">
-    <p class="muted">{% if threat %}Контекст и нейросетевое решение. Контекст не создаёт самостоятельной находки, кроме явно разрешённых точных правил.{% else %}Объединяйте правила в группы. Категория срабатывает при обнаружении в любой группе.{% endif %}</p>
-    {% if not threat %}<button type="button" data-add-group>＋ Группа</button>{% endif %}
+    <p class="muted">Два этапа анализа. Контекстные правила могут обнаруживать самостоятельно, если это разрешено в правиле или настройках группы. Нейросетевой этап необязателен.</p>
     {% if not embedded %}<button class="primary" name="action" value="save" type="submit" disabled>Сохранить</button>{% endif %}
   </div>
   <p data-group-status role="status" class="group-status"></p>

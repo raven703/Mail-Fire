@@ -226,3 +226,10 @@
 [data-group-editor] .group-rule-actions { flex-basis:100%; margin:0; font-size:.85rem; }
 [data-group-editor] .group-extra-settings { border-top:1px solid var(--border); padding-top:8px; }
 [data-group-editor] .group-board-slot { min-width:0; }
+
+[data-group-editor] .group-stage-column { display:grid; gap:8px; align-content:start; }
+[data-group-editor] .group-stage-column > .muted { margin:0 0 4px; }
+[data-group-editor] .group-stage-column .group-board-card { background:var(--card); padding:8px; }
+[data-group-editor] .group-stage-column > button { justify-self:start; }
+[data-group-editor] .group-linked-context { border-style:dashed; }
+[data-group-editor] .staged-board > .group-board-pool { grid-column:1 / -1; }
