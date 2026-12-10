@@ -132,6 +132,10 @@ def validate_group_submission(category, submitted, rows):
     # Accept an already opened legacy form without changing its logical groups.
     if isinstance(submitted, list) and all(isinstance(item, dict) for item in submitted):
         if any("role" not in item for item in submitted):
+            # Legacy browser forms must not silently add an omitted enabled rule.
+            assigned = {key for group in submitted for key in group.get("rules", [])}
+            if any(row["enabled"] and row["id"] not in assigned for row in rows):
+                raise ValueError("Распределите все включённые правила по группам.")
             submitted = staged_groups({"id": None, "combination": {"groups": submitted}}, rows)
     return validate_staged_groups(submitted, rows)
 
@@ -145,6 +149,7 @@ def group_editor_context(request, category, initial=None, rows=None):
     valid_shape = isinstance(initial, list) and len(initial) <= 24 and all(
         isinstance(g, dict) and isinstance(g.get("title"), str)
         and g.get("mode") in ("any", "all", "priority")
+        and g.get("role") in ("context", "neural")
         and isinstance(g.get("rules"), list) and all(isinstance(k, str) for k in g["rules"])
         for g in initial)
     if not valid_shape:

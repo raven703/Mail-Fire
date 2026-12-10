@@ -19,7 +19,7 @@ def detection_combination(category):
     """Keep the original detector routing and snapshot for a document group."""
     combination = category["combination"]
     group = document_group(combination.get("groups", []))
-    if group is None:
+    if group is None or group.get("role"):
         return category
     settings = {key: group[key] for key in PRIORITY_KEYS} if group["mode"] == "priority" else {}
     return {**category, "match_mode": group["mode"], "combination": settings}

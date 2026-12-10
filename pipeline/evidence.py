@@ -7,10 +7,14 @@ from app.rule_groups import staged_groups
 def configuration():
     settings = {row.pk: row.value for row in Setting.objects.filter(pk__in=["normalizer", "detectors", "semantic_detection", "horizon_detection"])}
     groups = {}
-    for rule in CategoryRule.objects.filter(enabled=True, category__active=True).select_related("category").order_by(
+    all_rows = {}
+    for rule in CategoryRule.objects.filter(category__active=True).select_related("category").order_by(
         "priority", "created_at", "id"
     ):
         category = rule.category
+        all_rows.setdefault(category.pk, []).append({"id": rule.pk, "kind": rule.kind, "enabled": rule.enabled})
+        if not rule.enabled:
+            continue
         bucket = groups.setdefault(category.pk, {
             "category": {"id": category.pk, "name": category.name, "mode": category.mode,
                          "match_mode": category.match_mode, "combination": category.combination,
@@ -25,7 +29,7 @@ def configuration():
     for bucket in groups.values():
         category = bucket["category"]
         if category["mode"] in {"custom", "rules", "ml"}:
-            category["combination"] = {"groups": staged_groups(category, bucket["rules"])}
+            category["combination"] = {"groups": staged_groups(category, all_rows[category["id"]])}
             category["match_mode"] = "any"
     return {
         "inactive_categories": list(Category.objects.filter(active=False).values_list("pk", flat=True)),

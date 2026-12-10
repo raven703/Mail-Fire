@@ -83,7 +83,7 @@ def local_prediction(rule, text, category, models, settings):
             from app.ml_thresholds import effective_threshold
             active_models = [model for model in models.values() if model.active
                              and model.category_id in (None, category.id)]
-            predictions, _ = infer_models(active_models, text)
+            predictions, _ = infer_models(active_models, text, subject=settings.get("_subject", ""))
             resolved = []
             for prediction in predictions:
                 if prediction["category"] == category.id:
@@ -94,9 +94,9 @@ def local_prediction(rule, text, category, models, settings):
             return max(resolved, key=lambda p: (p["confidence"] >= p["threshold"], p["confidence"]), default=None)
         model = models.get(sha)
         if model and model.category_id in (None, category.id):
-            if model.engine in {"rubert", "setfit"} and "context" not in config:
+            if model.engine in {"rubert", "setfit"} and "context" not in config and settings.get("_group_scope") != "document":
                 config["context"] = {"text_mode": "windows", "context_size": 512, "overlap": .25}
-            predictions, _ = infer_models([model], text, rules=[{**vars(rule), "config": config}])
+            predictions, _ = infer_models([model], text, rules=[{**vars(rule), "config": config}], subject=settings.get("_subject", ""))
             return next((p for p in predictions if p.get("category") == category.id
                          and p.get("rule_id") == rule.id), None)
     if rule.kind == "horizon" and enabled("horizon"):
@@ -170,6 +170,7 @@ def analyze(parts, config, references=()):
     models = ml_models(buckets)
     findings, trace, disputes = [], [], []
     settings = config["settings"]
+    subject = next((text for identifier, _, text in parts if identifier == "subject"), "")
     flags = settings.get("detectors", {})
     compiled = CompiledRuleSet()
     budgets = {b['category']['id']: MAX_WINDOWS for b in buckets}
@@ -287,10 +288,11 @@ def analyze(parts, config, references=()):
                                 "match_count": len(hits), "matches": [{"start": h["start"], "end": h["end"],
                                 "excerpt": h.get("excerpt", "")[:500]} for h in hits[:10]]}
                         elif rule.kind in {"ml", "horizon"}:
-                            key = (rule.id, start, end)
+                            key = (rule.id, start, end, whole)
                             if key not in predictions:
                                 tick = monotonic()
-                                predictions[key] = local_prediction(rule, fragment, category, models, settings)
+                                predictions[key] = local_prediction(rule, fragment, category, models,
+                                    {**settings, "_group_scope": group.get("scope"), "_subject": subject if whole else ""})
                                 prediction_times[key] = round((monotonic() - tick) * 1000, 2)
                             prediction = predictions[key]
                             model = models.get(rule.config.get("model_sha256")) if rule.kind == "ml" else None
@@ -369,7 +371,7 @@ def analyze(parts, config, references=()):
                             observation["state"] = "review"
     decided = {hit["category"] for hit in findings if hit.get("confirmation") != "independent"}
     pending = []
-    arbitration = sorted((item for item in disputes if not item.get("direct")),
+    arbitration = sorted((item for item in disputes if not item.get("direct") and item["category"] not in decided),
                          key=lambda item: not item["strong"])
     allowed = {tuple(item["trace"]) for item in arbitration[:MAX_DISPUTES]}
     for dispute in disputes:
@@ -546,7 +548,7 @@ def adjudicate(job):
         live = {r.pk: (r.kind, r.config) for r in CategoryRule.objects.filter(
             category=current, enabled=True, pk__in=group["rules"])} if current else {}
         if (not current or live != frozen or len(live) != len(group["rules"]) or deadline - monotonic() < 2
-                or ("trial" not in job.payload and staged_groups({"id": current.pk, "combination": current.combination, "match_mode": current.match_mode}, bucket["rules"]) != staged_groups(category, bucket["rules"]))
+                or ("trial" not in job.payload and staged_groups({"id": current.pk, "combination": current.combination, "match_mode": current.match_mode}, list(CategoryRule.objects.filter(category=current).order_by("priority", "created_at", "id").values("id", "kind", "enabled"))) != staged_groups(category, bucket["rules"]))
                 or (group.get("llm_model") and group["llm_model"] != options.get("model"))
                 or fingerprint(options) != job.payload["configuration_fingerprint"] or not current_matches(options)
                 or ("trial" in job.payload and not job.payload["trial"]["allow_llm"])):
@@ -561,7 +563,7 @@ def adjudicate(job):
         text = (filtered_texts if use_filtered else texts)[dispute["document_id"]]
         fragment = text[dispute["start"]:dispute["end"]]
         limit = options["max_chars"]
-        if not fragment.strip() or len(fragment) > limit:
+        if not fragment.strip() or (len(fragment) > limit and not dispute.get("direct")):
             result["trace"][a]["coverage"] = "incomplete"
             observation["llm"] = {"status": "unavailable"}
             continue
@@ -571,6 +573,8 @@ def adjudicate(job):
         request_options = options | {"timeout_seconds": min(options["timeout_seconds"],
                                                                max(2, int(deadline - monotonic())))}
         if dispute.get("direct"):
+            if len(fragment) > limit:
+                result["trace"][a]["coverage"] = "incomplete"
             direct_rules = [r for r in bucket["rules"] if r["id"] in dispute["direct"]]
             specs = [{"id": r["id"], "category": category["name"], "criterion": r["config"]["criterion"]}
                      for r in direct_rules]
