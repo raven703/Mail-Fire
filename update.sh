@@ -573,6 +573,19 @@ def database_identity(base, config):
         raise ValueError("Том PostgreSQL не соответствует целевой конфигурации")
     return (db["Id"], expected)
 
+def compose_run_local(base, service, *args):
+    # Older Compose (including Astra) does not support run --pull.
+    # Require the verified local image, and set pull_policy in a temporary
+    # override so even a target configured with pull_policy: always stays offline.
+    config = resolved(base)
+    image = config["services"][service]["image"]
+    inspect(image)
+    with tempfile.TemporaryDirectory(prefix="mice-compose-run-") as tmp:
+        override = Path(tmp) / "offline.json"
+        override.write_text(json.dumps({"services": {service: {"pull_policy": "never"}}}))
+        run(*base, "-f", override, "run", "--rm", "-T", "--no-deps",
+            "--entrypoint", "python", service, *args)
+
 def check_migration_direction(base):
     # Reject known schema downgrades before stopping the live application.
     code = (
@@ -587,12 +600,10 @@ def check_migration_direction(base):
         "sys.exit('Backward migrations are not supported') if "
         "any(back for _,back in e.migration_plan(e.loader.graph.leaf_nodes())) else None"
     )
-    run(*base, "run", "--rm", "-T", "--no-deps", "--pull", "never",
-        "--entrypoint", "python", "web", "manage.py", "shell", "-c", code)
-    run(*base, "run", "--rm", "-T", "--no-deps", "--pull", "never",
-        "--entrypoint", "python", "web", "manage.py", "migrate", "--plan")
+    compose_run_local(base, "web", "manage.py", "shell", "-c", code)
+    compose_run_local(base, "web", "manage.py", "migrate", "--plan")
 
-def apply(package, yes, bootstrap=None):
+def apply(package, yes, bootstrap=None, skip_script_check=False):
     if not Path(".env").is_file() or not Path("compose.yaml").is_file():
         raise ValueError("Запустите update.sh из каталога существующей установки MICE")
     state = Path(".mice-update")
@@ -610,8 +621,12 @@ def apply(package, yes, bootstrap=None):
             rows, identities = unpack(package, directory)
             if bootstrap is not None:
                 bundled = directory / "update.sh"
-                if not bundled.is_file() or digest(bootstrap) != digest(bundled):
-                    raise ValueError("update.sh не соответствует пакету update.tar.gz. Распакуйте внешний архив заново.")
+                if not bundled.is_file():
+                    raise ValueError("В пакете отсутствует update.sh.")
+                if digest(bootstrap) != digest(bundled):
+                    if not skip_script_check:
+                        raise ValueError("update.sh не соответствует пакету update.tar.gz. Распакуйте внешний архив заново.")
+                    print("ВНИМАНИЕ: отключена сверка запускаемого update.sh с копией в пакете. Остальные проверки действуют.", file=sys.stderr, flush=True)
             targets = tool_targets(directory)
             print(f"[2/7] Проверка установки {Path.cwd()}", flush=True)
             base = compose()
@@ -672,8 +687,7 @@ def apply(package, yes, bootstrap=None):
             print("[5/7] Миграции БД и применение ревизий", flush=True)
             run(*candidate, "up", "--no-deps", "--no-build", "--pull", "never",
                 "--force-recreate", "--exit-code-from", "migrate", "migrate")
-            run(*candidate, "run", "--rm", "-T", "--no-deps", "--pull", "never",
-                "--entrypoint", "python", "web", "manage.py", "migrate", "--check")
+            compose_run_local(candidate, "web", "manage.py", "migrate", "--check")
             # Preserve the original Compose topology and dotenv settings.
             for src, dst in ((cfg, Path("compose.yaml")), (env, Path(".env"))):
                 if src.read_bytes() == dst.read_bytes():
@@ -740,9 +754,13 @@ def main():
     parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--output")
     parser.add_argument("--yes", action="store_true")
+    parser.add_argument("--skip-script-check", action="store_true",
+                        help="Разовая диагностика: не требовать совпадения запускаемого update.sh с проверенной копией в архиве")
     parser.add_argument("--directory", help="Каталог существующей установки MICE (по умолчанию текущий)")
     args = parser.parse_args()
     if args.prepare:
+        if args.skip_script_check:
+            parser.error("--skip-script-check используется только при обновлении")
         if args.directory:
             parser.error("--directory используется только для применения обновления")
         prepare(args.output)
@@ -750,7 +768,7 @@ def main():
         archive, target, bootstrap = resolve_update(
             args, os.environ.get("MICE_UPDATE_SCRIPT_PATH"), Path.cwd())
         os.chdir(target)
-        apply(archive, args.yes, bootstrap=bootstrap)
+        apply(archive, args.yes, bootstrap=bootstrap, skip_script_check=args.skip_script_check)
 if __name__ == "__main__":
     try:
         main()
