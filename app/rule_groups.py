@@ -94,7 +94,8 @@ def validate_groups(value, rule_ids, *, stages=False, enabled_ids=None):
 def grouped(bucket):
     category = bucket["category"]
     groups = category.get("combination", {}).get("groups", [])
-    return category.get("mode") not in {"builtin", "label"} and (bool(groups) or category["id"] == OFFICE_CATEGORY)
+    return category.get("mode") not in {"builtin", "label"} and (bool(groups) or (
+        "groups" not in category.get("combination", {}) and category["id"] == OFFICE_CATEGORY))
 
 
 def threat_groups(combination, rules):
@@ -182,7 +183,7 @@ def staged_groups(category, rules):
     """
     combination = category.get("combination") or {}
     stored = combination.get("groups")
-    if category.get("id") == OFFICE_CATEGORY and not any(g.get("role") for g in stored or []):
+    if category.get("id") == OFFICE_CATEGORY and stored != [] and not any(g.get("role") for g in stored or []):
         stored = threat_groups(combination, rules)
         # Existing threat settings intentionally use targeted office analysis.
     if stored is None:

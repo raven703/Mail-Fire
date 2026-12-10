@@ -402,7 +402,9 @@ def trial_result(job, result):
     from policy_engine.risk import policy_decision
     trial = job.payload["trial"]
     direction = classify_direction(trial["sender"], trial["recipients"], trial["internal_domains"])
-    evaluations = [policy_decision(policy, result["findings"], direction, trial["sender"]) for policy in trial["policies"]]
+    from app.evidence import unique_findings
+    findings = unique_findings(result["findings"])
+    evaluations = [policy_decision(policy, findings, direction, trial["sender"]) for policy in trial["policies"]]
     from policy_engine.trial_presentation import extraction_incomplete
     from django.utils import timezone
     from django.utils.dateparse import parse_datetime

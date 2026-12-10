@@ -3,7 +3,7 @@ from django.db import migrations
 
 
 def convert(apps, schema_editor):
-    from app.rule_groups import staged_groups
+    from app.rule_groups import staged_groups, validate_staged_groups
     Category = apps.get_model("records", "Category")
     Rule = apps.get_model("records", "CategoryRule")
     alias = schema_editor.connection.alias
@@ -12,9 +12,16 @@ def convert(apps, schema_editor):
                     .order_by("priority", "created_at", "id").values("id", "kind", "enabled"))
         groups = staged_groups({"id": category.pk, "match_mode": category.match_mode,
                                 "combination": category.combination}, rows)
-        # Preserve old logical membership, thresholds and scope. No rule/model
-        # row is modified. Invalid pre-existing configurations remain visible
-        # for correction rather than being silently normalized to OR.
+        # Deleted rules are no longer active group members. Keep disabled rules
+        # and all decision parameters. Invalid existing priority bindings must
+        # be corrected before deployment, never silently changed to OR.
+        live = {row["id"] for row in rows}
+        for group in groups:
+            group["rules"] = [key for key in group["rules"] if key in live]
+        try:
+            groups = validate_staged_groups(groups, rows)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError(f"Category {category.pk}: {exc}") from exc
         category.combination = {"groups": groups}
         category.match_mode = "any"
         category.save(using=alias, update_fields=["combination", "match_mode"])
