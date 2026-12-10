@@ -77,6 +77,18 @@ class FixedStageTests(unittest.TestCase):
         self.assertEqual(saved[1]["rules"], ["e", "m", "h"])
         self.assertEqual(effective_groups({"combination": {"groups": saved}}, self.rules), before)
 
+    def test_a_disabled_only_stage_does_not_change_runtime_scope(self):
+        category = {"combination": {"groups": [
+            {"title": "Context", "role": "context", "mode": "any", "context_only": True, "rules": ["h"]},
+            {"title": "Document", "role": "neural", "mode": "all",
+             "scope": "document", "rules": ["e", "m"]},
+        ]}}
+        stored = fixed_groups(category, self.rules)
+        self.assertEqual(stored[0]["rules"], ["h"])
+        self.assertEqual(effective_groups(category, self.rules), [stored[1]])
+        self.rules[-1]["enabled"] = True
+        self.assertEqual(effective_groups(category, self.rules), stored)
+
     def test_incompatible_multiple_groups_not_silently_combined(self):
         group = {"title": "A", "role": "context", "mode": "any", "rules": ["e"]}
         other = {"title": "B", "role": "context", "mode": "all", "rules": ["m"]}

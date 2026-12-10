@@ -291,4 +291,5 @@ def validate_fixed_groups(value, rows):
 def effective_groups(category, rows):
     # A blank stage is an editor setting, not an additional analysis route.
     # In particular it must not change document scope, OCR or subject coverage.
-    return [group for group in staged_groups(category, rows) if group["rules"]]
+    enabled = {row["id"] for row in rows if row.get("enabled", True)}
+    return [group for group in staged_groups(category, rows) if enabled.intersection(group["rules"])]

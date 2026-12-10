@@ -173,20 +173,19 @@
   }
 
   function detectorRoles(settings, group, members, labels, validate) {
-    if (!members.some(rule => rule.id === group.leader)) group.leader = '';
-    if (!members.some(rule => rule.id === group.supporter) || group.leader === group.supporter) group.supporter = '';
     const choices = other => [['', labels[2]], ...members.filter(rule => rule.id !== other)
       .map(rule => [rule.id, rule.title])];
+    const visibleChoice = key => members.some(rule => rule.id === group[key]) ? group[key] : '';
     const refresh = () => {
       for (const [node, key, other] of [[leader, 'leader', 'supporter'], [supporter, 'supporter', 'leader']]) {
         node.replaceChildren(...choices(group[other]).map(([value, title]) =>
-          new Option(title, value, false, value === group[key])));
+          new Option(title, value, false, value === visibleChoice(key))));
       }
       validate();
     };
-    const leader = select(settings, labels[0], choices(group.supporter), group.leader,
+    const leader = select(settings, labels[0], choices(group.supporter), visibleChoice('leader'),
       value => { group.leader = value; refresh(); });
-    const supporter = select(settings, labels[1], choices(group.leader), group.supporter,
+    const supporter = select(settings, labels[1], choices(group.leader), visibleChoice('supporter'),
       value => { group.supporter = value; refresh(); });
   }
 
