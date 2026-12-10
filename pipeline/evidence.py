@@ -1,7 +1,7 @@
 """Snapshot ORM configuration; evaluate proven algorithms in secret-free sandbox."""
 
 from records.models import Category, CategoryRule, Reference, Setting
-from app.rule_groups import staged_groups
+from app.rule_groups import effective_groups
 
 
 def configuration():
@@ -29,7 +29,7 @@ def configuration():
     for bucket in groups.values():
         category = bucket["category"]
         if category["mode"] in {"custom", "rules", "ml"}:
-            category["combination"] = {"groups": staged_groups(category, all_rows[category["id"]])}
+            category["combination"] = {"groups": effective_groups(category, all_rows[category["id"]])}
             category["match_mode"] = "any"
     return {
         "inactive_categories": list(Category.objects.filter(active=False).values_list("pk", flat=True)),

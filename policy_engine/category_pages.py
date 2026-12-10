@@ -19,7 +19,7 @@ from app.category_catalog import CONTEXT_CATEGORIES, CONTEXT_MARKER, LEGACY_ALIA
 from policy_engine.rule_forms import BuiltinContextRuleForm
 from policy_engine.rule_forms import StructuredRuleForm as RuleForm
 from records.models import Audit, Category, CategoryRule
-from app.rule_groups import staged_groups
+from app.rule_groups import fixed_groups
 from policy_engine.group_pages import group_editor_context, group_rows, initial_groups, parse_groups, validate_group_submission
 
 
@@ -113,7 +113,7 @@ def save_category(actor, form, rules, groups=None):
         Audit.objects.create(actor=actor.pk, action='category_inherit_all', target=row.pk, details={'rules': count})
     rows = group_rows(row)
     if creating and not groups:
-        groups = staged_groups({"id": row.pk, "combination": {"groups": []}}, rows)
+        groups = fixed_groups({"id": row.pk, "combination": {"groups": []}}, rows)
     elif groups is None:
         groups = initial_groups(row, rows)
     groups = validate_group_submission(row, groups, rows)

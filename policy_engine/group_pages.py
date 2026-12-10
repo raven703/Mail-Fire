@@ -11,7 +11,7 @@ from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 
-from app.rule_groups import staged_groups, validate_staged_groups
+from app.rule_groups import fixed_groups, validate_fixed_groups
 from pipeline.evidence import configuration
 from pipeline.models import WorkItem
 from pipeline.services import enqueue, finish, locked_current
@@ -113,8 +113,8 @@ def group_rows(category):
 
 
 def initial_groups(category, rows):
-    return staged_groups({"id": category.pk, "combination": category.combination,
-                          "match_mode": category.match_mode}, rows)
+    return fixed_groups({"id": category.pk, "combination": category.combination,
+                         "match_mode": category.match_mode}, rows)
 
 
 def parse_groups(raw):
@@ -129,15 +129,9 @@ def parse_groups(raw):
 
 
 def validate_group_submission(category, submitted, rows):
-    # Accept an already opened legacy form without changing its logical groups.
-    if isinstance(submitted, list) and all(isinstance(item, dict) for item in submitted):
-        if any("role" not in item for item in submitted):
-            # Legacy browser forms must not silently add an omitted enabled rule.
-            assigned = {key for group in submitted for key in group.get("rules", [])}
-            if any(row["enabled"] and row["id"] not in assigned for row in rows):
-                raise ValueError("Распределите все включённые правила по группам.")
-            submitted = staged_groups({"id": None, "combination": {"groups": submitted}}, rows)
-    return validate_staged_groups(submitted, rows)
+    # Do not silently overwrite a previously saved multi-group decision.
+    initial_groups(category, rows)
+    return validate_fixed_groups(submitted, rows)
 
 
 def group_editor_context(request, category, initial=None, rows=None):
@@ -146,15 +140,23 @@ def group_editor_context(request, category, initial=None, rows=None):
     options = configuration()
     model = options["model"] if active(options) else ""
     # Invalid POSTs must never supply a malformed structure to the JS editor.
-    valid_shape = isinstance(initial, list) and len(initial) <= 24 and all(
+    valid_shape = isinstance(initial, list) and len(initial) == 2 and all(
         isinstance(g, dict) and isinstance(g.get("title"), str)
         and g.get("mode") in ("any", "all", "priority")
         and g.get("role") in ("context", "neural")
         and isinstance(g.get("rules"), list) and all(isinstance(k, str) for k in g["rules"])
         for g in initial)
-    if not valid_shape:
-        initial = initial_groups(category, rows)
+    layout_error = ""
+    try:
+        persisted = initial_groups(category, rows)
+    except ValueError as exc:
+        # Keep incompatible legacy settings intact; never save a guessed merge.
+        layout_error = str(exc)
+        persisted = fixed_groups({"combination": {"groups": []}}, rows)
+    if not valid_shape or [g.get("role") for g in initial] != ["context", "neural"] or layout_error:
+        initial = persisted
     return {
+        "group_layout_error": layout_error,
         "initial_groups": initial, "llm_model": model,
         "initial_groups_json": json.dumps(initial, ensure_ascii=False),
         "rules_json": json.dumps(rows, ensure_ascii=False),

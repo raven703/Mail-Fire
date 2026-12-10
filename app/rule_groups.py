@@ -240,8 +240,55 @@ def validate_staged_groups(value, rows):
         role = group.get("role")
         if role not in {"context", "neural"}:
             raise ValueError("Укажите этап каждой группы.")
-        if role == "context" and any(kinds[key] not in CONTEXT_KINDS for key in group["rules"]):
+        if role == "context" and any(kinds[key] not in CONTEXT_KINDS for key in group["rules"]) and not (len(clean) == 2 and {g["role"] for g in clean} == {"context", "neural"}):
             raise ValueError("Нейросетевые правила должны находиться на втором этапе.")
         if group["mode"] == "priority" and not {group["leader"], group["supporter"]} <= enabled:
             raise ValueError("Выберите два включённых детектора.")
     return clean
+
+
+STAGE_TITLES = {"context": "Подготовка контекста", "neural": "Нейросетевое обнаружение"}
+
+
+def fixed_groups(category, rows):
+    """Two editable stages. Keep existing decisions, assign new rules left.
+
+    Never silently merge independent legacy groups: their OR/AND/priority
+    decisions could change. Existing analysis stays intact in that case.
+    """
+    stored = (category.get("combination") or {}).get("groups")
+    if stored is None:
+        stored = staged_groups(category, rows)
+    by_role = {}
+    live = {row["id"] for row in rows}
+    for group in stored:
+        role = group.get("role")
+        if role not in STAGE_TITLES or role in by_role:
+            raise ValueError("Существующая конфигурация содержит несколько групп одного этапа. "
+                             "Нельзя объединить их автоматически без изменения логики обнаружения.")
+        by_role[role] = {**group, "rules": [key for key in group["rules"] if key in live]}
+    groups = []
+    for role, title in STAGE_TITLES.items():
+        group = by_role.get(role)
+        if group is None:
+            group = {"title": title, "role": role, "mode": "any", "rules": []}
+            if role == "context":
+                group["context_only"] = True
+        groups.append(group)
+    assigned = {key for group in groups for key in group["rules"]}
+    groups[0]["rules"].extend(row["id"] for row in rows if row["id"] not in assigned)
+    return groups
+
+
+def validate_fixed_groups(value, rows):
+    if (not isinstance(value, list) or len(value) != 2 or
+            not all(isinstance(group, dict) for group in value) or
+            [group.get("role") for group in value] != ["context", "neural"]):
+        raise ValueError("Необходимы ровно две группы: подготовка контекста и нейросетевое обнаружение.")
+    return validate_staged_groups(value, rows)
+
+
+def effective_groups(category, rows):
+    # A blank stage is an editor setting, not an additional analysis route.
+    # In particular it must not change document scope, OCR or subject coverage.
+    return [group for group in staged_groups(category, rows) if group["rules"]]

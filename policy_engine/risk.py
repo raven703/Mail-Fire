@@ -1,6 +1,6 @@
 """Frozen risk settings and explanatory policy decisions (no inference)."""
 from app.evidence import ALIASES, evidence_count
-from app.rule_groups import staged_groups
+from app.rule_groups import effective_groups
 from policy_engine.rules import policy_matches
 
 
@@ -17,7 +17,7 @@ def risk_snapshot():
         live.setdefault(r["category_id"], []).append(r)
     for cid, category in categories.items():
         if category["mode"] in {"custom", "rules", "ml"}:
-            category["combination"] = {"groups": staged_groups(category, live.get(cid, []))}
+            category["combination"] = {"groups": effective_groups(category, live.get(cid, []))}
             category["match_mode"] = "any"
     return {'categories': categories, 'rules': rules}
 
