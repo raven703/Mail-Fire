@@ -30,8 +30,9 @@ TOOL_FILES = {
     "update.sh", "install.sh", "install-deployment.sh", "transfer-install",
     "prepare-update.sh", "export.sh", "export-deployment.sh",
     "scripts/deployment_bundle.py", "scripts/deployment_database.py",
-    "scripts/apply_import_update.py", "VERSION",
+    "scripts/apply_import_update.py", "scripts/apply_performance.py", "VERSION",
 }
+PREVIOUS_TOOL_FILES = TOOL_FILES - {"scripts/apply_performance.py"}
 TOOL_LIMIT = 16 * 1024 * 1024
 RELEASE_VERSION = re.compile(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+")
 FULL_REV = re.compile(r"[0-9a-f]{40}")
@@ -44,7 +45,7 @@ RELEASE_FILES = {
     "install.sh", "install-deployment.sh", "transfer-install",
     "scripts/build_offline_images.py", "scripts/deployment_bundle.py",
     "scripts/deployment_database.py", "scripts/apply_import_update.py",
-    "scripts/recover_offline_seed.py",
+    "scripts/recover_offline_seed.py", "scripts/apply_performance.py",
 }
 BUILD_PREFIX = "main-build-"
 
@@ -337,7 +338,8 @@ def unpack(package, directory):
         if seen != FILES:
             raise ValueError("Лишние файлы в пакете старого формата")
     elif manifest["version"] == 2:
-        if seen != FILES | TOOL_FILES or not isinstance(manifest.get("tools"), dict) or set(manifest["tools"]) != TOOL_FILES:
+        tools = manifest.get("tools")
+        if not isinstance(tools, dict) or set(tools) not in (TOOL_FILES, PREVIOUS_TOOL_FILES) or seen != FILES | set(tools):
             raise ValueError("Неполный набор служебных скриптов")
         if not FULL_REV.fullmatch(manifest["tools_revision"]) or not all(
                 RELEASE_VERSION.fullmatch(manifest[k]) for k in ("application_version", "release_version")):
@@ -360,7 +362,7 @@ def tool_targets(directory):
     """Only verified paths may be installed; refuse symlinks and special files."""
     if not (directory / "update.sh").is_file():
         return []
-    targets = sorted(TOOL_FILES)
+    targets = sorted(name for name in TOOL_FILES if (directory / name).is_file())
     scripts = Path("scripts")
     if scripts.is_symlink() or (scripts.exists() and not scripts.is_dir()):
         raise ValueError("Небезопасный каталог служебных скриптов: scripts")

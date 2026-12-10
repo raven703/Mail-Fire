@@ -1,5 +1,6 @@
 from django.contrib.auth import authenticate, login, logout
 from django.http import JsonResponse
+from django.db import transaction
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
 
@@ -87,12 +88,30 @@ def preferences(request):
     if not request.user.is_authenticated:
         return JsonResponse({"detail": "Требуется вход"}, status=401)
     key = "ui:" + request.user.pk
+    def normalized(value):
+        value = value if isinstance(value, dict) else {}
+        theme = value.get("theme")
+        scale = value.get("font_scale")
+        return {"theme": theme if theme in ("light", "dark", "system") else "system",
+                "font_scale": scale if type(scale) is int and scale in (90, 100, 110, 120, 130) else 100}
     if request.method == "POST":
-        theme = request.POST.get("theme")
-        if theme not in {"light", "dark", "system"}:
-            return JsonResponse({"detail": "Неизвестная тема"}, status=400)
-        Setting.objects.update_or_create(pk=key, defaults={"value": {"theme": theme}})
-    else:
-        row = Setting.objects.filter(pk=key).first()
-        theme = row.value.get("theme", "system") if row else "system"
-    return JsonResponse({"theme": theme})
+        changes = {}
+        if "theme" in request.POST:
+            theme = request.POST["theme"]
+            if theme not in {"light", "dark", "system"}:
+                return JsonResponse({"detail": "Неизвестная тема"}, status=400)
+            changes["theme"] = theme
+        if "font_scale" in request.POST:
+            scale = request.POST["font_scale"]
+            if scale not in {"90", "100", "110", "120", "130"}:
+                return JsonResponse({"detail": "Недопустимый размер шрифта"}, status=400)
+            changes["font_scale"] = int(scale)
+        if not changes:
+            return JsonResponse({"detail": "Нет настроек для сохранения"}, status=400)
+        with transaction.atomic():
+            row, _ = Setting.objects.select_for_update().get_or_create(pk=key, defaults={"value": {}})
+            row.value = {**normalized(row.value), **changes}
+            row.save(update_fields=["value"])
+            return JsonResponse(row.value)
+    row = Setting.objects.filter(pk=key).first()
+    return JsonResponse(normalized(row.value if row else {}))

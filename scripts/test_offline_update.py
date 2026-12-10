@@ -364,6 +364,13 @@ class OfflineUpdateTests(unittest.TestCase):
             metadata = dict(manifest, version=2, application_version="2026.12.09.4",
                             release_version="2026.12.10.1", tools_revision="a" * 40,
                             tools={name: hashlib.sha256(value).hexdigest() for name, value in files.items()})
+            previous_files = {name: content for name, content in files.items() if name != "scripts/apply_performance.py"}
+            previous_metadata = dict(metadata, tools={name: metadata["tools"][name] for name in previous_files})
+            previous = root / "previous"
+            previous.mkdir()
+            rows, _ = self.updater["unpack"](package("v2-previous.tar.gz", previous_metadata, previous_files), previous)
+            self.assertEqual(rows, self.rows)
+            self.assertEqual(set(self.updater["tool_targets"](previous)), set(previous_files))
             files["update.sh"] = b"changed"
             tampered = root / "tampered"
             tampered.mkdir()

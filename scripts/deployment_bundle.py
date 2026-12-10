@@ -20,7 +20,8 @@ CORE_SECRETS = ('DJANGO_SECRET_KEY', 'MICE_DB_PASSWORD', 'MICE_RABBIT_PASSWORD',
 LANDLOCK_ENV = 'MICE_LANDLOCK_ALLOW_FALLBACK'
 LANDLOCK_SERVICES = ('parser', 'ocr-parser', 'ocr-surya')
 PRODUCTION_OVERRIDES = ('DJANGO_ALLOWED_HOSTS', 'MICE_COOKIE_SECURE',
-                        'MICE_WEB_MEMORY',
+                        'MICE_WEB_MEMORY', 'MICE_UNIFIED_ANALYSIS_ENABLED',
+                        'MICE_ANALYSIS_CONCURRENCY', 'MICE_PARSER_CONCURRENCY', 'MICE_SANDBOX_ADDRESS_LIMIT_MIB',
                         'MICE_FRONTEND_HOST', 'MICE_FRONTEND_PORT',
                         'MICE_SMTP_PUBLISHED_HOST', 'MICE_SMTP_PUBLISHED_PORT')
 
@@ -530,6 +531,8 @@ def export(args, report):
         (stage / 'scripts').mkdir()
         for filename in ('deployment_bundle.py', 'deployment_database.py'):
             shutil.copy2(HERE / 'scripts' / filename, stage / 'scripts' / filename)
+        if args.with_images:
+            shutil.copy2(HERE / 'scripts' / 'apply_performance.py', stage / 'scripts' / 'apply_performance.py')
         for filename in ('install-deployment.sh', 'install.sh', 'transfer-install', 'update.sh') if args.with_images else ('install-deployment.sh',):
             shutil.copy2(HERE / filename, stage / filename)
         documentation = 'PRODUCTION-TRANSFER.md' if args.with_images else 'DEPLOYMENT-TRANSFER.md'

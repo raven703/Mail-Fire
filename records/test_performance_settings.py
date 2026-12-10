@@ -19,6 +19,21 @@ class PerformanceFormTests(SimpleTestCase):
 
 
 class PerformancePageTests(TestCase):
+    def test_apply_requires_host_and_queues_validated_values(self):
+        import time
+        user = User.objects.create_superuser("performance-applier", "test-password-long")
+        self.client.force_login(user)
+        session = self.client.session
+        session["mice_access_version"] = user.access_version
+        session.save()
+        self.assertEqual(self.client.post("/settings/performance/", {**VALUES, "action": "apply"}).status_code, 400)
+        Setting.objects.create(pk="performance_host", value={"at": time.time()})
+        self.assertEqual(self.client.post("/settings/performance/", {**VALUES, "action": "apply"}).status_code, 302)
+        task = Setting.objects.get(pk="performance_apply").value
+        self.assertEqual(task["state"], "queued")
+        self.assertTrue(task["values"]["MICE_UNIFIED_ANALYSIS_ENABLED"])
+        self.assertEqual(self.client.post("/settings/performance/", {**VALUES, "action": "save"}).status_code, 400)
+
     @override_settings(MICE_UNIFIED_ANALYSIS_ENABLED=False)
     def test_save_and_export_are_not_hot_application(self):
         user = User.objects.create_superuser("performance-admin", "test-password-long")

@@ -34,7 +34,7 @@
   color: var(--text);
   box-shadow: var(--button-template-shadow);
   font: inherit;
-  font-size: 12px;
+  font-size:0.8571429rem;
   font-weight: 600;
   line-height: 1.4;
   text-align: center;
@@ -85,7 +85,7 @@
   color: var(--text);
   box-shadow: var(--button-template-shadow);
   font: inherit;
-  font-size: 12px;
+  font-size:0.8571429rem;
   font-weight: 600;
   white-space: normal;
   cursor: pointer;
