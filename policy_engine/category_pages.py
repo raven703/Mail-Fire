@@ -179,7 +179,7 @@ def categories(request, category_id=None, rule_id=None):
     data = request.POST if request.method == "POST" else None
     action = data.get("action", "save") if data is not None else ""
     keep_editor = data is not None and data.get("keep_editor") == "1"
-    tab = data.get("editor_tab") if data is not None else request.GET.get("tab")
+    tab = data.get("editor_tab", request.GET.get("tab")) if data is not None else request.GET.get("tab")
     tab = tab if tab in {"main", "rules", "groups"} else "main"
 
     def saved_editor(row, saved_rule=None):
