@@ -18,22 +18,79 @@
       event.target.closest('dialog').close();
     }
   });
+  function categoryDraft(dialog) {
+    if (!dialog.hasAttribute('data-category-save-editor')) return null;
+    const form = dialog.querySelector('form.editor-dialog-layout');
+    const status = dialog.querySelector('[data-category-save-status]');
+    if (!form) return null;
+    const savedMessage = status?.textContent.trim() || '';
+    const invalidDraft = dialog.hasAttribute('data-unsaved-response');
+    const snapshot = () => JSON.stringify([...new FormData(form)].filter(([name]) =>
+      !['csrfmiddlewaretoken', 'keep_editor', 'editor_tab'].includes(name)));
+    // Rule, group and risk widgets normalize their controls during the same
+    // DOMContentLoaded/HTMX initialization. Compare against that ready state.
+    let baseline = null;
+    let scheduled = false;
+    const dirty = () => invalidDraft || (baseline !== null && snapshot() !== baseline);
+    const refresh = () => {
+      if (!status || !dialog.isConnected || dialog.dataset.busy === 'true') return;
+      status.textContent = dirty() ? 'Есть несохранённые изменения' : savedMessage;
+    };
+    setTimeout(() => {
+      if (!dialog.isConnected) return;
+      baseline = snapshot();
+      refresh();
+    }, 0);
+    const schedule = () => {
+      if (scheduled) return;
+      scheduled = true;
+      setTimeout(() => { scheduled = false; refresh(); }, 0);
+    };
+    // A snapshot includes dynamically added/deleted forms, risk fields and
+    // serialized group assignments (including drag/drop), not just text inputs.
+    ['input', 'change', 'click', 'drop'].forEach(event => form.addEventListener(event, schedule));
+    form.addEventListener('submit', event => {
+      if (dialog.dataset.busy !== 'true') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+    return {dirty, status};
+  }
+
   function initialize() {
     document.querySelectorAll('dialog[data-editor]').forEach(dialog => {
       if (dialog.open) return;
       const previous = document.activeElement;
       const overflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
+      const draft = categoryDraft(dialog);
+      let trialFilePickerOpen = false;
+      dialog.querySelectorAll('input[type="file"][data-trial-picker]').forEach(input => {
+        input.addEventListener('click', () => { trialFilePickerOpen = true; });
+        ['change', 'cancel'].forEach(name => input.addEventListener(name, () => {
+          trialFilePickerOpen = false;
+        }));
+      });
       const close = () => {
         if (dialog.dataset.busy === 'true') return;
+        if (draft?.dirty() && !window.confirm('Есть несохранённые изменения. Закрыть редактор без сохранения?')) return;
         dialog.close();
         document.body.style.overflow = overflow;
         if (previous && previous.focus) previous.focus();
         window.location.assign(dialog.dataset.closeUrl);
       };
       dialog.addEventListener('cancel', event => {
+        // Native file inputs emit a bubbling cancel event when selection is
+        // dismissed. Only cancellation of the dialog itself may close it.
+        if (event.target !== dialog) return;
         event.preventDefault();
         event.stopPropagation();
+        // A picker cancellation must not close the editor. Once the picker
+        // returns, Escape closes normally, even while its input retains focus.
+        if (trialFilePickerOpen) {
+          trialFilePickerOpen = false;
+          return;
+        }
         close();
       });
       dialog.querySelectorAll('[data-dialog-close]').forEach(button => {
@@ -47,6 +104,7 @@
         }
         if (event.submitter && (event.submitter.value.startsWith('edit_category:') || ['start_category', 'create_category', 'edit_category', 'save_category', 'cancel_category'].includes(event.submitter.value))) return;
         dialog.dataset.busy = 'true';
+        if (draft?.status) draft.status.textContent = 'Сохранение…';
         // Preserve submitter name/value: disabling it here would omit the action.
         dialog.querySelectorAll('[data-dialog-close]').forEach(button => button.disabled = true);
       }));

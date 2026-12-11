@@ -516,6 +516,10 @@
       const buttons = [...group.querySelectorAll('[data-tab]')].filter(button => button.closest('[data-tabs]') === group);
       const scrollPositions = new Map();
       const activate = button => {
+        if (group.hasAttribute('data-category-tabs')) {
+          const tab = group.closest('form')?.elements.editor_tab;
+          if (tab) tab.value = button.dataset.tab.split('-').pop();
+        }
         buttons.forEach(item => {
           const panel = document.getElementById(item.dataset.tab);
           if (panel && !panel.hidden) scrollPositions.set(panel.id, panel.scrollTop);

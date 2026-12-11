@@ -368,6 +368,58 @@ class RiskDatabaseTests(TestCase):
         self.category.refresh_from_db()
         self.assertEqual(self.category.base_risk, 42)
 
+    def test_category_editor_save_keeps_rules_tab_and_refreshes_rule_ids(self):
+        from django.urls import reverse
+        from records.models import CategoryRule
+
+        url = reverse("category-detail", args=[self.category.pk]) + "?edit=1&kind=custom&q=Synthetic"
+        response = self.client.get(url)
+        self.assertContains(response, "data-category-save-editor")
+        self.assertContains(response, 'name="keep_editor" value="1"')
+        self.assertContains(response, ">Закрыть</button>")
+        saved_rules = [self.rule]
+        for index in range(2):
+            groups = copy.deepcopy(response.context["initial_groups"])
+            groups[0]["rules"].append(f"draft:rules-{len(saved_rules)}")
+            data = {
+                "action": "save", "keep_editor": "1", "editor_tab": "rules",
+                "name": self.category.name, "group_name": self.category.group_name,
+                "description": "", "active": "on", "base_risk": 92,
+                "rules-TOTAL_FORMS": len(saved_rules) + 1,
+                "rules-INITIAL_FORMS": len(saved_rules),
+                "groups": json.dumps(groups),
+            }
+            for position, rule in enumerate(saved_rules + [None]):
+                prefix = f"rules-{position}-"
+                values = {"id": rule.pk if rule else "", "kind": "keywords",
+                          "title": rule.title if rule else f"Added rule {index}",
+                          "priority": 100 + position, "enabled": "on",
+                          "inherit_risk": "on", "risk": 70, "phrases": "synthetic"}
+                data.update({prefix + key: value for key, value in values.items()})
+            response = self.client.post(url, data, follow=True, HTTP_HX_REQUEST="true")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.context["category_initial_tab"], "rules")
+            self.assertTrue(response.context["category_editor_saved"])
+            self.assertContains(response, "Изменения сохранены")
+            self.assertEqual(response.context["rules_form"].initial_form_count(), len(saved_rules) + 1)
+            url = response.redirect_chain[-1][0]
+            self.assertIn("kind=custom", url)
+            self.assertIn("q=Synthetic", url)
+            self.assertEqual(response.headers["HX-Replace-Url"], url)
+            saved_rules = list(CategoryRule.objects.filter(category=self.category).order_by("priority", "pk"))
+            self.assertEqual(len(saved_rules), index + 2)
+            self.assertNotIn("draft:", json.dumps(response.context["initial_groups"]))
+
+        data["base_risk"] = 101
+        response = self.client.post(url, data, HTTP_HX_REQUEST="true")
+        self.assertEqual(response.status_code, 400)
+        self.assertContains(response, "data-unsaved-response", status_code=400)
+        self.assertFalse(response.context["category_editor_saved"])
+        self.assertEqual(response.context["category_initial_tab"], "rules")
+        self.assertEqual(response.context["form"]["base_risk"].value(), "101")
+        self.assertEqual(response.context["rules_form"].forms[-1]["title"].value(), "Added rule 1")
+        self.assertEqual(CategoryRule.objects.filter(category=self.category).count(), 3)
+
     def test_bulk_inheritance_preserves_disabled_and_deleted_rules(self):
         from policy_engine.category_pages import CategoryForm, save_category
         from records.models import CategoryRule

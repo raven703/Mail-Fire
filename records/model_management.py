@@ -219,7 +219,7 @@ def model_action(actor, model_id, action):
     if action in {"publish", "rollback"}:
         if not row.eligible:
             raise ValueError("Модель не прошла quality gate")
-        MLModel.objects.filter(category_id=row.category_id, engine=row.engine).update(active=False)
+        # Publication is additive; explicit rule bindings are independent of active.
         row.active = True
         row.save(update_fields=["active"])
     elif action == "deactivate":
