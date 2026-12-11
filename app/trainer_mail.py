@@ -101,9 +101,9 @@ class MailReader:
                 self.source["eml"] = str(path.resolve())  # legacy local provenance
             self.parse(raw, path.suffix.lower()[1:], 0, None, "0", labels)
         except Exception as exc:
-            self.stats["errors"] += 1
             self.issue(f"{type(exc).__name__}: {exc}")
         self.status = "partial" if self.rows and self.issues else "ok" if self.rows else "failed"
+        self.stats["errors"] += int(bool(self.issues))
         for row in self.rows:
             row["parse_status"] = self.status
             for source in row["sources"]:

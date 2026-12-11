@@ -215,7 +215,7 @@ def import_dataset(args):
                           "dataset_sha256": digest(args.output), **reader.stats, **summary,
                           "jsonl_bytes": args.output.stat().st_size}, ensure_ascii=False))
     except (ValueError, OSError) as exc:
-        if not isinstance(exc, MailImportError):
+        if not isinstance(exc, MailImportError) and not reader.stats["errors"]:
             reader.stats["errors"] += 1
         print(json.dumps({**reader.stats, "status": "failed", "error": str(exc)}))
         raise
