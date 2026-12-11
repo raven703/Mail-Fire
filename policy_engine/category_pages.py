@@ -178,6 +178,18 @@ def categories(request, category_id=None, rule_id=None):
         return redirect(filtered_url("category-detail", category_id=LEGACY_ALIASES[category.pk]))
     data = request.POST if request.method == "POST" else None
     action = data.get("action", "save") if data is not None else ""
+    keep_editor = data is not None and data.get("keep_editor") == "1"
+    tab = data.get("editor_tab") if data is not None else request.GET.get("tab")
+    tab = tab if tab in {"main", "rules", "groups"} else "main"
+
+    def saved_editor(row, saved_rule=None):
+        params = {**list_filters, "edit": "1", "tab": tab, "saved": "1"}
+        if saved_rule is not None:
+            url = reverse("category-rule", kwargs={"category_id": row.pk, "rule_id": saved_rule.pk})
+        else:
+            url = reverse("category-detail", kwargs={"category_id": row.pk})
+        return redirect(url + "?" + urlencode(params))
+
     editing_rule = bool(rule or request.GET.get("rule") == "new" or (data and data.get("entity") == "rule"))
     editing = admin and (editing_rule or action == "save" or request.GET.get("new") == "1" or request.GET.get("edit") == "1")
     form = rules_form = None
@@ -218,6 +230,8 @@ def categories(request, category_id=None, rule_id=None):
                 current.save(update_fields=['base_risk', 'override_builtin_risk'])
                 Audit.objects.create(actor=request.user.pk, action='category_risk_update', target=current.pk,
                                      details={'before': before, 'after': form.cleaned_data})
+            if keep_editor:
+                return saved_editor(current)
             return redirect(filtered_url('category-detail', category_id=category.pk))
     elif editing and (not system or (context_allowed and editing_rule)):
         if editing_rule:
@@ -253,6 +267,8 @@ def categories(request, category_id=None, rule_id=None):
                             current.save(update_fields=["combination", "match_mode"])
                         Audit.objects.create(actor=request.user.pk, action="rule_update", target=item.pk)
                 if not form.errors:
+                    if keep_editor:
+                        return saved_editor(current, item)
                     return redirect(filtered_url("category-detail", category_id=category.pk))
         else:
             form = CategoryForm(data, instance=category)
@@ -273,15 +289,15 @@ def categories(request, category_id=None, rule_id=None):
                             draft_rows, aliases = draft_group_rows(category, rules_form)
                             checked = validate_group_submission(form.instance, candidate, draft_rows)
                             if form_valid:
-                                save_category(request.user, form, rules_form,
-                                              remap_group_ids(checked, aliases))
-                                return redirect(category_list_url)
+                                row = save_category(request.user, form, rules_form,
+                                                    remap_group_ids(checked, aliases))
+                                return saved_editor(row) if keep_editor else redirect(category_list_url)
                     except (ValueError, KeyError, TypeError) as exc:
                         group_error = str(exc)
                 elif form_valid and rules_valid:
                     try:
-                        save_category(request.user, form, rules_form)
-                        return redirect(category_list_url)
+                        row = save_category(request.user, form, rules_form)
+                        return saved_editor(row) if keep_editor else redirect(category_list_url)
                     except (ValueError, KeyError, TypeError) as exc:
                         form.add_error(None, str(exc))
             groups_context = group_editor_context(request, form.instance, submitted, draft_rows)
@@ -304,13 +320,19 @@ def categories(request, category_id=None, rule_id=None):
         "form": form, "rules_form": rules_form, "editing_rule": editing_rule,
         "context_allowed": context_allowed,
         **groups_context,
-        "category_initial_tab": "groups" if group_error or request.GET.get("tab") == "groups" else "main",
+        "category_initial_tab": "groups" if group_error else tab,
+        "category_editor_saved": bool(data is None and request.GET.get("saved") == "1" and form is not None),
+        "category_editor_url": request.get_full_path(),
         'risk_category': category,
         'builtin_risk_edit': builtin_risk_edit,
         'risk_editor_data': risk_editor_data(category, form, rules_form, editing_rule),
     }, status=400 if data is not None else 200)
     if data is not None:
         response["X-MICE-Form-Errors"] = "true"
+    elif form is not None and request.GET.get("saved") == "1" and request.headers.get("HX-Request") == "true":
+        # A boosted POST can follow a redirect without updating the browser URL.
+        # Use the saved object URL (especially when creating a category/rule).
+        response["HX-Replace-Url"] = request.get_full_path()
     return response
 
 
