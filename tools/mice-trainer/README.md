@@ -154,7 +154,7 @@ particular, scikit-learn pickle compatibility across versions is not guaranteed.
 
 ```bash
 source ~/.venvs/mice-trainer/bin/activate
-cd ~/Mice
+cd /home/user/Mice-Trainer
 python tools/mice-trainer/trainer.py download-base
 python tools/mice-trainer/trainer.py smoke-data --output ~/mice-trainer-data/datasets/smoke.jsonl
 python tools/mice-trainer/trainer.py train --engine tfidf --dataset ~/mice-trainer-data/datasets/smoke.jsonl --output ~/mice-trainer-data/output/smoke-tfidf
@@ -203,8 +203,8 @@ Do not copy model files directly into the production DB.
 ## Automatic installation and diagnostics
 
 ```bash
-bash /home/user/Mice/tools/mice-trainer/install.sh
-/home/user/.venvs/mice-trainer/bin/python /home/user/Mice/tools/mice-trainer/trainer.py doctor --require-cuda
+bash /home/user/Mice-Trainer/tools/mice-trainer/install.sh
+/home/user/.venvs/mice-trainer/bin/python /home/user/Mice-Trainer/tools/mice-trainer/trainer.py doctor --require-cuda
 ```
 
 Replace `/home/user/Mice` with your absolute checkout path. Requires Linux/WSL2,
@@ -242,7 +242,7 @@ not necessarily row counts. There is no automatic search for a favorable seed.
 Example full epoch-based training (positive max-steps overrides epochs):
 
 ```bash
-/home/user/.venvs/mice-trainer/bin/python /home/user/Mice/tools/mice-trainer/trainer.py train \
+/home/user/.venvs/mice-trainer/bin/python /home/user/Mice-Trainer/tools/mice-trainer/trainer.py train \
   --engine setfit --category pack-ru2-pricing --device auto \
   --batch-size 8 --epochs 2 --max-steps -1 --seed 42 \
   --dataset /home/user/mice-trainer-data/datasets/B-6000.jsonl \
@@ -263,11 +263,11 @@ training partitions and never adjusts thresholds.
 ## Real end-to-end verification
 
 ```bash
-/home/user/.venvs/mice-trainer/bin/python /home/user/Mice/tools/mice-trainer/smoke_check.py
+/home/user/.venvs/mice-trainer/bin/python /home/user/Mice-Trainer/tools/mice-trainer/smoke_check.py
 /home/user/.venvs/mice-trainer/bin/python -m pytest \
-  /home/user/Mice/tests/test_ml.py /home/user/Mice/tests/test_ml_datasets.py \
-  /home/user/Mice/tests/test_mice_trainer.py /home/user/Mice/tests/test_trainer_import.py -q
-CUDA_VISIBLE_DEVICES='' /home/user/.venvs/mice-trainer/bin/python /home/user/Mice/tools/mice-trainer/trainer.py evaluate \
+  /home/user/Mice-Trainer/tests/test_ml.py /home/user/Mice-Trainer/tests/test_ml_datasets.py \
+  /home/user/Mice-Trainer/tests/test_mice_trainer.py /home/user/Mice-Trainer/tests/test_trainer_import.py -q
+CUDA_VISIBLE_DEVICES='' /home/user/.venvs/mice-trainer/bin/python /home/user/Mice-Trainer/tools/mice-trainer/trainer.py evaluate \
   --model /home/user/mice-trainer-data/output/B6000-setfit-pricing \
   --dataset /home/user/mice-trainer-data/datasets/B-1000.jsonl \
   --output /home/user/mice-trainer-data/output/B6000-setfit-pricing/B1000.json
