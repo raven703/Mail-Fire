@@ -1,0 +1,39 @@
+name: Code checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source:
+    name: Source and isolated unit checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout source only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+
+      - name: Check Python, Bash, JavaScript and JSON syntax
+        run: |
+          python3 scripts/check_source.py
+
+      - name: Run isolated deployment logic unit tests
+        # These tests use mock Docker calls and temporary files, not real services.
+        run: |
+          python3 -m unittest discover -s tests -p test_simple_offline_update.py
+          python3 -m unittest discover -s tests -p test_deployment_serial_start.py
