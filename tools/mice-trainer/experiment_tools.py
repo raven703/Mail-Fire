@@ -42,6 +42,8 @@ def write_predictions(folder, split, rows, targets, scores, threshold):
 def validate_locked(rows, category):
     assignment = {}
     for row in rows:
+        if row.get("annotation_status", "reviewed") != "reviewed":
+            raise ValueError("Experiments require reviewed annotations")
         split = row.get("split")
         if split not in ("train", "validation", "test"):
             raise ValueError("Experiments require a locked train/validation/test dataset")

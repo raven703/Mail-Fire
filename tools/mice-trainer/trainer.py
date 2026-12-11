@@ -84,6 +84,9 @@ def read_rows(path):
         ids.add(ident)
         hashes.add(key)
         result = dict(id=ident, group_id=group, labels=sorted(labels), text=value)
+        for field in ("subject", "body", "sources", "annotation_status"):
+            if field in row:
+                result[field] = row[field]
         if "split" in row:
             if row["split"] not in ("train", "validation", "test"):
                 raise ValueError(f"Line {line_no}: invalid split")
@@ -95,6 +98,8 @@ def read_rows(path):
 
 
 def prepare(rows, categories=None, seed=42):
+    if any(r.get("annotation_status", "reviewed") != "reviewed" for r in rows):
+        raise ValueError("Pending preliminary annotations cannot be used for training or splitting")
     categories = categories or sorted({c for r in rows for c in r["labels"]})
     if not categories:
         raise ValueError("No categories selected")

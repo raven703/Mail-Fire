@@ -34,6 +34,76 @@ These configurations are research artifacts, not a native import package.
 
 # MICE Trainer (experimental)
 
+## Реальные EML: предварительная разметка и внешний анализ без обучения
+
+Исходные файлы разместить в `/home/user/mice-trainer-data/eml-review/`:
+`positive/` (подтверждённые положительные), `hard_negative/` (предположительно
+сложные отрицательные), `negative/` (предположительно обычные), `unknown/`
+(неразмеченные). Подкаталоги допустимы, расширения `.eml` и `.EML` поддержаны.
+Не использовать символические ссылки. Оригиналы только читаются.
+
+Из корня `/home/user/Mice-Trainer`, используя существующее Python-окружение
+Trainer с лёгкими зависимостями (numpy/scikit-learn/PyYAML):
+
+```bash
+cd /home/user/Mice-Trainer
+umask 077
+python tools/mice-trainer/trainer.py dataset import --format eml --review-folders \
+  --input /home/user/mice-trainer-data/eml-review \
+  --output /home/user/mice-trainer-data/eml-review/prepared/import-v1.jsonl
+python tools/mice-trainer/trainer.py dataset inspect \
+  --input /home/user/mice-trainer-data/eml-review/prepared/import-v1.jsonl
+```
+
+Локальный JSONL содержит тему, декодированный plain/HTML-текст (без вложений),
+стабильный ID по нормализованному тексту, группу переписки и `sources`:
+абсолютный путь, SHA-256 исходного EML, исходную предварительную метку каталога.
+Одинаковые тексты объединяются, но **все источники и их предварительные метки
+сохраняются**. Изменение текста меняет ID; ID не является хешем самого EML.
+Заголовки From/To и Message-ID не экспортируются как поля; адреса в теле могут оставаться.
+Даже `positive` не превращается автоматически в категорию: у всех записей
+`annotation_status: pending`, `labels: []` — здесь это ещё не отрицательная разметка.
+Обучение, разделение и эксперименты с pending-записями блокируются.
+
+Перед экспортом создать **вне Git** файл
+`/home/user/mice-trainer-data/eml-review/analysis/redactions.json` — JSON-массив
+чувствительных строк: ФИО, названий организаций, адресов, проектов, реквизитов и т. п.
+Пример структуры: `["Имя Фамилия", "Название организации"]`.
+Пустой массив допустим, но не заменяет проверку содержания.
+
+```bash
+python tools/mice-trainer/trainer.py dataset export --format jsonl --anonymize \
+  --input /home/user/mice-trainer-data/eml-review/prepared/import-v1.jsonl \
+  --redactions /home/user/mice-trainer-data/eml-review/analysis/redactions.json \
+  --output /home/user/mice-trainer-data/eml-review/analysis/analysis-v1.jsonl
+```
+
+Внешний JSONL содержит только `id`, очищенные `subject`/`body`,
+`preliminary_labels` и `annotation_status`. Локальные пути, хеши EML и group_id
+исключаются. Удаляются заданные строки (без учёта регистра), типовые email,
+HTTP(S)-ссылки и длинные номера. **Это кандидат для ручной проверки, а не гарантия
+анонимности**: ФИО, подписи, короткие номера, нестандартные контакты и коммерческие
+секреты могут остаться. Перед внешней передачей проверить весь файл и дополнить
+список очистки; не отправлять локальный `import-v1.jsonl` или redactions.json.
+Сам Trainer ничего никуда не отправляет, модели и LLM не подключает.
+
+После анализа человек проверяет уточнённые метки и сохраняет локальный JSONL:
+`{"id":"ID_ИЗ_ЭКСПОРТА","labels":["CATEGORY_ID"]}` — один объект на строку.
+`labels: []` означает **явно подтверждённый** отрицательный пример; пропущенный ID
+остаётся pending. Категории задаёт пользователь, не программа.
+
+```bash
+python tools/mice-trainer/trainer.py dataset apply-labels \
+  --input /home/user/mice-trainer-data/eml-review/prepared/import-v1.jsonl \
+  --annotations /home/user/mice-trainer-data/eml-review/analysis/reviewed-labels-v1.jsonl \
+  --output /home/user/mice-trainer-data/eml-review/prepared/reviewed-v1.jsonl
+```
+
+Применение проверяет уникальность и существование ID, сохраняет источники,
+предварительные метки и исходный текст. Оно не запускает обучение и не изменяет EML.
+Все выходные файлы должны быть новыми: для повторного прохода использовать `v2`.
+Каталоги, реальные письма, аннотации и результаты не добавлять в Git.
+
 ## Training jobs and deployment packages
 
 Infrastructure-only verification does **not** require training, GPU checks,

@@ -2,6 +2,7 @@
 import csv
 import hashlib
 import json
+import re
 from collections import Counter
 from email import policy
 from email.parser import BytesParser
@@ -11,6 +12,8 @@ from pathlib import Path
 from app.ml import group_hash
 
 MAX_EML_BYTES = 20 * 1024 * 1024
+PRELIMINARY_LABELS = ("positive", "hard_negative", "negative", "unknown")
+REVIEW_FIELDS = ("subject", "body", "sources", "annotation_status")
 
 
 def digest(path):
@@ -47,7 +50,8 @@ class PlainHTML(HTMLParser):
 def eml_row(path, root, labels):
     if path.stat().st_size > MAX_EML_BYTES:
         raise ValueError(f"EML exceeds size limit: {path.name}")
-    msg = BytesParser(policy=policy.default).parsebytes(path.read_bytes())
+    raw = path.read_bytes()
+    msg = BytesParser(policy=policy.default).parsebytes(raw)
     part = msg.get_body(preferencelist=("plain", "html"))
     body = part.get_content() if part is not None else ""
     if not isinstance(body, str):
@@ -63,7 +67,13 @@ def eml_row(path, root, labels):
     references = str(msg.get("References", "")).split()
     thread = references[0] if references else str(msg.get("In-Reply-To", "") or msg.get("Message-ID", "")).strip()
     group = hashlib.sha256(thread.encode()).hexdigest() if thread else key
-    return {"id": key, "group_id": group, "labels": sorted(set(labels)), "text": text}
+    result = {"id": key, "group_id": group, "labels": sorted(set(labels or [])), "text": text}
+    if labels is None:
+        result.update(subject=str(msg.get("Subject", "")), body=body,
+                      annotation_status="pending", sources=[{
+                          "eml": str(path.resolve()), "sha256": hashlib.sha256(raw).hexdigest(),
+                          "preliminary_label": root.name}])
+    return result
 
 
 class Groups:
@@ -101,6 +111,9 @@ def normalize(row):
     if not all(isinstance(v, str) and v.strip() for v in (ident, group)):
         raise ValueError("Invalid id or group")
     result = {"id": ident, "group_id": group, "labels": sorted(labels), "text": text.strip()}
+    for field in REVIEW_FIELDS:
+        if field in row:
+            result[field] = row[field]
     if row.get("split"):
         if row["split"] not in ("train", "validation", "test"):
             raise ValueError("Invalid split")
@@ -122,6 +135,10 @@ def deduplicate(rows):
             if first["labels"] != row["labels"] or first.get("split") != row.get("split"):
                 raise ValueError("Duplicate content has conflicting labels or split; resolve manually")
             groups.union(first["group_id"], row["group_id"])
+            if first.get("annotation_status") != row.get("annotation_status"):
+                raise ValueError("Duplicate content has conflicting annotation status")
+            if "sources" in row:
+                first.setdefault("sources", []).extend(s for s in row["sources"] if s not in first["sources"])
             duplicates.append({"kept_id": first["id"], "duplicate_id": row["id"]})
         else:
             seen[key] = row
@@ -140,7 +157,7 @@ def deduplicate(rows):
 
 def raw_rows(path, fmt, labels):
     if fmt == "eml":
-        files = sorted(path.rglob("*.eml")) if path.is_dir() else [path]
+        files = sorted(p for p in path.rglob("*") if p.suffix.lower() == ".eml") if path.is_dir() else [path]
         for file in files:
             if file.is_symlink() or not file.is_file():
                 raise ValueError("EML input must be a regular file")
@@ -182,6 +199,16 @@ def describe(rows):
 
 
 def import_dataset(args):
+    if getattr(args, "review_folders", False):
+        if args.format != "eml" or args.label is not None or args.negative:
+            raise ValueError("--review-folders requires EML and no final label arguments")
+        folders = [args.input / name for name in PRELIMINARY_LABELS]
+        if not all(p.is_dir() and not p.is_symlink() for p in folders):
+            raise ValueError("Expected positive, hard_negative, negative and unknown directories")
+        rows, dup = deduplicate(r for folder in folders for r in raw_rows(folder, "eml", None))
+        write_dataset(args.output, rows)
+        print(json.dumps({"rows": len(rows), "duplicates_removed": len(dup), "annotation_status": "pending"}))
+        return
     labels = [] if args.negative else args.label
     if args.format == "eml" and labels is None:
         raise ValueError("EML import requires explicit --label or --negative")
@@ -211,6 +238,8 @@ def grouped_split(rows, category, seed):
     from sklearn.model_selection import StratifiedGroupKFold
 
     rows = sorted(rows, key=lambda row: row["id"])
+    if any(r.get("annotation_status", "reviewed") != "reviewed" for r in rows):
+        raise ValueError("Review pending annotations before splitting")
     if any("split" in row for row in rows):
         raise ValueError("Input already has split assignments; do not silently repartition")
     labels = np.array([int(category in row["labels"]) for row in rows])
@@ -280,6 +309,27 @@ def audit_dataset(args, read_rows):
 
 def export_dataset(args, read_rows):
     rows = read_rows(args.input)
+    if getattr(args, "anonymize", False):
+        if args.format != "jsonl" or not args.redactions:
+            raise ValueError("Anonymized export requires JSONL and --redactions JSON string list")
+        replacements = json.loads(args.redactions.read_text(encoding="utf-8"))
+        if not isinstance(replacements, list) or not all(isinstance(s, str) and s.strip() for s in replacements):
+            raise ValueError("Redactions must be a JSON list of nonempty sensitive strings")
+
+        def redact(text):
+            for value in sorted(replacements, key=len, reverse=True):
+                text = re.sub(re.escape(value), "[REDACTED]", text, flags=re.IGNORECASE)
+            text = re.sub(r"https?://[^\s<>]+", "[URL]", text, flags=re.IGNORECASE)
+            text = re.sub(r"[\w.+-]+@[\w.-]+\.[\w-]+", "[EMAIL]", text)
+            return re.sub(r"(?<!\w)\+?\d[\d ()-]{7,}\d(?!\w)", "[NUMBER]", text)
+
+        rows = [{"id": r["id"], "subject": redact(r.get("subject", "")),
+                 "body": redact(r.get("body", r["text"])),
+                 "preliminary_labels": sorted({s["preliminary_label"] for s in r.get("sources", [])}),
+                 "annotation_status": r.get("annotation_status", "pending")} for r in rows]
+        write_dataset(args.output, rows)
+        print(json.dumps({"rows": len(rows), "manual_privacy_review_required": True}))
+        return
     if args.format == "jsonl":
         write_dataset(args.output, rows)
     else:
@@ -287,8 +337,32 @@ def export_dataset(args, read_rows):
             writer = csv.DictWriter(f, fieldnames=["id", "group_id", "labels", "text", "split"])
             writer.writeheader()
             for row in rows:
-                writer.writerow({**row, "labels": json.dumps(row["labels"], ensure_ascii=False)})
+                writer.writerow({**{k: row[k] for k in writer.fieldnames if k in row},
+                                 "labels": json.dumps(row["labels"], ensure_ascii=False)})
     print(json.dumps({"rows": len(rows), "sha256": digest(args.output)}))
+
+
+def apply_labels(args, read_rows):
+    """Apply explicitly reviewed annotations, never infer labels from folders."""
+    rows = read_rows(args.input)
+    updates = {}
+    for line in args.annotations.read_text(encoding="utf-8-sig").splitlines():
+        if not line.strip():
+            continue
+        item = json.loads(line)
+        if (not isinstance(item, dict) or set(item) != {"id", "labels"}
+                or not isinstance(item["id"], str) or item["id"] in updates):
+            raise ValueError("Expected unique annotation objects with id and labels only")
+        normalize({"id": item["id"], "text": "validation", "labels": item["labels"]})
+        updates[item["id"]] = item["labels"]
+    if not updates or updates.keys() - {r["id"] for r in rows}:
+        raise ValueError("Empty annotations or unknown IDs")
+    for row in rows:
+        if row["id"] in updates:
+            row.update(labels=sorted(updates[row["id"]]), annotation_status="reviewed")
+    write_dataset(args.output, rows)
+    print(json.dumps({"rows": len(rows), "updated": len(updates),
+                      "pending": sum(r.get("annotation_status") == "pending" for r in rows)}))
 
 
 def register_dataset_commands(sub, read_rows):
@@ -298,6 +372,7 @@ def register_dataset_commands(sub, read_rows):
     p.add_argument("--input", type=Path, required=True)
     p.add_argument("--format", choices=("eml", "csv", "jsonl"), required=True)
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--review-folders", action="store_true", help="Import four preliminary EML folders without final labels")
     label = p.add_mutually_exclusive_group()
     label.add_argument("--label", action="append")
     label.add_argument("--negative", action="store_true")
@@ -306,6 +381,11 @@ def register_dataset_commands(sub, read_rows):
     p.add_argument("--inputs", type=Path, nargs="+", required=True)
     p.add_argument("--output", type=Path, required=True)
     p.set_defaults(func=merge_dataset)
+    p = commands.add_parser("apply-labels", help="Apply explicitly reviewed JSONL labels by ID")
+    p.add_argument("--input", type=Path, required=True)
+    p.add_argument("--annotations", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    p.set_defaults(func=lambda args: apply_labels(args, read_rows))
     for name, func in (("inspect", inspect_dataset), ("split", split_dataset),
                        ("audit", audit_dataset), ("export", export_dataset)):
         p = commands.add_parser(name)
@@ -319,4 +399,6 @@ def register_dataset_commands(sub, read_rows):
             p.add_argument("--grouped-output", type=Path, help="Explicitly merge lexical candidate groups before split")
         elif name == "export":
             p.add_argument("--format", choices=("csv", "jsonl"), required=True)
+            p.add_argument("--anonymize", action="store_true")
+            p.add_argument("--redactions", type=Path, help="Local JSON list of names, organizations and other sensitive strings")
         p.set_defaults(func=lambda args, f=func: f(args, read_rows))
