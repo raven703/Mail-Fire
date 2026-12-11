@@ -206,15 +206,8 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
                 path, labels=["negative", "positive"], device=device, local_files_only=True
             )
             data = Dataset.from_dict({"text": x_train, "label": list(map(int, y_train))})
-            if training_options is not None:
-                from app.ml_training_options import fit_rubert
-
-                model, advanced_metrics = fit_rubert(model, tokenizer, splits, Path(tmp), training_options,
-                    device=device, seed=seed, batch_size=batch_size, epochs=epochs, max_steps=max_steps,
-                    show_progress=show_progress)
-            else:
-                args = TrainingArguments(
-                    seed=seed,
+            args = TrainingArguments(
+                seed=seed,
                 batch_size=batch_size,
                 num_epochs=epochs if epochs is not None else 1,
                 max_steps=max_steps if max_steps is not None else 120,
@@ -275,19 +268,26 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
                         "labels": torch.tensor(int(self.labels[index]), dtype=torch.long),
                     }
 
-            args = TrainingArguments(
-                seed=seed,
-                data_seed=seed,
-                output_dir=str(Path(tmp) / "output"),
-                num_train_epochs=epochs if epochs is not None else 2,
-                max_steps=max_steps if max_steps is not None else 150,
-                per_device_train_batch_size=batch_size,
-                save_strategy="no",
-                eval_strategy="no",
-                report_to="none",
-                use_cpu=device == "cpu",
-                disable_tqdm=not show_progress,
-            )
+            if training_options is not None:
+                from app.ml_training_options import fit_rubert
+
+                model, advanced_metrics = fit_rubert(model, tokenizer, splits, Path(tmp), training_options,
+                    device=device, seed=seed, batch_size=batch_size, epochs=epochs, max_steps=max_steps,
+                    show_progress=show_progress)
+            else:
+                args = TrainingArguments(
+                    seed=seed,
+                    data_seed=seed,
+                    output_dir=str(Path(tmp) / "output"),
+                    num_train_epochs=epochs if epochs is not None else 2,
+                    max_steps=max_steps if max_steps is not None else 150,
+                    per_device_train_batch_size=batch_size,
+                    save_strategy="no",
+                    eval_strategy="no",
+                    report_to="none",
+                    use_cpu=device == "cpu",
+                    disable_tqdm=not show_progress,
+                )
                 Trainer(model=model, args=args, train_dataset=BinaryData(x_train, y_train)).train()
             model.save_pretrained(str(output), safe_serialization=True)
             tokenizer.save_pretrained(str(output))

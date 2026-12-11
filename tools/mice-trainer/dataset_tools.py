@@ -239,6 +239,7 @@ def split_dataset(args, read_rows):
 
 
 def audit_dataset(args, read_rows):
+    import numpy as np
     from sklearn.feature_extraction.text import TfidfVectorizer
 
     if not 0 < args.threshold <= 1:
@@ -247,7 +248,7 @@ def audit_dataset(args, read_rows):
     if len(rows) > 10000:
         raise ValueError("Audit limit is 10000 rows; do not silently sample")
     matrix = TfidfVectorizer(analyzer="char", ngram_range=(3, 5), max_features=100000,
-                             dtype="float32").fit_transform([r["text"] for r in rows])
+                             dtype=np.float32).fit_transform([r["text"] for r in rows])
     groups = Groups()
     pairs = []
     pair_count = 0

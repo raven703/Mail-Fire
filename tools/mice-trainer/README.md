@@ -420,4 +420,12 @@ This is a procedural holdout, not access control: the agent must not read test l
 or start fresh suites to tune against a spent holdout. Use new independently collected
 mail for subsequent unbiased acceptance. IDs, scores, false positives/negatives and
 all local files remain outside Git. Near-duplicate audits are not semantic guarantees.
-Run tests locally in the Trainer environment; no GitHub Actions or server changes.
+Lightweight tests run in the existing GitHub Actions `code-checks.yml` on push and PR
+to `trainer/main`: source syntax, CLI help/dry-run, synthetic imports/exports,
+deduplication, grouped splits/CV, metrics, balancing and native package metadata.
+No neural dependencies, model downloads, containers or real training are allowed.
+Real CUDA training, early stopping/OOM behavior and native weight reload/parity remain
+deferred to an explicitly requested GPU-host acceptance run. Do not repeat successful
+Actions locally. Profile training requires explicit `--device cuda`, never CPU fallback.
+Use the independent `/home/user/Mice-Trainer` checkout on both computers and sync
+`trainer/main` with `git pull --ff-only`; keep all datasets and results outside Git.

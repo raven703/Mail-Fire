@@ -149,6 +149,8 @@ def binary_metrics(labels, scores, threshold):
     """Metrics at the frozen threshold, including ranking quality and raw counts."""
     labels = np.asarray(labels, dtype=int)
     scores = np.asarray(scores, dtype=float)
+    if not math.isfinite(threshold) or not 0 <= threshold <= 1:
+        raise ValueError("Invalid classifier threshold")
     if labels.shape != scores.shape or set(labels.tolist()) != {0, 1}:
         raise ValueError("Evaluation requires both classes and one score per row")
     if not np.isfinite(scores).all() or np.any((scores < 0) | (scores > 1)):

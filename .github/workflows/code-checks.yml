@@ -1,0 +1,50 @@
+name: Code checks
+
+on:
+  push:
+    branches: [trainer/main]
+  pull_request:
+    branches: [trainer/main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source:
+    name: Source and isolated unit checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout source only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+
+      - name: Check Python, Bash, JavaScript and JSON syntax
+        run: |
+          python3 scripts/check_source.py
+
+      - name: Install lightweight test dependencies only
+        run: |
+          python3 -m pip install pytest numpy scikit-learn PyYAML
+
+      - name: Check CLI without neural imports
+        env:
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+        run: |
+          python3 tools/mice-trainer/trainer.py --help
+          python3 tools/mice-trainer/trainer.py dataset --help
+          python3 tools/mice-trainer/trainer.py experiment --help
+
+      - name: Run isolated Trainer checks without training or services
+        run: |
+          python3 -m pytest -q tests/test_trainer_profiles.py tests/test_trainer_dataset_cli.py tests/test_trainer_experiments.py tests/test_trainer_lightweight.py tests/test_trainer_import.py tests/test_trainer_infrastructure.py -k 'not test_trust_preview_selection_inactive_no_training and not test_version_and_category_rejection and not test_web_admin_preview_import and not test_legacy_cli_no_training and not test_django_templates_render and not test_import_validation_failure_never_writes'

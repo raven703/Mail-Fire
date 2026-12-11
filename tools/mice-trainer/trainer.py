@@ -85,6 +85,8 @@ def read_rows(path):
         hashes.add(key)
         result = dict(id=ident, group_id=group, labels=sorted(labels), text=value)
         if "split" in row:
+            if row["split"] not in ("train", "validation", "test"):
+                raise ValueError(f"Line {line_no}: invalid split")
             result["split"] = row["split"]
         rows.append(result)
     if not rows:
@@ -153,6 +155,8 @@ def training(args):
         args.batch_size = 8
     if not 0 <= args.min_f1 <= 1:
         raise ValueError("min_f1 must be between 0 and 1")
+    if opts is not None and args.device != "cuda":
+        raise ValueError("Profile training requires explicit --device cuda; no automatic CPU fallback")
     rows = read_rows(args.dataset)
     categories = args.categories or ([args.category] if args.category else sorted({c for r in rows for c in r["labels"]}))
     if args.category and args.categories:
