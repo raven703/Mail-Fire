@@ -78,6 +78,11 @@
         if (event.target !== dialog) return;
         event.preventDefault();
         event.stopPropagation();
+        // Some native pickers also request cancellation of the containing
+        // dialog itself. Escape in a trial selector must only cancel selection.
+        if (dialog.hasAttribute('data-category-save-editor') &&
+            dialog.contains(document.activeElement) &&
+            document.activeElement.matches('[data-trial-picker]')) return;
         close();
       });
       dialog.querySelectorAll('[data-dialog-close]').forEach(button => {
