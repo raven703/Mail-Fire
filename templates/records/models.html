@@ -59,6 +59,7 @@
   </section>
   {% else %}
   <section><h2>История версий</h2>
+    <p class="muted">Публикация добавляет модель в автоматический выбор, не отключая другие. Деактивация исключает модель из автоматического выбора; правила с явно выбранной моделью продолжают её использовать.</p>
     <p>ML-анализ (конфигурация): <strong>{{ ml_status.status_label }}</strong>{% if not ml_status.inference_enabled %} · отключён в конфигурации развёртывания{% endif %}</p>
     <p class="muted">Статус не подтверждает успешную загрузку моделей или доступность воркера.</p>
     <p class="muted">Публикация модели не включает ML-анализ автоматически. Статус отражает конфигурацию, а не проверку выполнения.</p>
@@ -71,7 +72,7 @@
       {% if admin and perms.identity.view_originals %}<a class="action-button" hx-boost="false" href="?tab=training&amp;new=1&amp;mode=finetune&amp;parent={{ row.pk|urlencode }}">Дообучить</a>{% endif %}
       {% if admin %}<div class="actions">
         <a class="action-button" href="?tab=models&amp;rename={{ row.pk|urlencode }}">Переименовать</a>
-        {% if row.eligible and not row.active %}<form method="post" hx-confirm="Опубликовать эту версию вместо текущей?">{% csrf_token %}<input type="hidden" name="model_id" value="{{ row.pk }}"><button name="action" value="publish">Опубликовать / откатить</button></form>{% endif %}
+        {% if row.eligible and not row.active %}<form method="post">{% csrf_token %}<input type="hidden" name="model_id" value="{{ row.pk }}"><button name="action" value="publish">Опубликовать</button></form>{% endif %}
         {% if row.active %}<form method="post">{% csrf_token %}<input type="hidden" name="model_id" value="{{ row.pk }}"><button name="action" value="deactivate">Деактивировать</button></form>
         {% else %}<form method="post" hx-confirm="Удалить неактивную модель?">{% csrf_token %}<input type="hidden" name="model_id" value="{{ row.pk }}"><button name="action" value="delete">Удалить</button></form>{% endif %}
       </div>{% endif %}
