@@ -3,6 +3,8 @@ import csv
 import hashlib
 import json
 import re
+import sys
+import gc
 from collections import Counter
 from pathlib import Path
 
@@ -10,7 +12,7 @@ from app.ml import group_hash
 
 MAX_EML_BYTES = 20 * 1024 * 1024
 PRELIMINARY_LABELS = ("positive", "hard_negative", "negative", "unknown")
-REVIEW_FIELDS = ("subject", "body", "sources", "annotation_status")
+REVIEW_FIELDS = ("subject", "body", "sources", "annotation_status", "parse_status")
 
 
 def digest(path):
@@ -92,7 +94,7 @@ def deduplicate(rows):
             if first["labels"] != row["labels"] or first.get("split") != row.get("split"):
                 raise ValueError("Duplicate content has conflicting labels or split; resolve manually")
             groups.union(first["group_id"], row["group_id"])
-            if first.get("annotation_status") != row.get("annotation_status"):
+            if first.get("annotation_status", "parse_status") != row.get("annotation_status", "parse_status"):
                 raise ValueError("Duplicate content has conflicting annotation status")
             if "sources" in row:
                 first.setdefault("sources", []).extend(s for s in row["sources"] if s not in first["sources"])
@@ -173,20 +175,45 @@ def import_dataset(args):
                 raise ValueError("Expected positive, hard_negative, negative and unknown directories")
         else:
             folders = [args.input]
+        summary = {}
         if args.format in ("eml", "msg", "auto"):
             if not review and labels is None:
                 raise ValueError("Mail import requires explicit --label or --negative")
+            files = [(folder, file) for folder in folders for file in
+                     (sorted(p for p in folder.rglob("*") if p.suffix.lower() in (".eml", ".msg"))
+                      if folder.is_dir() else [folder])]
+            registry = getattr(args, "error_registry", None) or args.output.with_suffix(".errors.jsonl")
+            counts = Counter()
+            input_formats = Counter(file.suffix.lower()[1:] for _, file in files)
+            preliminary = Counter(folder.name for folder, _ in files)
             def imported():
-                for folder in folders:
-                    files = sorted(p for p in folder.rglob("*") if p.suffix.lower() in (".eml", ".msg")) if folder.is_dir() else [folder]
-                    for file in files:
-                        yield from reader.read(file, folder.name, None if review else labels)
+                with registry.open("x", encoding="utf-8") as errors:
+                    for index, (folder, file) in enumerate(files, 1):
+                        batch = reader.read(file, folder.name, None if review else labels)
+                        counts[reader.status] += 1
+                        if reader.issues:
+                            errors.write(json.dumps({"file": str(file.resolve()), "status": reader.status,
+                                                     "issues": reader.issues}, ensure_ascii=False) + "\n")
+                            errors.flush()
+                        yield from batch
+                        del batch
+                        if index % 100 == 0 or index == len(files):
+                            print(f"Import {index}/{len(files)} ok={counts['ok']} partial={counts['partial']} failed={counts['failed']}", file=sys.stderr, flush=True)
+                            gc.collect()
             rows, dup = deduplicate(imported())
+            summary = {"input_files": dict(input_formats), "input_total": len(files),
+                       "source_status": dict(counts), "balance_ok": sum(counts.values()) == len(files),
+                       "input_preliminary_labels": dict(preliminary), "error_registry": str(registry),
+                       "extracted_texts": sum(reader.stats["formats"].values()),
+                       "record_preliminary_labels": dict(Counter(label for row in rows for label in
+                           {s["preliminary_label"] for s in row.get("sources", [])})),
+                       "record_parse_status": dict(Counter(r.get("parse_status", "ok") for r in rows))}
         else:
             rows, dup = deduplicate(raw_rows(args.input, args.format, labels))
         write_dataset(args.output, rows)
         print(json.dumps({**describe(rows), "duplicates_removed": len(dup),
-                          "dataset_sha256": digest(args.output), **reader.stats}, ensure_ascii=False))
+                          "dataset_sha256": digest(args.output), **reader.stats, **summary,
+                          "jsonl_bytes": args.output.stat().st_size}, ensure_ascii=False))
     except (ValueError, OSError) as exc:
         if not isinstance(exc, MailImportError):
             reader.stats["errors"] += 1
@@ -214,7 +241,7 @@ def grouped_split(rows, category, seed):
     from sklearn.model_selection import StratifiedGroupKFold
 
     rows = sorted(rows, key=lambda row: row["id"])
-    if any(r.get("annotation_status", "reviewed") != "reviewed" for r in rows):
+    if any(r.get("annotation_status", "reviewed") != "reviewed" or r.get("parse_status", "ok") != "ok" for r in rows):
         raise ValueError("Review pending annotations before splitting")
     if any("split" in row for row in rows):
         raise ValueError("Input already has split assignments; do not silently repartition")
@@ -303,6 +330,7 @@ def export_dataset(args, read_rows):
                  "body": redact(r.get("body", r["text"])),
                  "preliminary_labels": sorted({s["preliminary_label"] for s in r.get("sources", [])}),
                  "annotation_status": r.get("annotation_status", "pending"),
+                 "parse_status": r.get("parse_status", "ok"),
                  "message_structure": [{key: s[key] for key in
                      ("format", "depth", "parent_id", "root_id", "location", "text_origin") if key in s}
                      for s in r.get("sources", [])]} for r in rows]
@@ -341,7 +369,7 @@ def apply_labels(args, read_rows):
             row.update(labels=sorted(updates[row["id"]]), annotation_status="reviewed")
     write_dataset(args.output, rows)
     print(json.dumps({"rows": len(rows), "updated": len(updates),
-                      "pending": sum(r.get("annotation_status") == "pending" for r in rows)}))
+                      "pending": sum(r.get("annotation_status", "parse_status") == "pending" for r in rows)}))
 
 
 def register_dataset_commands(sub, read_rows):
@@ -352,6 +380,7 @@ def register_dataset_commands(sub, read_rows):
     p.add_argument("--format", choices=("auto", "eml", "msg", "csv", "jsonl"), default="auto")
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--review-folders", action="store_true", help="Import four preliminary EML/MSG folders without final labels")
+    p.add_argument("--error-registry", type=Path, help="Local issue JSONL; default beside output")
     p.add_argument("--max-depth", type=int, default=5)
     p.add_argument("--max-messages", type=int, default=100, help="Messages per source, including root")
     p.add_argument("--max-file-bytes", type=int, default=MAX_EML_BYTES)

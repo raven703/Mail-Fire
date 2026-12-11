@@ -130,9 +130,9 @@ def test_limits_are_errors(tmp_path, limits):
     path = tmp_path / "limit.eml"
     path.write_bytes(eml("root", eml("middle", eml("leaf"))))
     reader = MailReader(**limits)
-    with pytest.raises(MailImportError, match="limit"):
-        reader.read(path, "unknown", None)
-    assert reader.stats["errors"] == 1
+    reader.read(path, "unknown", None)
+    assert reader.status in ("partial", "failed")
+    assert reader.issues
 
 
 def test_invalid_mail_and_no_partial_output(tmp_path, monkeypatch, capsys):
@@ -146,10 +146,11 @@ def test_invalid_mail_and_no_partial_output(tmp_path, monkeypatch, capsys):
         source = tmp_path / ("invalid." + fmt)
         source.write_bytes(b"not a mail")
         output = tmp_path / "output.jsonl"
-        with pytest.raises(MailImportError):
+        with pytest.raises(ValueError, match="Empty dataset"):
             tools.import_dataset(SimpleNamespace(input=source, output=output, format="auto",
                                                  label=[], negative=False))
         assert not output.exists()
+        output.with_suffix(".errors.jsonl").unlink()
     assert '"errors": 1' in capsys.readouterr().out
 
 
@@ -189,3 +190,30 @@ def test_shared_nested_mail_unifies_roots(tmp_path, monkeypatch):
     rows[-1]["split"] = "test"
     with pytest.raises(ValueError):
         deduplicate(rows)
+
+
+def test_resilient_import_balance_and_partial_guard(tmp_path, monkeypatch, capsys):
+    import json
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools/mice-trainer"))
+    from dataset_tools import import_dataset
+    (tmp_path / "good.eml").write_bytes(eml("good"))
+    (tmp_path / "bad.msg").write_bytes(b"not MSG")
+    (tmp_path / "partial.eml").write_bytes(
+        b'Subject: damaged\r\nContent-Type: multipart/mixed; boundary="x"\r\n\r\n'
+        b'--x\r\nContent-Type: text/plain\r\n\r\nAvailable body\r\n')
+    output = tmp_path / "result.jsonl"
+    import_dataset(SimpleNamespace(input=tmp_path, output=output, format="auto", label=None,
+                                   negative=True))
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["source_status"] == {"failed": 1, "ok": 1, "partial": 1}
+    assert summary["balance_ok"] and summary["input_total"] == 3
+    rows = [json.loads(line) for line in output.read_text().splitlines()]
+    partial = next(r for r in rows if r["parse_status"] == "partial")
+    assert "Available body" in partial["text"] and partial["annotation_status"] == "pending"
+    assert len(output.with_suffix(".errors.jsonl").read_text().splitlines()) == 2
+    import trainer
+    partial["annotation_status"] = "reviewed"
+    with pytest.raises(ValueError, match="Pending"):
+        trainer.prepare([partial])

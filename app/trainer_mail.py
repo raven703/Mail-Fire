@@ -61,6 +61,16 @@ class MailReader:
         self.stats = {"formats": {"eml": 0, "msg": 0}, "nested_messages": 0, "errors": 0}
         self.total = 0
         self.attachment_count = 0
+        self.issues = []
+
+    def issue(self, reason, location="0"):
+        self.issues.append({"location": location, "reason": str(reason)})
+
+    def recover(self, callback, location):
+        try:
+            callback()
+        except Exception as exc:
+            self.issue(f"{type(exc).__name__}: {exc}", location)
 
     def charge(self, size):
         self.extracted += size
@@ -77,6 +87,7 @@ class MailReader:
     def read(self, path, preliminary, labels):
         self.count, self.extracted = 0, 0
         self.attachment_count = 0
+        self.rows, self.issues = [], []
         try:
             if path.is_symlink() or not path.is_file() or any(p.is_symlink() for p in path.parents):
                 raise MailImportError("Mail input must be a regular file without symlink parents")
@@ -84,16 +95,23 @@ class MailReader:
                 raw = stream.read(self.max_file_bytes + 1)
             if len(raw) > self.max_file_bytes:
                 raise MailImportError("Mail file byte limit exceeded")
-            self.rows = []
             self.source = {"file": str(path.resolve()), "sha256": hashlib.sha256(raw).hexdigest(),
                            "preliminary_label": preliminary}
             if path.suffix.lower() == ".eml":
                 self.source["eml"] = str(path.resolve())  # legacy local provenance
             self.parse(raw, path.suffix.lower()[1:], 0, None, "0", labels)
-            return self.rows
         except Exception as exc:
             self.stats["errors"] += 1
-            raise MailImportError(f"{path.name}: {type(exc).__name__}: {exc}") from exc
+            self.issue(f"{type(exc).__name__}: {exc}")
+        self.status = "partial" if self.rows and self.issues else "ok" if self.rows else "failed"
+        for row in self.rows:
+            row["parse_status"] = self.status
+            for source in row["sources"]:
+                source["parse_status"] = self.status
+            if self.status != "ok":
+                row["annotation_status"] = "pending"
+        result, self.rows = self.rows, []
+        return result
 
     def add(self, subject, body, fmt, depth, parent, location, labels, thread=""):
         text = (subject.strip() + "\n" + body.strip()).strip()
@@ -152,7 +170,7 @@ class MailReader:
             if parts > self.max_messages * 20:
                 raise MailImportError("MIME part count limit exceeded")
             if part.defects:
-                raise MailImportError(f"Malformed MIME: {part.defects}")
+                self.issue(f"Malformed MIME: {part.defects}", loc)
             mime = part.get_content_type()
             suffix = Path(part.get_filename() or "").suffix.lower()
             if mime == "message/rfc822":
@@ -166,17 +184,27 @@ class MailReader:
             elif part.is_multipart():
                 stack.extend((p, f"{loc}.{i}") for i, p in reversed(list(enumerate(part.get_payload()))))
             elif not part.get_filename() and part.get_content_disposition() != "attachment" and mime in ("text/plain", "text/html"):
-                value = part.get_content()
+                try:
+                    value = part.get_content()
+                except (LookupError, UnicodeError, ValueError) as exc:
+                    self.issue(f"Text decoding fallback: {type(exc).__name__}", loc)
+                    value = (part.get_payload(decode=True) or b"").decode("utf-8", errors="replace")
                 self.charge(len(value.encode("utf-8")))
                 (plain if mime == "text/plain" else html).append(value)
                 if part.defects:
-                    raise MailImportError(f"Malformed MIME payload: {part.defects}")
+                    self.issue(f"Malformed MIME payload: {part.defects}", loc)
+            elif mime.startswith("multipart/") and not part.is_multipart():
+                payload = part.get_payload(decode=True) or b""
+                if payload:
+                    self.charge(len(payload))
+                    plain.append(payload.decode("utf-8", errors="replace"))
+                    self.issue("Recovered undecodable multipart payload as text", loc)
         refs = str(message.get("References", "")).split()
         thread = refs[0] if refs else str(message.get("In-Reply-To", "") or message.get("Message-ID", ""))
         ident = self.add(str(message.get("Subject", "")), "\n".join(plain) if plain else
                          plain_html("\n".join(html)), "eml", depth, parent, location, labels, thread)
         for raw_child, fmt, loc in children:
-            self.parse(raw_child, fmt, depth + 1, ident, loc, None)
+            self.recover(lambda: self.parse(raw_child, fmt, depth + 1, ident, loc, None), loc)
 
     def msg(self, msg, depth, parent, location, labels):
         self.check_node(depth)
@@ -203,14 +231,16 @@ class MailReader:
 
         for i, att in enumerate(attachments):
             loc = f"{location}.{i}"
-            if att.type == AttachmentType.MSG:
-                self.check_node(depth + 1)
-                self.msg(att.data, depth + 1, ident, loc, None)
-            else:
-                suffix = Path(att.longFilename or att.shortFilename or "").suffix.lower()
-                if suffix in (".eml", ".msg"):
+            def child():
+                if att.type == AttachmentType.MSG:
                     self.check_node(depth + 1)
-                    data = att.data
-                    if not isinstance(data, bytes):
-                        raise MailImportError("Unsupported Outlook message attachment")
-                    self.parse(data, suffix[1:], depth + 1, ident, loc, None)
+                    self.msg(att.data, depth + 1, ident, loc, None)
+                else:
+                    suffix = Path(att.longFilename or att.shortFilename or "").suffix.lower()
+                    if suffix in (".eml", ".msg"):
+                        self.check_node(depth + 1)
+                        data = att.data
+                        if not isinstance(data, bytes):
+                            raise MailImportError("Unsupported Outlook message attachment")
+                        self.parse(data, suffix[1:], depth + 1, ident, loc, None)
+            self.recover(child, loc)
