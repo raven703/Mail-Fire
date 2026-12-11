@@ -4,9 +4,6 @@ import hashlib
 import json
 import re
 from collections import Counter
-from email import policy
-from email.parser import BytesParser
-from html.parser import HTMLParser
 from pathlib import Path
 
 from app.ml import group_hash
@@ -26,54 +23,11 @@ def emit(path, value):
         f.write("\n")
 
 
-class PlainHTML(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.parts = []
-        self.hidden = 0
-
-    def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style"):
-            self.hidden += 1
-        if tag in ("br", "p", "div", "tr", "li"):
-            self.parts.append("\n")
-
-    def handle_endtag(self, tag):
-        if tag in ("script", "style"):
-            self.hidden = max(0, self.hidden - 1)
-
-    def handle_data(self, data):
-        if not self.hidden:
-            self.parts.append(data)
-
-
 def eml_row(path, root, labels):
-    if path.stat().st_size > MAX_EML_BYTES:
-        raise ValueError(f"EML exceeds size limit: {path.name}")
-    raw = path.read_bytes()
-    msg = BytesParser(policy=policy.default).parsebytes(raw)
-    part = msg.get_body(preferencelist=("plain", "html"))
-    body = part.get_content() if part is not None else ""
-    if not isinstance(body, str):
-        raise ValueError(f"Invalid text body: {path.name}")
-    if part is not None and part.get_content_type() == "text/html":
-        parser = PlainHTML()
-        parser.feed(body)
-        body = "".join(parser.parts)
-    text = (str(msg.get("Subject", "")) + "\n" + body).strip()
-    if not text:
-        raise ValueError(f"Empty message text: {path.name}")
-    key = group_hash(text)
-    references = str(msg.get("References", "")).split()
-    thread = references[0] if references else str(msg.get("In-Reply-To", "") or msg.get("Message-ID", "")).strip()
-    group = hashlib.sha256(thread.encode()).hexdigest() if thread else key
-    result = {"id": key, "group_id": group, "labels": sorted(set(labels or [])), "text": text}
-    if labels is None:
-        result.update(subject=str(msg.get("Subject", "")), body=body,
-                      annotation_status="pending", sources=[{
-                          "eml": str(path.resolve()), "sha256": hashlib.sha256(raw).hexdigest(),
-                          "preliminary_label": root.name}])
-    return result
+    # Compatibility wrapper for callers importing a single EML.
+    from app.trainer_mail import MailReader
+
+    return MailReader().read(path, root.name, labels)[0]
 
 
 class Groups:
@@ -130,6 +84,9 @@ def deduplicate(rows):
         if row["id"] in ids and ids[row["id"]] != key:
             raise ValueError("Same id refers to different content")
         ids[row["id"]] = key
+        for source in row.get("sources", []):
+            if source.get("root_id"):
+                groups.union(row["group_id"], source["root_id"])
         if key in seen:
             first = seen[key]
             if first["labels"] != row["labels"] or first.get("split") != row.get("split"):
@@ -156,12 +113,13 @@ def deduplicate(rows):
 
 
 def raw_rows(path, fmt, labels):
-    if fmt == "eml":
-        files = sorted(p for p in path.rglob("*") if p.suffix.lower() == ".eml") if path.is_dir() else [path]
+    if fmt in ("eml", "msg", "auto"):
+        from app.trainer_mail import MailReader
+
+        reader = MailReader()
+        files = sorted(p for p in path.rglob("*") if p.suffix.lower() in (".eml", ".msg")) if path.is_dir() else [path]
         for file in files:
-            if file.is_symlink() or not file.is_file():
-                raise ValueError("EML input must be a regular file")
-            yield eml_row(file, path, labels)
+            yield from reader.read(file, path.name, labels)
     elif fmt == "csv":
         with path.open(encoding="utf-8-sig", newline="") as stream:
             for row in csv.DictReader(stream):
@@ -199,23 +157,41 @@ def describe(rows):
 
 
 def import_dataset(args):
-    if getattr(args, "review_folders", False):
-        if args.format != "eml" or args.label is not None or args.negative:
-            raise ValueError("--review-folders requires EML and no final label arguments")
-        folders = [args.input / name for name in PRELIMINARY_LABELS]
-        if not all(p.is_dir() and not p.is_symlink() for p in folders):
-            raise ValueError("Expected positive, hard_negative, negative and unknown directories")
-        rows, dup = deduplicate(r for folder in folders for r in raw_rows(folder, "eml", None))
+    from app.trainer_mail import MailImportError, MailReader
+
+    reader = MailReader(**{key: getattr(args, key, default) for key, default in (
+        ("max_depth", 5), ("max_messages", 100), ("max_file_bytes", MAX_EML_BYTES),
+        ("max_extracted_bytes", 50 * 1024 * 1024), ("max_total_bytes", 256 * 1024 * 1024))})
+    try:
+        review = getattr(args, "review_folders", False)
+        labels = [] if args.negative else args.label
+        if review:
+            if args.format not in ("eml", "msg", "auto") or args.label is not None or args.negative:
+                raise ValueError("--review-folders requires mail format and no final label arguments")
+            folders = [args.input / name for name in PRELIMINARY_LABELS]
+            if not all(p.is_dir() and not p.is_symlink() for p in folders):
+                raise ValueError("Expected positive, hard_negative, negative and unknown directories")
+        else:
+            folders = [args.input]
+        if args.format in ("eml", "msg", "auto"):
+            if not review and labels is None:
+                raise ValueError("Mail import requires explicit --label or --negative")
+            def imported():
+                for folder in folders:
+                    files = sorted(p for p in folder.rglob("*") if p.suffix.lower() in (".eml", ".msg")) if folder.is_dir() else [folder]
+                    for file in files:
+                        yield from reader.read(file, folder.name, None if review else labels)
+            rows, dup = deduplicate(imported())
+        else:
+            rows, dup = deduplicate(raw_rows(args.input, args.format, labels))
         write_dataset(args.output, rows)
-        print(json.dumps({"rows": len(rows), "duplicates_removed": len(dup), "annotation_status": "pending"}))
-        return
-    labels = [] if args.negative else args.label
-    if args.format == "eml" and labels is None:
-        raise ValueError("EML import requires explicit --label or --negative")
-    rows, dup = deduplicate(raw_rows(args.input, args.format, labels))
-    write_dataset(args.output, rows)
-    print(json.dumps({**describe(rows), "duplicates_removed": len(dup),
-                      "dataset_sha256": digest(args.output)}, ensure_ascii=False))
+        print(json.dumps({**describe(rows), "duplicates_removed": len(dup),
+                          "dataset_sha256": digest(args.output), **reader.stats}, ensure_ascii=False))
+    except (ValueError, OSError) as exc:
+        if not isinstance(exc, MailImportError):
+            reader.stats["errors"] += 1
+        print(json.dumps({**reader.stats, "status": "failed", "error": str(exc)}))
+        raise
 
 
 def merge_dataset(args):
@@ -326,7 +302,10 @@ def export_dataset(args, read_rows):
         rows = [{"id": r["id"], "subject": redact(r.get("subject", "")),
                  "body": redact(r.get("body", r["text"])),
                  "preliminary_labels": sorted({s["preliminary_label"] for s in r.get("sources", [])}),
-                 "annotation_status": r.get("annotation_status", "pending")} for r in rows]
+                 "annotation_status": r.get("annotation_status", "pending"),
+                 "message_structure": [{key: s[key] for key in
+                     ("format", "depth", "parent_id", "root_id", "location", "text_origin") if key in s}
+                     for s in r.get("sources", [])]} for r in rows]
         write_dataset(args.output, rows)
         print(json.dumps({"rows": len(rows), "manual_privacy_review_required": True}))
         return
@@ -370,9 +349,14 @@ def register_dataset_commands(sub, read_rows):
     commands = parser.add_subparsers(dest="dataset_command", required=True)
     p = commands.add_parser("import")
     p.add_argument("--input", type=Path, required=True)
-    p.add_argument("--format", choices=("eml", "csv", "jsonl"), required=True)
+    p.add_argument("--format", choices=("auto", "eml", "msg", "csv", "jsonl"), default="auto")
     p.add_argument("--output", type=Path, required=True)
-    p.add_argument("--review-folders", action="store_true", help="Import four preliminary EML folders without final labels")
+    p.add_argument("--review-folders", action="store_true", help="Import four preliminary EML/MSG folders without final labels")
+    p.add_argument("--max-depth", type=int, default=5)
+    p.add_argument("--max-messages", type=int, default=100, help="Messages per source, including root")
+    p.add_argument("--max-file-bytes", type=int, default=MAX_EML_BYTES)
+    p.add_argument("--max-extracted-bytes", type=int, default=50 * 1024 * 1024)
+    p.add_argument("--max-total-bytes", type=int, default=256 * 1024 * 1024)
     label = p.add_mutually_exclusive_group()
     label.add_argument("--label", action="append")
     label.add_argument("--negative", action="store_true")
