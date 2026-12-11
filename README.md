@@ -1,3 +1,24 @@
+# Самостоятельный MICE Trainer
+
+Основная ветка Trainer — `trainer/main`; промышленную `main` не изменять.
+CLI, профили RuBERT, подготовка датасетов и эксперименты описаны в
+[руководстве Trainer](tools/mice-trainer/README.md). Поддержка SetFit и TF-IDF
+и нативные форматы экспорта MICE сохранены.
+
+Существующий `code-checks.yml` перенесён из `main` и адаптирован для push и PR
+в `trainer/main`: синтаксис, CLI, синтетические датасеты, метрики, балансировка,
+групповые выборки и форматы экспорта. Только лёгкие Python-зависимости;
+без Docker, PyTorch, CUDA, Transformers, скачивания моделей и реального обучения.
+GPU-проверки обучения и загрузку реальных экспортов выполнять отдельно на GPU-ПК
+по прямому заданию. Успешные Actions локально не дублировать.
+
+На обоих компьютерах работать в отдельном checkout Trainer: `git switch trainer/main`,
+затем `git pull --ff-only origin trainer/main`. Перед переключением сохранить свою работу.
+Окружение и базовые модели использовать локально; письма, датасеты, веса, секреты
+и результаты хранить вне Git, например в `~/mice-trainer-data`.
+Команды развёртывания MICE ниже — историческая документация промышленной системы,
+не инструкции для Trainer: не запускать их в checkout Trainer.
+
 # Native detection integration handoff
 
 For the five-model runtime release candidate and second-PC build/import/acceptance

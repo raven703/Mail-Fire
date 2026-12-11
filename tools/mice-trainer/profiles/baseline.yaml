@@ -1,0 +1,7 @@
+epochs: 10
+batch_size: 16
+auto_batch_size: true
+balance: none
+early_stopping_patience: 2
+trainable_layers: all
+target_recall: 0.95

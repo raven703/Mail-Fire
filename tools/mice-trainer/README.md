@@ -154,7 +154,7 @@ particular, scikit-learn pickle compatibility across versions is not guaranteed.
 
 ```bash
 source ~/.venvs/mice-trainer/bin/activate
-cd ~/Mice
+cd /home/user/Mice-Trainer
 python tools/mice-trainer/trainer.py download-base
 python tools/mice-trainer/trainer.py smoke-data --output ~/mice-trainer-data/datasets/smoke.jsonl
 python tools/mice-trainer/trainer.py train --engine tfidf --dataset ~/mice-trainer-data/datasets/smoke.jsonl --output ~/mice-trainer-data/output/smoke-tfidf
@@ -203,8 +203,8 @@ Do not copy model files directly into the production DB.
 ## Automatic installation and diagnostics
 
 ```bash
-bash /home/user/Mice/tools/mice-trainer/install.sh
-/home/user/.venvs/mice-trainer/bin/python /home/user/Mice/tools/mice-trainer/trainer.py doctor --require-cuda
+bash /home/user/Mice-Trainer/tools/mice-trainer/install.sh
+/home/user/.venvs/mice-trainer/bin/python /home/user/Mice-Trainer/tools/mice-trainer/trainer.py doctor --require-cuda
 ```
 
 Replace `/home/user/Mice` with your absolute checkout path. Requires Linux/WSL2,
@@ -242,7 +242,7 @@ not necessarily row counts. There is no automatic search for a favorable seed.
 Example full epoch-based training (positive max-steps overrides epochs):
 
 ```bash
-/home/user/.venvs/mice-trainer/bin/python /home/user/Mice/tools/mice-trainer/trainer.py train \
+/home/user/.venvs/mice-trainer/bin/python /home/user/Mice-Trainer/tools/mice-trainer/trainer.py train \
   --engine setfit --category pack-ru2-pricing --device auto \
   --batch-size 8 --epochs 2 --max-steps -1 --seed 42 \
   --dataset /home/user/mice-trainer-data/datasets/B-6000.jsonl \
@@ -263,11 +263,11 @@ training partitions and never adjusts thresholds.
 ## Real end-to-end verification
 
 ```bash
-/home/user/.venvs/mice-trainer/bin/python /home/user/Mice/tools/mice-trainer/smoke_check.py
+/home/user/.venvs/mice-trainer/bin/python /home/user/Mice-Trainer/tools/mice-trainer/smoke_check.py
 /home/user/.venvs/mice-trainer/bin/python -m pytest \
-  /home/user/Mice/tests/test_ml.py /home/user/Mice/tests/test_ml_datasets.py \
-  /home/user/Mice/tests/test_mice_trainer.py /home/user/Mice/tests/test_trainer_import.py -q
-CUDA_VISIBLE_DEVICES='' /home/user/.venvs/mice-trainer/bin/python /home/user/Mice/tools/mice-trainer/trainer.py evaluate \
+  /home/user/Mice-Trainer/tests/test_ml.py /home/user/Mice-Trainer/tests/test_ml_datasets.py \
+  /home/user/Mice-Trainer/tests/test_mice_trainer.py /home/user/Mice-Trainer/tests/test_trainer_import.py -q
+CUDA_VISIBLE_DEVICES='' /home/user/.venvs/mice-trainer/bin/python /home/user/Mice-Trainer/tools/mice-trainer/trainer.py evaluate \
   --model /home/user/mice-trainer-data/output/B6000-setfit-pricing \
   --dataset /home/user/mice-trainer-data/datasets/B-1000.jsonl \
   --output /home/user/mice-trainer-data/output/B6000-setfit-pricing/B1000.json
@@ -359,3 +359,73 @@ MICE policy. Production integration is a later task.
 ## Research and product assembly
 
 See [PRIORITY-WORKFLOW.md](PRIORITY-WORKFLOW.md). Research stays on the training PC; only approved runtime artifacts move to the assembly PC.
+
+## Opt-in RuBERT training profiles (trainer branch)
+
+Use the existing train command with --profile tools/mice-trainer/profiles/small-dataset.yaml.
+Without a profile the previous behavior is preserved. JSON job files can optionally include
+"profile" (relative to the job file); explicit job epochs/batch_size/max_steps take precedence.
+Profile runs evaluate each epoch, retain the best validation average precision checkpoint,
+stop after patience epochs, support weighted loss or train-only oversampling, freeze BERT
+encoder layers, and choose a validation-only operating threshold at target recall.
+Automatic batch reduction is delegated to Transformers on CUDA; it does not guarantee
+that the requested effective batch size remains unchanged. No runtime format changes.
+Keep outputs outside the checkout. The test corpus is not for tuning.
+
+## Local dataset CLI (trainer branch)
+
+```bash
+python tools/mice-trainer/trainer.py dataset import --format eml --input ~/mail/positive --label CATEGORY --output ~/mice-trainer-data/datasets/positive.jsonl
+python tools/mice-trainer/trainer.py dataset import --format eml --input ~/mail/negative --negative --output ~/mice-trainer-data/datasets/negative.jsonl
+python tools/mice-trainer/trainer.py dataset merge --inputs positive.jsonl negative.jsonl --output merged.jsonl
+python tools/mice-trainer/trainer.py dataset audit --input merged.jsonl --output audit.json --grouped-output grouped.jsonl
+python tools/mice-trainer/trainer.py dataset inspect --input grouped.jsonl
+python tools/mice-trainer/trainer.py dataset split --input grouped.jsonl --category CATEGORY --output locked.jsonl
+```
+All paths must be local and outputs must not exist. EML import uses decoded subject and
+one plain/HTML body, not attachments; thread IDs are grouping hints, not proof of independence.
+Labels must be supplied by a trusted annotator. CSV expects labels as a JSON list unless
+explicit defaults are supplied. Exact duplicates are merged and conflicting labels rejected.
+Audit reports character n-gram similarity candidates, not semantic equivalence; review
+clusters manually before locking the split. Optional grouped-output joins candidate groups
+transitively and refuses to regroup an existing split. The single-category split uses five
+stratified group folds (3 train, 1 validation, 1 test) and fails when groups lack class coverage.
+The output SHA-256 identifies dataset versions. No originals are overwritten; keep all mail
+and derived datasets/reports outside Git. CSV exports contain raw mail text: treat as confidential
+and do not open as an executable spreadsheet with untrusted formula cells.
+
+## Agent-driven experiments and locked final evaluation
+
+```bash
+python tools/mice-trainer/trainer.py experiment run --dataset /path/to/locked.jsonl --category CATEGORY \\
+  --profiles tools/mice-trainer/profiles/baseline.yaml tools/mice-trainer/profiles/small-dataset.yaml \\
+  --device cuda --folds 5 --output /path/to/new-suite
+python tools/mice-trainer/trainer.py experiment compare --suite /path/to/new-suite
+# Select a single profile from development metrics before evaluating test:
+python tools/mice-trainer/trainer.py experiment finalize --suite /path/to/new-suite --profile-index 1
+python tools/mice-trainer/trainer.py experiment runs --root /path/to/suites
+```
+The suite snapshots dataset, resolved profiles and fold assignments with SHA-256 hashes.
+Folds=1 uses the original train/validation split. Folds=3 or 5 perform grouped CV on
+train+validation only; every fold preserves the original test set. Development training
+never scores test, does not create an import package, and is ineligible for deployment.
+Profile comparisons report per-fold and mean validation average precision, recall,
+precision and confusion counts. Select a profile explicitly, not by inspecting test.
+Finalization writes a selection lock before training/scoring, and cannot be repeated
+in the same suite. In CV mode it refits the selected profile on the original train split
+and selects checkpoint and threshold on original validation. The final model is tested
+once, using native CPU scoring with the locked threshold. Only if the predeclared F1
+and recall gates pass on validation and test is the native models.zip written.
+This is a procedural holdout, not access control: the agent must not read test labels
+or start fresh suites to tune against a spent holdout. Use new independently collected
+mail for subsequent unbiased acceptance. IDs, scores, false positives/negatives and
+all local files remain outside Git. Near-duplicate audits are not semantic guarantees.
+Lightweight tests run in the existing GitHub Actions `code-checks.yml` on push and PR
+to `trainer/main`: source syntax, CLI help/dry-run, synthetic imports/exports,
+deduplication, grouped splits/CV, metrics, balancing and native package metadata.
+No neural dependencies, model downloads, containers or real training are allowed.
+Real CUDA training, early stopping/OOM behavior and native weight reload/parity remain
+deferred to an explicitly requested GPU-host acceptance run. Do not repeat successful
+Actions locally. Profile training requires explicit `--device cuda`, never CPU fallback.
+Use the independent `/home/user/Mice-Trainer` checkout on both computers and sync
+`trainer/main` with `git pull --ff-only`; keep all datasets and results outside Git.

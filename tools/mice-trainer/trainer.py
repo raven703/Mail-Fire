@@ -85,6 +85,8 @@ def read_rows(path):
         hashes.add(key)
         result = dict(id=ident, group_id=group, labels=sorted(labels), text=value)
         if "split" in row:
+            if row["split"] not in ("train", "validation", "test"):
+                raise ValueError(f"Line {line_no}: invalid split")
             result["split"] = row["split"]
         rows.append(result)
     if not rows:
@@ -135,8 +137,26 @@ def download(args):
 def training(args):
     from app.trainer_package import versions
 
+    profile_path = getattr(args, "profile", None)
+    development_only = getattr(args, "development_only", False)
+    if development_only and (profile_path is None or args.engine != "rubert"):
+        raise ValueError("Development-only runs require a RuBERT profile")
+    opts = None
+    if profile_path is not None:
+        from app.ml_training_options import read_profile
+
+        if args.engine != "rubert":
+            raise ValueError("Profiles currently support RuBERT only")
+        opts = read_profile(profile_path)
+        args.batch_size = opts["batch_size"] if args.batch_size is None else args.batch_size
+        args.epochs = opts["epochs"] if args.epochs is None else args.epochs
+        args.max_steps = -1 if args.max_steps is None else args.max_steps
+    if args.batch_size is None:
+        args.batch_size = 8
     if not 0 <= args.min_f1 <= 1:
         raise ValueError("min_f1 must be between 0 and 1")
+    if opts is not None and args.device != "cuda":
+        raise ValueError("Profile training requires explicit --device cuda; no automatic CPU fallback")
     rows = read_rows(args.dataset)
     categories = args.categories or ([args.category] if args.category else sorted({c for r in rows for c in r["labels"]}))
     if args.category and args.categories:
@@ -160,15 +180,26 @@ def training(args):
         settings.cache_clear()
         _base_path(args.engine)
     args.output.mkdir(parents=True, exist_ok=False)
+    if opts is not None:
+        dump(args.output / "profile.json", opts)
     dump(args.output / "split.json", [{"id": r["id"], "group_id": r["group_id"], "split": r["split"],
                                        "text_sha256": group_hash(r["text"]), "labels": r["labels"]} for r in rows])
     if args.engine == "tfidf":
         artifact, metrics, eligible = train(rows, min_f1=args.min_f1, seed=args.seed)
         filename = "model.pkl"
     else:
+        extra = {"training_options": opts} if opts is not None else {}
+        if opts is not None:
+            from experiment_tools import write_predictions
+
+            by_hash = {group_hash(row["text"]): row for row in rows}
+            def sink(split, texts, targets, scores, threshold):
+                ordered = [by_hash[group_hash(text)] for text in texts]
+                write_predictions(args.output, split, ordered, targets, scores, threshold)
+            extra.update(evaluate_test=not development_only, prediction_sink=sink)
         artifact, metrics, eligible = train_binary(
             rows, args.engine, args.category, args.min_f1, device=args.device,
-            batch_size=args.batch_size, epochs=args.epochs, max_steps=args.max_steps, show_progress=True, seed=args.seed)
+            batch_size=args.batch_size, epochs=args.epochs, max_steps=args.max_steps, show_progress=True, seed=args.seed, **extra)
         filename = "model.zip"
     meta = {"format": 1, "engine": args.engine, "category_id": args.category,
             "artifact": filename, "artifact_sha256": sha(artifact),
@@ -183,7 +214,7 @@ def training(args):
     (args.output / filename).write_bytes(artifact)
     dump(args.output / "training.json", meta)
     print(json.dumps({"eligible": bool(eligible), "validation": metrics["validation"],
-                      "test": metrics["test"], "output": str(args.output)}, ensure_ascii=False, indent=2))
+                      "test": metrics.get("test"), "output": str(args.output)}, ensure_ascii=False, indent=2))
 
 
 def load_model(folder):
@@ -273,6 +304,11 @@ def main():
         return module["main"](sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    from dataset_tools import register_dataset_commands
+    from experiment_tools import register_experiment_commands
+
+    register_dataset_commands(sub, read_rows)
+    register_experiment_commands(sub, read_rows, training, BASE)
     p = sub.add_parser("run-job")
     p.add_argument("job", type=Path)
     p.add_argument("--dry-run", action="store_true")
@@ -296,7 +332,9 @@ def main():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--base", type=Path, default=BASE)
     p.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
-    p.add_argument("--batch-size", type=int, default=8)
+    p.add_argument("--batch-size", type=int)
+    p.add_argument("--profile", type=Path, help="Local YAML/JSON RuBERT training profile")
+    p.add_argument("--development-only", action="store_true", help="Do not evaluate held-out test or mark export eligible")
     p.add_argument("--epochs", type=int)
     p.add_argument("--max-steps", type=int)
     p.add_argument("--min-f1", type=float, default=0.7)
@@ -347,7 +385,7 @@ def read_job(path):
     job = json.loads(path.read_text(encoding="utf-8"))
     required = {"name", "dataset", "categories", "engines", "device", "epochs",
                 "batch_size", "max_steps", "seed", "min_f1", "output"}
-    if not isinstance(job, dict) or required - job.keys() or job.keys() - required - {"evaluation_dataset", "base"}:
+    if not isinstance(job, dict) or required - job.keys() or job.keys() - required - {"evaluation_dataset", "base", "profile"}:
         raise ValueError("Missing or unknown job fields")
     if not isinstance(job["name"], str) or not job["name"].strip():
         raise ValueError("Job name must be nonempty")
@@ -368,13 +406,19 @@ def read_job(path):
     if (type(job["min_f1"]) not in (int, float) or not math.isfinite(job["min_f1"]) or
             not 0 <= job["min_f1"] <= 1):
         raise ValueError("Invalid min_f1")
-    for key in ("dataset", "evaluation_dataset", "output", "base"):
+    for key in ("dataset", "evaluation_dataset", "output", "base", "profile"):
         if key not in job or job[key] is None:
             continue
         if not isinstance(job[key], str) or not job[key].strip():
             raise ValueError(f"Invalid {key} path")
         value = Path(job[key]).expanduser()
         job[key] = (path.resolve().parent / value).resolve()
+    if job.get("profile") is not None:
+        from app.ml_training_options import read_profile
+
+        if job["engines"] != ["rubert"]:
+            raise ValueError("Profile jobs currently support RuBERT only")
+        read_profile(job["profile"])
     if job.get("base") is None:
         job["base"] = BASE
     if job["output"].exists():
@@ -427,6 +471,7 @@ def run_job(args):
             options = SimpleNamespace(**{k: job[k] for k in
                 ("seed", "base", "device", "batch_size", "epochs", "max_steps", "min_f1")},
                 dataset=prepared, output=folder, engine=item["engine"], category=item["category_id"],
+                profile=job.get("profile"),
                 categories=job["categories"] if item["engine"] == "tfidf" else None)
             with (output / f"model-{index}.log").open("x", encoding="utf-8") as log:
                 with redirect_stdout(log), redirect_stderr(log):
