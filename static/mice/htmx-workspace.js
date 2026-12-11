@@ -205,6 +205,8 @@
     const dialog = event.detail.elt.closest('dialog[data-editor]');
     if (dialog && !event.detail.successful) {
       dialog.dataset.busy = 'false';
+      const saveStatus = dialog.querySelector('[data-category-save-status]');
+      if (saveStatus) saveStatus.textContent = 'Не удалось сохранить. Повторите действие.';
       dialog.querySelectorAll('[data-dialog-close]').forEach(button => button.disabled = false);
     }
   });
