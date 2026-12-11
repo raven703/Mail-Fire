@@ -57,8 +57,27 @@ class OfflineUpdateTests(unittest.TestCase):
                 self.assertEqual(json.loads(cfg.read_text())["services"]["web"]["ports"],
                                  old["services"]["web"]["ports"])
                 self.assertIn("MICE_DB_PASSWORD='local'\n", env.read_text())
-                self.assertIn("MICE_RUNTIME_REVISION=123456789abc\n", env.read_text())
+                self.assertEqual(json.loads(cfg.read_text())["services"]["web"]["image"], self.rows()["runtime"]["tag"])
+                self.assertEqual(env.read_bytes(), Path(".env").read_bytes())
+                self.assertIn("MICE_RUNTIME_REVISION=111111111111\n", env.read_text())
                 self.assertEqual(env.read_text().count("MICE_RUNTIME_REVISION="), 1)
+            finally:
+                os.chdir(str(previous))
+
+    def test_candidate_updates_referenced_revision_without_rewriting_yaml(self):
+        previous = Path.cwd()
+        with tempfile.TemporaryDirectory() as temp:
+            os.chdir(temp)
+            try:
+                source = b"services:\n  web:\n    image: mice-runtime:${MICE_RUNTIME_REVISION}\n"
+                original_env = b"MICE_DB_PASSWORD='local'\nMICE_RUNTIME_REVISION='111111111111' # keep\n"
+                Path("compose.yaml").write_bytes(source)
+                Path(".env").write_bytes(original_env)
+                old = {"services": {"web": {"image": "mice-runtime:111111111111"}}}
+                cfg, env = NS["candidate_files"](old, self.rows(), Path(temp))
+                self.assertEqual(cfg.read_bytes(), source)
+                self.assertEqual(env.read_bytes(), original_env.replace(b"111111111111", b"123456789abc"))
+                self.assertEqual(Path(".env").read_bytes(), original_env)
             finally:
                 os.chdir(str(previous))
 
@@ -124,6 +143,7 @@ class OfflineUpdateTests(unittest.TestCase):
                 Path(".env").write_text("MICE_DB_PASSWORD='local'\n")
                 commands = []
                 started = []
+                identities = {r["tag"]: {r["id"]} for r in rows.values()}
                 def fake_capture(*args):
                     if "ls" in args:
                         return ""
@@ -140,9 +160,10 @@ class OfflineUpdateTests(unittest.TestCase):
                     if "--exit-code-from" in args and fail:
                         raise ValueError("migration failed")
                 with patch.dict(NS, {
-                        "unpack": lambda *args: rows, "capture": fake_capture,
+                        "unpack": lambda *args: (rows, identities), "capture": fake_capture,
                         "resolved": fake_resolved, "run": fake_run,
-                        "verify_image": lambda *args: None,
+                        "verify_image": lambda row, accepted: self.assertEqual(accepted, identities[row["tag"]]),
+                        "inspect": lambda tag: self.assertEqual(tag, rows["runtime"]["tag"]),
                         "database_identity": lambda *args: ("db-id", "target_postgres"),
                         "check_migration_direction": lambda *args: None,
                         "health": lambda base, name: started.append(name)}):
@@ -158,7 +179,9 @@ class OfflineUpdateTests(unittest.TestCase):
                                   if "pg_dump" in " ".join(str(a) for a in cmd))
                 migration_index = next(i for i, cmd in enumerate(commands)
                                        if "--exit-code-from" in cmd)
-                self.assertTrue(stop_indices and max(stop_indices) < dump_index < migration_index)
+                restore_index = next(i for i, cmd in enumerate(commands) if "pg_restore" in cmd)
+                self.assertTrue(stop_indices and max(stop_indices) < dump_index < restore_index < migration_index)
+                self.assertEqual(any("--check" in cmd for cmd in commands), not fail)
                 self.assertTrue(all(cmd[-1] not in ("db", "rabbitmq", "converter")
                                     for cmd in commands if "stop" in cmd))
                 self.assertIn("MICE_DB_PASSWORD='local'\n", Path(".env").read_text())
