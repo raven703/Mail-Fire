@@ -58,6 +58,39 @@ class ModelRenameTests(TestCase):
         self.assertTrue(Audit.objects.filter(action="model_rename", target=self.model.pk,
             actor=self.user.pk, details={"before": "Old model", "after": "Новое название"}).exists())
 
+    def test_publish_is_additive_and_deactivation_is_individual(self):
+        from records.models import Audit, Category, CategoryRule, MLModel
+
+        category = Category.objects.create(pk="CUSTOM_" + "b" * 32,
+                                           name="Independent publication", mode="custom")
+        MLModel.objects.filter(pk=self.model.pk).update(category=category)
+        rule = CategoryRule.objects.create(category=category, kind="ml", title="Explicit model",
+            config={"model_sha256": self.model.artifact_sha256})
+        before = dict(rule.config)
+        second = MLModel.objects.create(name="Second model", engine="rubert", category=category,
+            artifact=b"second synthetic artifact", metrics={}, active=False, eligible=True)
+        rejected = MLModel.objects.create(name="Rejected model", engine="rubert", category=category,
+            artifact=b"rejected synthetic artifact", metrics={}, active=False, eligible=False)
+        response = self.client.get(self.url)
+        self.assertContains(response, ">Опубликовать</button>")
+        self.assertNotContains(response, "Опубликовать эту версию вместо текущей?")
+        self.assertNotContains(response, "Опубликовать / откатить")
+        response = self.client.post(self.url, {"action": "publish", "model_id": second.pk})
+        self.assertRedirects(response, self.url)
+        self.assertEqual(set(MLModel.objects.filter(category=category, active=True)
+                             .values_list("pk", flat=True)), {self.model.pk, second.pk})
+        self.assertTrue(Audit.objects.filter(action="model_publish", target=second.pk).exists())
+        response = self.client.post(self.url, {"action": "publish", "model_id": rejected.pk})
+        self.assertEqual(response.status_code, 400)
+        rejected.refresh_from_db()
+        self.assertFalse(rejected.active)
+        response = self.client.post(self.url, {"action": "deactivate", "model_id": self.model.pk})
+        self.assertRedirects(response, self.url)
+        self.assertEqual(list(MLModel.objects.filter(category=category, active=True)
+                              .values_list("pk", flat=True)), [second.pk])
+        rule.refresh_from_db()
+        self.assertEqual(rule.config, before)
+
     def test_invalid_name_and_permissions(self):
         for name in ("", "   ", "a" * 161):
             response = self.client.post(self.url, {"action": "rename_model",
