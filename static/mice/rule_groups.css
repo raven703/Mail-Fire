@@ -172,7 +172,3 @@
 [data-group-editor] .group-stage-column { min-height: 180px; }
 [data-group-editor] .group-rule-card { flex-wrap:nowrap; }
 [data-group-editor] .group-rule-drop { min-height:36px; }
-
-/* Use a native in-page single-selection list, not a popup in a modal. */
-[data-group-editor] .group-trial-message-list { grid-column:1 / -1; min-width:0; }
-[data-group-editor] .group-trial-message-list select { width:100%; min-width:0; height:auto; appearance:auto; background-image:none; padding:6px; }
