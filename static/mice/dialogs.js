@@ -73,6 +73,9 @@
         window.location.assign(dialog.dataset.closeUrl);
       };
       dialog.addEventListener('cancel', event => {
+        // Native file inputs emit a bubbling cancel event when selection is
+        // dismissed. Only cancellation of the dialog itself may close it.
+        if (event.target !== dialog) return;
         event.preventDefault();
         event.stopPropagation();
         close();
