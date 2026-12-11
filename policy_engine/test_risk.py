@@ -415,6 +415,9 @@ class RiskDatabaseTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertContains(response, "data-unsaved-response", status_code=400)
         self.assertFalse(response.context["category_editor_saved"])
+        self.assertEqual(response.context["category_initial_tab"], "rules")
+        self.assertEqual(response.context["form"]["base_risk"].value(), "101")
+        self.assertEqual(response.context["rules_form"].forms[-1]["title"].value(), "Added rule 1")
         self.assertEqual(CategoryRule.objects.filter(category=self.category).count(), 3)
 
     def test_bulk_inheritance_preserves_disabled_and_deleted_rules(self):

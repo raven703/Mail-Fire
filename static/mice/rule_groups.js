@@ -360,7 +360,20 @@
   }
   board.addEventListener('input', updateActions);
   board.addEventListener('change', updateActions);
+  board.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && event.target.closest('.group-trial') &&
+        event.target.matches('input:not([type="file"]), select')) event.preventDefault();
+  });
   function submitGroups(event) {
+    // Implicit Enter submission must neither save the editor from a trial
+    // control nor start analysis without the explicit trial button.
+    if ((event.currentTarget === trialForm && event.submitter?.value !== 'trial') ||
+        (embedded && event.currentTarget === form &&
+         document.activeElement?.closest('.group-trial'))) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     refreshFromForm();
     const isTrial = event.currentTarget === trialForm || event.submitter?.value === 'trial';
     if (Boolean(groupProblem()) || (isTrial && !trialAllowed())) {

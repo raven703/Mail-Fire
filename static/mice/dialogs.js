@@ -64,6 +64,13 @@
       const overflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
       const draft = categoryDraft(dialog);
+      let trialFilePickerOpen = false;
+      dialog.querySelectorAll('input[type="file"][data-trial-picker]').forEach(input => {
+        input.addEventListener('click', () => { trialFilePickerOpen = true; });
+        ['change', 'cancel'].forEach(name => input.addEventListener(name, () => {
+          trialFilePickerOpen = false;
+        }));
+      });
       const close = () => {
         if (dialog.dataset.busy === 'true') return;
         if (draft?.dirty() && !window.confirm('Есть несохранённые изменения. Закрыть редактор без сохранения?')) return;
@@ -78,11 +85,12 @@
         if (event.target !== dialog) return;
         event.preventDefault();
         event.stopPropagation();
-        // Some native pickers also request cancellation of the containing
-        // dialog itself. Escape in a trial selector must only cancel selection.
-        if (dialog.hasAttribute('data-category-save-editor') &&
-            dialog.contains(document.activeElement) &&
-            document.activeElement.matches('[data-trial-picker]')) return;
+        // A picker cancellation must not close the editor. Once the picker
+        // returns, Escape closes normally, even while its input retains focus.
+        if (trialFilePickerOpen) {
+          trialFilePickerOpen = false;
+          return;
+        }
         close();
       });
       dialog.querySelectorAll('[data-dialog-close]').forEach(button => {

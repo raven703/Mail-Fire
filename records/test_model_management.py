@@ -80,6 +80,24 @@ class ModelRenameTests(TestCase):
         self.assertEqual(set(MLModel.objects.filter(category=category, active=True)
                              .values_list("pk", flat=True)), {self.model.pk, second.pk})
         self.assertTrue(Audit.objects.filter(action="model_publish", target=second.pk).exists())
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from pipeline.grouped_detection import local_prediction, ml_models
+
+        buckets = [{"category": {"id": category.pk},
+                    "rules": [{"kind": "ml", "config": {}}]}]
+        models = ml_models(buckets)
+        self.assertEqual({row.id for row in models.values()}, {self.model.pk, second.pk})
+        with patch("pipeline.grouped_detection.enabled", return_value=True), patch(
+            "app.ml_runtime.infer_models", return_value=([
+                {"category": category.pk, "confidence": .91, "threshold": .95},
+                {"category": category.pk, "confidence": .82, "threshold": .70},
+            ], []),
+        ) as infer:
+            prediction = local_prediction(SimpleNamespace(kind="ml", config={}),
+                                          "synthetic", category, models, {})
+        self.assertEqual({row.id for row in infer.call_args.args[0]}, {self.model.pk, second.pk})
+        self.assertEqual(prediction["confidence"], .82)
         response = self.client.post(self.url, {"action": "publish", "model_id": rejected.pk})
         self.assertEqual(response.status_code, 400)
         rejected.refresh_from_db()
