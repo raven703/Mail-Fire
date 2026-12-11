@@ -28,6 +28,9 @@ def eml(subject="root", child=None, fmt="eml", rfc=False):
 
 def msg(subject="root", child=None, fmt="eml", embedded=False, html=False):
     writer = OleWriter()
+    writer.addEntry("__nameid_version1.0", storage=True)
+    for tag in ("00020102", "00030102", "00040102"):
+        writer.addEntry(["__nameid_version1.0", "__substg1.0_" + tag], b"")
 
     def populate(prefix, subject, child, fmt, embedded, nested=False):
         def entry(name, value):
@@ -148,6 +151,25 @@ def test_invalid_mail_and_no_partial_output(tmp_path, monkeypatch, capsys):
                                                  label=[], negative=False))
         assert not output.exists()
     assert '"errors": 1' in capsys.readouterr().out
+
+
+def test_mixed_directory_cli_import(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools/mice-trainer"))
+    from dataset_tools import import_dataset
+    from types import SimpleNamespace
+    import json
+
+    for folder in ("positive", "hard_negative", "negative", "unknown"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / "positive/one.EML").write_bytes(eml("eml-root"))
+    (tmp_path / "unknown/two.mSg").write_bytes(msg("msg-root"))
+    output = tmp_path / "mixed.jsonl"
+    import_dataset(SimpleNamespace(input=tmp_path, output=output, format="auto",
+                                   label=None, negative=False, review_folders=True))
+    rows = [json.loads(line) for line in output.read_text().splitlines()]
+    assert len(rows) == 2
+    assert {r["sources"][0]["format"] for r in rows} == {"eml", "msg"}
+    assert all(r["annotation_status"] == "pending" for r in rows)
 
 
 def test_shared_nested_mail_unifies_roots(tmp_path, monkeypatch):
