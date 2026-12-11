@@ -324,6 +324,7 @@ class GroupedTrialTests(TestCase):
             self.assertContains(response, 'id="category-trial-form" method="post"')
             self.assertContains(response, 'target="_blank" enctype="multipart/form-data" hx-boost="false"')
             self.assertContains(response, 'name="mail" form="category-trial-form"')
+            self.assertContains(response, 'size="5" data-trial-picker name="message" form="category-trial-form"')
             self.assertEqual(response.context["category_initial_tab"], "groups")
             draft = json.loads(response.context["initial_groups_json"])
             self.assertEqual(draft[1]["mode"], "any")
