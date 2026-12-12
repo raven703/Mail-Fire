@@ -51,6 +51,9 @@ def trace_sections(trace):
                                     "end": window.get("end"), "state_label": window["state_label"],
                                     "llm": window["llm"]})
             windows.append(window)
+        step["positive"] = sum(bool(w["positive"]) for w in windows)
+        step["review"] = any(w.get("state") in {"review", "disputed", "incomplete"} for w in windows) or step.get("coverage") == "incomplete"
+        step["context_matches"] = sum(r.get("match_count") or 0 for w in windows for r in w.get("rules", [])) if role == "context" else 0
         step["windows"] = windows
         section["steps"].append(step)
     result = list(sections.values())
