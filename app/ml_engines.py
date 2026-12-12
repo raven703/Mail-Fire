@@ -125,7 +125,13 @@ def _bundle(folder, engine, category):
 
     result = io.BytesIO()
     with zipfile.ZipFile(result, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as z:
-        z.writestr("manifest.json", json.dumps({"engine": engine, "category": category, "format": 1}))
+        manifest = {"engine": engine, "category": category, "format": 1}
+        config_path = Path(folder) / "config.json"
+        if config_path.is_file():
+            processing = json.loads(config_path.read_text()).get("mice_text_processing")
+            if processing is not None:
+                manifest["text_processing"] = processing
+        z.writestr("manifest.json", json.dumps(manifest))
         for item in Path(folder).rglob("*"):
             if item.is_file():
                 z.write(item, arcname="model/" + item.relative_to(folder).as_posix())
@@ -144,6 +150,12 @@ def _scores(engine, model, texts, tokenizer=None):
             return probabilities
         return probabilities[:, 1]
     import torch
+
+    from app.ml_message_windows import model_processing, score_messages
+
+    processing = model_processing(model)
+    if processing is not None:
+        return score_messages(model, tokenizer, texts, processing)
 
     model.eval()
     output = []
@@ -425,6 +437,10 @@ def _load_binary(artifact):
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
     model = AutoModelForSequenceClassification.from_pretrained(path, local_files_only=True)
+    from app.ml_message_windows import model_processing
+
+    if meta.get("text_processing") != model_processing(model):
+        raise ValueError("Artifact text processing metadata mismatch")
     model._mailfire_temporary = temporary
     return (
         meta,
@@ -444,6 +460,14 @@ def _infer_loaded(loaded, text, category, threshold, *, options=None, subject=''
     if meta["category"] != category:
         raise ValueError("Модель относится к другой категории")
     extra = {}
+    if meta["engine"] == "rubert":
+        from app.ml_message_windows import model_processing
+
+        processing = model_processing(model)
+        if processing is not None:
+            if options is not None:
+                raise ValueError("Profile model uses frozen message processing; context overrides are not allowed")
+            extra["text_processing"] = processing
     if options is None:
         score = float(_scores(meta["engine"], model, [text], tokenizer)[0])
     else:
