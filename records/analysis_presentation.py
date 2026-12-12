@@ -12,15 +12,22 @@ def detector_summary(analysis):
 
     def row(category, identifier, title, kind):
         return rows.setdefault((category, identifier or kind), {
+            "category_id": category,
             "category": categories.get(category) or category or "Общие проверки",
             "title": title or identifier or method_label(kind), "method": method_label(kind),
-            "statuses": OrderedDict(), "documents": [],
+            "statuses": OrderedDict(), "documents": [], "scores": [], "thresholds": [],
         })
 
     def record(target, status, document=""):
         target["statuses"][status] = target["statuses"].get(status, 0) + 1
         if document and document not in target["documents"]:
             target["documents"].append(document)
+
+    def scores(target, score, threshold):
+        if type(score) in (int, float):
+            target["scores"].append(score)
+        if type(threshold) in (int, float) and threshold not in target["thresholds"]:
+            target["thresholds"].append(threshold)
 
     traced = set()
     for step in analysis.get("grouped_detection", {}).get("trace", []):
@@ -35,6 +42,7 @@ def detector_summary(analysis):
                     if type(score) in (float, int) and type(threshold) in (float, int)
                     else "Результат не сохранён / недоступен")
                 record(target, status, step.get("document"))
+                scores(target, score, threshold)
                 if step.get("coverage") in {"incomplete", "targeted"}:
                     target["coverage"] = "Покрытие неполное или выборочное"
             if window.get("llm"):
@@ -46,8 +54,10 @@ def detector_summary(analysis):
     for prediction in prediction_display(analysis):
         if (prediction.get("category"), prediction.get("rule_id"), prediction.get("document_id")) in traced:
             continue
-        record(row(prediction.get("category"), prediction.get("rule_id"), prediction["rule_title"],
-                   labels.get(prediction.get("rule_id"), {}).get("kind") or prediction.get("engine")),
+        target = row(prediction.get("category"), prediction.get("rule_id"), prediction["rule_title"],
+                     labels.get(prediction.get("rule_id"), {}).get("kind") or prediction.get("engine"))
+        scores(target, prediction.get("confidence"), prediction.get("threshold"))
+        record(target,
                "Сработал" if prediction.get("matched") is True else
                "Не сработал" if prediction.get("matched") is False else "Результат не сохранён / недоступен",
                prediction["document_title"])
@@ -72,4 +82,25 @@ def detector_summary(analysis):
     for document in analysis.get("ml_skipped_documents", []):
         record(row(None, "ml-skipped", "ML: документы без проверки", "ml"), "Пропущен",
                document.get("filename") or document.get("document_id"))
+    for target in rows.values():
+        target["max_score"] = max(target.pop("scores"), default=None)
+        target["threshold"] = target["thresholds"][0] if len(target["thresholds"]) == 1 else None
     return list(rows.values())
+
+
+def category_detector_summary(analysis, category_id):
+    """Keep the important signals visible; quiet local rules are a count only."""
+    from app.evidence import ALIASES
+    category_id = ALIASES.get(category_id, category_id)
+    rows = [r for r in detector_summary(analysis)
+            if r["category_id"] is not None and ALIASES.get(r["category_id"], r["category_id"]) == category_id]
+    visible, quiet, unknown = [], [], []
+    for row in rows:
+        statuses = row["statuses"]
+        if row["max_score"] is not None or "Сработал" in statuses or "Ошибка" in statuses or "Недоступен" in statuses:
+            visible.append(row)
+        elif set(statuses) == {"Не сработал"}:
+            quiet.append(row)
+        else:
+            unknown.append(row)
+    return {"visible": visible, "quiet_count": len(quiet), "other_count": len(unknown), "total": len(rows)}
