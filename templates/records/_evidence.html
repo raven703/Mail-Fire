@@ -18,9 +18,11 @@
 {% if first_match.combination_display.mode %}<p class="analyst-quiet">Объединение: {{ first_match.combination_display.mode }}</p>{% endif %}
 {% if first_match.combination_display.reason %}<p class="analyst-quiet">Причина: {{ first_match.combination_display.reason }}</p>{% elif first_match.reason %}<p class="analyst-quiet">Причина: {{ first_match.reason }}</p>{% endif %}
 {% endwith %}{% endwith %}
-{% endif %}
+{% else %}
 <details class="dlp-category-rules" {% if incident_evidence and not compact_detectors %}open{% endif %}><summary>{% if compact_detectors %}Обнаруженные фрагменты{% else %}Правила и совпадения{% endif %} ({{ category.groups|length }})</summary>
+{% endif %}
 {% else %}<h2>{{ category.name }}</h2><p>Методы: {{ category.method_labels|join:', ' }}</p>{% endif %}
+{% if not compact_detectors or technical_evidence or not dlp %}
 {% for group in category.groups %}{% with finding=group.finding %}
 <article class="evidence-card">
   <header><div><h3>{% if dlp %}{{ finding.historical_rule.title|default:finding.method_title|default:'Обнаруженный признак' }}{% else %}{{ finding.historical_category|default:finding.category|default:'Обнаруженный признак' }}{% endif %}</h3>
@@ -66,5 +68,5 @@
     <div><dt>Версия</dt><dd>{{ finding.version|default:'—' }}</dd></div>
   </dl></details>{% endif %}
 </article>
-{% endwith %}{% endfor %}{% if dlp %}</details>{% endif %}</section>{% empty %}<p class="empty">Обнаруженные признаки отсутствуют или анализ ещё не завершён.</p>{% endfor %}
+{% endwith %}{% endfor %}{% if dlp %}</details>{% endif %}{% endif %}</section>{% empty %}<p class="empty">Обнаруженные признаки отсутствуют или анализ ещё не завершён.</p>{% endfor %}
 </div>
