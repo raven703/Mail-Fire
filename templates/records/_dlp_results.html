@@ -16,7 +16,7 @@
       {% if overview.current_risk != None %}
       <small>Текущий риск по сработавшим политикам</small><strong class="badge {{ overview.current_risk|dlp_risk_band }}">{{ overview.current_risk }}/100</strong>
       {% endif %}
-      {% if overview.incident_count %}
+      {% if overview.incident_count and overview.risk != overview.current_risk %}
       <small>Сохранённый риск инцидента{% if overview.incident_count > 1 %} (максимум){% endif %}</small>
       <strong class="badge {{ overview.risk|dlp_risk_band }}">{{ overview.risk }}/100</strong>
       {% endif %}
@@ -36,7 +36,6 @@
   {% else %}
     {% include 'records/_evidence.html' with findings=message.content.analysis.findings dlp=True risk_findings=diagnostics.findings compact_detectors=True detector_analysis=message.content.analysis %}
   {% endif %}
-  <div class="analyst-panel-footer">{% include 'records/_analysis_dialog.html' with dialog_id='message-analysis-dialog' incident_mode=False %}</div>
   <details class="dlp-disclosure"><summary>Оценка риска и решения политик</summary>
   {% include 'records/_risk_diagnostics.html' %}
   {% for row in overview.active_policies %}{% include 'records/_dlp_policy_hit.html' with row=row only %}{% endfor %}
@@ -56,5 +55,6 @@
       <span class="badge {{ row.status }}">{{ row.status }}</span><strong>{{ row.risk }}/100</strong>
     </a>
   {% empty %}<p class="empty">Нет связанных инцидентов</p>{% endfor %}
+  {% if perms.identity.view_originals %}<div class="analyst-panel-footer">{% include 'records/_analysis_dialog.html' with dialog_id='message-analysis-dialog' incident_mode=False %}</div>{% endif %}
   </section>
 </div>
