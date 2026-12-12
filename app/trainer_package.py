@@ -10,7 +10,9 @@ import warnings
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import PurePosixPath
 
-MAX_FILE = 512 * 1024 * 1024
+from app.model_limits import MAX_ARTIFACT
+
+MAX_FILE = MAX_ARTIFACT
 MAX_TOTAL = 2 * 1024 * 1024 * 1024
 MAX_ENTRIES = 1000
 MAX_MANIFEST = 4 * 1024 * 1024

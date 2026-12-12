@@ -162,28 +162,61 @@ def training(args):
     args.output.mkdir(parents=True, exist_ok=False)
     dump(args.output / "split.json", [{"id": r["id"], "group_id": r["group_id"], "split": r["split"],
                                        "text_sha256": group_hash(r["text"]), "labels": r["labels"]} for r in rows])
+    def metadata(metrics, eligible, filename):
+        meta = {"format": 1, "engine": args.engine, "category_id": args.category,
+                "artifact": filename, "dataset_sha256": sha(args.dataset.read_bytes()),
+                "split_sha256": sha((args.output / "split.json").read_bytes()),
+                "metrics": metrics, "eligible": bool(eligible), "versions": versions(),
+                "python": sys.version, "seed": args.seed}
+        source = args.base / "mice-source.json"
+        if args.engine != "tfidf" and source.is_file():
+            meta["base_source"] = json.loads(source.read_text())
+        return meta
+
+    def preserve(folder, metrics, eligible):
+        import shutil
+
+        shutil.copytree(folder, args.output / "trained")
+        dump(args.output / "recovery.json", metadata(metrics, eligible, "model.zip"))
+
     if args.engine == "tfidf":
         artifact, metrics, eligible = train(rows, min_f1=args.min_f1, seed=args.seed)
         filename = "model.pkl"
     else:
         artifact, metrics, eligible = train_binary(
             rows, args.engine, args.category, args.min_f1, device=args.device,
-            batch_size=args.batch_size, epochs=args.epochs, max_steps=args.max_steps, show_progress=True, seed=args.seed)
+            batch_size=args.batch_size, epochs=args.epochs, max_steps=args.max_steps, show_progress=True, seed=args.seed,
+            preserve_output=preserve)
         filename = "model.zip"
-    meta = {"format": 1, "engine": args.engine, "category_id": args.category,
-            "artifact": filename, "artifact_sha256": sha(artifact),
-            "dataset_sha256": sha(args.dataset.read_bytes()),
-            "split_sha256": sha((args.output / "split.json").read_bytes()),
-            "metrics": metrics, "eligible": bool(eligible),
-            "versions": versions(),
-             "python": sys.version, "seed": args.seed}
-    source = args.base / "mice-source.json"
-    if args.engine != "tfidf" and source.is_file():
-        meta["base_source"] = json.loads(source.read_text())
+    meta = metadata(metrics, eligible, filename)
+    meta["artifact_sha256"] = sha(artifact)
     (args.output / filename).write_bytes(artifact)
     dump(args.output / "training.json", meta)
     print(json.dumps({"eligible": bool(eligible), "validation": metrics["validation"],
                       "test": metrics["test"], "output": str(args.output)}, ensure_ascii=False, indent=2))
+
+
+def repack(args):
+    """Recover a locally trained model without performing gradient training."""
+    from app.ml_engines import _bundle
+    from app.trainer_package import versions
+
+    folder = args.output
+    meta = json.loads((folder / "recovery.json").read_text())
+    if meta["engine"] not in ("rubert", "setfit") or meta["artifact"] != "model.zip":
+        raise ValueError("Invalid recovery metadata")
+    if meta["versions"] != versions():
+        raise ValueError("Use the original training environment")
+    if sha((folder / "split.json").read_bytes()) != meta["split_sha256"]:
+        raise ValueError("Split checksum mismatch")
+    if (folder / "training.json").exists() or (folder / "model.zip").exists():
+        raise FileExistsError("Model already packaged")
+    artifact = _bundle(folder / "trained", meta["engine"], meta["category_id"])
+    meta["artifact_sha256"] = sha(artifact)
+    with (folder / "model.zip").open("xb") as stream:
+        stream.write(artifact)
+    dump(folder / "training.json", meta)
+    print(f"Recovered model: {folder / 'model.zip'}")
 
 
 def load_model(folder):
@@ -301,6 +334,9 @@ def main():
     p.add_argument("--max-steps", type=int)
     p.add_argument("--min-f1", type=float, default=0.7)
     p.set_defaults(func=training)
+    p = sub.add_parser("repack")
+    p.add_argument("--output", type=Path, required=True)
+    p.set_defaults(func=repack)
     p = sub.add_parser("predict")
     p.add_argument("--model", type=Path, required=True)
     p.add_argument("--text", required=True)
