@@ -8,6 +8,9 @@ from policy_engine.trial_presentation import STATES
 def detector_summary(analysis):
     analysis = analysis or {}
     categories, labels = configuration_labels(analysis)
+    for finding in analysis.get("findings", []):
+        if finding.get("historical_category"):
+            categories.setdefault(finding.get("category"), finding["historical_category"])
     rows = OrderedDict()
 
     def row(category, identifier, title, kind):
