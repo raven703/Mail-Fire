@@ -15,6 +15,26 @@ def saved_detector_summary(analysis):
 
 
 @register.simple_tag
+def category_detector_rows(analysis, category_id, category_groups=None, incident_evidence=False):
+    from records.analysis_presentation import category_detector_summary
+    if incident_evidence:
+        # Do not attach a newer run to retained older findings.
+        saved = (analysis or {}).get("findings", [])
+        def identity(f):
+            from app.evidence import ALIASES
+            return (ALIASES.get(f.get("category"), f.get("category")),) + tuple(
+                None if f.get(k) == "" else f.get(k) for k in (
+                "rule_id", "source", "document_id", "start", "end", "configuration_sha256",
+                "rule_version", "confidence", "threshold", "model_id", "model_sha256",
+                "excerpt", "original_excerpt", "combination"))
+        if not category_groups or any(not any(identity(match) == identity(f) for f in saved)
+                                      or not match.get("configuration_sha256")
+                                      for group in category_groups for match in group["matches"]):
+            return category_detector_summary(None, category_id)
+    return category_detector_summary(analysis, category_id)
+
+
+@register.simple_tag
 def saved_trace_sections(analysis):
     from policy_engine.trial_presentation import trace_sections
     return trace_sections((analysis or {}).get("grouped_detection", {}).get("trace", []))

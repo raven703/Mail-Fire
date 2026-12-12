@@ -2,8 +2,9 @@
 {% risk_diagnostics as diagnostics %}
 {% dlp_overview message incidents diagnostics processing as overview %}
 <div class="dlp-results">
-  <div class="dlp-overview">
-    <div><h2>Итог анализа</h2>
+  <section class="analyst-panel" aria-label="Результаты анализа сообщения">
+  <div class="dlp-overview analyst-overview">
+    <div><h2>Результаты анализа сообщения</h2>
       <p><span class="badge {{ processing.state }}">{{ processing.label }}</span>
       {% if processing.previous_evidence %}<span class="badge UNKNOWN">Предыдущие результаты</span>{% endif %}</p>
       {% if overview.current_decisions and overview.active_policies %}<strong>Есть действующие срабатывания политик</strong>
@@ -15,7 +16,7 @@
       {% if overview.current_risk != None %}
       <small>Текущий риск по сработавшим политикам</small><strong class="badge {{ overview.current_risk|dlp_risk_band }}">{{ overview.current_risk }}/100</strong>
       {% endif %}
-      {% if overview.incident_count %}
+      {% if overview.incident_count and overview.risk != overview.current_risk %}
       <small>Сохранённый риск инцидента{% if overview.incident_count > 1 %} (максимум){% endif %}</small>
       <strong class="badge {{ overview.risk|dlp_risk_band }}">{{ overview.risk }}/100</strong>
       {% endif %}
@@ -28,18 +29,14 @@
     </dl>
   </div>
   {% if perms.identity.view_originals %}
-  <h2 class="section-divider">Категории и правила обнаружения</h2>
   {% if not message.content.analysis.findings %}
     <p class="empty">Сохранённых находок нет.</p>
   {% elif processing.previous_evidence %}
-    {% include 'records/_evidence.html' with findings=message.content.analysis.findings dlp=True previous_evidence=True %}
+    {% include 'records/_evidence.html' with findings=message.content.analysis.findings dlp=True previous_evidence=True compact_detectors=True detector_analysis=message.content.analysis %}
   {% else %}
-    {% include 'records/_evidence.html' with findings=message.content.analysis.findings dlp=True risk_findings=diagnostics.findings %}
+    {% include 'records/_evidence.html' with findings=message.content.analysis.findings dlp=True risk_findings=diagnostics.findings compact_detectors=True detector_analysis=message.content.analysis %}
   {% endif %}
-  <h2 class="section-divider">Участвовавшие детекторы</h2>
-  {% include 'records/_analysis_detector_summary.html' with analysis=message.content.analysis %}
-  <div class="analyst-analysis-actions">{% include 'records/_analysis_dialog.html' with dialog_id='message-analysis-dialog' incident_mode=False %}</div>
-  <h2 class="section-divider">Оценка риска и решения политик</h2>
+  <details class="dlp-disclosure"><summary>Оценка риска и решения политик</summary>
   {% include 'records/_risk_diagnostics.html' %}
   {% for row in overview.active_policies %}{% include 'records/_dlp_policy_hit.html' with row=row only %}{% endfor %}
   {% if overview.decisions %}{% include 'records/_dlp_policy_decisions.html' with decisions=overview.decisions only %}{% endif %}
@@ -49,12 +46,15 @@
   </details>{% endif %}
   {% if not overview.current_decisions %}<p class="muted">Текущие решения политик недоступны.</p>{% endif %}
   {% if overview.historical_risk %}<p class="muted">В сохранённый риск инцидента могут входить исторические совпадения. Решение аналитика сохраняется.</p>{% endif %}
+  </details>
   {% else %}<p class="muted">Для просмотра обнаружений и решений политик требуется доступ к оригиналам.</p>{% endif %}
-  <h2 class="section-divider">Связанные инциденты</h2>
+  <h3 class="section-divider">Связанные инциденты</h3>
   {% for row in incidents %}
     <a class="dlp-incident" href="{% url 'incident-detail' row.pk %}">
       <span><strong>{{ row.display_number }}</strong><small>{{ row.policy.name|default:'Инцидент' }}</small></span>
       <span class="badge {{ row.status }}">{{ row.status }}</span><strong>{{ row.risk }}/100</strong>
     </a>
   {% empty %}<p class="empty">Нет связанных инцидентов</p>{% endfor %}
+  {% if perms.identity.view_originals %}<div class="analyst-panel-footer">{% include 'records/_analysis_dialog.html' with dialog_id='message-analysis-dialog' incident_mode=False %}</div>{% endif %}
+  </section>
 </div>
