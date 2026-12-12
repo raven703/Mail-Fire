@@ -9,3 +9,8 @@
 
 .analyst-detector-card .badge{white-space:normal}
 .analyst-analysis-actions .editor-dialog-wide{width:min(1280px,calc(100vw - 32px));max-width:1280px}
+
+.analyst-category-body{margin-block:10px;border-block-start:1px solid var(--border)}
+.analyst-category-summary .analyst-detector-row:first-child{border-top:0}
+.analyst-quiet{font-size:.85rem;margin:6px 0}
+.analyst-score{font-size:.85rem;color:var(--muted)}
