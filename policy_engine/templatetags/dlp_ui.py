@@ -30,7 +30,12 @@ def category_detector_rows(analysis, category_id, category_groups=None, incident
         if not category_groups or any(not any(identity(match) == identity(f) for f in saved)
                                       or not match.get("configuration_sha256")
                                       for group in category_groups for match in group["matches"]):
-            return category_detector_summary(None, category_id)
+            # Only the incident evidence itself is authoritative here. Never infer
+            # negative results from another revision.
+            findings = [match for group in category_groups or [] for match in group["matches"]]
+            summary = category_detector_summary({"findings": findings}, category_id)
+            summary["evidence_only"] = True
+            return summary
     return category_detector_summary(analysis, category_id)
 
 
@@ -160,3 +165,35 @@ def dlp_prediction_groups(analysis):
     for row in prediction_display(analysis):
         groups.setdefault(row["category_title"], []).append(row)
     return groups
+
+
+@register.simple_tag(takes_context=True)
+def config_link(context, kind, identifier, label):
+    """Navigation to existing configuration only; never resolve by title."""
+    from django.urls import reverse
+    from django.utils.html import format_html
+    from records.models import Category, CategoryRule, Policy
+    from app.category_catalog import CONTEXT_CATEGORIES, CONTEXT_MARKER, LEGACY_ALIASES
+    from urllib.parse import urlencode
+
+    request = context.get("request")
+    user = getattr(request, "user", None)
+    if not identifier or not user or not user.has_perm("identity.access_mice") or not user.has_perm("identity.administer"):
+        return label
+    url = None
+    if kind == "policy":
+        if Policy.objects.filter(pk=identifier, archived=False).exists():
+            url = reverse("policies-page") + "?" + urlencode({"edit": identifier})
+    elif kind == "category":
+        identifier = LEGACY_ALIASES.get(identifier, identifier)
+        if Category.objects.filter(pk=identifier).exists():
+            url = reverse("category-detail", kwargs={"category_id": identifier})
+    elif kind == "rule":
+        rule = CategoryRule.objects.select_related("category").filter(pk=identifier).first()
+        if rule and rule.category_id not in LEGACY_ALIASES:
+            system = rule.category.mode in {"builtin", "label"}
+            if not system or (rule.category_id in CONTEXT_CATEGORIES and rule.config.get(CONTEXT_MARKER) is True):
+                url = reverse("category-rule", kwargs={"category_id": rule.category_id, "rule_id": rule.pk})
+    if not url:
+        return label
+    return format_html('<a href="{}" target="_blank" rel="noopener noreferrer" hx-boost="false" title="Открыть текущие настройки в новой вкладке">{}</a>', url, label)
