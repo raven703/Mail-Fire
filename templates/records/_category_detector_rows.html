@@ -1,5 +1,5 @@
 {% load dlp_ui %}
-{% category_detector_rows analysis category_id as summary %}
+{% category_detector_rows analysis category_id category_groups incident_evidence as summary %}
 <div class="analyst-category-summary">
 {% for detector in summary.visible %}
   <div class="analyst-detector-row">
