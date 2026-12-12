@@ -17,6 +17,7 @@ from pipeline.evidence import configuration
 from pipeline.models import WorkItem
 from pipeline.services import enqueue, finish, locked_current
 from records.models import Audit, Category, CategoryRule, Message, Policy
+from pipeline.trial_progress import trial_execution
 
 
 def draft_config(category, groups):
@@ -35,6 +36,7 @@ def trial_settings(request):
                 "id", "name", "enabled", "archived", "shadow", "conditions"))}
 
 
+@trial_execution('Подготовка сообщения', 'preparation')
 def prepare_trial(job):
     from pipeline.analysis import validate
     from pipeline.grouped_detection import worker_kind
@@ -60,6 +62,7 @@ def prepare_trial(job):
     with transaction.atomic():
         current = locked_current(job.pk, job.token)
         following = enqueue(worker_kind(config), {"configuration": config, "trial": trial,
+                            'previous_trial_job': str(job.pk),
                             "parts": parts, "references": evidence["findings"]}, "trial:" + str(job.pk), max_attempts=1)
         current.payload = {key: value for key, value in current.payload.items() if key != "upload"}
         current.save(update_fields=["payload"])
@@ -219,7 +222,9 @@ def group_trial(request, category_id, job_id):
         return redirect("category-group-trial", category_id=category_id, job_id=job.output["next_job"])
     from policy_engine.trial_presentation import trace_sections
     trial = job.payload["trial"]
+    from pipeline.trial_progress import execution_view
+    execution = execution_view(job)
     return render(request, "policy_engine/group_trial.html", {"category_id": category_id, "job": job,
-                  "trial": trial, "sections": trace_sections(job.output.get("trace", [])),
+                  "trial": trial, "execution": execution, "sections": trace_sections(job.output.get("trace", [])),
                   "output": job.output, "extraction": job.payload["trial"].get("extraction", []),
                   "baseline": job.payload["trial"].get("baseline")})

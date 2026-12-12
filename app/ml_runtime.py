@@ -27,9 +27,13 @@ def infer_models(active, text, *, rules=(), subject=""):
                 if model.engine == 'tfidf':
                     if model.category_id is not None or options is not None:
                         raise ValueError('TF-IDF must be global without BERT fragmentation')
-                    cache[key] = infer(model.artifact, text)
+                    from pipeline.trial_progress import observed_call
+                    cache[key] = observed_call(getattr(model, 'name', model.id), model.engine,
+                                              infer, model.artifact, text)
                 else:
-                    cache[key] = [infer_binary(model.artifact, text, model.category_id,
+                    from pipeline.trial_progress import observed_call
+                    cache[key] = [observed_call(getattr(model, 'name', model.id), model.engine,
+                        infer_binary, model.artifact, text, model.category_id,
                         float(model.metrics['threshold']), options=options, subject=subject)]
             except Exception as exc:
                 cache[key] = exc

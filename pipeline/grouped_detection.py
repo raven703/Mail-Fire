@@ -17,6 +17,7 @@ from pipeline.parser_errors import ParserError
 from pipeline.semantic_detection import documents
 from pipeline.services import enqueue, finish, locked_current
 from records.models import Category, CategoryRule, Content, Message, MLModel
+from pipeline.trial_progress import observed_call, observed_scope, observed_result, trial_execution
 
 OFFICE_EXTENSIONS = {".xls", ".xlsx", ".xlsm", ".csv", ".doc", ".docx", ".odt"}
 MAX_TEXT = 250_000
@@ -182,245 +183,251 @@ def analyze(parts, config, references=()):
     compiled = CompiledRuleSet()
     budgets = {b['category']['id']: MAX_WINDOWS for b in buckets}
     for identifier, filename, original in sorted(parts, key=lambda p: {"subject": 0, "body": 1}.get(p[0], 2)):
-        normalizer = settings.get("normalizer", {})
-        local_refs = [{**hit, "reference_id": hit.get("reference_id", hit.get("rule_id"))} for hit in references
-                      if hit.get("document_id") == identifier and hit.get("source") in {"fingerprint", "custom-reference"}]
-        for bucket in buckets:
-            text = original
-            category = SimpleNamespace(**bucket["category"])
-            rules = {row["id"]: SimpleNamespace(**row) for row in bucket["rules"]}
-            groups = effective_groups(bucket["category"], bucket["rules"])
-            if identifier == "subject":
-                groups = [group for group in groups if group.get("scope") != "document"]
-                if not groups:
-                    continue
-            # New stage groups share the same OCR and window strategy.
-            # Migrated document-scope groups retain their full-document inputs.
-            windowed = any(g.get("scope") != "document" for g in groups)
-            ocr = None
-            if windowed and not any(g.get("scope") == "document" for g in groups):
-                # Match OCR against the full extracted text before applying the
-                # normal input cap; preserve native text and original offsets.
-                filtered, ocr = filter_ocr_text(original, config.get("attachment_ocr", {}).get(identifier, {}), filename)
-                text = filtered
-                if not text.strip():
-                    if ocr:
-                        trace.append({"category": category.id, "group": "Нейросетевое обнаружение", "role": "neural",
-                            "document_id": identifier, "document": filename or "Письмо",
-                            "coverage": "incomplete" if ocr["reason"] != "ocr_empty" else "targeted",
-                            "ocr": ocr, "chars": len(original), "windows": [],
-                            "windows_total": 0, "windows_selected": 0})
-                    continue
-            elif not text.strip():
-                continue
-            prepared = PreparedDocument(text)
-            variant = normalized_variant(text, normalizer.get("sensitivity", "medium")) if (
-                normalizer.get("enabled") and flags.get("normalizer", True)) else None
-            variant_prepared = PreparedDocument(variant[0]) if variant else None
-            exact, exact_times = {}, {}
-            for rule in rules.values():
-                if rule.kind not in EXACT or not flags.get(rule.kind, True):
-                    continue
-                tick = monotonic()
-                try:
-                    hits = _hits(rule, category, text, local_refs, {}, prepared=prepared, compiled=compiled, regex_search=regex_spans)
-                    if variant and (rule.kind == "keywords" or rule.kind == "regex" and normalization_safe_regex(rule.config.get("pattern", ""))):
-                        for hit in _hits(rule, category, variant[0], local_refs, {}, prepared=variant_prepared, compiled=compiled, regex_search=regex_spans):
-                            mapped = map_finding(hit, text, variant[1], variant[2])
-                            if not excluded(text, mapped["start"], mapped["end"], rule.config.get("exclude_phrases", [])):
-                                hits.append(mapped)
-                except ParserError:
-                    # Missing evidence remains unavailable for AND and priority.
-                    continue
-                exact[rule.id] = hits
-                exact_times[rule.id] = round((monotonic() - tick) * 1000, 2)
-            office = windowed and len(text) > OFFICE_MIN_CHARS and PurePath(filename.lower()).suffix in OFFICE_EXTENSIONS
-            candidates = dict(chunks(text[:MAX_TEXT])) if windowed else {}
-            candidates = {start: fragment for start, fragment in candidates.items() if fragment.strip()}
-            total_windows = len(candidates)
-            if windowed:
-                hits = [hit for rows in exact.values() for hit in rows]
-                marked = {start: fragment for start, fragment in candidates.items() if any(
-                    hit["start"] < start + len(fragment) and hit["end"] > start for hit in hits)}
-                if office and total_windows > OFFICE_FALLBACK_WINDOWS:
-                    if marked:
-                        candidates = marked
-                    else:
-                        # Two deterministic sample windows, even without keywords.
-                        starts = list(candidates)
-                        candidates = {start: candidates[start] for start in (starts[0], starts[-1])}
-                else:
-                    candidates = {**marked, **candidates}
-            predictions, prediction_times = {}, {}
-            for group in groups:
-                members = [rules[key] for key in group["rules"] if key in rules]
-                if not members:
-                    continue
-                # Explicit exact detection is independent of the neural/group
-                # decision, but still goes through the normal policy engine.
-                for rule in members:
-                    if rule.kind in EXACT and rule.config.get("independent_detection") is True and not rule.config.get("builtin_context"):
-                        findings.extend({**hit, "document_id": identifier, "filename": filename,
-                                         "detection_group": group["title"], "confirmation": "independent"}
-                                        for hit in exact.get(rule.id, []))
-                context_only = group.get("role") == "context" and group.get("context_only", True)
-                whole = group.get("scope") == "document"
-                # The shared-encoder artifact owns its token windows. A group
-                # containing it must compare document-level detector scores,
-                # not re-score the complete document for each external window.
-                whole |= any(r.kind == 'ml' and getattr(models.get(r.config.get('model_sha256')),
-                             'engine', '') == 'rubert-multitask' for r in members)
-                if group.get("legacy_priority") and not context_only:
-                    # Historical priority ignored rules outside the selected pair.
-                    members = [r for r in members if r.id in {group.get("leader"), group.get("supporter")}]
-                    if not members:
-                        trace.append({"category": category.id, "group": group["title"], "role": group.get("role"),
-                                      "document_id": identifier, "coverage": "incomplete", "windows": [{"state": "review"}]})
+        with observed_scope(filename or identifier, "document"):
+            normalizer = settings.get("normalizer", {})
+            local_refs = [{**hit, "reference_id": hit.get("reference_id", hit.get("rule_id"))} for hit in references
+                          if hit.get("document_id") == identifier and hit.get("source") in {"fingerprint", "custom-reference"}]
+            for bucket in buckets:
+                with observed_scope(bucket["category"]["name"], "category"):
+                    text = original
+                    category = SimpleNamespace(**bucket["category"])
+                    rules = {row["id"]: SimpleNamespace(**row) for row in bucket["rules"]}
+                    groups = effective_groups(bucket["category"], bucket["rules"])
+                    if identifier == "subject":
+                        groups = [group for group in groups if group.get("scope") != "document"]
+                        if not groups:
+                            continue
+                    # New stage groups share the same OCR and window strategy.
+                    # Migrated document-scope groups retain their full-document inputs.
+                    windowed = any(g.get("scope") != "document" for g in groups)
+                    ocr = None
+                    if windowed and not any(g.get("scope") == "document" for g in groups):
+                        # Match OCR against the full extracted text before applying the
+                        # normal input cap; preserve native text and original offsets.
+                        filtered, ocr = filter_ocr_text(original, config.get("attachment_ocr", {}).get(identifier, {}), filename)
+                        text = filtered
+                        if not text.strip():
+                            if ocr:
+                                trace.append({"category": category.id, "group": "Нейросетевое обнаружение", "role": "neural",
+                                    "document_id": identifier, "document": filename or "Письмо",
+                                    "coverage": "incomplete" if ocr["reason"] != "ocr_empty" else "targeted",
+                                    "ocr": ocr, "chars": len(original), "windows": [],
+                                    "windows_total": 0, "windows_selected": 0})
+                            continue
+                    elif not text.strip():
                         continue
-                if not context_only and not group.get("legacy_priority") and group["mode"] == "priority" and (
-                        len(members) != 2 or {r.id for r in members} != {group.get("leader"), group.get("supporter")}):
-                    trace.append({"category": category.id, "group": group["title"], "role": group.get("role"), "mode": group["mode"], "document_id": identifier,
-                        "document": filename or "Письмо", "coverage": "incomplete", "windows": [{"state": "review"}]})
-                    continue
-                budget = budgets[category.id]
-                exact_only = all(rule.kind in EXACT for rule in members)
-                spans = [(0, text)] if exact_only or whole else list(candidates.items())
-                coverage = "incomplete" if (not exact_only and not whole and (len(original) > MAX_TEXT or len(spans) > budget)) or (ocr and ocr["reason"] not in {"", "ocr_empty"}) else (
-                    "targeted" if office and not exact_only and not whole and len(spans) < total_windows else "full")
-                step = {"category": category.id, "category_name": category.name, "group": group["title"],
-                        "document_id": identifier, "document": filename or ("Тема" if identifier == "subject" else "Тело письма"),
-                        "coverage": coverage, "chars": len(original), "windows": [],
-                        "role": group.get("role") or ("exact" if exact_only else "neural"), "mode": group["mode"],
-                        "windows_total": len(spans) if exact_only or whole else total_windows,
-                        "windows_selected": len(spans) if exact_only or whole else min(len(spans), budget)}
-                if ocr:
-                    step["ocr"] = ocr
-                trace.append(step)
-                selected_spans = spans if exact_only or whole else spans[:budget]
-                if not exact_only and not whole and not context_only and group["mode"] == "any":
-                    for rule in members:
-                        findings.extend({**hit, "document_id": identifier, "filename": filename,
-                                         "detection_group": group["title"], "confirmation": "detected"}
-                                        for hit in exact.get(rule.id, []) if not any(
-                                            hit["start"] < start + len(fragment) and hit["end"] > start
-                                            for start, fragment in selected_spans))
-                if not exact_only and not whole:
-                    budgets[category.id] -= len(selected_spans)
-                if not exact_only and len(selected_spans) < len(spans):
-                    step["windows"].append({"state": "review"})
-                for start, fragment in selected_spans:
-                    end = start + len(fragment)
-                    scores, evidence, thresholds, details = {}, {}, {}, {}
-                    for rule in members:
-                        if rule.id in exact:
-                            hits = exact[rule.id] if exact_only or whole else [hit for hit in exact[rule.id]
-                                if rule.kind == "reference" or (hit["start"] < end and hit["end"] > start)]
-                            scores[rule.id], thresholds[rule.id] = (max((h.get("confidence") if h.get("confidence") is not None else 1. for h in hits), default=0.) if group.get("legacy_priority") else float(bool(hits))), 1
-                            evidence[rule.id] = hits[:1] if group.get("legacy_priority") else hits
-                            details[rule.id] = {"duration_ms": exact_times[rule.id] if exact_only else None,
-                                "match_count": len(hits), "matches": [{"start": h["start"], "end": h["end"],
-                                "excerpt": h.get("excerpt", "")[:500]} for h in hits[:10]]}
-                        elif rule.kind in {"ml", "horizon"}:
-                            multitask = rule.kind == 'ml' and getattr(models.get(rule.config.get('model_sha256')), 'engine', '') == 'rubert-multitask'
-                            model_input = text if multitask else fragment
-                            key = (rule.id, 0, len(original), True) if multitask else (rule.id, start, end, whole)
-                            if key not in predictions:
-                                tick = monotonic()
-                                predictions[key] = local_prediction(rule, model_input, category, models,
-                                    {**settings, "_group_scope": group.get("scope"), "_subject": subject if whole else ""})
-                                prediction_times[key] = round((monotonic() - tick) * 1000, 2)
-                            prediction = predictions[key]
-                            model = models.get(rule.config.get("model_sha256")) if rule.kind == "ml" else None
-                            details[rule.id] = {"duration_ms": prediction_times[key],
-                                "model": getattr(model, "name", "") if model else ("Horizon" if rule.kind == "horizon" else ""),
-                                "model_sha256": (prediction or {}).get("model_weights_sha256") or
-                                    (prediction or {}).get("model_sha256") or rule.config.get("model_sha256", ""),
-                                "model_id": (prediction or {}).get("model_id") or getattr(model, "id", ""),
-                                "engine": getattr(model, "engine", rule.kind)}
-                            if prediction is not None:
-                                scores[rule.id] = prediction["confidence"]
-                                thresholds[rule.id] = prediction.get("threshold", rule.config.get("threshold", .5))
-                                source = "custom-" + rule.kind
-                                fragment_evidence = prediction.get("fragments", [])
-                                excerpt = prediction.get("excerpt", fragment)
-                                if multitask:
-                                    excerpt = model_input
-                                span_evidence = {}
-                                if prediction.get('threat_spans'):
-                                    # Local model coordinates address this exact fragment only.
-                                    span_evidence = {'threat_spans': prediction['threat_spans'],
-                                                     'span_source_text': model_input}
-                                if rule.kind == "ml" and whole and not multitask:
-                                    excerpt = max(fragment_evidence, key=lambda row: row["score"], default={}).get("excerpt", "")
-                                evidence[rule.id] = [{**_make_finding(category, rule, excerpt, source,
-                                    confidence=scores[rule.id]),
-                                    "start": prediction.get("start", 0 if whole else start),
-                                    "end": prediction.get("end", 0 if whole else end),
-                                    "threshold": thresholds[rule.id],
-                                    **span_evidence,
-                                    **{k: prediction[k] for k in ("model_id", "model_sha256", "horizon_score",
-                                                                 "fragments", "threshold_source", "experimental") if k in prediction},
-                                    **({"ml_engine": prediction.get("engine")} if rule.kind == "ml" else {})}]
-                    direct = [rule.id for rule in members if rule.kind == "llm" and flags.get("llm", True)]
-                    matched = {key for key, value in scores.items() if value >= thresholds[key]}
-                    if context_only:
-                        state = "diagnostic" if matched else "negative"
-                    elif group["mode"] == "priority":
-                        state = priority_result(group, scores)
-                        matched = {key for key, threshold in ((group["leader"], group["lower"]),
-                                   (group["supporter"], group["support_threshold"])) if scores.get(key, -1) >= threshold}
-                    elif matched and (group["mode"] == "any" or len(matched) == len(members)):
-                        state = "detected" if exact_only else "confirmed"
-                    else:
-                        state = "incomplete" if len(scores) != len(members) else "negative"
-                    if group.get("legacy_priority") and state == "confirmed" and scores.get(group["leader"], -1) >= group["upper"]:
-                        matched = {group["leader"]}
-                    if not context_only and ((state == "incomplete" and not direct) or len(scores) + len(direct) != len(members)):
-                        step["coverage"] = "incomplete"
-                    observed = (next(iter(hit for key in matched for hit in evidence.get(key, [])), None)
-                                if exact_only else None)
-                    observation = {"start": observed["start"] if observed else start,
-                                   "end": observed["end"] if observed else end, "state": state,
-                                   "excerpt": (observed.get("excerpt", "") if observed else fragment[:500])
-                                              if not exact_only or observed else "",
-                                   "input_excerpt": fragment[:8000] if not exact_only else "",
-                                   "first_line": text.count("\n", 0, start) + 1 if office else None,
-                                   "rules": [{"id": rule.id, "title": rule.title or rule.kind, "kind": rule.kind,
-                                              "score": scores.get(rule.id),
-                                              "independent_detection": rule.config.get("independent_detection") is True,
-                                              "threshold": (group["lower"] if rule.id == group.get("leader") else
-                                                  group["support_threshold"] if rule.id == group.get("supporter") else
-                                                  thresholds.get(rule.id)) if group["mode"] == "priority" else thresholds.get(rule.id),
-                                              "upper": group["upper"] if group["mode"] == "priority" and rule.id == group.get("leader") else None,
-                                              "role": "Ведущий" if group["mode"] == "priority" and rule.id == group.get("leader") else
-                                                  "Подтверждающий" if group["mode"] == "priority" and rule.id == group.get("supporter") else "",
-                                              **details.get(rule.id, {})} for rule in members]}
-                    step["windows"].append(observation)
-                    accepted = [{**hit, "document_id": identifier, "filename": filename,
-                                 "detection_group": group["title"], "confirmation": state}
-                                for key in matched for hit in evidence.get(key, [])]
-                    if direct and not context_only:
-                        # Preserve local evidence while the existing LLM worker scores direct rules.
-                        if group["mode"] == "any" and accepted:
-                            findings.extend(accepted)
-                        if sum(bool(item.get("direct")) for item in disputes) < MAX_WINDOWS:
-                            observation["state"] = "disputed"
-                            disputes.append({"category": category.id, "group": {**group, "rules": [r.id for r in members]}, "document_id": identifier,
-                                "start": start, "end": end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1],
-                                "direct": direct, "scores": scores, "thresholds": thresholds, "evidence": evidence,
-                                "filename": filename})
+                    prepared = PreparedDocument(text)
+                    variant = normalized_variant(text, normalizer.get("sensitivity", "medium")) if (
+                        normalizer.get("enabled") and flags.get("normalizer", True)) else None
+                    variant_prepared = PreparedDocument(variant[0]) if variant else None
+                    exact, exact_times = {}, {}
+                    for rule in rules.values():
+                        if rule.kind not in EXACT or not flags.get(rule.kind, True):
+                            continue
+                        tick = monotonic()
+                        try:
+                            hits = observed_call(rule.title, rule.kind, _hits, rule, category, text, local_refs, {}, prepared=prepared, compiled=compiled, regex_search=regex_spans)
+                            if variant and (rule.kind == "keywords" or rule.kind == "regex" and normalization_safe_regex(rule.config.get("pattern", ""))):
+                                for hit in _hits(rule, category, variant[0], local_refs, {}, prepared=variant_prepared, compiled=compiled, regex_search=regex_spans):
+                                    mapped = map_finding(hit, text, variant[1], variant[2])
+                                    if not excluded(text, mapped["start"], mapped["end"], rule.config.get("exclude_phrases", [])):
+                                        hits.append(mapped)
+                        except ParserError:
+                            # Missing evidence remains unavailable for AND and priority.
+                            continue
+                        exact[rule.id] = hits
+                        exact_times[rule.id] = round((monotonic() - tick) * 1000, 2)
+                    office = windowed and len(text) > OFFICE_MIN_CHARS and PurePath(filename.lower()).suffix in OFFICE_EXTENSIONS
+                    candidates = dict(chunks(text[:MAX_TEXT])) if windowed else {}
+                    candidates = {start: fragment for start, fragment in candidates.items() if fragment.strip()}
+                    total_windows = len(candidates)
+                    if windowed:
+                        hits = [hit for rows in exact.values() for hit in rows]
+                        marked = {start: fragment for start, fragment in candidates.items() if any(
+                            hit["start"] < start + len(fragment) and hit["end"] > start for hit in hits)}
+                        if office and total_windows > OFFICE_FALLBACK_WINDOWS:
+                            if marked:
+                                candidates = marked
+                            else:
+                                # Two deterministic sample windows, even without keywords.
+                                starts = list(candidates)
+                                candidates = {start: candidates[start] for start in (starts[0], starts[-1])}
                         else:
-                            observation["state"] = "review"
-                            step["coverage"] = "incomplete"
-                    elif state in {"confirmed", "incident", "detected"}:
-                        findings.extend(accepted)
-                    elif state == "disputed":
-                        if len(disputes) < MAX_WINDOWS * max(1, len(buckets)):
-                            disputes.append({"category": category.id, "group": group, "document_id": identifier,
-                                "start": start, "end": end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1],
-                                "strong": scores.get(group["leader"], -1) >= group["upper"]})
-                        else:
-                            observation["state"] = "review"
+                            candidates = {**marked, **candidates}
+                    predictions, prediction_times = {}, {}
+                    for group in groups:
+                        with observed_scope(group["title"], "group", role=group.get("role", ""),
+                                            leader=group.get('leader'), supporter=group.get('supporter')):
+                            members = [rules[key] for key in group["rules"] if key in rules]
+                            if not members:
+                                continue
+                            # Explicit exact detection is independent of the neural/group
+                            # decision, but still goes through the normal policy engine.
+                            for rule in members:
+                                if rule.kind in EXACT and rule.config.get("independent_detection") is True and not rule.config.get("builtin_context"):
+                                    findings.extend({**hit, "document_id": identifier, "filename": filename,
+                                                     "detection_group": group["title"], "confirmation": "independent"}
+                                                    for hit in exact.get(rule.id, []))
+                            context_only = group.get("role") == "context" and group.get("context_only", True)
+                            whole = group.get("scope") == "document"
+                            # The shared-encoder artifact owns its token windows. A group
+                            # containing it must compare document-level detector scores,
+                            # not re-score the complete document for each external window.
+                            whole |= any(r.kind == 'ml' and getattr(models.get(r.config.get('model_sha256')),
+                                         'engine', '') == 'rubert-multitask' for r in members)
+                            if group.get("legacy_priority") and not context_only:
+                                # Historical priority ignored rules outside the selected pair.
+                                members = [r for r in members if r.id in {group.get("leader"), group.get("supporter")}]
+                                if not members:
+                                    trace.append({"category": category.id, "group": group["title"], "role": group.get("role"),
+                                                  "document_id": identifier, "coverage": "incomplete", "windows": [{"state": "review"}]})
+                                    continue
+                            if not context_only and not group.get("legacy_priority") and group["mode"] == "priority" and (
+                                    len(members) != 2 or {r.id for r in members} != {group.get("leader"), group.get("supporter")}):
+                                trace.append({"category": category.id, "group": group["title"], "role": group.get("role"), "mode": group["mode"], "document_id": identifier,
+                                    "document": filename or "Письмо", "coverage": "incomplete", "windows": [{"state": "review"}]})
+                                continue
+                            budget = budgets[category.id]
+                            exact_only = all(rule.kind in EXACT for rule in members)
+                            spans = [(0, text)] if exact_only or whole else list(candidates.items())
+                            coverage = "incomplete" if (not exact_only and not whole and (len(original) > MAX_TEXT or len(spans) > budget)) or (ocr and ocr["reason"] not in {"", "ocr_empty"}) else (
+                                "targeted" if office and not exact_only and not whole and len(spans) < total_windows else "full")
+                            step = {"category": category.id, "category_name": category.name, "group": group["title"],
+                                    "document_id": identifier, "document": filename or ("Тема" if identifier == "subject" else "Тело письма"),
+                                    "coverage": coverage, "chars": len(original), "windows": [],
+                                    "role": group.get("role") or ("exact" if exact_only else "neural"), "mode": group["mode"],
+                                    "windows_total": len(spans) if exact_only or whole else total_windows,
+                                    "windows_selected": len(spans) if exact_only or whole else min(len(spans), budget)}
+                            if ocr:
+                                step["ocr"] = ocr
+                            trace.append(step)
+                            selected_spans = spans if exact_only or whole else spans[:budget]
+                            if not exact_only and not whole and not context_only and group["mode"] == "any":
+                                for rule in members:
+                                    findings.extend({**hit, "document_id": identifier, "filename": filename,
+                                                     "detection_group": group["title"], "confirmation": "detected"}
+                                                    for hit in exact.get(rule.id, []) if not any(
+                                                        hit["start"] < start + len(fragment) and hit["end"] > start
+                                                        for start, fragment in selected_spans))
+                            if not exact_only and not whole:
+                                budgets[category.id] -= len(selected_spans)
+                            if not exact_only and len(selected_spans) < len(spans):
+                                step["windows"].append({"state": "review"})
+                            for start, fragment in selected_spans:
+                                end = start + len(fragment)
+                                scores, evidence, thresholds, details = {}, {}, {}, {}
+                                for rule in members:
+                                    if rule.id in exact:
+                                        hits = exact[rule.id] if exact_only or whole else [hit for hit in exact[rule.id]
+                                            if rule.kind == "reference" or (hit["start"] < end and hit["end"] > start)]
+                                        scores[rule.id], thresholds[rule.id] = (max((h.get("confidence") if h.get("confidence") is not None else 1. for h in hits), default=0.) if group.get("legacy_priority") else float(bool(hits))), 1
+                                        evidence[rule.id] = hits[:1] if group.get("legacy_priority") else hits
+                                        details[rule.id] = {"duration_ms": exact_times[rule.id] if exact_only else None,
+                                            "match_count": len(hits), "matches": [{"start": h["start"], "end": h["end"],
+                                            "excerpt": h.get("excerpt", "")[:500]} for h in hits[:10]]}
+                                    elif rule.kind in {"ml", "horizon"}:
+                                        multitask = rule.kind == 'ml' and getattr(models.get(rule.config.get('model_sha256')), 'engine', '') == 'rubert-multitask'
+                                        model_input = text if multitask else fragment
+                                        key = (rule.id, 0, len(original), True) if multitask else (rule.id, start, end, whole)
+                                        if key not in predictions:
+                                            tick = monotonic()
+                                            predictions[key] = observed_call(rule.title, rule.kind, local_prediction, rule, model_input, category, models,
+                                                {**settings, "_group_scope": group.get("scope"), "_subject": subject if whole else ""})
+                                            prediction_times[key] = round((monotonic() - tick) * 1000, 2)
+                                        prediction = predictions[key]
+                                        model = models.get(rule.config.get("model_sha256")) if rule.kind == "ml" else None
+                                        details[rule.id] = {"duration_ms": prediction_times[key],
+                                            "model": getattr(model, "name", "") if model else ("Horizon" if rule.kind == "horizon" else ""),
+                                            "model_sha256": (prediction or {}).get("model_weights_sha256") or
+                                                (prediction or {}).get("model_sha256") or rule.config.get("model_sha256", ""),
+                                            "model_id": (prediction or {}).get("model_id") or getattr(model, "id", ""),
+                                            "engine": getattr(model, "engine", rule.kind)}
+                                        if prediction is not None:
+                                            scores[rule.id] = prediction["confidence"]
+                                            thresholds[rule.id] = prediction.get("threshold", rule.config.get("threshold", .5))
+                                            source = "custom-" + rule.kind
+                                            fragment_evidence = prediction.get("fragments", [])
+                                            excerpt = prediction.get("excerpt", fragment)
+                                            if multitask:
+                                                excerpt = model_input
+                                            span_evidence = {}
+                                            if prediction.get('threat_spans'):
+                                                # Local model coordinates address this exact fragment only.
+                                                span_evidence = {'threat_spans': prediction['threat_spans'],
+                                                                 'span_source_text': model_input}
+                                            if rule.kind == "ml" and whole and not multitask:
+                                                excerpt = max(fragment_evidence, key=lambda row: row["score"], default={}).get("excerpt", "")
+                                            evidence[rule.id] = [{**_make_finding(category, rule, excerpt, source,
+                                                confidence=scores[rule.id]),
+                                                "start": prediction.get("start", 0 if whole else start),
+                                                "end": prediction.get("end", 0 if whole else end),
+                                                "threshold": thresholds[rule.id],
+                                                **span_evidence,
+                                                **{k: prediction[k] for k in ("model_id", "model_sha256", "horizon_score",
+                                                                             "fragments", "threshold_source", "experimental") if k in prediction},
+                                                **({"ml_engine": prediction.get("engine")} if rule.kind == "ml" else {})}]
+                                direct = [rule.id for rule in members if rule.kind == "llm" and flags.get("llm", True)]
+                                matched = {key for key, value in scores.items() if value >= thresholds[key]}
+                                if context_only:
+                                    state = "diagnostic" if matched else "negative"
+                                elif group["mode"] == "priority":
+                                    state = priority_result(group, scores)
+                                    matched = {key for key, threshold in ((group["leader"], group["lower"]),
+                                               (group["supporter"], group["support_threshold"])) if scores.get(key, -1) >= threshold}
+                                elif matched and (group["mode"] == "any" or len(matched) == len(members)):
+                                    state = "detected" if exact_only else "confirmed"
+                                else:
+                                    state = "incomplete" if len(scores) != len(members) else "negative"
+                                if group.get("legacy_priority") and state == "confirmed" and scores.get(group["leader"], -1) >= group["upper"]:
+                                    matched = {group["leader"]}
+                                if not context_only and ((state == "incomplete" and not direct) or len(scores) + len(direct) != len(members)):
+                                    step["coverage"] = "incomplete"
+                                observed = (next(iter(hit for key in matched for hit in evidence.get(key, [])), None)
+                                            if exact_only else None)
+                                observation = {"start": observed["start"] if observed else start,
+                                               "end": observed["end"] if observed else end, "state": state,
+                                               "excerpt": (observed.get("excerpt", "") if observed else fragment[:500])
+                                                          if not exact_only or observed else "",
+                                               "input_excerpt": fragment[:8000] if not exact_only else "",
+                                               "first_line": text.count("\n", 0, start) + 1 if office else None,
+                                               "rules": [{"id": rule.id, "title": rule.title or rule.kind, "kind": rule.kind,
+                                                          "score": scores.get(rule.id),
+                                                          "independent_detection": rule.config.get("independent_detection") is True,
+                                                          "threshold": (group["lower"] if rule.id == group.get("leader") else
+                                                              group["support_threshold"] if rule.id == group.get("supporter") else
+                                                              thresholds.get(rule.id)) if group["mode"] == "priority" else thresholds.get(rule.id),
+                                                          "upper": group["upper"] if group["mode"] == "priority" and rule.id == group.get("leader") else None,
+                                                          "role": "Ведущий" if group["mode"] == "priority" and rule.id == group.get("leader") else
+                                                              "Подтверждающий" if group["mode"] == "priority" and rule.id == group.get("supporter") else "",
+                                                          **details.get(rule.id, {})} for rule in members]}
+                                step["windows"].append(observation)
+                                observed_result(result='Сработал' if state in {'confirmed', 'incident', 'detected'} else
+                                                'Не сработал' if state == 'negative' else 'Неопределённый результат')
+                                accepted = [{**hit, "document_id": identifier, "filename": filename,
+                                             "detection_group": group["title"], "confirmation": state}
+                                            for key in matched for hit in evidence.get(key, [])]
+                                if direct and not context_only:
+                                    # Preserve local evidence while the existing LLM worker scores direct rules.
+                                    if group["mode"] == "any" and accepted:
+                                        findings.extend(accepted)
+                                    if sum(bool(item.get("direct")) for item in disputes) < MAX_WINDOWS:
+                                        observation["state"] = "disputed"
+                                        disputes.append({"category": category.id, "group": {**group, "rules": [r.id for r in members]}, "document_id": identifier,
+                                            "start": start, "end": end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1],
+                                            "direct": direct, "scores": scores, "thresholds": thresholds, "evidence": evidence,
+                                            "filename": filename})
+                                    else:
+                                        observation["state"] = "review"
+                                        step["coverage"] = "incomplete"
+                                elif state in {"confirmed", "incident", "detected"}:
+                                    findings.extend(accepted)
+                                elif state == "disputed":
+                                    if len(disputes) < MAX_WINDOWS * max(1, len(buckets)):
+                                        disputes.append({"category": category.id, "group": group, "document_id": identifier,
+                                            "start": start, "end": end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1],
+                                            "strong": scores.get(group["leader"], -1) >= group["upper"]})
+                                    else:
+                                        observation["state"] = "review"
     decided = {hit["category"] for hit in findings if hit.get("confirmation") != "independent"}
     pending = []
     arbitration = sorted((item for item in disputes if not item.get("direct") and item["category"] not in decided),
@@ -448,7 +455,8 @@ def trial_result(job, result):
     direction = classify_direction(trial["sender"], trial["recipients"], trial["internal_domains"])
     from app.evidence import unique_findings
     findings = unique_findings(result["findings"])
-    evaluations = [policy_decision(policy, findings, direction, trial["sender"]) for policy in trial["policies"]]
+    with observed_scope('Объединение результатов', 'aggregation'):
+        evaluations = [policy_decision(policy, findings, direction, trial["sender"]) for policy in trial["policies"]]
     from policy_engine.trial_presentation import extraction_incomplete
     from django.utils import timezone
     from django.utils.dateparse import parse_datetime
@@ -462,6 +470,9 @@ def trial_result(job, result):
                           "risk": max((hit["risk"] for matches, _ in evaluations for hit in matches), default=0),
                           "review": incomplete,
                           "policies": [detail for _, detail in evaluations]}
+    with observed_scope('Итоговое решение', 'decision') as event:
+        if event is not None:
+            event['result'] = 'Сработал' if result['decision']['incident'] else 'Неопределённый результат' if incomplete else 'Не сработал'
     result.pop("findings", None)
     current = locked_current(job.pk, job.token)
     current.payload = {key: value for key, value in current.payload.items() if key not in {"parts", "references"}}
@@ -536,6 +547,7 @@ def read_inputs(job):
     return [("subject", "", message.subject), *documents(source, message.pk)], {**config, "attachment_ocr": ocr}, source.analysis["findings"]
 
 
+@trial_execution('Анализ сообщения', 'analysis')
 def run(job):
     inputs = read_inputs(job)
     if inputs is None:
@@ -552,6 +564,7 @@ def run(job):
             locked_current(job.pk, job.token)
             from pipeline.llm_control import fingerprint
             next_job = enqueue("llm.grouped", {**job.payload, "group_job": str(job.pk),
+                               **({'previous_trial_job': str(job.pk)} if job.payload.get('trial') else {}),
                                "configuration_fingerprint": fingerprint(options)}, "group-llm:" + str(job.pk), max_attempts=1)
             if "trial" in job.payload:
                 current = locked_current(job.pk, job.token)
@@ -573,6 +586,7 @@ def run(job):
         persist(job, {**result, "disputes": []})
 
 
+@trial_execution('LLM-арбитраж', 'llm')
 def adjudicate(job):
     from app.llm_analyzer import score_rules
     from pipeline.llm_control import configuration, current_matches, fingerprint
@@ -648,7 +662,8 @@ def adjudicate(job):
                 batch_options = request_options | {"timeout_seconds": min(options["timeout_seconds"],
                     max(2, int(deadline - monotonic())))}
                 tick = monotonic()
-                batch, failures = score_rules(fragment, specs[offset:offset + BATCH_SIZE], batch_options,
+                batch, failures = observed_call('LLM: ' + ', '.join(spec['id'] for spec in specs[offset:offset + BATCH_SIZE]),
+                                              'llm', score_rules, fragment, specs[offset:offset + BATCH_SIZE], batch_options,
                                               norm_defaults | {"enabled": False})
                 duration = round((monotonic() - tick) * 1000, 2)
                 for item in observation["rules"]:
@@ -702,7 +717,7 @@ def adjudicate(job):
         request_options["timeout_seconds"] = min(options["timeout_seconds"], max(2, int(deadline - monotonic())))
         arbitration_count += 1
         tick = monotonic()
-        predictions, errors = score_rules(payload, [{"id": identifier, "category": category["name"],
+        predictions, errors = observed_call(group['title'], 'llm', score_rules, payload, [{"id": identifier, "category": category["name"],
             "criterion": group["llm_criterion"]}], request_options, DEFAULTS | {"enabled": False})
         prediction = predictions.get(identifier)
         if errors or prediction is None:

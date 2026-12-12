@@ -7,9 +7,18 @@
     <h1>Пробный прогон</h1>
     <a class="action-button" href="{% url 'category-groups' category_id %}">Настройки обнаружения</a>
   </header>
-  {% if job.status == 'PENDING' or job.status == 'RUNNING' %}
-    <p role="status">Прогон выполняется.</p>
+  <section aria-label="Маршрут анализа">
+    <h2>Маршрут анализа</h2>
+    {% for category in execution.route %}<details class="diagnostic-card"><summary class="diagnostic-heading">{{ category.name }} · {{ category.status }}</summary><div class="diagnostic-content">
+      {% for group in category.groups %}<details class="diagnostic-source"><summary>{{ group.name }} · {{ group.status }}</summary>{% for rule in group.rules %}<p>{{ rule.name }} · {{ rule.role }} · {{ rule.status }}{% if rule.status == 'Пропущено' %}<small>Вызов не выполнялся: условия маршрута, отсутствие текста, отключённый детектор или недоступный этап. Причина выполненных проверок приведена ниже.</small>{% endif %}{% if rule.model %}<small class="diagnostic-hash">{{ rule.model }}</small>{% endif %}</p>{% endfor %}</details>{% endfor %}
+    </div></details>{% endfor %}
+    {% for node in execution.events %}{% include 'policy_engine/_execution_node.html' %}{% empty %}<p role="status">В очереди. Worker ещё не начал выполнение.</p>{% endfor %}
+  </section>
+  {% if execution.poll %}
+    <p role="status">{% if job.status == 'PENDING' %}В очереди{% else %}Выполняется{% endif %}</p>
     <div hx-get="{{ request.path }}" hx-trigger="every 3s" hx-select="main" hx-target="closest main" hx-swap="outerHTML"><a class="action-button" href="{{ request.path }}">Обновить</a></div>
+  {% elif execution.status == 'timeout' %}
+    <p role="alert">Истёк срок выполнения задания. Worker не подтвердил завершение; результат неопределённый.</p>
   {% elif job.status != 'DONE' %}
     <p role="alert">Прогон завершился с ошибкой. {{ job.error }}</p>
   {% elif output.superseded %}

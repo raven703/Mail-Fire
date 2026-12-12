@@ -137,7 +137,7 @@ def finish(job_id, token, output):
     job.status = WorkItem.Status.DONE
     job.finished_at = now
     job.deadline = None
-    job.output = output
+    job.output = {**({'execution': job.output['execution']} if 'execution' in job.output else {}), **output}
     job.error = ""
     job.save()
     Attempt.objects.filter(job=job, token=token).update(finished_at=now)

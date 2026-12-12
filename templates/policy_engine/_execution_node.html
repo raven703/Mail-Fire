@@ -1,0 +1,11 @@
+<details class="diagnostic-source"{% if node.status == 'running' %} open{% endif %}>
+  <summary><strong>{{ node.name }}</strong> · {{ node.role|default:node.kind }} · <span class="badge">{{ node.status_label }}</span>{% if node.result %} · {{ node.result }}{% endif %}</summary>
+  <div class="diagnostic-content">
+    <p class="muted">{% if node.wait_ms != None %}От постановки задания до запуска: {{ node.wait_ms|floatformat:1 }} мс{% endif %}{% if node.duration_ms != None %} · Выполнение: {{ node.duration_ms|floatformat:1 }} мс{% endif %}</p>
+    {% if node.queue_ms != None %}<p class="muted">Ожидание worker в очереди: {{ node.queue_ms|floatformat:1 }} мс</p>{% endif %}
+    {% if node.score != None %}<p>Оценка: {{ node.score|floatformat:4 }}{% if node.threshold != None %} · Порог: {{ node.threshold|floatformat:4 }}{% endif %}</p>{% endif %}
+    {% if node.reason %}<p>{{ node.reason }}</p>{% endif %}
+    {% if node.fragments %}<details><summary>Найденные фрагменты</summary>{% for fragment in node.fragments %}<p class="diagnostic-text">{% if fragment.text %}{{ fragment.text }}{% else %}{{ fragment.excerpt }}{% endif %}{% if fragment.score != None %} · {{ fragment.score }}{% endif %}</p>{% endfor %}</details>{% endif %}
+    {% for child in node.children %}{% include 'policy_engine/_execution_node.html' with node=child %}{% endfor %}
+  </div>
+</details>
