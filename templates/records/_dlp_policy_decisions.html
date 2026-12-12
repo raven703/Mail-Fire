@@ -1,4 +1,4 @@
 <details class="dlp-disclosure">
   <summary>Другие решения политик ({{ decisions|length }})</summary>
-  {% for row in decisions %}{% include 'records/_dlp_policy_hit.html' with row=row only %}{% endfor %}
+  {% for row in decisions %}{% include 'records/_dlp_policy_hit.html' with row=row request=request only %}{% endfor %}
 </details>
