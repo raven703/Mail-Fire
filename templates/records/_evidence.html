@@ -4,13 +4,15 @@
 {% if dlp %}
 <header class="dlp-category-head"><div><h2>{{ category.name }}</h2><small>{% if not compact_detectors %}Методы: {{ category.method_labels|join:', ' }}{% endif %}</small></div>
 <span class="badge {% if previous_evidence or incident_evidence %}UNKNOWN{% else %}dlp-positive{% endif %}">{% if incident_evidence %}Сохранённые доказательства{% elif previous_evidence %}Предыдущие находки{% else %}Есть находки{% endif %}</span></header>
-{% if compact_detectors and not technical_evidence %}
-{% include "records/_category_detector_rows.html" with analysis=detector_analysis category_id=category.category %}
-{% endif %}
 {% if category.risk_rows %}<ul class="dlp-category-risks">
-{% for risk in category.risk_rows %}<li>Риск категории: {{ risk.category_risk|default_if_none:'не сохранён' }} · <span class="badge {{ risk.band }}">Применённый риск {{ risk.applied }}/100</span> · {{ risk.source }} · Исходный риск: {{ risk.original|default_if_none:'не сохранён' }}</li>{% endfor %}
+{% for risk in category.risk_rows %}<li>{% if compact_detectors %}<span class="badge {{ risk.band }}">Риск {{ risk.applied }}/100</span>{% else %}Риск категории: {{ risk.category_risk|default_if_none:'не сохранён' }} · <span class="badge {{ risk.band }}">Применённый риск {{ risk.applied }}/100</span> · {{ risk.source }} · Исходный риск: {{ risk.original|default_if_none:'не сохранён' }}{% endif %}</li>{% endfor %}
 </ul>{% endif %}
-<details class="dlp-category-rules" {% if incident_evidence %}open{% endif %}><summary>Правила и совпадения ({{ category.groups|length }})</summary>
+{% if compact_detectors and not technical_evidence %}
+<div class="analyst-category-body">
+{% include "records/_category_detector_rows.html" with analysis=detector_analysis category_id=category.category category_groups=category.groups incident_evidence=incident_evidence %}
+</div>
+{% endif %}
+<details class="dlp-category-rules" {% if incident_evidence and not compact_detectors %}open{% endif %}><summary>{% if compact_detectors %}Обнаруженные фрагменты{% else %}Правила и совпадения{% endif %} ({{ category.groups|length }})</summary>
 {% else %}<h2>{{ category.name }}</h2><p>Методы: {{ category.method_labels|join:', ' }}</p>{% endif %}
 {% for group in category.groups %}{% with finding=group.finding %}
 <article class="evidence-card">
