@@ -311,21 +311,32 @@ def incident_detail(request, incident_id):
         Audit.objects.create(actor=request.user.pk, action="view_message", target=row.message_id)
     from policy_engine.models import Evaluation
     from records.incident_presentation import assessment_history
-    entries = Evaluation.objects.filter(analysis__message_id=row.message_id).only(
-        "created_at", "hits", "settings_snapshot", "analysis_id").order_by("-job__created_at", "-created_at")[:20]
+    entries = list(Evaluation.objects.filter(analysis__message_id=row.message_id).select_related("analysis").order_by(
+        "-job__created_at", "-created_at")[:20])
     risk_history = assessment_history(entries)
+    if can_view_originals:
+        from policy_engine.trial_presentation import trace_sections
+        for item, entry in zip(risk_history, entries):
+            saved = entry.analysis.results.get("analysis", {})
+            item.update(analysis=saved, analysis_id=str(entry.analysis_id),
+                        decisions=entry.decisions,
+                        sections=trace_sections(saved.get("grouped_detection", {}).get("trace", [])))
     latest_assessment = risk_history[0] if risk_history else {}
     risk_provisional = (processing["state"] != "ANALYZED" or
                         latest_assessment.get("incomplete", False) or
                         bool(risk_history and not evaluation and can_view_originals))
     grouped_trace = []
-    if can_view_originals and row.message.content_id and not processing["previous_evidence"]:
+    incident_analysis = entries[0].analysis.results.get("analysis", {}) if entries and can_view_originals else {}
+    if can_view_originals and entries:
         from policy_engine.trial_presentation import trace_sections
-        grouped_trace = trace_sections(row.message.content.analysis.get("grouped_detection", {}).get("trace", []))
+        grouped_trace = trace_sections(incident_analysis.get("grouped_detection", {}).get("trace", []))
     return render(request, "records/incident.html", {
         "risk_history": risk_history,
         "latest_assessment": latest_assessment, "risk_provisional": risk_provisional,
         "grouped_trace": grouped_trace,
+        "incident_analysis": incident_analysis,
+        "incident_analysis_id": str(entries[0].analysis_id) if entries and can_view_originals else "",
+        "incident_analysis_date": entries[0].created_at if entries and can_view_originals else None,
         "overview": incident_overview(row),
         "policy_evaluation_current": bool(evaluation and evaluation.decisions),
         "processing": processing,

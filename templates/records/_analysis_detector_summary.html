@@ -1,16 +1,11 @@
 {% load dlp_ui %}
-{% dlp_prediction_groups analysis as prediction_groups %}
-{% for category, predictions in prediction_groups.items %}
-  <section class="evidence-category analyst-detector-card">
-    <header class="dlp-category-head"><h3>{{ category }}</h3></header>
-    {% for prediction in predictions %}
-      <div class="analyst-detector-row">
-        <div><strong>{{ prediction.rule_title }}</strong><small>{{ prediction.engine_title }}{% if prediction.document_title %} · {{ prediction.document_title }}{% endif %}</small></div>
-        <div class="analyst-detector-result"><span>{% if prediction.confidence != None %}{{ prediction.score_text }}{% else %}—{% endif %} / {% if prediction.threshold != None %}{{ prediction.threshold_text }}{% else %}—{% endif %}</span>
-          {% if prediction.matched == True %}<span class="badge HIGH">Сработал</span>{% elif prediction.matched == False %}<span class="badge UNKNOWN">Не сработал</span>{% else %}<span class="badge WARNING">Оценка недоступна</span>{% endif %}
-        </div>
-      </div>
-    {% endfor %}
-  </section>
-{% empty %}<p class="muted">Сохранённые оценки ML-детекторов недоступны. Это не означает, что проверки не выполнялись.</p>{% endfor %}
-{% if analysis.engine_errors or analysis.skipped_checks %}<p class="muted">Есть ошибки или пропущенные проверки. См. подробности анализа.</p>{% endif %}
+{% saved_detector_summary analysis as detectors %}
+<div class="evidence-category analyst-detector-card">
+  <p class="muted">Один детектор — одна строка в категории. Статусы суммируются по сохранённым проверкам документов и окон, а не заменяют итог категории. Отсутствие результата не означает отрицательный результат.</p>
+  {% for detector in detectors %}
+  <div class="analyst-detector-row">
+    <div><strong>{{ detector.title }}</strong><small>{{ detector.category }} · {{ detector.method }}</small>{% if detector.coverage %}<small>{{ detector.coverage }}</small>{% endif %}</div>
+    <div class="analyst-detector-result">{% for status, count in detector.statuses.items %}<span class="badge {% if status == 'Сработал' %}HIGH{% elif status == 'Не сработал' %}UNKNOWN{% else %}WARNING{% endif %}">{{ status }}{% if count > 1 %}: {{ count }}{% endif %}</span>{% endfor %}</div>
+  </div>
+  {% empty %}<p class="muted">Сведения об участвовавших детекторах не сохранены.</p>{% endfor %}
+</div>

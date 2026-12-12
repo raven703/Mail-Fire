@@ -8,7 +8,7 @@
     <p class="muted">Версия политики: {{ hit.version|default:'—' }}</p>
     {% if perms.identity.view_originals %}
       {% if hit.findings %}
-        {% include 'records/_evidence.html' with findings=hit.findings risk_findings=hit.risk_findings dlp=True incident_evidence=True previous_evidence=False %}
+        {% include 'records/_evidence.html' with findings=hit.findings risk_findings=hit.risk_findings dlp=True incident_evidence=True previous_evidence=False technical_evidence=technical_evidence %}
       {% else %}<p class="muted">Доказательства для этой политики не сохранены.</p>{% endif %}
     {% else %}<p class="muted">Для просмотра доказательств требуется доступ к оригиналам.</p>{% endif %}
   </div>

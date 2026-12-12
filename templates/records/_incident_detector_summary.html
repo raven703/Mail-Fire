@@ -1,20 +1,4 @@
-<div class="analyst-detector-card evidence-category">
-<p class="muted">Сохранённые оценки групп. Результат отдельного окна не равнозначен итоговому решению категории.</p>
-{% for section in sections %}
-{% for step in section.steps %}
-{% for window in step.windows %}
-{% if window.rules %}
-<details class="dlp-disclosure"><summary>{{ section.title }} · {{ step.document }} · {{ window.state_label }}</summary>
-{% for rule in window.rules %}
-<div class="analyst-detector-row">
-<div><strong>{{ rule.title }}</strong><small>{{ rule.role }} {{ rule.kind }}</small></div>
-<div class="analyst-detector-result">
-{% if rule.match_count != None %}<span>Совпадений: {{ rule.match_count }}</span>{% elif rule.score != None %}<span>{{ rule.score|floatformat:6 }} / {{ rule.threshold|default_if_none:'—' }}</span>{% else %}<span>Оценка недоступна</span>{% endif %}
-</div></div>
-{% endfor %}
-</details>
-{% endif %}
-{% endfor %}
-{% endfor %}
-{% endfor %}
-</div>
+{% if incident_analysis_id %}
+<p class="muted">Последняя сохранённая оценка · {{ incident_analysis_date|date:'d.m.Y H:i:s' }} · Анализ {{ incident_analysis_id }}. Исторические основания и сохранённый прежний риск могут относиться к более ранним оценкам — см. подробности.</p>
+{% include 'records/_analysis_detector_summary.html' with analysis=incident_analysis %}
+{% else %}<p class="muted">Связь с историческим запуском анализа не сохранена. Текущий анализ письма не используется для восстановления оснований инцидента.</p>{% endif %}

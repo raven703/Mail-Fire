@@ -6,3 +6,6 @@
 .analyst-detector-result{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
 .analyst-analysis-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;margin-block:12px}
 @media(max-width:600px){.analyst-detector-row{align-items:flex-start;flex-direction:column}.analyst-detector-result{justify-content:flex-start}}
+
+.analyst-detector-card .badge{white-space:normal}
+.analyst-analysis-actions .editor-dialog-wide{width:min(1280px,calc(100vw - 32px));max-width:1280px}

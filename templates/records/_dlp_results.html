@@ -36,7 +36,7 @@
   {% else %}
     {% include 'records/_evidence.html' with findings=message.content.analysis.findings dlp=True risk_findings=diagnostics.findings %}
   {% endif %}
-  <h2 class="section-divider">Результаты ML-детекторов</h2>
+  <h2 class="section-divider">Участвовавшие детекторы</h2>
   {% include 'records/_analysis_detector_summary.html' with analysis=message.content.analysis %}
   <div class="analyst-analysis-actions">{% include 'records/_analysis_dialog.html' with dialog_id='message-analysis-dialog' incident_mode=False %}</div>
   <h2 class="section-divider">Оценка риска и решения политик</h2>

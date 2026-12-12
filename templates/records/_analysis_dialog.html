@@ -1,3 +1,4 @@
+{% load dlp_ui %}
 {% if perms.identity.view_originals %}
 <button type="button" data-page-help="{{ dialog_id }}">Подробности анализа</button>
 <dialog id="{{ dialog_id }}" class="editor-dialog editor-dialog-wide" aria-labelledby="{{ dialog_id }}-title">
@@ -7,12 +8,26 @@
       {% if incident_mode %}
         <p class="muted">Сохранённые основания инцидента и доступная диагностика. Сведения из других анализов не используются для восстановления отсутствующих оценок.</p>
         {% if grouped_trace %}{% include 'policy_engine/_diagnostic_cards.html' with sections=grouped_trace %}{% else %}<p class="muted">Маршрут анализа недоступен.</p>{% endif %}
+        {% include 'records/_dlp_additional_checks.html' with analysis=incident_analysis only %}
+        <details class="dlp-disclosure"><summary>Исторические запуски и технические доказательства</summary>
+        {% for item in risk_history %}<details class="diagnostic-source"><summary>{{ item.date|date:'d.m.Y H:i:s' }} · Анализ {{ item.analysis_id }} · Риск {{ item.risk }}/100</summary>
+          {% for decision in item.decisions %}<p><strong>{{ decision.name|default:'Политика' }}</strong> · {% if decision.matched == True %}Находки приняты{% elif decision.matched == False %}Не сработала{% else %}Решение не сохранено{% endif %}{% if decision.reason %} · {{ decision.reason }}{% endif %}{% if decision.risk_filter_enabled == True %} · Минимальный риск: {{ decision.min_risk }}{% elif decision.risk_filter_enabled == False %} · Фильтр риска отключён{% endif %}</p>{% endfor %}
+          {% include 'policy_engine/_diagnostic_cards.html' with sections=item.sections %}
+          {% include 'records/_dlp_additional_checks.html' with analysis=item.analysis only %}
+          {% for hit in item.policy_hits %}{% include 'records/_incident_policy_evidence.html' with technical_evidence=True %}{% endfor %}
+          {% for hit in item.legacy_policy_hits %}{% include 'records/_incident_policy_evidence.html' with technical_evidence=True %}{% endfor %}
+          {% if item.legacy_findings %}{% include 'records/_evidence.html' with findings=item.legacy_findings dlp=True incident_evidence=True technical_evidence=True %}{% endif %}
+        </details>{% empty %}<p class="muted">Запуски анализа не сохранены.</p>{% endfor %}
+        {% for hit in overview.historical %}{% include 'records/_incident_policy_evidence.html' with technical_evidence=True %}{% endfor %}
+        {% if overview.unmatched %}{% include 'records/_evidence.html' with findings=overview.unmatched dlp=True incident_evidence=True technical_evidence=True %}{% endif %}
+        </details>
         {% for hit in overview.active %}{% include 'records/_incident_policy_evidence.html' with expand=False technical_evidence=True %}{% endfor %}
       {% else %}
         {% if processing.previous_evidence %}<p class="muted">Показаны сохранённые результаты предыдущего анализа.</p>{% endif %}
-        {% if message.content.analysis.grouped_detection.trace %}{% include 'policy_engine/_group_trace.html' with trace=message.content.analysis.grouped_detection.trace %}{% else %}<p class="muted">Сохранённый маршрут групп недоступен.</p>{% endif %}
+        {% saved_trace_sections message.content.analysis as message_sections %}
+        {% if message_sections %}{% include 'policy_engine/_diagnostic_cards.html' with sections=message_sections %}{% else %}<p class="muted">Сохранённый маршрут групп недоступен.</p>{% endif %}
         {% include 'records/_dlp_additional_checks.html' with analysis=message.content.analysis previous_evidence=processing.previous_evidence only %}
-        {% include 'records/_evidence.html' with findings=message.content.analysis.findings dlp=True technical_evidence=True %}
+        {% if message.content.analysis.findings %}{% include 'records/_evidence.html' with findings=message.content.analysis.findings dlp=True technical_evidence=True %}{% endif %}
       {% endif %}
     </div>
     <footer class="editor-dialog-footer"><button type="button" data-help-close>Закрыть</button></footer>

@@ -37,7 +37,7 @@
           {% if perms.identity.view_originals and item.legacy_findings %}{% include 'records/_evidence.html' with findings=item.legacy_findings dlp=True incident_evidence=True %}{% endif %}
         </details>{% endfor %}
       </details>{% endif %}
-      {% if perms.identity.view_originals and grouped_trace %}<h2 class="section-divider">Участвовавшие детекторы</h2>{% include 'records/_incident_detector_summary.html' with sections=grouped_trace %}{% endif %}
+      {% if perms.identity.view_originals %}<h2 class="section-divider">Участвовавшие детекторы</h2>{% include 'records/_incident_detector_summary.html' %}{% endif %}
       {% if perms.identity.view_originals %}<div class="analyst-analysis-actions">{% include 'records/_analysis_dialog.html' with dialog_id='incident-analysis-dialog' incident_mode=True %}</div>{% endif %}
       <h2 class="section-divider">Сведения о письме</h2>
       {% include 'records/_incident_mail_context.html' %}
