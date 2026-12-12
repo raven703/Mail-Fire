@@ -39,7 +39,7 @@
   <details class="dlp-disclosure"><summary>Оценка риска и решения политик</summary>
   {% include 'records/_risk_diagnostics.html' %}
   {% for row in overview.active_policies %}{% include 'records/_dlp_policy_hit.html' with row=row request=request only %}{% endfor %}
-  {% if overview.decisions %}{% include 'records/_dlp_policy_decisions.html' with decisions=overview.decisions only %}{% endif %}
+  {% if overview.decisions %}{% include 'records/_dlp_policy_decisions.html' with decisions=overview.decisions request=request only %}{% endif %}
   {% if overview.historical_policies %}<details class="dlp-disclosure">
     <summary>Исторические совпадения ({{ overview.historical_policies|length }})</summary>
     {% for row in overview.historical_policies %}{% include 'records/_dlp_policy_hit.html' with row=row only %}{% endfor %}
