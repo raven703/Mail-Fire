@@ -98,7 +98,8 @@ def category_detector_summary(analysis, category_id):
     visible, quiet, unknown = [], [], []
     for row in rows:
         statuses = row["statuses"]
-        if (row["kind"] in {"ml", "rubert", "rubert_multitask", "setfit", "tfidf", "horizon", "llm", "semantic"} and "Результат не сохранён / участие не подтверждено" not in statuses) or row["max_score"] is not None or "Сработал" in statuses or "Ошибка" in statuses or "Недоступен" in statuses:
+        local = row["kind"] in {"keywords", "regex", "reference", "custom-keywords", "custom-regex", "custom-reference"}
+        if (not local and row["max_score"] is not None) or (row["kind"] in {"ml", "rubert", "rubert_multitask", "rubert-multitask", "setfit", "tfidf", "horizon", "llm", "semantic"} and "Результат не сохранён / участие не подтверждено" not in statuses) or "Сработал" in statuses or "Ошибка" in statuses or "Недоступен" in statuses:
             visible.append(row)
         elif set(statuses) == {"Не сработал"}:
             quiet.append(row)

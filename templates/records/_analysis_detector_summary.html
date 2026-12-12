@@ -2,10 +2,14 @@
 {% saved_detector_summary analysis as detectors %}
 <div class="evidence-category analyst-detector-card">
   <p class="muted">Один детектор — одна строка в категории. Статусы суммируются по сохранённым проверкам документов и окон, а не заменяют итог категории. Отсутствие результата не означает отрицательный результат.</p>
-  {% for detector in detectors %}
+  {% regroup detectors|dictsort:'category' by category as detector_categories %}
+  {% for category in detector_categories %}
+  <h3>{{ category.grouper }}</h3>
+  {% for detector in category.list %}
   <div class="analyst-detector-row">
     <div><strong>{{ detector.title }}</strong><small>{{ detector.category }} · {{ detector.method }}</small>{% if detector.coverage %}<small>{{ detector.coverage }}</small>{% endif %}</div>
     <div class="analyst-detector-result">{% for status, count in detector.statuses.items %}<span class="badge {% if status == 'Сработал' %}HIGH{% elif status == 'Не сработал' %}UNKNOWN{% else %}WARNING{% endif %}">{{ status }}{% if count > 1 %}: {{ count }}{% endif %}</span>{% endfor %}</div>
   </div>
+  {% endfor %}
   {% empty %}<p class="muted">Сведения об участвовавших детекторах не сохранены.</p>{% endfor %}
 </div>

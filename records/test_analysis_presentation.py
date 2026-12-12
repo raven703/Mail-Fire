@@ -72,6 +72,14 @@ class AnalysisPresentationTests(SimpleTestCase):
         self.assertNotIn("secret-error", html)
         self.assertNotIn("<dialog", html)
 
+    def test_message_tabs_do_not_leak_engine_errors_without_original_access(self):
+        html = render_to_string("records/_message_tabs.html", {
+            "message": SimpleNamespace(pk="m", content=SimpleNamespace(analysis=self.analysis)),
+            "perms": {"identity": {"view_originals": False}},
+        })
+        self.assertNotIn("secret-error", html)
+        self.assertNotIn("horizon", html)
+
     def test_incident_dialog_uses_saved_revision_not_current_message(self):
         html = render_to_string("records/_analysis_dialog.html", {
             "perms": {"identity": {"view_originals": True}}, "incident_mode": True,
@@ -97,7 +105,7 @@ class AnalysisPresentationTests(SimpleTestCase):
     def test_category_card_hides_quiet_local_rules_and_other_categories(self):
         from records.analysis_presentation import category_detector_summary
         self.analysis["grouped_detection"]["trace"][0]["windows"].append({"rules": [
-            {"id": "quiet", "title": "Quiet keyword", "kind": "regex", "match_count": 0},
+            {"id": "quiet", "title": "Quiet keyword", "kind": "regex", "match_count": 0, "score": 0, "threshold": 1},
             {"id": "c2", "title": "2HEAD", "kind": "ml", "score": 0.0008, "threshold": 0.7},
         ]})
         self.analysis["grouped_detection"]["trace"].append({"category": "unrelated", "windows": [
@@ -114,3 +122,52 @@ class AnalysisPresentationTests(SimpleTestCase):
         self.assertNotIn("Quiet keyword", html)
         self.assertNotIn("Unrelated hit", html)
         self.assertIn("Другие правила без совпадений: 1", html)
+
+    def test_incident_summary_requires_matching_saved_provenance(self):
+        from policy_engine.templatetags.dlp_ui import category_detector_rows
+        finding = {"category": "c", "rule_id": "r", "document_id": "body", "start": 1,
+                   "end": 5, "source": "custom-regex", "configuration_sha256": "saved-config",
+                   "confidence": .9, "threshold": .7, "model_sha256": "saved-model", "excerpt": "saved"}
+        self.analysis["findings"] = [finding]
+        groups = [{"matches": [deepcopy(finding)]}]
+        self.assertTrue(category_detector_rows(self.analysis, "c", groups, True)["total"])
+        groups[0]["matches"][0]["rule_version"] = ""
+        self.assertTrue(category_detector_rows(self.analysis, "c", groups, True)["total"])
+        for field, value in (("threshold", .8), ("model_sha256", "new-model"),
+                             ("excerpt", "other text"), ("configuration_sha256", None)):
+            with self.subTest(field=field):
+                changed = [{"matches": [{**finding, field: value}]}]
+                self.assertEqual(category_detector_rows(self.analysis, "c", changed, True)["total"], 0)
+        self.analysis["findings"] = [{k: v for k, v in finding.items() if k != "configuration_sha256"}]
+        self.assertEqual(category_detector_rows(self.analysis, "c", [{"matches": self.analysis["findings"]}], True)["total"], 0)
+
+    def test_old_and_new_models_show_saved_scores_and_thresholds_together(self):
+        self.analysis["grouped_detection"]["trace"][0]["windows"] = [{"rules": [
+            {"id": "old", "title": "Старая RuBERT", "kind": "ml", "score": .91, "threshold": .8},
+            {"id": "new", "title": "2HEAD", "kind": "ml", "score": .0008, "threshold": .7},
+        ]}]
+        html = render_to_string("records/_category_detector_rows.html", {"analysis": self.analysis, "category_id": "c"})
+        for text in ("Старая RuBERT", "2HEAD", "0,910000 / 0,800000", "0,000800 / 0,700000", "Не сработал", "Сработал"):
+            self.assertIn(text, html)
+
+    def test_different_thresholds_are_not_presented_as_one_threshold(self):
+        self.analysis["grouped_detection"]["trace"][0]["windows"] = [
+            {"rules": [{"id": "ml", "title": "ML", "kind": "ml", "score": .8, "threshold": .7}]},
+            {"rules": [{"id": "ml", "title": "ML", "kind": "ml", "score": .9, "threshold": .95}]},
+        ]
+        html = render_to_string("records/_category_detector_rows.html", {"analysis": self.analysis, "category_id": "c"})
+        self.assertIn("см. подробности", html)
+        self.assertIn("Не сработал", html)
+        self.assertIn("Сработал", html)
+
+    def test_modal_groups_categories_without_findings(self):
+        self.analysis["configuration_snapshot"]["groups"].append({
+            "category": {"id": "quiet-category", "name": "Категория без находок"},
+            "rules": [{"id": "quiet", "kind": "regex", "title": "Только в подробностях"}],
+        })
+        html = render_to_string("records/_analysis_dialog.html", {
+            "message": SimpleNamespace(content=SimpleNamespace(analysis=self.analysis)),
+            "perms": {"identity": {"view_originals": True}}, "dialog_id": "message-dialog",
+        })
+        self.assertIn("<h3>Категория без находок</h3>", html)
+        self.assertIn("Только в подробностях", html)

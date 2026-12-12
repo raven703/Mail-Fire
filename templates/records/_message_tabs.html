@@ -59,7 +59,7 @@
   <section role="tabpanel" id="message-technical" aria-labelledby="tab-technical">
     <h2>Техническая диагностика</h2>
     <dl><dt>Письмо</dt><dd>{{ message.pk }}</dd><dt>Формат</dt><dd>{{ message.format }}</dd>{% if perms.identity.view_originals %}<dt>SHA256</dt><dd>{{ message.original_sha_ref_id }}</dd><dt>Версия результатов</dt><dd>{{ message.content.version|default:'—' }}</dd><dt>Ошибка</dt><dd>{{ message.error|default:'—' }}</dd>{% endif %}</dl>
-    {% if message.content %}<h3>Полнота анализа</h3>{% for issue in message.content.analysis.engine_errors %}<p>{{ issue.engine }} · {{ issue.error }}</p>{% empty %}<p>Ошибок движков нет</p>{% endfor %}{% if message.content.analysis.skipped_checks %}<p>Пропущены {{ message.content.analysis.skipped_checks|join:', ' }}</p>{% endif %}{% endif %}
+    {% if perms.identity.view_originals and message.content %}<p class="muted">Полнота анализа, ошибки и пропущенные проверки доступны в окне «Подробности анализа» на вкладке «Результаты DLP».</p>{% endif %}
     {% if perms.identity.view_originals %}<details><summary>Заголовки</summary><dl>{% for name, value in message.headers.items %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% empty %}<dd>Заголовки отсутствуют</dd>{% endfor %}</dl></details>{% endif %}
   </section>
 </div>
