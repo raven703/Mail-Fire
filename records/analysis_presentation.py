@@ -12,7 +12,7 @@ def detector_summary(analysis):
 
     def row(category, identifier, title, kind):
         return rows.setdefault((category, identifier or kind), {
-            "category_id": category,
+            "category_id": category, "kind": kind,
             "category": categories.get(category) or category or "Общие проверки",
             "title": title or identifier or method_label(kind), "method": method_label(kind),
             "statuses": OrderedDict(), "documents": [], "scores": [], "thresholds": [],
@@ -66,8 +66,9 @@ def detector_summary(analysis):
         if any(key[:2] == (category, identifier) for key in rows):
             continue
         label = labels.get(identifier, {})
-        record(row(category, identifier, label.get("title"), label.get("kind") or finding.get("source")),
-               "Сработал", finding.get("filename") or finding.get("document_id"))
+        target = row(category, identifier, label.get("title") or (finding.get("historical_rule") or {}).get("title"), label.get("kind") or finding.get("ml_engine") or finding.get("source"))
+        scores(target, finding.get("confidence"), finding.get("threshold"))
+        record(target, "Сработал", finding.get("filename") or finding.get("document_id"))
     for bucket in analysis.get("configuration_snapshot", {}).get("groups", []):
         for rule in bucket.get("rules", []):
             category, identifier = bucket["category"]["id"], rule.get("id")
@@ -97,7 +98,7 @@ def category_detector_summary(analysis, category_id):
     visible, quiet, unknown = [], [], []
     for row in rows:
         statuses = row["statuses"]
-        if row["max_score"] is not None or "Сработал" in statuses or "Ошибка" in statuses or "Недоступен" in statuses:
+        if (row["kind"] in {"ml", "rubert", "rubert_multitask", "setfit", "tfidf", "horizon", "llm", "semantic"} and "Результат не сохранён / участие не подтверждено" not in statuses) or row["max_score"] is not None or "Сработал" in statuses or "Ошибка" in statuses or "Недоступен" in statuses:
             visible.append(row)
         elif set(statuses) == {"Не сработал"}:
             quiet.append(row)
