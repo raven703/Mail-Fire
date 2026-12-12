@@ -225,7 +225,7 @@ def config_link(context, kind, identifier, label):
                 url = reverse("category-rule", kwargs={"category_id": rule.category_id, "rule_id": rule.pk})
     if not url:
         return label
-    return format_html('<a href="{}" target="_blank" rel="noopener noreferrer" hx-boost="false" title="Открыть текущие настройки в новой вкладке">{}</a>', url, label)
+    return format_html('<a class="config-link" href="{}" target="_blank" rel="noopener noreferrer" hx-boost="false" title="Открыть текущие настройки в новой вкладке">{}<svg class="config-link-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h6v6M19 5l-9 9M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg></a>', url, label)
 
 
 @register.simple_tag(takes_context=True)
