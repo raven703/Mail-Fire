@@ -6,6 +6,7 @@ cd "$(dirname "$(readlink -f "$0")")"
 
 REV=$(git rev-parse --short=12 HEAD)
 MANIFEST=".ml-performance/main-build-$REV/images.json"
+BUILD_REV="$REV"
 BACKUP="$HOME/mice-backups/deploy-$(date +%Y%m%d-%H%M%S)"
 
 exec 9>.ml-performance/deploy.lock
@@ -15,15 +16,21 @@ flock -n 9 || {
 }
 
 ASSUME_YES=1
-case "${1:-}" in
-    --yes|-y) ASSUME_YES=1; shift ;;
-    "") ;;
-    *) echo "Использование: $0 [--yes]" >&2; exit 2 ;;
-esac
-if [[ $# -ne 0 ]]; then
-    echo "Использование: $0 [--yes]" >&2
-    exit 2
-fi
+SELECTED=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --yes|-y) ASSUME_YES=1; shift ;;
+        --services)
+            shift
+            while [[ $# -gt 0 && "$1" != -* ]]; do
+                SELECTED+=("$1"); shift
+            done
+            if [[ ${#SELECTED[@]} -eq 0 ]]; then
+                echo "Укажите сервисы после --services." >&2; exit 2
+            fi ;;
+        *) echo "Использование: $0 [--yes] [--services web frontend]" >&2; exit 2 ;;
+    esac
+done
 
 START=$SECONDS
 
@@ -33,9 +40,18 @@ echo "Git: $REV"
 echo "Версия MICE: $(git show HEAD:VERSION)"
 echo "========================================"
 
+# A deployment-script-only commit does not invalidate already built images.
 if [[ ! -f "$MANIFEST" ]]; then
-    echo "Нет результатов сборки. Выполни ./build.sh"
-    exit 1
+    PREVIOUS=$(git rev-parse --short=12 HEAD^)
+    if [[ "$(git diff --name-only HEAD^ HEAD)" == "deploy.sh" ]] && \
+       [[ -f ".ml-performance/main-build-$PREVIOUS/images.json" ]]; then
+        BUILD_REV="$PREVIOUS"
+        MANIFEST=".ml-performance/main-build-$BUILD_REV/images.json"
+        echo "Используем существующую сборку: $BUILD_REV (изменён только deploy.sh)."
+    else
+        echo "Нет результатов сборки. Выполни ./build.sh"
+        exit 1
+    fi
 fi
 
 docker compose config --quiet
@@ -57,7 +73,7 @@ docker compose config --format json > "$BACKUP/before.json"
 docker compose ps --status running --services > "$BACKUP/running.txt"
 
 # Подготавливаем новую конфигурацию .env
-python3 - "$MANIFEST" "$BACKUP/candidate.env" <<'PY'
+python3 - "$MANIFEST" "$BACKUP/candidate.env" "$BACKUP/before.json" "${SELECTED[@]}" <<'PY'
 import json
 import pathlib
 import re
@@ -70,6 +86,19 @@ allowed = {
     "runtime", "nginx", "parser", "ocr",
     "surya", "semantic", "neural", "training"
 }
+
+selected = sys.argv[4:]
+if selected:
+    services = json.load(open(sys.argv[3]))["services"]
+    supported = set("parser ocr-parser ocr-surya ocr-surya-gateway neural semantic ml web analysis beat detection extraction ingestion llm maintenance notifications ocr policy publisher smtp directory-import frontend".split())
+    invalid = set(selected) - (set(services) & supported)
+    if invalid:
+        raise SystemExit("Недоступные сервисы: " + ", ".join(sorted(invalid)))
+    components = {services[s]["image"].rsplit(":", 1)[0] for s in selected}
+    missing = components - {row["tag"].rsplit(":", 1)[0] for row in rows}
+    if missing:
+        raise SystemExit("Нет сборки для выбранных сервисов: " + ", ".join(sorted(missing)))
+    rows = [row for row in rows if row["tag"].rsplit(":", 1)[0] in components]
 
 for row in rows:
     component = row["component"]
@@ -167,6 +196,21 @@ for service in running:
         print(service)
 PY
 
+if [[ ${#SELECTED[@]} -gt 0 ]]; then
+    cp "$BACKUP/affected.txt" "$BACKUP/all-affected.txt"
+    : > "$BACKUP/affected.txt"
+    for SERVICE in "${SELECTED[@]}"; do
+        if ! grep -Fxq "$SERVICE" "$BACKUP/running.txt"; then
+            echo "Сервис не запущен: $SERVICE" >&2; exit 1
+        fi
+        if grep -Fxq "$SERVICE" "$BACKUP/all-affected.txt"; then
+            printf '%s\n' "$SERVICE" >> "$BACKUP/affected.txt"
+        fi
+    done
+    echo "Частичное обновление. Другие сервисы с изменённой конфигурацией/образом:"
+    grep -Fxv -f "$BACKUP/affected.txt" "$BACKUP/all-affected.txt" || true
+    echo "Они останутся на прежних образах до обычного ./deploy.sh."
+fi
 mapfile -t SERVICES < "$BACKUP/affected.txt"
 
 # Проверяем миграции новым Runtime даже при отсутствии изменённых образов.
@@ -181,9 +225,14 @@ if ! grep -Fq "No planned migration operations." "$BACKUP/migration-plan.txt"; t
     NEEDS_MIGRATION=1
 fi
 
+if [[ $NEEDS_MIGRATION -eq 1 && ${#SELECTED[@]} -gt 0 ]]; then
+    echo "Требуется миграция БД. Частичное развёртывание запрещено; запустите ./deploy.sh." >&2
+    exit 1
+fi
+
 if [[ $NEEDS_MIGRATION -eq 0 && ${#SERVICES[@]} -eq 0 ]] && \
    cmp -s .env "$BACKUP/candidate.env"; then
-    [[ "$(docker compose exec -T web cat /app/VERSION)" == "$(git show HEAD:VERSION)" ]] || { echo "Версия Web не соответствует VERSION" >&2; exit 1; }
+    [[ ${#SELECTED[@]} -gt 0 && ! " ${SELECTED[*]} " =~ " web " ]] || [[ "$(docker compose exec -T web cat /app/VERSION)" == "$(git show HEAD:VERSION)" ]] || { echo "Версия Web не соответствует VERSION" >&2; exit 1; }
     echo "MICE уже использует актуальные образы."
     exit 0
 fi
@@ -278,7 +327,7 @@ do
 done
 
 # Актуализируем завершённый контейнер миграций, если миграция ещё не выполнялась.
-if [[ $NEEDS_MIGRATION -eq 0 ]]; then
+if [[ $NEEDS_MIGRATION -eq 0 && ${#SELECTED[@]} -eq 0 ]]; then
     docker compose up \
         --no-deps --no-build --pull never \
         --exit-code-from migrate migrate
@@ -287,7 +336,7 @@ fi
 echo "Проверка версии работающего Web..."
 EXPECTED_VERSION=$(git show HEAD:VERSION)
 ACTUAL_VERSION=$(docker compose exec -T web cat /app/VERSION)
-if [[ "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]]; then
+if [[ ( ${#SELECTED[@]} -eq 0 || " ${SELECTED[*]} " == *" web "* ) && "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]]; then
     echo "Ошибка: Web $ACTUAL_VERSION, ожидалась версия $EXPECTED_VERSION" >&2
     exit 1
 fi
