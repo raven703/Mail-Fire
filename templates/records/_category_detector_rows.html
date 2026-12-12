@@ -1,0 +1,16 @@
+{% load dlp_ui %}
+{% category_detector_rows analysis category_id as summary %}
+<div class="analyst-category-summary">
+{% for detector in summary.visible %}
+  <div class="analyst-detector-row">
+    <div><strong>{{ detector.title }}</strong><small>{{ detector.method }}</small></div>
+    <div class="analyst-detector-result">
+      {% if detector.max_score != None %}<span class="analyst-score" title="Максимальная сохранённая оценка / порог">Макс. {{ detector.max_score|floatformat:6 }} / {% if detector.threshold != None %}{{ detector.threshold|floatformat:6 }}{% else %}см. подробности{% endif %}</span>{% endif %}
+      {% for status, count in detector.statuses.items %}<span class="badge {% if status == 'Сработал' %}HIGH{% elif status == 'Не сработал' %}UNKNOWN{% else %}WARNING{% endif %}">{{ status }}</span>{% endfor %}
+    </div>
+  </div>
+{% endfor %}
+{% if summary.quiet_count %}<p class="muted analyst-quiet">Другие правила без совпадений: {{ summary.quiet_count }}</p>{% endif %}
+{% if summary.other_count %}<p class="muted analyst-quiet">Пропуски или неполные сведения: {{ summary.other_count }} · см. подробности анализа</p>{% endif %}
+{% if not summary.total %}<p class="muted analyst-quiet">Сводка детекторов не сохранена.</p>{% endif %}
+</div>
