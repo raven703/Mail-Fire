@@ -131,6 +131,9 @@ def training(args):
     tokenizer = AutoTokenizer.from_pretrained(str(args.base), local_files_only=True, use_fast=True)
     model = MultiTaskRuBERT.from_pretrained(str(args.base), local_files_only=True)
     model.config.mice_text_processing = processing_options(options)
+    from app.semantic_text import dataset_version
+    preparation_version = dataset_version(rows)
+    model.config.mice_text_preparation_version = preparation_version
     model.config.mice_multitask = {"version": 1, "bio_labels": list(BIO), "sequence_labels": ["SAFE", "THREAT"],
         "sequence_loss_weight": options["sequence_loss_weight"], "token_loss_weight": options["token_loss_weight"],
         "offsets": "python_unicode_start_inclusive_end_exclusive", "token_overlap_aggregation": "mean_logits",
@@ -187,6 +190,8 @@ def training(args):
         "artifact_sha256": hashlib.sha256(artifact).hexdigest(), "dataset_sha256": summary["dataset_sha256"],
         "eligible": False, "runtime_compatibility": "Trainer multitask only; not production MICE runtime",
         "seed": args.seed, "max_steps": steps, "metrics": metrics, "versions": versions()}
+    meta['text_preparation_version'] = preparation_version
+    metrics['text_preparation_version'] = preparation_version
     dump(args.output / "training.json", meta)
     package = args.output / "models.zip"
     export_package(args.output, package)
@@ -218,7 +223,8 @@ def predict(args):
         config = model.config.mice_multitask
         if config["version"] != 1 or config["bio_labels"] != list(BIO):
             raise ValueError("Unsupported multi-task metadata")
-        scores, _, _, fragments = predict_rows(model, tokenizer, [{"text": args.text}])
+        from app.semantic_text import prepare
+        scores, _, _, fragments = predict_rows(model, tokenizer, [{"text": prepare(args.text)}])
         threshold = config["threshold"]
     result = {"category": meta["category_id"], "score": float(scores[0]), "threshold": threshold,
               "matched": bool(scores[0] >= threshold), "threat_spans": fragments[0]}

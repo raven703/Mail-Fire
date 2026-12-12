@@ -77,14 +77,14 @@ def read_rows(path):
             value = subject.strip() + "\n" + body.strip()
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"Line {line_no}: empty text")
-        value = value.strip()
+        value = value if row.get('text_preparation_version') else value.strip()
         key = group_hash(value)
         if key in hashes:
             raise ValueError(f"Line {line_no}: duplicate normalized text")
         ids.add(ident)
         hashes.add(key)
         result = dict(id=ident, group_id=group, labels=sorted(labels), text=value)
-        for field in ("subject", "body", "sources", "annotation_status", "parse_status"):
+        for field in ("subject", "body", "sources", "annotation_status", "parse_status", "text_preparation_version", "text_preparation"):
             if field in row:
                 result[field] = row[field]
         if "split" in row:
@@ -94,6 +94,8 @@ def read_rows(path):
         rows.append(result)
     if not rows:
         raise ValueError("Empty dataset")
+    from app.semantic_text import dataset_version
+    dataset_version(rows)
     return rows
 
 
@@ -173,6 +175,8 @@ def training(args):
     if opts is not None and args.device != "cuda":
         raise ValueError("Profile training requires explicit --device cuda; no automatic CPU fallback")
     rows = read_rows(args.dataset)
+    from app.semantic_text import dataset_version
+    preparation_version = dataset_version(rows)
     categories = args.categories or ([args.category] if args.category else sorted({c for r in rows for c in r["labels"]}))
     if args.category and args.categories:
         raise ValueError("Use --category or --categories, not both")
@@ -236,6 +240,8 @@ def training(args):
             "metrics": metrics, "eligible": bool(eligible),
             "versions": versions(),
              "python": sys.version, "seed": args.seed}
+    meta['text_preparation_version'] = preparation_version
+    metrics['text_preparation_version'] = preparation_version
     source = args.base / "mice-source.json"
     if args.engine != "tfidf" and source.is_file():
         meta["base_source"] = json.loads(source.read_text())
@@ -278,10 +284,14 @@ def evaluate(args):
     rows = read_rows(args.dataset)
     if any(group_hash(r["text"]) in hashes or r["group_id"] in groups for r in rows):
         raise ValueError("Evaluation contains a text or group already seen during training/validation/test")
+    from app.semantic_text import dataset_version
+    if dataset_version(rows) != meta.get('text_preparation_version'):
+        raise ValueError('Evaluation/model text preparation version mismatch')
     categories = meta["metrics"]["labels"] if model.engine == "tfidf" else (model.category_id,)
     counts = {c: dict(tp=0, fp=0, fn=0, tn=0) for c in categories}
     for row in rows:
-        preds, errors = infer_models([model], row["text"])
+        from app.semantic_text import dataset_text
+        preds, errors = infer_models([model], dataset_text(row))
         if errors:
             raise RuntimeError(str(errors))
         by_category = {p["category"]: p for p in preds}

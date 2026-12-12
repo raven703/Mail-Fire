@@ -60,6 +60,8 @@ def read_rows(path, category):
         rows.append(row)
     if not rows:
         raise ValueError("Empty multi-task dataset")
+    from app.semantic_text import dataset_version
+    dataset_version(rows)
     partition({group_hash(r["text"]): r for r in rows}, seed=42)
     return rows
 

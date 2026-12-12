@@ -69,6 +69,12 @@ def check_versions(meta):
 
 
 def validate_model(meta):
+    from app.semantic_text import compatible
+    if isinstance(meta, dict):
+        compatible(meta.get('text_preparation_version'))
+        compatible(meta.get('metrics', {}).get('text_preparation_version'))
+        if meta.get('text_preparation_version') != meta.get('metrics', {}).get('text_preparation_version'):
+            raise ValueError('Text preparation metadata mismatch')
     if not isinstance(meta, dict) or meta.get("engine") not in ENGINES:
         raise ValueError("Invalid engine metadata")
     labels = meta.get("metrics", {}).get("labels")

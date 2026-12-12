@@ -128,9 +128,11 @@ def _bundle(folder, engine, category):
         manifest = {"engine": engine, "category": category, "format": 1}
         config_path = Path(folder) / "config.json"
         if config_path.is_file():
-            processing = json.loads(config_path.read_text()).get("mice_text_processing")
+            config = json.loads(config_path.read_text())
+            processing = config.get("mice_text_processing")
             if processing is not None:
                 manifest["text_processing"] = processing
+            manifest['text_preparation_version'] = config.get('mice_text_preparation_version')
         z.writestr("manifest.json", json.dumps(manifest))
         for item in Path(folder).rglob("*"):
             if item.is_file():

@@ -114,6 +114,9 @@ class MailReader:
         return result
 
     def add(self, subject, body, fmt, depth, parent, location, labels, thread=""):
+        from app.semantic_text import prepare
+        body = prepare(body)
+        subject = prepare(subject)
         text = (subject.strip() + "\n" + body.strip()).strip()
         if not text:
             raise MailImportError("Empty mail subject and body")
@@ -126,6 +129,9 @@ class MailReader:
                       root_id=self.root, location=location, text_origin="own_subject_and_body")
         row = dict(id=ident, group_id=self.group, text=text, subject=subject, body=body,
                    labels=sorted(set(labels or [])), sources=[source])
+        from app.semantic_text import VERSION
+        row['text_preparation_version'] = VERSION
+        row['text_preparation'] = {**body.stats, 'text_sha256': hashlib.sha256(text.encode()).hexdigest()}
         if labels is None:
             row["annotation_status"] = "pending"
         self.rows.append(row)
@@ -201,8 +207,13 @@ class MailReader:
                     self.issue("Recovered undecodable multipart payload as text", loc)
         refs = str(message.get("References", "")).split()
         thread = refs[0] if refs else str(message.get("In-Reply-To", "") or message.get("Message-ID", ""))
-        ident = self.add(str(message.get("Subject", "")), "\n".join(plain) if plain else
-                         plain_html("\n".join(html)), "eml", depth, parent, location, labels, thread)
+        # Use the same extracted representation and MIME deduplication contract
+        # as production; never prefer plain text and discard unique HTML prose.
+        from app.semantic_text import body_representations, prepare
+        extracted, representations = body_representations(raw)
+        body = prepare(extracted, representations=representations)
+        ident = self.add(str(message.get("Subject", "")), body,
+                         "eml", depth, parent, location, labels, thread)
         for raw_child, fmt, loc in children:
             self.recover(lambda: self.parse(raw_child, fmt, depth + 1, ident, loc, None), loc)
 

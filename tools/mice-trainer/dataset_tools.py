@@ -12,7 +12,7 @@ from app.ml import group_hash
 
 MAX_EML_BYTES = 20 * 1024 * 1024
 PRELIMINARY_LABELS = ("positive", "hard_negative", "negative", "unknown")
-REVIEW_FIELDS = ("subject", "body", "sources", "annotation_status", "parse_status")
+REVIEW_FIELDS = ("subject", "body", "sources", "annotation_status", "parse_status", "text_preparation_version", "text_preparation")
 
 
 def digest(path):
@@ -66,7 +66,8 @@ def normalize(row):
     ident, group = row.get("id") or key, row.get("group_id") or key
     if not all(isinstance(v, str) and v.strip() for v in (ident, group)):
         raise ValueError("Invalid id or group")
-    result = {"id": ident, "group_id": group, "labels": sorted(labels), "text": text.strip()}
+    result = {"id": ident, "group_id": group, "labels": sorted(labels),
+              "text": text if row.get('text_preparation_version') else text.strip()}
     for field in REVIEW_FIELDS:
         if field in row:
             result[field] = row[field]
@@ -160,6 +161,7 @@ def describe(rows):
 
 def import_dataset(args):
     from app.trainer_mail import MailImportError, MailReader
+    from app.semantic_text import prepare_row
 
     reader = MailReader(**{key: getattr(args, key, default) for key, default in (
         ("max_depth", 5), ("max_messages", 100), ("max_file_bytes", MAX_EML_BYTES),
@@ -195,7 +197,7 @@ def import_dataset(args):
                             errors.write(json.dumps({"file": str(file.resolve()), "status": reader.status,
                                                      "issues": reader.issues}, ensure_ascii=False) + "\n")
                             errors.flush()
-                        yield from batch
+                        yield from (prepare_row(row) for row in batch)
                         del batch
                         if index % 100 == 0 or index == len(files):
                             print(f"Import {index}/{len(files)} ok={counts['ok']} partial={counts['partial']} failed={counts['failed']}", file=sys.stderr, flush=True)
@@ -209,7 +211,7 @@ def import_dataset(args):
                            {s["preliminary_label"] for s in row.get("sources", [])})),
                        "record_parse_status": dict(Counter(r.get("parse_status", "ok") for r in rows))}
         else:
-            rows, dup = deduplicate(raw_rows(args.input, args.format, labels))
+            rows, dup = deduplicate(prepare_row(row) for row in raw_rows(args.input, args.format, labels))
         write_dataset(args.output, rows)
         print(json.dumps({**describe(rows), "duplicates_removed": len(dup),
                           "dataset_sha256": digest(args.output), **reader.stats, **summary,
