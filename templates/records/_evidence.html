@@ -1,9 +1,9 @@
 {% load evidence_history dlp_ui %}{% category_findings findings risk_findings as categories %}
 <div class="evidence-list">
-{% for category in categories %}<section class="evidence-category">
+{% for category in categories %}<section class="{% if compact_detectors %}analyst-finding-section{% else %}evidence-category{% endif %}">
 {% if dlp %}
 <header class="dlp-category-head"><div><h2>{{ category.name }}</h2>{% if not compact_detectors %}<small>Методы: {{ category.method_labels|join:', ' }}</small>{% endif %}</div>
-<span class="badge {% if previous_evidence or incident_evidence %}UNKNOWN{% else %}dlp-positive{% endif %}">{% if incident_evidence %}Сохранённые доказательства{% elif previous_evidence %}Предыдущие находки{% else %}Есть находки{% endif %}</span></header>
+{% if not compact_detectors %}<span class="badge {% if previous_evidence or incident_evidence %}UNKNOWN{% else %}dlp-positive{% endif %}">{% if incident_evidence %}Сохранённые доказательства{% elif previous_evidence %}Предыдущие находки{% else %}Есть находки{% endif %}</span>{% endif %}</header>
 {% if category.risk_rows %}<ul class="dlp-category-risks">
 {% for risk in category.risk_rows %}<li>{% if compact_detectors %}<span class="badge {{ risk.band }}">Риск {{ risk.applied }}/100</span>{% else %}Риск категории: {{ risk.category_risk|default_if_none:'не сохранён' }} · <span class="badge {{ risk.band }}">Применённый риск {{ risk.applied }}/100</span> · {{ risk.source }} · Исходный риск: {{ risk.original|default_if_none:'не сохранён' }}{% endif %}</li>{% endfor %}
 </ul>{% endif %}
@@ -15,6 +15,7 @@
 {% with first_group=category.groups|first %}
 {% with first_match=first_group.matches|first %}
 {% if first_match.excerpt_parts %}<div class="analyst-evidence-preview"><strong>{% if first_match.excerpt_has_exact %}Обнаруженный фрагмент{% else %}Фрагмент, оценённый детектором{% endif %}</strong><blockquote>{% for part in first_match.excerpt_parts %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</blockquote></div>{% endif %}
+{% if first_match.combination_display.mode %}<p class="analyst-quiet">Объединение: {{ first_match.combination_display.mode }}</p>{% endif %}
 {% if first_match.combination_display.reason %}<p class="analyst-quiet">Причина: {{ first_match.combination_display.reason }}</p>{% elif first_match.reason %}<p class="analyst-quiet">Причина: {{ first_match.reason }}</p>{% endif %}
 {% endwith %}{% endwith %}
 {% endif %}
