@@ -316,20 +316,23 @@ def incident_detail(request, incident_id):
     risk_history = assessment_history(entries)
     if can_view_originals:
         from policy_engine.trial_presentation import trace_sections
+        from records.analysis_presentation import evaluation_analysis
+        from policy_engine.evidence_presentation import configuration_labels
         for item, entry in zip(risk_history, entries):
-            saved = entry.analysis.results.get("analysis", {})
+            saved = evaluation_analysis(entry)
             item.update(analysis=saved, analysis_id=str(entry.analysis_id),
                         decisions=entry.decisions,
-                        sections=trace_sections(saved.get("grouped_detection", {}).get("trace", [])))
+                        sections=trace_sections(saved.get("grouped_detection", {}).get("trace", []),
+                                                configuration_labels(saved)[0]))
     latest_assessment = risk_history[0] if risk_history else {}
     risk_provisional = (processing["state"] != "ANALYZED" or
                         latest_assessment.get("incomplete", False) or
                         bool(risk_history and not evaluation and can_view_originals))
     grouped_trace = []
-    incident_analysis = entries[0].analysis.results.get("analysis", {}) if entries and can_view_originals else {}
+    incident_analysis = evaluation_analysis(entries[0]) if entries and can_view_originals else {}
     if can_view_originals and entries:
         from policy_engine.trial_presentation import trace_sections
-        grouped_trace = trace_sections(incident_analysis.get("grouped_detection", {}).get("trace", []))
+        grouped_trace = risk_history[0]["sections"]
     return render(request, "records/incident.html", {
         "risk_history": risk_history,
         "latest_assessment": latest_assessment, "risk_provisional": risk_provisional,

@@ -5,14 +5,35 @@ from policy_engine.evidence_presentation import configuration_labels, method_lab
 from policy_engine.trial_presentation import STATES
 
 
+def evaluation_analysis(entry):
+    """Attach provenance from this evaluation only; never change the stored JSON."""
+    return {**entry.analysis.results.get("analysis", {}),
+            "_evaluation_findings": entry.risk_findings + [
+                finding for hit in entry.hits for finding in hit.get("findings", [])]}
+
+
+def evidence_identity(finding):
+    """Policy risk enrichment is not detector evidence or run identity."""
+    from app.evidence import ALIASES
+    ignored = {"risk", "original_risk", "category_risk", "risk_source", "risk_source_label",
+               "rule_deleted", "combination_display", "excerpt_parts", "excerpt_has_exact",
+               "display_confidence", "display_threshold", "method_title", "document_label"}
+    result = {key: value for key, value in finding.items() if key not in ignored and value != ""}
+    result["category"] = ALIASES.get(result.get("category"), result.get("category"))
+    return result
+
+
 def detector_summary(analysis):
     analysis = analysis or {}
     categories, labels = configuration_labels(analysis)
+    for finding in analysis.get("findings", []):
+        if finding.get("historical_category"):
+            categories.setdefault(finding.get("category"), finding["historical_category"])
     rows = OrderedDict()
 
     def row(category, identifier, title, kind):
         return rows.setdefault((category, identifier or kind), {
-            "category_id": category, "kind": kind,
+            "category_id": category, "rule_id": identifier, "kind": kind,
             "category": categories.get(category) or category or "Общие проверки",
             "title": title or identifier or method_label(kind), "method": method_label(kind),
             "statuses": OrderedDict(), "documents": [], "scores": [], "thresholds": [],
@@ -41,6 +62,14 @@ def detector_summary(analysis):
                     ("Сработал" if score >= threshold else "Не сработал")
                     if type(score) in (float, int) and type(threshold) in (float, int)
                     else "Результат не сохранён / недоступен")
+                if status == "Сработал" and step.get("role") == "context":
+                    status = "Диагностический сигнал"
+                elif status == "Сработал" and step.get("mode") == "priority":
+                    status = {"diagnostic": "Диагностический сигнал", "disputed": "Спорный результат",
+                              "review": "Требуется проверка", "incomplete": "Требуется проверка",
+                              "llm_rejected": "Не подтверждён", "negative": "Не сработал",
+                              "confirmed": "Сработал", "detected": "Сработал", "incident": "Сработал",
+                              "llm_confirmed": "Сработал"}.get(window.get("state"), "Требуется проверка")
                 record(target, status, step.get("document"))
                 scores(target, score, threshold)
                 if step.get("coverage") in {"incomplete", "targeted"}:
@@ -63,7 +92,9 @@ def detector_summary(analysis):
                prediction["document_title"])
     for finding in analysis.get("findings", []):
         category, identifier = finding.get("category"), finding.get("rule_id")
-        if any(key[:2] == (category, identifier) for key in rows):
+        existing = [target for key, target in rows.items() if key[:2] == (category, identifier)]
+        if existing:
+            record(existing[0], "Сработал", finding.get("filename") or finding.get("document_id"))
             continue
         label = labels.get(identifier, {})
         target = row(category, identifier, label.get("title") or (finding.get("historical_rule") or {}).get("title"), label.get("kind") or finding.get("ml_engine") or finding.get("source"))
@@ -84,6 +115,14 @@ def detector_summary(analysis):
         record(row(None, "ml-skipped", "ML: документы без проверки", "ml"), "Пропущен",
                document.get("filename") or document.get("document_id"))
     for target in rows.values():
+        statuses = target["statuses"]
+        target["result"] = ("Сработал" if "Сработал" in statuses else
+                            "Спорный результат" if "Спорный результат" in statuses else
+                            "Ошибка" if "Ошибка" in statuses else
+                            "Диагностический сигнал" if "Диагностический сигнал" in statuses else
+                            "Не сработал" if set(statuses) == {"Не сработал"} and not target.get("coverage") else
+                            "Пропущен" if set(statuses) == {"Пропущен"} else "Требуется проверка")
+        target["partial_result"] = bool(target.get("coverage")) or any(s not in {"Сработал", "Не сработал"} for s in statuses)
         target["max_score"] = max(target.pop("scores"), default=None)
         target["threshold"] = target["thresholds"][0] if len(target["thresholds"]) == 1 else None
     return list(rows.values())

@@ -137,11 +137,12 @@ class AnalysisPresentationTests(SimpleTestCase):
                              ("excerpt", "other text"), ("configuration_sha256", None)):
             with self.subTest(field=field):
                 changed = [{"matches": [{**finding, field: value}]}]
-                self.assertEqual(category_detector_rows(self.analysis, "c", changed, True)["total"], 0)
+                self.assertTrue(category_detector_rows(self.analysis, "c", changed, True)["evidence_only"])
         self.analysis["findings"] = [{k: v for k, v in finding.items() if k != "configuration_sha256"}]
-        self.assertEqual(category_detector_rows(self.analysis, "c", [{"matches": self.analysis["findings"]}], True)["total"], 0)
+        self.assertTrue(category_detector_rows(self.analysis, "c", [{"matches": self.analysis["findings"]}], True)["evidence_only"])
 
     def test_old_and_new_models_show_saved_scores_and_thresholds_together(self):
+        self.analysis["grouped_detection"]["trace"][0]["coverage"] = "full"
         self.analysis["grouped_detection"]["trace"][0]["windows"] = [{"rules": [
             {"id": "old", "title": "Старая RuBERT", "kind": "ml", "score": .91, "threshold": .8},
             {"id": "new", "title": "2HEAD", "kind": "ml", "score": .0008, "threshold": .7},
@@ -157,7 +158,7 @@ class AnalysisPresentationTests(SimpleTestCase):
         ]
         html = render_to_string("records/_category_detector_rows.html", {"analysis": self.analysis, "category_id": "c"})
         self.assertIn("см. подробности", html)
-        self.assertIn("Не сработал", html)
+        self.assertNotIn("Не сработал", html)
         self.assertIn("Сработал", html)
 
     def test_modal_groups_categories_without_findings(self):
@@ -171,3 +172,9 @@ class AnalysisPresentationTests(SimpleTestCase):
         })
         self.assertIn("<h3>Категория без находок</h3>", html)
         self.assertIn("Только в подробностях", html)
+
+    def test_positive_step_marker_is_local(self):
+        from policy_engine.trial_presentation import trace_sections
+        sections = trace_sections([{"role": "neural", "document": "Тема", "windows": [{"state": "negative"}]},
+                                   {"role": "neural", "document": "Тело", "windows": [{"state": "confirmed"}]}])
+        self.assertEqual([s["positive"] for s in sections[0]["steps"]], [0, 1])

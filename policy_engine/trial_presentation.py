@@ -16,11 +16,12 @@ STATES = {
 }
 
 
-def trace_sections(trace):
+def trace_sections(trace, category_names=None):
     sections = OrderedDict()
     arbitration = []
     for raw in trace:
         step = dict(raw)
+        step["category_title"] = step.get("category_name") or (category_names or {}).get(step.get("category")) or step.get("category")
         role = step.get("role") or ("context" if step.get("group") == "Подготовка контекста" else
                                    "neural" if step.get("group") == "Нейросетевое обнаружение" else "other")
         label, hint = LABELS.get(role, (step.get("group", "Обнаружение"), "Детекторы и результаты"))
@@ -40,6 +41,10 @@ def trace_sections(trace):
             state = window.get("state")
             window["state_label"] = STATES.get(state, "Неизвестный результат")
             window["positive"] = state in {"detected", "incident", "confirmed", "llm_confirmed"}
+            window["diagnostic"] = state == "diagnostic"
+            window["error"] = state in {"error", "unavailable"} or any(
+                rule.get("error") for rule in window.get("rules", [])) or window.get("llm", {}).get("status") in {"error", "unavailable"}
+            window["review"] = state in {"review", "disputed", "incomplete"}
             section["positive"] += int(window["positive"])
             section["review"] += int(state in {"review", "disputed", "incomplete"})
             rules = window.get("rules", [])
@@ -47,15 +52,28 @@ def trace_sections(trace):
             if rules and all(rule.get("score") is not None for rule in rules):
                 section["completed"] += 1
             if window.get("llm"):
-                arbitration.append({"document": step.get("document"), "start": window.get("start"),
+                arbitration.append({"document": step.get("document"), "category_title": step["category_title"],
+                                    "positive": window["positive"], "diagnostic": window["diagnostic"],
+                                    "error": window["error"], "review": window["review"], "start": window.get("start"),
                                     "end": window.get("end"), "state_label": window["state_label"],
                                     "llm": window["llm"]})
             windows.append(window)
+        step["positive"] = sum(bool(w["positive"]) for w in windows)
+        step["review"] = any(w.get("state") in {"review", "disputed", "incomplete"} for w in windows) or step.get("coverage") == "incomplete"
+        step["context_matches"] = sum(r.get("match_count") or 0 for w in windows for r in w.get("rules", [])) if role == "context" else 0
         step["windows"] = windows
+        step["diagnostic"] = bool(step["context_matches"]) or any(w["diagnostic"] for w in windows)
+        step["error"] = any(w["error"] for w in windows)
+        section["diagnostic"] = section.get("diagnostic", False) or step["diagnostic"]
+        section["error"] = section.get("error", False) or step["error"]
         section["steps"].append(step)
     result = list(sections.values())
     if arbitration:
         result.append({"role": "arbitration", "title": "Арбитраж LLM",
+                       "positive": any(row["positive"] for row in arbitration),
+                       "diagnostic": any(row["diagnostic"] for row in arbitration),
+                       "error": any(row["error"] for row in arbitration),
+                       "review": any(row["review"] for row in arbitration),
                        "hint": "Решения по спорным результатам", "arbitration": arbitration,
                        "incomplete": any(row["llm"].get("status") in {"unavailable", "skipped"} for row in arbitration)})
     elif any(section["role"] == "neural" for section in result):

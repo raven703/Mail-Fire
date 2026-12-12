@@ -1,6 +1,6 @@
 {% load dlp_ui %}
 <article class="dlp-policy">
-  <header class="dlp-policy-head"><strong>{{ row.name }}</strong>
+  <header class="dlp-policy-head"><strong>{% config_link "policy" row.policy_id row.name %}</strong>
     <span class="badge {% if row.status == 'matched' %}dlp-positive{% elif row.status == 'error' %}ERROR{% elif row.status == 'unknown' or row.status == 'not_checked' %}WARNING{% else %}UNKNOWN{% endif %}">{{ row.status_label }}</span>
   </header>
   {% if row.reason %}<p>{{ row.reason }}</p>{% endif %}

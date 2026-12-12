@@ -1,15 +1,16 @@
-{% for section in sections %}
+{% load dlp_ui %}{% for section in sections %}
 <details class="dlp-disclosure diagnostic-card">
   <summary class="diagnostic-heading">
     <span class="diagnostic-icon" aria-hidden="true">{% if section.role == 'context' %}⌕{% elif section.role == 'neural' %}◎{% elif section.role == 'arbitration' %}⚖{% else %}▤{% endif %}</span>
     <span><strong>{{ section.title }}</strong><small>{{ section.hint }}</small></span>
+    {% include 'policy_engine/_diagnostic_marker.html' with item=section only %}
     <span class="diagnostic-status">{% if section.incomplete or section.review %}<span class="badge MEDIUM">Требуется проверка</span>{% elif section.targeted %}<span class="badge MEDIUM">Выборочная проверка</span>{% elif section.role == 'arbitration' %}{% if section.arbitration %}{{ section.arbitration|length }} решений{% else %}Не потребовался{% endif %}{% elif section.role == 'context' %}{{ section.matches }} совпадений{% elif section.positive %}<span class="badge HIGH">Обнаружено</span>{% else %}Нет обнаружений{% endif %}</span>
   </summary>
   <div class="diagnostic-content">
     {% if section.role == 'arbitration' %}
       {% for item in section.arbitration %}
         <details class="diagnostic-window">
-          <summary>{{ item.document }} · {{ item.start|default_if_none:'—' }}–{{ item.end|default_if_none:'—' }} · {{ item.state_label }}</summary>
+          <summary>{{ item.category_title }} · {{ item.document }} · {{ item.start|default_if_none:'—' }}–{{ item.end|default_if_none:'—' }} · {{ item.state_label }} {% include 'policy_engine/_diagnostic_marker.html' with item=item only %}</summary>
           {% if item.llm.model %}<p>Модель: <strong>{{ item.llm.model }}</strong></p>{% endif %}
           {% if item.llm.status == 'skipped' %}<p class="muted">Арбитраж пропущен: LLM не подключена, отключена или проверка не разрешена. Расхождение детекторов требует ручной проверки.</p>{% elif item.llm.status == 'unavailable' %}<p class="muted">LLM недоступна или проверка не разрешена.</p>{% else %}
             <p>Оценка: {{ item.llm.score|floatformat:4 }} · Порог: {{ item.llm.threshold|floatformat:4 }}{% if item.llm.duration_ms != None %} · {{ item.llm.duration_ms|floatformat:2 }} мс{% endif %}</p>
@@ -26,19 +27,19 @@
       {% endif %}
       {% for step in section.steps %}
         <details class="diagnostic-source">
-          <summary><strong>{{ step.document }}</strong> · {% if step.coverage == 'incomplete' %}Неполная проверка{% elif step.coverage == 'targeted' %}Выборочная проверка{% else %}Полная проверка{% endif %}{% if step.chars != None %} · {{ step.chars }} симв.{% endif %}</summary>
+          <summary>{% if step.category_title %}<small>{% config_link 'category' step.category step.category_title %} · </small>{% endif %}<strong>{{ step.document }}</strong> · {% if step.coverage == 'incomplete' %}Неполная проверка{% elif step.coverage == 'targeted' %}Выборочная проверка{% else %}Полная проверка{% endif %}{% if step.chars != None %} · {{ step.chars }} симв.{% endif %}{% include 'policy_engine/_diagnostic_marker.html' with item=step only %}</summary>
           {% if step.text_preparation %}<details><summary>Подготовка текста</summary><p>{{ step.text_preparation.version }} · {{ step.text_preparation.original_chars }} → {{ step.text_preparation.prepared_chars }} символов · удалено URL: {{ step.text_preparation.removed_urls }} · технических элементов: {{ step.text_preparation.removed_technical_elements }} · дубликатов: {{ step.text_preparation.excluded_duplicates }} · {{ step.text_preparation.duration_ms }} мс</p><p>Координаты смысловых фрагментов относятся к подготовленному тексту.</p></details>{% endif %}
           {% if step.ocr %}<p>OCR: принято блоков {{ step.ocr.accepted }}, исключено {{ step.ocr.skipped }}{% if step.ocr.reason == 'ocr_empty' %} · Текст не распознан{% elif step.ocr.reason == 'ocr_low_confidence' %} · Низкая уверенность{% elif step.ocr.reason == 'ocr_alignment_unknown' %} · Невозможно отделить OCR от исходного текста{% endif %}.</p>{% endif %}
           {% if step.mode and section.role != 'context' %}<p class="muted">Режим: {% if step.mode == 'priority' %}Приоритетный{% elif step.mode == 'all' %}AND{% else %}OR{% endif %}</p>{% endif %}
           {% for window in step.windows %}
             <details class="diagnostic-window">
-              <summary>{% if window.start != None %}Символы {{ window.start }}–{{ window.end }} · {% endif %}{{ window.state_label }}{% if window.first_line %} · Строка {{ window.first_line }}{% endif %}</summary>
+              <summary>{% if window.start != None %}Символы {{ window.start }}–{{ window.end }} · {% endif %}{{ window.state_label }}{% if window.first_line %} · Строка {{ window.first_line }}{% endif %}{% include 'policy_engine/_diagnostic_marker.html' with item=window only %}</summary>
               {% if window.input_excerpt %}<p class="muted">Фрагмент, переданный детекторам (внутренняя токенизация зависит от модели)</p><pre class="diagnostic-text">{{ window.input_excerpt }}</pre>
               {% elif window.excerpt %}<pre class="diagnostic-text">{{ window.excerpt }}</pre>{% endif %}
               {% if window.input_excerpt_truncated %}<p class="muted">Предпросмотр сокращён; полный сохранённый вход доступен в подробностях модели.</p>{% endif %}
               {% for rule in window.rules %}
                 <div class="diagnostic-rule">
-                  <strong>{{ rule.title }}</strong>{% if rule.role %} · {{ rule.role }}{% endif %}
+                  <strong>{% config_link 'rule' rule.id rule.title %}</strong>{% if rule.role %} · {{ rule.role }}{% endif %}
                   {% if rule.kind %}<small class="muted"> · {{ rule.kind }}</small>{% endif %}
                   {% if rule.model %}<p>Модель: {{ rule.model }}{% if rule.engine %} ({{ rule.engine }}){% endif %}</p>{% endif %}
                   {% if rule.model_sha256 %}<small class="diagnostic-hash">SHA-256: {{ rule.model_sha256 }}</small>{% elif rule.model_id %}<small>ID модели: {{ rule.model_id }}</small>{% endif %}
