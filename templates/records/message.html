@@ -1,6 +1,9 @@
 {% extends 'identity/base.html' %}
+{% load versioned_static %}
 {% block body %}
 <main>
+  <link rel="stylesheet" href="{% versioned_static 'mice/analyst_cards.css' %}">
+  <link rel="stylesheet" href="{% versioned_static 'mice/diagnostic_cards.css' %}">
   <section class="detail">
     <header><div class="detail-heading"><h1>{% if perms.identity.view_originals %}{{ message.subject|default:'Без темы' }}{% else %}Письмо {{ message.pk }}{% endif %}</h1><p class="muted">Копия получена · {{ message.created_at|date:'d.m.Y H:i' }}</p>{% url 'messages-page' as back_fallback %}{% include 'ui/detail_toolbar.html' with actions_template='records/_message_toolbar_actions.html' %}</div></header>
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
@@ -17,11 +20,6 @@
     </div>
     {% endif %}
     {% if message.content.analysis.grouped_detection.needs_review %}<p role="status">Спорные обнаружения требуют проверки.</p>{% endif %}
-    {% if perms.identity.view_originals and message.content.analysis.grouped_detection.trace %}
-      <details><summary>Маршрут групп обнаружения</summary>
-        {% include "policy_engine/_group_trace.html" with trace=message.content.analysis.grouped_detection.trace %}
-      </details>
-    {% endif %}
     {% include 'records/_message_tabs.html' %}
 
   </section>

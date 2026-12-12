@@ -36,7 +36,9 @@
   {% else %}
     {% include 'records/_evidence.html' with findings=message.content.analysis.findings dlp=True risk_findings=diagnostics.findings %}
   {% endif %}
-  {% include 'records/_dlp_additional_checks.html' with analysis=message.content.analysis previous_evidence=processing.previous_evidence only %}
+  <h2 class="section-divider">Участвовавшие детекторы</h2>
+  {% include 'records/_analysis_detector_summary.html' with analysis=message.content.analysis %}
+  <div class="analyst-analysis-actions">{% include 'records/_analysis_dialog.html' with dialog_id='message-analysis-dialog' incident_mode=False %}</div>
   <h2 class="section-divider">Оценка риска и решения политик</h2>
   {% include 'records/_risk_diagnostics.html' %}
   {% for row in overview.active_policies %}{% include 'records/_dlp_policy_hit.html' with row=row only %}{% endfor %}

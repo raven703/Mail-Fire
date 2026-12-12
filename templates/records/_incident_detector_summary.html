@@ -1,0 +1,4 @@
+{% if incident_analysis_id %}
+<p class="muted">Последняя сохранённая оценка · {{ incident_analysis_date|date:'d.m.Y H:i:s' }} · Анализ {{ incident_analysis_id }}. Исторические основания и сохранённый прежний риск могут относиться к более ранним оценкам — см. подробности.</p>
+{% include 'records/_analysis_detector_summary.html' with analysis=incident_analysis %}
+{% else %}<p class="muted">Связь с историческим запуском анализа не сохранена. Текущий анализ письма не используется для восстановления оснований инцидента.</p>{% endif %}

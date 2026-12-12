@@ -16,6 +16,7 @@
             {% if item.llm.criterion %}<p>Критерий: {{ item.llm.criterion }}</p>{% endif %}
             {% if item.llm.reason %}<p>Обоснование: {{ item.llm.reason }}</p>{% endif %}
             {% if item.llm.input_excerpt %}<p class="muted">Текст запроса{% if item.llm.preview_truncated %} (сокращённый предпросмотр){% endif %} · {{ item.llm.input_chars }} символов</p><pre class="diagnostic-text">{{ item.llm.input_excerpt }}</pre>{% endif %}
+            {% if item.llm.model_input_text %}<details><summary>Фактический текст LLM (полностью)</summary><pre class="diagnostic-text">{{ item.llm.model_input_text }}</pre></details>{% endif %}
           {% endif %}
         </details>
       {% endfor %}
@@ -26,6 +27,7 @@
       {% for step in section.steps %}
         <details class="diagnostic-source">
           <summary><strong>{{ step.document }}</strong> · {% if step.coverage == 'incomplete' %}Неполная проверка{% elif step.coverage == 'targeted' %}Выборочная проверка{% else %}Полная проверка{% endif %}{% if step.chars != None %} · {{ step.chars }} симв.{% endif %}</summary>
+          {% if step.text_preparation %}<details><summary>Подготовка текста</summary><p>{{ step.text_preparation.version }} · {{ step.text_preparation.original_chars }} → {{ step.text_preparation.prepared_chars }} символов · удалено URL: {{ step.text_preparation.removed_urls }} · технических элементов: {{ step.text_preparation.removed_technical_elements }} · дубликатов: {{ step.text_preparation.excluded_duplicates }} · {{ step.text_preparation.duration_ms }} мс</p><p>Координаты смысловых фрагментов относятся к подготовленному тексту.</p></details>{% endif %}
           {% if step.ocr %}<p>OCR: принято блоков {{ step.ocr.accepted }}, исключено {{ step.ocr.skipped }}{% if step.ocr.reason == 'ocr_empty' %} · Текст не распознан{% elif step.ocr.reason == 'ocr_low_confidence' %} · Низкая уверенность{% elif step.ocr.reason == 'ocr_alignment_unknown' %} · Невозможно отделить OCR от исходного текста{% endif %}.</p>{% endif %}
           {% if step.mode and section.role != 'context' %}<p class="muted">Режим: {% if step.mode == 'priority' %}Приоритетный{% elif step.mode == 'all' %}AND{% else %}OR{% endif %}</p>{% endif %}
           {% for window in step.windows %}
@@ -33,6 +35,7 @@
               <summary>{% if window.start != None %}Символы {{ window.start }}–{{ window.end }} · {% endif %}{{ window.state_label }}{% if window.first_line %} · Строка {{ window.first_line }}{% endif %}</summary>
               {% if window.input_excerpt %}<p class="muted">Фрагмент, переданный детекторам (внутренняя токенизация зависит от модели)</p><pre class="diagnostic-text">{{ window.input_excerpt }}</pre>
               {% elif window.excerpt %}<pre class="diagnostic-text">{{ window.excerpt }}</pre>{% endif %}
+              {% if window.input_excerpt_truncated %}<p class="muted">Предпросмотр сокращён; полный сохранённый вход доступен в подробностях модели.</p>{% endif %}
               {% for rule in window.rules %}
                 <div class="diagnostic-rule">
                   <strong>{{ rule.title }}</strong>{% if rule.role %} · {{ rule.role }}{% endif %}
@@ -46,6 +49,7 @@
                   {% if rule.duration_ms != None %}<p class="muted">Время детектора: {{ rule.duration_ms|floatformat:2 }} мс</p>{% endif %}
                   {% if rule.batch_duration_ms != None %}<p class="muted">Время запроса LLM (пакет правил): {{ rule.batch_duration_ms|floatformat:2 }} мс</p>{% endif %}
                   {% if rule.input_excerpt %}<p class="muted">Текст, переданный LLM</p><pre class="diagnostic-text">{{ rule.input_excerpt }}</pre>{% endif %}
+                  {% if rule.model_input_text %}<details><summary>Фактический текст модели (полностью)</summary><pre class="diagnostic-text">{{ rule.model_input_text }}</pre></details>{% endif %}
                 </div>
               {% empty %}<p class="muted">Оценки недоступны.</p>{% endfor %}
             </details>

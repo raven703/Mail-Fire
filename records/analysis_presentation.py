@@ -1,0 +1,75 @@
+"""Read-only summaries of one saved analysis, never live detector configuration."""
+from collections import OrderedDict
+
+from policy_engine.evidence_presentation import configuration_labels, method_label, prediction_display
+from policy_engine.trial_presentation import STATES
+
+
+def detector_summary(analysis):
+    analysis = analysis or {}
+    categories, labels = configuration_labels(analysis)
+    rows = OrderedDict()
+
+    def row(category, identifier, title, kind):
+        return rows.setdefault((category, identifier or kind), {
+            "category": categories.get(category) or category or "Общие проверки",
+            "title": title or identifier or method_label(kind), "method": method_label(kind),
+            "statuses": OrderedDict(), "documents": [],
+        })
+
+    def record(target, status, document=""):
+        target["statuses"][status] = target["statuses"].get(status, 0) + 1
+        if document and document not in target["documents"]:
+            target["documents"].append(document)
+
+    traced = set()
+    for step in analysis.get("grouped_detection", {}).get("trace", []):
+        for window in step.get("windows", []):
+            for rule in window.get("rules", []):
+                category, identifier = step.get("category"), rule.get("id")
+                traced.add((category, identifier, step.get("document_id")))
+                target = row(category, identifier, rule.get("title"), rule.get("kind"))
+                count, score, threshold = rule.get("match_count"), rule.get("score"), rule.get("threshold")
+                status = ("Сработал" if count > 0 else "Не сработал") if type(count) is int else (
+                    ("Сработал" if score >= threshold else "Не сработал")
+                    if type(score) in (float, int) and type(threshold) in (float, int)
+                    else "Результат не сохранён / недоступен")
+                record(target, status, step.get("document"))
+                if step.get("coverage") in {"incomplete", "targeted"}:
+                    target["coverage"] = "Покрытие неполное или выборочное"
+            if window.get("llm"):
+                llm = window["llm"]
+                record(row(step.get("category"), "arbitration", "Арбитраж LLM", "llm"),
+                       {"skipped": "Пропущен", "unavailable": "Недоступен", "error": "Ошибка"}.get(
+                           llm.get("status"), STATES.get(window.get("state"), "Результат не сохранён")),
+                       step.get("document"))
+    for prediction in prediction_display(analysis):
+        if (prediction.get("category"), prediction.get("rule_id"), prediction.get("document_id")) in traced:
+            continue
+        record(row(prediction.get("category"), prediction.get("rule_id"), prediction["rule_title"],
+                   labels.get(prediction.get("rule_id"), {}).get("kind") or prediction.get("engine")),
+               "Сработал" if prediction.get("matched") is True else
+               "Не сработал" if prediction.get("matched") is False else "Результат не сохранён / недоступен",
+               prediction["document_title"])
+    for finding in analysis.get("findings", []):
+        category, identifier = finding.get("category"), finding.get("rule_id")
+        if any(key[:2] == (category, identifier) for key in rows):
+            continue
+        label = labels.get(identifier, {})
+        record(row(category, identifier, label.get("title"), label.get("kind") or finding.get("source")),
+               "Сработал", finding.get("filename") or finding.get("document_id"))
+    for bucket in analysis.get("configuration_snapshot", {}).get("groups", []):
+        for rule in bucket.get("rules", []):
+            category, identifier = bucket["category"]["id"], rule.get("id")
+            if not any(key[:2] == (category, identifier) for key in rows):
+                record(row(category, identifier, rule.get("title"), rule.get("kind")),
+                       "Результат не сохранён / участие не подтверждено")
+    for issue in analysis.get("engine_errors", []):
+        record(row(None, issue.get("engine"), None, issue.get("engine")), "Ошибка")
+    for check in analysis.get("skipped_checks", []):
+        name = check if isinstance(check, str) else str(check)
+        record(row(None, name, name, ""), "Пропущен")
+    for document in analysis.get("ml_skipped_documents", []):
+        record(row(None, "ml-skipped", "ML: документы без проверки", "ml"), "Пропущен",
+               document.get("filename") or document.get("document_id"))
+    return list(rows.values())

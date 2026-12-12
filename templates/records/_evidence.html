@@ -24,6 +24,7 @@
       {% if match.reason %}<p>{{ match.reason }}</p>{% endif %}
       {% if match.combination_display %}{% if incident_evidence %}<details><summary>{{ match.combination_display.mode }} — подробности комбинации</summary>{% include 'records/_detector_decision.html' with decision=match.combination_display only %}</details>{% else %}{% include 'records/_detector_decision.html' with decision=match.combination_display only %}{% endif %}{% endif %}
       {% if dlp and match.confidence != None and match.threshold != None %}{% include 'records/_dlp_score.html' with score=match.confidence threshold=match.threshold score_text=match.display_confidence threshold_text=match.display_threshold only %}{% endif %}
+      {% if technical_evidence or not dlp %}
       {% if match.model_sha256 %}<p>{{ match.method_title }}{% if match.threshold != None %} · Порог {{ match.display_threshold }}{% endif %}{% if match.threshold_source == 'model' %} · Источник порога: модель{% elif match.threshold_source == 'rule' %} · Источник порога: индивидуальное правило{% endif %}</p><details><summary>Версия ML-модели</summary><p>Модель: {{ match.model_id }} · SHA-256: {{ match.model_sha256 }}</p></details>{% endif %}
       {% if match.threat_spans %}<details><summary>BIO-фрагменты модели (гипотеза)</summary>{% if match.span_coordinate_source == 'prepared_text' %}<p>Координаты подготовленного текста. В оригинале подсвечиваются только однозначно сопоставленные фрагменты.</p>{% endif %}{% for span in match.threat_spans %}<p>{{ span.start }}–{{ span.end }}: <mark>{{ span.text }}</mark></p>{% endfor %}</details>{% endif %}
       {% if match.model_input_text %}<details><summary>Фактический текст модели (полностью)</summary><pre>{{ match.model_input_text }}</pre></details>{% endif %}
@@ -37,17 +38,21 @@
         {% if match.match_score != None %}<div><dt>Баллы правила (не риск)</dt><dd>{{ match.match_score }}</dd></div>{% endif %}
         {% if match.supporting_rules %}<div><dt>Дополнительные правила</dt><dd>{{ match.supporting_rules }}</dd></div>{% endif %}{% if match.combination %}<div><dt>Исходные оценки и параметры</dt><dd>{{ match.combination }}</dd></div>{% endif %}
       </dl></details>
+      {% else %}
+      {% include "records/_builtin_context_matches.html" with finding=match only %}
+      {% if match.threat_spans %}<p>Выделенные моделью фрагменты (гипотеза): {% for span in match.threat_spans|slice:':5' %}<mark>{{ span.text }}</mark>{% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+      {% endif %}
     </div>
     {% endfor %}
   </div>
-  <details><summary>Сведения о детекторе</summary><dl class="facts">
+  {% if technical_evidence or not dlp %}<details><summary>Сведения о детекторе</summary><dl class="facts">
     <div><dt>Правило</dt><dd>{{ finding.historical_rule.title|default:finding.rule_id|default:'—' }}</dd></div>
     <div><dt>ID правила</dt><dd>{{ finding.rule_id|default:'—' }}</dd></div>
     <div><dt>Тип обнаружения</dt><dd>{{ finding.historical_rule.kind|default:finding.source|default:'—' }}</dd></div>
     <div><dt>Параметры на момент анализа</dt><dd>{{ finding.historical_rule.config|default:'Снимок параметров недоступен для этого анализа' }}</dd></div>
     <div><dt>Версия правила</dt><dd>{{ finding.historical_rule.version|default:finding.rule_version|default:"—" }}</dd></div>
     <div><dt>Версия</dt><dd>{{ finding.version|default:'—' }}</dd></div>
-  </dl></details>
+  </dl></details>{% endif %}
 </article>
 {% endwith %}{% endfor %}{% if dlp %}</details>{% endif %}</section>{% empty %}<p class="empty">Обнаруженные признаки отсутствуют или анализ ещё не завершён.</p>{% endfor %}
 </div>

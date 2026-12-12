@@ -9,6 +9,18 @@ register = template.Library()
 
 
 @register.simple_tag
+def saved_detector_summary(analysis):
+    from records.analysis_presentation import detector_summary
+    return detector_summary(analysis)
+
+
+@register.simple_tag
+def saved_trace_sections(analysis):
+    from policy_engine.trial_presentation import trace_sections
+    return trace_sections((analysis or {}).get("grouped_detection", {}).get("trace", []))
+
+
+@register.simple_tag
 def dlp_score_bar(score, threshold):
     if any(type(value) not in (int, float) or not 0 <= value <= 1 or not math.isfinite(value)
            for value in (score, threshold)):
