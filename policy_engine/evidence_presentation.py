@@ -3,6 +3,7 @@ import math
 
 
 METHODS = {
+    'rubert-multitask': 'Multi-task RuBERT',
     "keywords": "Ключевые слова", "regex": "Регулярное выражение",
     "reference": "Эталонные документы", "ml": "Машинное обучение",
     "horizon": "Horizon", "llm": "Языковая модель",
@@ -89,6 +90,8 @@ def combination_display(finding, rules=None):
 def exact_excerpt_parts(finding):
     """Mark only the stored literal span, never a speculative ML attribution."""
     excerpt = finding.get("excerpt") or ""
+    if finding.get('threat_spans') and finding.get('span_source_text') == excerpt:
+        return span_parts(excerpt, finding['threat_spans'])
     if finding.get("source") in CONTEXTUAL:
         if not excerpt:
             candidates = [part for part in finding.get("fragments") or []
@@ -121,6 +124,12 @@ def highlighted_body(text, analysis):
         limit = len(text)
     ranges = []
     for finding in ((analysis or {}).get("findings") or [])[:2000]:
+        if finding.get('document_id') == 'body' and finding.get('span_source_text') == text:
+            for span in finding.get('threat_spans', []):
+                start, end = span.get('start'), span.get('end')
+                if (type(start) is int and type(end) is int and 0 <= start < end <= limit
+                        and span.get('text') == text[start:end]):
+                    ranges.append((start, end))
         if finding.get("document_id") != "body" or finding.get("source") in CONTEXTUAL:
             continue
         start, end = finding.get("start"), finding.get("end")
@@ -141,6 +150,21 @@ def highlighted_body(text, analysis):
         offset = end
     result.append({"text": text[offset:], "marked": False})
     return result
+
+
+def span_parts(text, spans):
+    """Python Unicode slicing; template autoescaping is deliberately preserved."""
+    parts, cursor = [], 0
+    for span in spans:
+        start, end = span.get('start'), span.get('end')
+        if (type(start) is not int or type(end) is not int or not cursor <= start < end <= len(text)
+                or span.get('text') != text[start:end]):
+            continue
+        parts.extend([{'text': text[cursor:start], 'marked': False},
+                      {'text': text[start:end], 'marked': True}])
+        cursor = end
+    parts.append({'text': text[cursor:], 'marked': False})
+    return parts
 
 
 def reader_body_parts(text, analysis, has_attachments=False):

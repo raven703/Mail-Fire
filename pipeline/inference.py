@@ -51,6 +51,9 @@ def route(message, key, *, after_semantic=False):
 
 
 def run(job):
+    if job.payload.get('model_trial'):
+        from records.model_trial import run as run_trial
+        return run_trial(job)
     engine = "ml"
     snapshot = job.payload["snapshot"]
     source = Content.objects.get(pk=job.payload["content_id"])

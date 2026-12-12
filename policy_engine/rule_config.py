@@ -53,6 +53,13 @@ def _validate_config(kind, config):
         return {"reference_ids": sorted(ids), "min_similarity": number("min_similarity", 0.8, 0.5, 1), "exclude_phrases": excludes}
     if kind == "ml":
         result = {"exclude_phrases": excludes}
+        if 'allow_experimental' in config:
+            if type(config['allow_experimental']) is not bool:
+                raise ValueError('allow_experimental должен быть логическим')
+            if config['allow_experimental']:
+                if not config.get('model_sha256'):
+                    raise ValueError('Experimental consent requires an exact model binding')
+                result['allow_experimental'] = True
         from app.ml_thresholds import uses_model_threshold
         if 'model_thresholds' in config and type(config['model_thresholds']) is not bool:
             raise ValueError('model_thresholds должен быть логическим')
