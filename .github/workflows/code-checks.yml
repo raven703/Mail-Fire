@@ -47,4 +47,5 @@ jobs:
 
       - name: Run isolated Trainer checks without training or services
         run: |
+          python3 -m pytest -q tests/test_ml.py
           python3 -m pytest -q tests/test_trainer_profiles.py tests/test_trainer_dataset_cli.py tests/test_trainer_mail.py tests/test_trainer_experiments.py tests/test_trainer_lightweight.py tests/test_trainer_import.py tests/test_trainer_infrastructure.py tests/test_message_windows.py tests/test_setfit_windows.py -k 'not test_trust_preview_selection_inactive_no_training and not test_version_and_category_rejection and not test_web_admin_preview_import and not test_legacy_cli_no_training and not test_django_templates_render and not test_import_validation_failure_never_writes'
