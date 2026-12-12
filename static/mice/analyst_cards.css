@@ -25,11 +25,15 @@
 .analyst-policy-section,.analyst-finding-section{border:0;border-block-start:1px solid var(--border);border-radius:0;padding:14px 0;margin:0;background:transparent;min-width:0}
 .analyst-policy-section .analyst-finding-section{padding:12px 0 0;margin-top:12px}
 .analyst-finding-section .dlp-category-head h2{font-size:1rem;margin:0}
-.analyst-panel-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-block-start:1px solid var(--border);padding-top:14px;margin-top:12px}
+.analyst-panel-footer{display:flex;justify-content:flex-start;align-items:center;gap:12px;flex-wrap:wrap;border-block-start:1px solid var(--border);padding-top:14px;margin-top:12px}
 .analyst-panel-footer .editor-dialog-wide{width:min(1280px,calc(100vw - 32px));max-width:1280px}
-.analyst-panel-footer>button:last-of-type{margin-inline-start:auto}
+
 
 .analyst-panel .analyst-overview{border:0;border-radius:0;padding:0;margin:0 0 14px;background:transparent;box-shadow:none}
 .analyst-panel .incident-risk-reason{border:0;border-block-start:1px solid var(--border);border-radius:0;background:transparent;padding:12px 0;margin:0}
 .analyst-panel .analyst-finding-section .dlp-category-risks{list-style:none;padding-inline-start:0;margin:6px 0}
 .analyst-panel .analyst-category-body{border:0;margin:6px 0}
+
+.analyst-field-label{display:block;color:var(--muted);font-size:.85rem;font-weight:400;margin:0 0 4px;line-height:1.4}
+.analyst-policy-context{margin-bottom:14px}
+.analyst-policy-context>div+div{margin-top:4px}
