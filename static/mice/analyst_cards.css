@@ -1,0 +1,8 @@
+.analyst-detector-card{margin-block:10px}
+.analyst-detector-card .dlp-category-head{padding-block-end:8px}
+.analyst-detector-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.analyst-detector-row>div:first-child{min-width:0}
+.analyst-detector-row small{display:block;color:var(--muted);margin-top:3px}
+.analyst-detector-result{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.analyst-analysis-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;margin-block:12px}
+@media(max-width:600px){.analyst-detector-row{align-items:flex-start;flex-direction:column}.analyst-detector-result{justify-content:flex-start}}
