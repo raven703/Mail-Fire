@@ -3,13 +3,13 @@
 {% for category in categories %}<section class="{% if compact_detectors %}analyst-finding-section{% else %}evidence-category{% endif %}">
 {% if dlp %}
 <header class="dlp-category-head"><div><h2>{{ category.name }}</h2>{% if not compact_detectors %}<small>Методы: {{ category.method_labels|join:', ' }}</small>{% endif %}</div>
-{% if not compact_detectors %}<span class="badge {% if previous_evidence or incident_evidence %}UNKNOWN{% else %}dlp-positive{% endif %}">{% if incident_evidence %}Сохранённые доказательства{% elif previous_evidence %}Предыдущие находки{% else %}Есть находки{% endif %}</span>{% endif %}</header>
-{% if category.risk_rows %}<ul class="dlp-category-risks">
+{% if compact_detectors %}<div class="analyst-category-risks">{% for risk in category.risk_rows %}<span class="badge {{ risk.band }}">Риск {{ risk.applied }}/100</span>{% endfor %}</div>{% else %}<span class="badge {% if previous_evidence or incident_evidence %}UNKNOWN{% else %}dlp-positive{% endif %}">{% if incident_evidence %}Сохранённые доказательства{% elif previous_evidence %}Предыдущие находки{% else %}Есть находки{% endif %}</span>{% endif %}</header>
+{% if category.risk_rows and not compact_detectors %}<ul class="dlp-category-risks">
 {% for risk in category.risk_rows %}<li>{% if compact_detectors %}<span class="badge {{ risk.band }}">Риск {{ risk.applied }}/100</span>{% else %}Риск категории: {{ risk.category_risk|default_if_none:'не сохранён' }} · <span class="badge {{ risk.band }}">Применённый риск {{ risk.applied }}/100</span> · {{ risk.source }} · Исходный риск: {{ risk.original|default_if_none:'не сохранён' }}{% endif %}</li>{% endfor %}
 </ul>{% endif %}
 {% if compact_detectors and not technical_evidence %}
 <div class="analyst-category-body">
-<p class="analyst-quiet"><strong>Результаты детекторов</strong></p>
+
 {% include "records/_category_detector_rows.html" with analysis=detector_analysis category_id=category.category category_groups=category.groups incident_evidence=incident_evidence %}
 </div>
 {% with first_group=category.groups|first %}
