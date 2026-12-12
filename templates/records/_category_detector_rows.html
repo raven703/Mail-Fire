@@ -5,8 +5,8 @@
   <div class="analyst-detector-row">
     <div><strong>{{ detector.title }}</strong><small>{{ detector.method }}</small></div>
     <div class="analyst-detector-result">
-      {% if detector.max_score != None %}<span class="analyst-score" title="Максимальная сохранённая оценка / порог">Макс. {{ detector.max_score|floatformat:6 }} / {% if detector.threshold != None %}{{ detector.threshold|floatformat:6 }}{% else %}см. подробности{% endif %}</span>{% endif %}
-      {% for status, count in detector.statuses.items %}<span class="badge {% if status == 'Сработал' %}HIGH{% elif status == 'Не сработал' %}UNKNOWN{% else %}WARNING{% endif %}">{{ status }}</span>{% endfor %}
+      {% if detector.max_score != None %}<span class="analyst-score" title="Максимальная сохранённая оценка / порог">{{ detector.max_score|floatformat:6 }} / {% if detector.threshold != None %}{{ detector.threshold|floatformat:6 }}{% else %}см. подробности{% endif %}</span>{% endif %}
+      {% for status, count in detector.statuses.items %}<span class="badge {% if status == 'Сработал' %}HIGH{% elif status == 'Не сработал' %}dlp-positive{% else %}WARNING{% endif %}">{{ status }}</span>{% endfor %}
     </div>
   </div>
 {% endfor %}
