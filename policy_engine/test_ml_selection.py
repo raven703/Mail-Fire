@@ -61,7 +61,7 @@ class MLSelectionTests(SimpleTestCase):
         self.assertFalse(hits({'min_confidence': .7}))
         self.assertEqual(hits({})[0]['threshold_source'], 'model')
 
-    def test_inactive_eligible_explicit_and_quality_gate(self):
+    def test_inactive_explicit_model_ignores_quality_gate(self):
         model = self.model(active=False)
         with patch('app.ml_engines.infer_binary', return_value={
             'category': 'cat', 'confidence': .6, 'threshold': .4, 'matched': True}) as infer:
@@ -70,9 +70,9 @@ class MLSelectionTests(SimpleTestCase):
             self.assertFalse(errors)
             model.eligible = False
             predictions, errors = infer_models([model], 'body', rules=[self.rule(.5)])
-            self.assertFalse(predictions)
-            self.assertEqual(errors[0]['rule_id'], '0.5')
-            self.assertEqual(infer.call_count, 1)
+            self.assertEqual(len(predictions), 1)
+            self.assertFalse(errors)
+            self.assertEqual(infer.call_count, 2)
 
     def form(self, data, instance=None, model=None):
         with patch('policy_engine.rule_forms.Reference.objects') as refs, \
@@ -97,7 +97,7 @@ class MLSelectionTests(SimpleTestCase):
             self.assertTrue(switched.is_valid(), switched.errors)
         self.assertNotIn('min_confidence', switched.instance.config)
 
-    def test_explicit_form_defaults_to_model_threshold_and_rejects_bad_gate(self):
+    def test_explicit_form_defaults_to_model_threshold_ignoring_gate(self):
         model = self.model(active=False)
         sha = hashlib.sha256(model.artifact).hexdigest()
         form = self.form({'model_sha256': sha, 'model_thresholds': 'on'}, model=model)
@@ -106,7 +106,9 @@ class MLSelectionTests(SimpleTestCase):
         self.assertTrue(form.instance.config['model_thresholds'])
         self.assertNotIn('min_confidence', form.instance.config)
         model.eligible = False
-        self.assertFalse(self.form({'model_sha256': sha}, model=model).is_valid())
+        form = self.form({'model_sha256': sha, 'model_thresholds': 'on'}, model=model)
+        with patch.object(CategoryRule, 'validate_unique'):
+            self.assertTrue(form.is_valid(), form.errors)
 
     def test_legacy_config_defaults_remain_unchanged(self):
         self.assertTrue(validate_config('ml', {})['model_thresholds'])

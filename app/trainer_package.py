@@ -92,9 +92,6 @@ def validate_model(meta):
         raise ValueError("Invalid quality gate or threshold metadata")
     if not isinstance(meta.get("versions"), dict):
         raise ValueError("Missing library versions")
-    if meta['engine'] == 'rubert-multitask':
-        if meta['eligible'] or meta['metrics'].get('development_only') is not True:
-            raise ValueError('Multi-task imports must remain development-only and ineligible')
     if meta.get("format", 1) != 1:
         raise ValueError("Unsupported model format")
 

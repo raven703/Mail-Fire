@@ -8,17 +8,20 @@
   {% if manifest %}
   <input type="hidden" name="preview_token" value="{{ preview_token }}">
   <p>Проверено. Пакет временно сохранён на 30 минут. Повторно выбирать и загружать ZIP не требуется.</p>
-  <label><input type="checkbox" name="all" value="yes"> Импортировать весь пакет</label>
+  {% if manifest.models|length > 1 %}
+  <label><input type="checkbox" data-import-select-all checked> Выбрать все модели</label>
+  <span data-import-selection-count role="status">Выбрано: {{ manifest.models|length }}</span>
+  {% endif %}
   {% for model in manifest.models %}
   <fieldset>
-    <legend><label><input type="checkbox" name="models" value="{{ model.id }}" checked> {{ model.id }} · {{ model.engine }}</label></legend>
+    <legend>{% if manifest.models|length > 1 %}<label><input type="checkbox" name="models" value="{{ model.id }}" checked> {{ model.id }} · {{ model.engine }}</label>{% else %}<input type="hidden" name="models" value="{{ model.id }}">{{ model.id }} · {{ model.engine }}{% endif %}</legend>
     <p>Категории: {{ model.categories|join:', ' }} · Пороги: {{ model.thresholds }}</p>
     <p>Quality gate: {{ model.eligible|yesno:'пройден,не пройден' }}</p>
     <details><summary>Метрики и версии библиотек</summary><pre>{{ model.metrics }}</pre><pre>{{ model.versions }}</pre></details>
   </fieldset>
   {% endfor %}
   <p>Нажатие «Импортировать выбранные модели» подтверждает доверие источнику и разрешение CPU-проверки с десериализацией.</p>
-  <button type="submit" name="action" value="import">Импортировать выбранные модели</button>
+  <button type="submit" name="action" value="import" data-import-confirm>Импортировать выбранные модели</button>
   {% else %}
   <label>ZIP-пакет <input type="file" name="package" accept=".zip" required></label>
   <p class="htmx-indicator" role="status">Загрузка ZIP и проверка содержимого… <progress aria-label="Загрузка и проверка пакета"></progress></p>

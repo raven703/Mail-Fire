@@ -81,8 +81,7 @@ def import_models(source, selected=None, *, trusted=False, commit=False, name="M
     for meta, raw in entries:
         model = SimpleNamespace(id="import-check", engine=meta["engine"], category_id=meta["category_id"],
                                 artifact=raw, metrics=meta["metrics"])
-        predictions, errors = infer_models([model], "Проверка импорта обученной модели",
-                                          **({'experimental': True} if meta['engine'] == 'rubert-multitask' else {}))
+        predictions, errors = infer_models([model], "Проверка импорта обученной модели")
         if meta['engine'] == 'rubert-multitask':
             from app.model_cache import cache
             from app.ml_engines import _load_binary

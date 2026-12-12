@@ -33,7 +33,9 @@ def trainer_import(request):
                     manifest = preview(uploaded, check_runtime=False)
                     context.update(manifest=manifest, preview_token=token)
                     available = {m['id'] for m in manifest['models']}
-                    selected = available if request.POST.get("all") == "yes" else set(request.POST.getlist("models"))
+                    if set(request.POST.getlist('models')) - available:
+                        raise ValueError('Select valid models')
+                    selected = available if len(available) == 1 or request.POST.get("all") == "yes" else set(request.POST.getlist("models"))
                     if not selected or selected - available:
                         raise ValueError('Select valid models')
                     from django.db import transaction

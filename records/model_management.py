@@ -217,9 +217,8 @@ def model_action(actor, model_id, action):
     row = get_object_or_404(MLModel.objects.select_for_update().defer('artifact'), pk=model_id)
     before = list(MLModel.objects.filter(category_id=row.category_id, engine=row.engine, active=True).values_list("pk", flat=True))
     if action in {"publish", "rollback"}:
-        if (not row.eligible or row.engine == 'rubert-multitask'
-                or row.metrics.get('development_only') or row.metrics.get('smoke_only')):
-            raise ValueError("Модель не прошла quality gate")
+        if row.metrics.get('smoke_only'):
+            raise ValueError("Smoke-модели запрещены в правилах")
         # Publication is additive; explicit rule bindings are independent of active.
         row.active = True
         row.save(update_fields=["active"])

@@ -1,7 +1,7 @@
 """Predict with active global TF-IDF and independent per-category classifiers."""
 
 
-def infer_models(active, text, *, rules=(), subject="", experimental=False):
+def infer_models(active, text, *, rules=(), subject=""):
     import hashlib
 
     from app.ml import infer
@@ -38,8 +38,7 @@ def infer_models(active, text, *, rules=(), subject="", experimental=False):
         return copy.deepcopy(cache[key])
     for model in active:
         try:
-            development = bool(model.metrics.get('development_only') or model.engine == 'rubert-multitask')
-            if model.metrics.get('smoke_only') and not experimental:
+            if model.metrics.get('smoke_only'):
                 raise ValueError('Smoke model is forbidden in policy inference')
             from app.model_cache import ArtifactRef
             sha = (model.artifact.sha256 if isinstance(model.artifact, ArtifactRef)
@@ -49,12 +48,6 @@ def infer_models(active, text, *, rules=(), subject="", experimental=False):
                 if rule['kind'] != 'ml' or config.get('model_sha256') != sha:
                     continue
                 try:
-                    allowed_experiment = (development and not model.metrics.get('smoke_only')
-                                          and config.get('allow_experimental') is True)
-                    if development and not allowed_experiment:
-                        raise ValueError('Explicit experimental rule consent required')
-                    if not getattr(model, 'eligible', True) and not allowed_experiment:
-                        raise ValueError('Model failed quality gate')
                     if model.engine == 'tfidf':
                         if 'context' in config:
                             raise ValueError('TF-IDF does not support BERT fragmentation')
@@ -72,8 +65,7 @@ def infer_models(active, text, *, rules=(), subject="", experimental=False):
                                          'uncertain': abs(prediction['confidence'] - cutoff) < .1})
                     outputs = resolved
                     predictions.extend({**p, 'rule_id': rule['id'], 'model_sha256': sha,
-                         'model_id': model.id, 'engine': model.engine,
-                         'experimental': development} for p in outputs)
+                         'model_id': model.id, 'engine': model.engine} for p in outputs)
                 except Exception as exc:
                     errors.append({'model_id': model.id, 'rule_id': rule['id'], 'engine': model.engine,
                                    'category_id': model.category_id, 'error': type(exc).__name__,
@@ -81,8 +73,6 @@ def infer_models(active, text, *, rules=(), subject="", experimental=False):
                                       if model.engine == 'rubert-multitask' else {})})
             if not getattr(model, 'active', True):
                 continue
-            if development and not experimental:
-                continue  # Experimental models are never selected automatically.
             if model.engine == "tfidf":
                 if model.category_id is not None:
                     raise ValueError("TF-IDF model must be global")

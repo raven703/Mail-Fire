@@ -1,6 +1,23 @@
 /* Accessible progressive tabs: every section remains visible without JavaScript. */
 (() => {
   function initialize() {
+    document.querySelectorAll('#trainer-import form').forEach(form => {
+      const all = form.querySelector('[data-import-select-all]');
+      if (!all || all.dataset.ready) return;
+      all.dataset.ready = 'true';
+      const boxes = Array.from(form.querySelectorAll('input[type="checkbox"][name="models"]'));
+      const update = () => {
+        const count = boxes.filter(box => box.checked).length;
+        all.checked = count === boxes.length;
+        all.indeterminate = count > 0 && count < boxes.length;
+        form.querySelector('[data-import-selection-count]').textContent = `Выбрано: ${count} / ${boxes.length}`;
+        form.querySelector('[data-import-confirm]').disabled = count === 0;
+      };
+      all.addEventListener('change', () => { boxes.forEach(box => { box.checked = all.checked; }); update(); });
+      boxes.forEach(box => box.addEventListener('change', update));
+      form.addEventListener('submit', event => { if (!boxes.some(box => box.checked)) event.preventDefault(); });
+      update();
+    });
     document.querySelectorAll('[data-document-viewer]').forEach(form => {
       if (form.dataset.ready) return;
       form.dataset.ready = 'true';

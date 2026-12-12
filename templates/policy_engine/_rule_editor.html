@@ -7,7 +7,6 @@
 <div data-rule-kind="reference"><fieldset><legend>Эталонные документы</legend>{{ rule.reference_ids }}{{ rule.reference_ids.errors }}</fieldset><label>{{ rule.min_similarity.label }}{{ rule.min_similarity }}{{ rule.min_similarity.errors }}</label></div>
 <div data-rule-kind="ml">
 {% include 'ui/field.html' with field=rule.model_sha256 %}
-{% include 'ui/field.html' with field=rule.allow_experimental %}
 <p class="muted">В группе с Multi-task оценки детекторов сравниваются на уровне документа: модель сама обрабатывает перекрывающиеся токеновые окна. BIO-фрагменты не являются обязательным условием срабатывания.</p>
 <div data-ml-auto-thresholds>{% include 'ui/field.html' with field=rule.model_thresholds %}<p class="muted">Наследование доступно и для конкретной модели. Сохранённые индивидуальные пороги остаются переопределениями до явного переключения.</p></div>
 <label data-ml-threshold>{{ rule.min_confidence.label }}{{ rule.min_confidence }}{{ rule.min_confidence.errors }}</label>
@@ -22,7 +21,7 @@
 {% include 'ui/field.html' with field=rule.ml_aggregation %}
 {% include 'ui/field.html' with field=rule.semantics %}
 </div></div>
-<p class="muted">Конкретная eligible-модель доступна без глобальной активации. Development-only модель требует явного разрешения в каждом правиле и остаётся экспериментальной. Multi-task использует собственные окна из артефакта (max sequence probability / mean token logits), без дополнительного разбиения. Для TF-IDF разбиение недоступно.</p>
+<p class="muted">Конкретная модель доступна без глобальной активации. Multi-task использует собственные окна из артефакта. Для TF-IDF разбиение недоступно.</p>
 <p class="muted">Для работы правила ML-анализ должен быть включён в настройках развёртывания. Размер фрагмента не должен превышать лимит модели. После изменения разбиения текста проверьте порог уверенности на контрольных примерах.</p></div>
 <div data-rule-kind="horizon"><p class="muted">Локальный Zero-shot; настройка не подтверждает доступность модели. До независимой калибровки оставьте выключенным. До 10 гипотез по 600 символов. subtract/product: одна положительная и одна исключающая; остальные режимы — только положительные.</p>{% include 'ui/field.html' with field=rule.positive_hypotheses %}{% include 'ui/field.html' with field=rule.excluding_hypotheses %}{% include 'ui/field.html' with field=rule.horizon_threshold %}{% include 'ui/field.html' with field=rule.combine %}{% include 'ui/field.html' with field=rule.aggregation %}</div>
 <div data-rule-kind="llm"><p class="muted">Укажите признаки обнаружения. OR/AND используют порог правила; приоритетный режим — пороги комбинации. Требуются разрешённый endpoint и включённый LLM-анализ.</p>{% include 'ui/field.html' with field=rule.llm_criterion %}{% include 'ui/field.html' with field=rule.llm_threshold %}</div>

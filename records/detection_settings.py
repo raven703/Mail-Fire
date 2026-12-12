@@ -196,8 +196,6 @@ def inspect(pack, *, require_models=True):
         installed = {}
         for row in MLModel.objects.defer('artifact').iterator(chunk_size=100):
             identity = model_identity(row)
-            if not row.eligible:
-                continue
             installed[identity['sha256']] = identity
         for expected in pack['models']:
             if installed.get(expected['sha256']) != expected:

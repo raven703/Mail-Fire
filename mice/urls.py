@@ -20,7 +20,6 @@ from records.detectors import detectors
 from records.llm_configuration import configuration as llm_page
 from records.messages import imports, messages
 from records.model_management import models as models_page
-from records.model_trial import page as model_trial
 from records.ocr_settings import page as ocr_page
 from records.smtp_settings import page as smtp_page
 from records.ocr_settings import preview as ocr_preview
@@ -40,7 +39,6 @@ urlpatterns = [
     path("messages/reanalyze/", bulk_reanalyze, name="messages-reanalyze"),
     path("semantic/", semantic_page, name="semantic-page"),
     path("models/", models_page, name="models-page"),
-    path('models/<str:model_id>/trial/', model_trial, name='model-trial'),
     path("llm/", llm_page, name="llm-page"),
     path("rulepacks/", rulepacks_page, name="rulepacks-page"),
     path("overview/", overview, name="overview-page"),

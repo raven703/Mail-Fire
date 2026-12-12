@@ -29,6 +29,18 @@ def metadata():
 
 
 class MultiTaskContracts(SimpleTestCase):
+    def test_import_selection_for_single_and_multiple_models(self):
+        models = [{'id': 'C2', 'engine': 'rubert-multitask', 'eligible': False}]
+        single = render_to_string('records/trainer_import_content.html', {'manifest': {'models': models}})
+        self.assertIn('type="hidden" name="models" value="C2"', single)
+        self.assertNotIn('type="checkbox"', single)
+        multiple = render_to_string('records/trainer_import_content.html', {
+            'manifest': {'models': models + [{'id': 'C1', 'engine': 'rubert'}]}})
+        self.assertIn('Выбрать все модели', multiple)
+        self.assertEqual(multiple.count('type="checkbox" name="models"'), 2)
+        self.assertIn('data-import-selection-count', multiple)
+        self.assertIn('data-import-confirm', multiple)
+
     def test_metadata_rejects_all_incompatible_fields(self):
         manifest, config = metadata()
         validate_metadata(manifest, config)
@@ -51,52 +63,41 @@ class MultiTaskContracts(SimpleTestCase):
         parts = span_parts(text, spans)
         self.assertEqual(''.join(p['text'] for p in parts), text)
         self.assertEqual([p['text'] for p in parts if p['marked']], ['угроза'])
-        html = render_to_string('records/model_trial.html', {'form': '', 'job': SimpleNamespace(
-            output={'results': [{'document_id': 'body', 'filename': '', 'parts': parts,
-                                 'predictions': [{'threat_spans': spans}]}]})})
-        self.assertIn('&lt;script&gt;', html)
-        self.assertNotIn('<script>угроза', html)
         finding = {'document_id': 'body', 'source': 'custom-ml', 'span_source_text': text, 'threat_spans': spans}
         self.assertTrue(any(p['marked'] for p in highlighted_body(text, {'findings': [finding]})))
         self.assertFalse(any(p['marked'] for p in highlighted_body(text + 'x', {'findings': [finding]})))
 
-    def test_policy_runtime_never_automatically_loads_experimental_model(self):
+    def test_policy_runtime_loads_administrator_activated_model(self):
         from app.ml_runtime import infer_models
         model = SimpleNamespace(id='test', engine='rubert-multitask', category_id='synthetic',
-            metrics={'development_only': True}, artifact=b'never loaded', active=True, eligible=True)
-        with patch('app.ml_engines.infer_binary') as infer:
+            metrics={'development_only': True, 'threshold': .2}, artifact=b'synthetic', active=True, eligible=False)
+        with patch('app.ml_engines.infer_binary', return_value={
+                'category': 'synthetic', 'confidence': .9, 'threshold': .2, 'matched': True}) as infer:
             predictions, errors = infer_models([model], 'example')
-        self.assertEqual(predictions, [])
+        self.assertTrue(predictions[0]['matched'])
         self.assertFalse(errors)
-        infer.assert_not_called()
+        infer.assert_called_once()
 
-    def test_explicit_rule_consent_and_threshold(self):
+    def test_explicit_rule_without_consent_and_individual_threshold(self):
         import hashlib
         from app.ml_runtime import infer_models
         model = SimpleNamespace(id='test', engine='rubert-multitask', category_id='synthetic',
             metrics={'development_only': True, 'threshold': .2}, artifact=b'synthetic', active=False, eligible=False)
         rule = {'id': 'r', 'kind': 'ml', 'config': {'model_sha256': hashlib.sha256(model.artifact).hexdigest(),
-            'min_confidence': .4, 'allow_experimental': True}}
+            'min_confidence': .4}}
         with patch('app.ml_engines.infer_binary', return_value={'category': 'synthetic', 'confidence': .5, 'threshold': .2}):
             predictions, errors = infer_models([model], 'example', rules=[rule])
         self.assertFalse(errors)
-        self.assertTrue(predictions[0]['experimental'])
         self.assertTrue(predictions[0]['matched'])
         self.assertEqual(predictions[0]['threshold'], .4)
-        rule['config'].pop('allow_experimental')
-        with patch('app.ml_engines.infer_binary') as infer:
-            predictions, errors = infer_models([model], 'example', rules=[rule])
-        self.assertFalse(predictions)
-        self.assertTrue(errors)
-        infer.assert_not_called()
 
-    def test_package_gate_cannot_be_promoted(self):
+    def test_package_preserves_reported_quality(self):
         meta = {'engine': 'rubert-multitask', 'category_id': 'synthetic', 'categories': ['synthetic'],
             'metrics': {'labels': ['synthetic'], 'threshold': .2, 'development_only': True},
             'thresholds': [.2], 'eligible': False, 'versions': {}}
         validate_model(meta)
-        with self.assertRaises(ValueError):
-            validate_model({**meta, 'eligible': True})
+        validate_model({**meta, 'eligible': True})
+        self.assertFalse(meta['eligible'])
 
     def test_unsafe_archives_fail_before_loading(self):
         from app.ml_engines import _load_binary
@@ -155,7 +156,7 @@ class MultiTaskContracts(SimpleTestCase):
             group = helper.group(leader=leader, supporter=supporter, llm=False)
             config = helper.config(group)
             rule = next(r for r in config['groups'][0]['rules'] if r['id'] == 'm')
-            rule['config'] = {'model_sha256': 'a'*64, 'allow_experimental': True}
+            rule['config'] = {'model_sha256': 'a'*64}
             text = '😀 harmless words ' * 500
             with patch('pipeline.grouped_detection.ml_models', return_value={'a'*64: model}), patch(
                     'pipeline.grouped_detection.local_prediction', return_value={'confidence': .95, 'threshold': .2}) as predict:
@@ -177,28 +178,19 @@ class MultiTaskDatabaseTests(TestCase):
         session['mice_access_version'] = self.actor.access_version
         session.save()
 
-    def test_save_and_publish_cannot_activate(self):
+    def test_administrator_can_publish_without_changing_metrics(self):
         from records.model_management import model_action
         for action in ['publish', 'rollback']:
-            with self.assertRaises(ValueError):
-                model_action(self.actor, self.model.pk, action)
-        self.model.active = True
-        with self.assertRaises(ValueError):
-            self.model.save(update_fields=['active'])
+            model_action(self.actor, self.model.pk, action)
+        self.model.refresh_from_db()
+        self.assertTrue(self.model.active)
+        self.assertFalse(self.model.eligible)
+        self.assertTrue(self.model.metrics['development_only'])
 
-    def test_trial_queue_is_not_production_and_requires_originals(self):
-        from pipeline.models import WorkItem
-        url = f'/models/{self.model.pk}/trial/'
-        self.assertContains(self.client.get(url), 'Только ручная диагностика')
-        self.assertEqual(self.client.post(url, {'text': '😀 synthetic text'}).status_code, 302)
-        job = WorkItem.objects.get(kind='neural.infer')
-        self.assertTrue(job.payload['model_trial'])
-        self.assertNotIn('configuration', job.payload)
-        self.actor.originals = False
-        self.actor.save()
-        self.assertEqual(self.client.get(url).status_code, 403)
+    def test_duplicate_trial_route_removed(self):
+        self.assertEqual(self.client.get(f'/models/{self.model.pk}/trial/').status_code, 404)
 
-    def test_rule_form_requires_explicit_experimental_permission(self):
+    def test_rule_form_accepts_model_without_experimental_permission(self):
         from records.models import Category, CategoryRule
         from policy_engine.rule_forms import StructuredRuleForm
         category = Category.objects.create(pk='synthetic', name='Synthetic')
@@ -207,16 +199,12 @@ class MultiTaskDatabaseTests(TestCase):
         data = {'title': 'Experimental', 'kind': 'ml', 'risk': 50, 'priority': 10,
                 'model_sha256': self.model.artifact_sha256, 'min_confidence': .3}
         form = StructuredRuleForm(data, instance=CategoryRule(category=category))
-        self.assertFalse(form.is_valid())
-        data['allow_experimental'] = 'on'
-        form = StructuredRuleForm(data, instance=CategoryRule(category=category))
         self.assertTrue(form.is_valid(), form.errors)
         rule = form.save()
-        self.assertTrue(rule.config['allow_experimental'])
+        self.assertNotIn('allow_experimental', form.fields)
+        self.assertNotIn('allow_experimental', rule.config)
         self.assertEqual(rule.config['min_confidence'], .3)
-        # Revoking consent must not survive the legacy configuration merge.
-        data.pop('allow_experimental')
-        self.assertFalse(StructuredRuleForm(data, instance=rule).is_valid())
+        self.assertTrue(StructuredRuleForm(data, instance=rule).is_valid())
         self.model.refresh_from_db()
         self.assertFalse(self.model.eligible)
         self.assertFalse(self.model.active)

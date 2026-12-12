@@ -66,11 +66,7 @@ def ml_models(buckets):
     if automatic_categories:
         selection |= Q(active=True) & (Q(engine="tfidf", category_id__isnull=True)
                                       | Q(category_id__in=automatic_categories))
-    experimental_bindings = {r['config']['model_sha256'] for b in buckets for r in b['rules']
-        if r['kind'] == 'ml' and r['config'].get('model_sha256')
-        and r['config'].get('allow_experimental') is True}
-    rows = MLModel.objects.filter(selection).filter(
-        Q(eligible=True) | Q(artifact_sha256__in=experimental_bindings)).defer('artifact').order_by('created_at', 'pk')
+    rows = MLModel.objects.filter(selection).defer('artifact').order_by('created_at', 'pk')
     return {row.artifact_sha256: SimpleNamespace(
             id=row.pk, name=row.name, engine=row.engine, metrics=row.metrics, active=row.active,
             eligible=row.eligible, category_id=row.category_id,
@@ -87,9 +83,8 @@ def local_prediction(rule, text, category, models, settings):
         sha = config.get("model_sha256")
         if not sha:
             from app.ml_thresholds import effective_threshold
-            active_models = [model for model in models.values() if model.active and model.eligible
-                             and not model.metrics.get('development_only') and not model.metrics.get('smoke_only')
-                             and model.engine != 'rubert-multitask'
+            active_models = [model for model in models.values() if model.active
+                             and not model.metrics.get('smoke_only')
                              and model.category_id in (None, category.id)]
             predictions, _ = infer_models(active_models, text, subject=settings.get("_subject", ""))
             resolved = []
