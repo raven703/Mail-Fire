@@ -91,7 +91,7 @@ def decision_row(decision, policy):
         risk_filter_label = "Фильтр по риску отключён"
     else:
         risk_filter_label = ""
-    return {"name": decision.get("name") or "Политика", "status": status, "status_label": label,
+    return {"policy_id": decision.get("policy_id"), "name": decision.get("name") or "Политика", "status": status, "status_label": label,
             "reason": decision.get("reason"), "risk_filter_label": risk_filter_label}
 
 
@@ -114,7 +114,7 @@ def dlp_overview(message, incidents, diagnostics, processing):
             if hit.get("active") is True:
                 saved_incidents[str(hit.get("policy_id"))] = incident.pk
             row = {
-                "name": hit.get("name") or "Историческая политика",
+                "policy_id": hit.get("policy_id"), "name": hit.get("name") or "Историческая политика",
                 "status": "historical",
                 "status_label": "Историческое совпадение",
                 "risk": hit.get("risk"),
