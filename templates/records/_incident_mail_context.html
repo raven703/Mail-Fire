@@ -9,8 +9,8 @@
     <div><dt>Отправлено</dt><dd>{{ reader_headers.sent|default:'Не указано или не распознано' }}</dd></div>
     {% endif %}
   </dl>
-  {% url 'message-detail' incident.message_id as message_href %}
-  {% include 'ui/button.html' with href=message_href text='Открыть связанное письмо' only %}
+  {% if not source_link_already_shown %}{% url 'message-detail' incident.message_id as message_href %}
+  {% include 'ui/button.html' with href=message_href text='Открыть связанное письмо' only %}{% endif %}
   {% if perms.identity.view_originals %}
   <details class="dlp-disclosure"><summary>Содержимое письма</summary>
     <p class="muted">Текущий сохранённый текст письма. Исторические доказательства приведены отдельно в основаниях инцидента.</p>
