@@ -163,3 +163,82 @@ def test_cli_help_no_neural_imports(monkeypatch, capsys):
         multitask.main(["--help"])
     assert exc.value.code == 0 and "smoke" in capsys.readouterr().out
     assert not ({"torch", "transformers"} & (set(sys.modules) - before))
+
+
+@pytest.fixture
+def export_run(tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    from app.trainer_package import digest
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools/mice-trainer"))
+    import multitask
+
+    category = multitask.CATEGORY
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("manifest.json", json.dumps({"format": 1, "engine": multitask.ENGINE,
+                                                     "category": category}))
+        archive.writestr("model/config.json", json.dumps({"mice_multitask": {
+            "category": category, "threshold": .0123456789}}))
+        for name in ("model.safetensors", "tokenizer.json", "tokenizer_config.json"):
+            archive.writestr(f"model/{name}", b"synthetic-not-loaded")
+    raw = buffer.getvalue()
+    meta = {"format": 1, "engine": multitask.ENGINE, "category_id": category,
+            "artifact": "model.zip", "artifact_sha256": digest(raw), "eligible": False,
+            "metrics": {"development_only": True, "threshold": .0123456789,
+                        "test_evaluated": False, "validation": {"f1": .68}},
+            "versions": {"torch": "original-version"}}
+    (tmp_path / "model.zip").write_bytes(raw)
+    (tmp_path / "training.json").write_text(json.dumps(meta))
+    return multitask, tmp_path, meta, raw
+
+
+def test_export_existing_multitask_preserves_source(export_run):
+    import sys
+    import zipfile
+
+    from app.trainer_package import inspect_package
+
+    cli, folder, original, raw = export_run
+    source = (folder / "training.json").read_bytes()
+    before = set(sys.modules)
+    output = folder / "models.zip"
+    cli.main(["export", "--model", str(folder), "--output", str(output)])
+    meta = inspect_package(output)["models"][0]
+    assert meta["engine"] == cli.ENGINE and meta["eligible"] is False
+    assert meta["versions"] == original["versions"]
+    assert meta["thresholds"] == [original["metrics"]["threshold"]]
+    assert meta["metrics"] == {**original["metrics"], "labels": [cli.CATEGORY]}
+    with zipfile.ZipFile(output) as archive:
+        assert set(archive.namelist()) == {"manifest.json", "report.json", "models/m1/model.zip"}
+        assert archive.read(meta["artifact"]) == raw
+        assert json.loads(archive.read("report.json"))["training"] == original
+    assert (folder / "training.json").read_bytes() == source
+    assert (folder / "model.zip").read_bytes() == raw
+    assert not ({"torch", "transformers"} & (set(sys.modules) - before))
+    with pytest.raises(FileExistsError):
+        cli.export_package(folder, output)
+
+
+@pytest.mark.parametrize("change, message", [
+    ("digest", "SHA-256"), ("threshold", "threshold differs"),
+    ("eligible", "development-only"), ("development_only", "development-only"),
+    ("labels", "category mismatch"), ("engine", "Not a multi-task"),
+])
+def test_multitask_export_rejects_incompatible_metadata(export_run, change, message):
+    cli, folder, meta, _ = export_run
+    if change == "digest":
+        meta["artifact_sha256"] = "0" * 64
+    elif change == "eligible":
+        meta["eligible"] = True
+    elif change == "engine":
+        meta["engine"] = "rubert"
+    else:
+        meta["metrics"][change] = {"threshold": .5, "development_only": False,
+                                   "labels": ["wrong"]}[change]
+    (folder / "training.json").write_text(json.dumps(meta))
+    with pytest.raises(ValueError, match=message):
+        cli.export_package(folder, folder / "models.zip")
+    assert not (folder / "models.zip").exists()

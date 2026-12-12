@@ -6,6 +6,22 @@ production runtime. Its explicitly typed `rubert-multitask` ZIP is **not** a
 drop-in production RuBERT artifact. Both heads and the tokenizer/config are
 saved; use `multitask predict` to reload them without remote code.
 
+`train` and `smoke` also create `models.zip`: the standard MICE import package
+with `manifest.json`, `report.json` and the unchanged nested model artifact.
+MICE 2026.12.12.1 supports this engine through its web import; imports remain
+inactive, `development_only=true` and `eligible=false`, not production-approved.
+To package an earlier training run without loading weights or retraining:
+
+```bash
+python /home/user/Mice-Trainer/tools/mice-trainer/trainer.py multitask export \
+  --model /home/user/mice-trainer-data/runs/C2-multitask-gemini-20261212 \
+  --output /home/user/mice-trainer-data/runs/C2-multitask-gemini-20261212/models.zip
+```
+
+Export checks the original artifact SHA-256, category, threshold and development
+restrictions, retains recorded library versions and metrics, and refuses to
+overwrite an existing output. It does not evaluate validation or test data.
+
 Input must have explicit locked train/validation/test splits and the normal
 Trainer id/group_id/text/labels fields. `threat_spans` is a sorted list of
 nonoverlapping `{start, end}` objects in original Python Unicode character

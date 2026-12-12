@@ -1,9 +1,11 @@
 """Development-only shared-encoder RuBERT sequence/BIO CLI; test stays closed."""
 import argparse
 import hashlib
+import io
 import json
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 from app.ml_message_windows import processing_options
@@ -20,6 +22,49 @@ def dump(path, value):
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def export_package(model_dir, output):
+    """Wrap an existing final artifact without training, loading weights or tuning."""
+    from app.trainer_package import digest as artifact_digest, safe_entries, validate_model, write_package
+
+    training = json.loads((model_dir / "training.json").read_text(encoding="utf-8"))
+    if training.get("engine") != ENGINE or training.get("artifact") != "model.zip":
+        raise ValueError("Not a multi-task artifact")
+    raw = (model_dir / "model.zip").read_bytes()
+    if artifact_digest(raw) != training.get("artifact_sha256"):
+        raise ValueError("Artifact SHA-256 mismatch")
+    metrics = dict(training["metrics"])
+    category = training["category_id"]
+    if "labels" in metrics and metrics["labels"] != [category]:
+        raise ValueError("Binary model category mismatch")
+    metrics["labels"] = [category]
+    meta = {**training, "metrics": metrics, "categories": [category],
+            "thresholds": [metrics["threshold"]]}
+    validate_model(meta)
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        safe_entries(archive)
+        if set(archive.namelist()) != {"manifest.json", "model/config.json", "model/model.safetensors",
+                                       "model/tokenizer.json", "model/tokenizer_config.json"}:
+            raise ValueError("Multi-task accepts only local safetensors and tokenizer JSON")
+        native = json.loads(archive.read("manifest.json"))
+        config = json.loads(archive.read("model/config.json"))
+    if (native.get("format") != 1 or native.get("engine") != ENGINE or native.get("category") != category
+            or config.get("mice_multitask", {}).get("category") != category):
+        raise ValueError("Multi-task artifact category/engine mismatch")
+    if config["mice_multitask"].get("threshold") != metrics["threshold"]:
+        raise ValueError("Multi-task artifact threshold differs from training metadata")
+    # Keep the original training record verbatim as JSON data, including all
+    # exploratory metrics and the historical runtime compatibility statement.
+    report = {"status": "completed", "operation": "package-existing-multitask",
+              "development_only": True, "eligible": False, "training": training}
+    return write_package(output, [(meta, raw)], report)
+
+
+def export(args):
+    manifest = export_package(args.model, args.output)
+    print(json.dumps({"package": str(args.output.resolve()), "manifest": manifest},
+                     ensure_ascii=False, indent=2))
 
 
 def subset_for_smoke(rows):
@@ -143,7 +188,10 @@ def training(args):
         "eligible": False, "runtime_compatibility": "Trainer multitask only; not production MICE runtime",
         "seed": args.seed, "max_steps": steps, "metrics": metrics, "versions": versions()}
     dump(args.output / "training.json", meta)
-    print(json.dumps({"output": str(args.output), "metrics": metrics}, ensure_ascii=False, indent=2))
+    package = args.output / "models.zip"
+    export_package(args.output, package)
+    print(json.dumps({"output": str(args.output), "package": str(package.resolve()), "metrics": metrics},
+                     ensure_ascii=False, indent=2))
 
 
 def predict(args):
@@ -196,6 +244,10 @@ def main(argv=None):
             p.add_argument("--profile", type=Path, default=Path(__file__).with_name("profiles") / "multitask.yaml")
             p.add_argument("--seed", type=int, default=42)
             p.add_argument("--max-steps", type=int, default=-1)
+    p = commands.add_parser("export", help="Package an existing model without training or changing weights")
+    p.add_argument("--model", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    p.set_defaults(func=export)
     p = commands.add_parser("predict")
     p.add_argument("--model", type=Path, required=True)
     p.add_argument("--text", required=True)
