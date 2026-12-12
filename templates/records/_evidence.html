@@ -2,15 +2,21 @@
 <div class="evidence-list">
 {% for category in categories %}<section class="evidence-category">
 {% if dlp %}
-<header class="dlp-category-head"><div><h2>{{ category.name }}</h2><small>{% if not compact_detectors %}Методы: {{ category.method_labels|join:', ' }}{% endif %}</small></div>
+<header class="dlp-category-head"><div><h2>{{ category.name }}</h2>{% if not compact_detectors %}<small>Методы: {{ category.method_labels|join:', ' }}</small>{% endif %}</div>
 <span class="badge {% if previous_evidence or incident_evidence %}UNKNOWN{% else %}dlp-positive{% endif %}">{% if incident_evidence %}Сохранённые доказательства{% elif previous_evidence %}Предыдущие находки{% else %}Есть находки{% endif %}</span></header>
 {% if category.risk_rows %}<ul class="dlp-category-risks">
 {% for risk in category.risk_rows %}<li>{% if compact_detectors %}<span class="badge {{ risk.band }}">Риск {{ risk.applied }}/100</span>{% else %}Риск категории: {{ risk.category_risk|default_if_none:'не сохранён' }} · <span class="badge {{ risk.band }}">Применённый риск {{ risk.applied }}/100</span> · {{ risk.source }} · Исходный риск: {{ risk.original|default_if_none:'не сохранён' }}{% endif %}</li>{% endfor %}
 </ul>{% endif %}
 {% if compact_detectors and not technical_evidence %}
 <div class="analyst-category-body">
+<p class="analyst-quiet"><strong>Результаты детекторов</strong></p>
 {% include "records/_category_detector_rows.html" with analysis=detector_analysis category_id=category.category category_groups=category.groups incident_evidence=incident_evidence %}
 </div>
+{% with first_group=category.groups|first %}
+{% with first_match=first_group.matches|first %}
+{% if first_match.excerpt_parts %}<div class="analyst-evidence-preview"><strong>{% if first_match.excerpt_has_exact %}Обнаруженный фрагмент{% else %}Фрагмент, оценённый детектором{% endif %}</strong><blockquote>{% for part in first_match.excerpt_parts %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</blockquote></div>{% endif %}
+{% if first_match.combination_display.reason %}<p class="analyst-quiet">Причина: {{ first_match.combination_display.reason }}</p>{% elif first_match.reason %}<p class="analyst-quiet">Причина: {{ first_match.reason }}</p>{% endif %}
+{% endwith %}{% endwith %}
 {% endif %}
 <details class="dlp-category-rules" {% if incident_evidence and not compact_detectors %}open{% endif %}><summary>{% if compact_detectors %}Обнаруженные фрагменты{% else %}Правила и совпадения{% endif %} ({{ category.groups|length }})</summary>
 {% else %}<h2>{{ category.name }}</h2><p>Методы: {{ category.method_labels|join:', ' }}</p>{% endif %}
