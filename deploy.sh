@@ -14,7 +14,7 @@ flock -n 9 || {
     exit 1
 }
 
-ASSUME_YES=0
+ASSUME_YES=1
 case "${1:-}" in
     --yes|-y) ASSUME_YES=1; shift ;;
     "") ;;
