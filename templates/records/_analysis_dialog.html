@@ -1,0 +1,21 @@
+{% if perms.identity.view_originals %}
+<button type="button" data-page-help="{{ dialog_id }}">Подробности анализа</button>
+<dialog id="{{ dialog_id }}" class="editor-dialog editor-dialog-wide" aria-labelledby="{{ dialog_id }}-title">
+  <div class="editor-dialog-layout">
+    <header class="editor-dialog-header"><h2 id="{{ dialog_id }}-title">Подробности анализа</h2><button type="button" class="editor-dialog-close" data-help-close aria-label="Закрыть">×</button></header>
+    <div class="editor-dialog-body">
+      {% if incident_mode %}
+        <p class="muted">Сохранённые основания инцидента и доступная диагностика. Сведения из других анализов не используются для восстановления отсутствующих оценок.</p>
+        {% if grouped_trace %}{% include 'policy_engine/_diagnostic_cards.html' with sections=grouped_trace %}{% else %}<p class="muted">Маршрут анализа недоступен.</p>{% endif %}
+        {% for hit in overview.active %}{% include 'records/_incident_policy_evidence.html' with expand=False technical_evidence=True %}{% endfor %}
+      {% else %}
+        {% if processing.previous_evidence %}<p class="muted">Показаны сохранённые результаты предыдущего анализа.</p>{% endif %}
+        {% if message.content.analysis.grouped_detection.trace %}{% include 'policy_engine/_group_trace.html' with trace=message.content.analysis.grouped_detection.trace %}{% else %}<p class="muted">Сохранённый маршрут групп недоступен.</p>{% endif %}
+        {% include 'records/_dlp_additional_checks.html' with analysis=message.content.analysis previous_evidence=processing.previous_evidence only %}
+        {% include 'records/_evidence.html' with findings=message.content.analysis.findings dlp=True technical_evidence=True %}
+      {% endif %}
+    </div>
+    <footer class="editor-dialog-footer"><button type="button" data-help-close>Закрыть</button></footer>
+  </div>
+</dialog>
+{% endif %}
