@@ -533,6 +533,38 @@ Automatic batch reduction is delegated to Transformers on CUDA; it does not guar
 that the requested effective batch size remains unchanged. No runtime format changes.
 Keep outputs outside the checkout. The test corpus is not for tuning.
 
+### Long messages: opt-in message-level windows
+
+`/home/user/Mice-Trainer/tools/mice-trainer/profiles/message-windows.yaml`
+enables `max_length: 512` (including special tokens) and `window_overlap: 128`
+(an integer number of content tokens shared by adjacent windows). `0` enables
+non-overlapping windows. Omitted/null overlap preserves legacy truncation;
+existing profiles default to 512 tokens and retain their prior behavior.
+The requested length must fit the actual model and tokenizer capacity.
+
+All content tokens are covered, without decoding/retokenizing or capping window
+count. One dataset item is one message bag, not a labeled window. The binary
+logit margin is max-pooled over its windows; cross-entropy uses only the message
+label. A positive message does not label every window positive. This is weak
+message-level supervision, not a claim that the highest-scoring window is a
+human-annotated threat fragment. Weighted loss and oversampling operate on
+messages. Batch size counts messages, so long bags increase VRAM use; automatic
+batch reduction cannot guarantee that even a single extremely long bag fits.
+
+Validation/early stopping, threshold selection and test metrics all use one
+max-aggregated probability per original message. Test is never used to choose
+the threshold. The same tokenization/max aggregation is used by `_scores`,
+CLI inference and experiment finalization.
+
+The versioned `text_processing` contract is stored in training metrics and ZIP
+manifest, and as `mice_text_processing` in Hugging Face config/checkpoints.
+Loading verifies manifest/config agreement. Context overrides are rejected for
+these models to avoid silently invalidating the calibrated threshold. Legacy
+artifacts without this metadata continue to use their existing inference path.
+MICE must use the matching updated runtime before deploying window-trained
+artifacts; an old runtime that ignores this contract would still truncate.
+This Trainer change does not update or deploy the production MICE installation.
+
 ## Local dataset CLI (trainer branch)
 
 ```bash

@@ -1,0 +1,12 @@
+epochs: 10
+batch_size: 16
+auto_batch_size: true
+learning_rate: 0.00002
+weight_decay: 0.01
+balance: weighted_loss
+positive_weight: auto
+early_stopping_patience: 2
+trainable_layers: all
+target_recall: 0.95
+max_length: 512
+window_overlap: 128

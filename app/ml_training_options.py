@@ -11,6 +11,7 @@ DEFAULTS = {
     "balance": "weighted_loss", "positive_weight": "auto",
     "early_stopping_patience": 2, "trainable_layers": "all",
     "target_recall": 0.95,
+    "max_length": 512, "window_overlap": None,
 }
 
 
@@ -21,6 +22,9 @@ def read_profile(path):
     if not isinstance(value, dict) or set(value) - DEFAULTS.keys():
         raise ValueError("Unknown or invalid profile fields")
     config = {**DEFAULTS, **value}
+    from app.ml_message_windows import processing_options
+
+    processing_options(config)
     for key in ("epochs", "batch_size", "early_stopping_patience"):
         if type(config[key]) is not int or config[key] < 1:
             raise ValueError(f"{key} must be a positive integer")
@@ -71,7 +75,13 @@ def select_threshold(labels, scores, options):
 
 def fit_rubert(model, tokenizer, splits, tmp, options, *, device, seed, batch_size, epochs, max_steps, show_progress):
     import torch
-    from transformers import DataCollatorWithPadding, EarlyStoppingCallback, Trainer, TrainingArguments
+    from transformers import EarlyStoppingCallback, Trainer, TrainingArguments
+
+    from app.ml_message_windows import MessageCollator, encode_message, message_loss, processing_options
+
+    processing = processing_options(options)
+    # Saved in each checkpoint and the final HF config, including exported ZIPs.
+    model.config.mice_text_processing = processing
 
     train_x, train_y = splits["train"]
     val_x, val_y = splits["validation"]
@@ -92,20 +102,26 @@ def fit_rubert(model, tokenizer, splits, tmp, options, *, device, seed, batch_si
 
     class Dataset(torch.utils.data.Dataset):
         def __init__(self, texts, labels):
-            self.enc = tokenizer(texts, truncation=True, max_length=512, padding=False)
+            self.bags = [encode_message(tokenizer, text, processing, model.config.max_position_embeddings)
+                         for text in texts]
             self.labels = labels
         def __len__(self):
             return len(self.labels)
         def __getitem__(self, index):
-            return {**{k: v[index] for k, v in self.enc.items()}, "labels": int(self.labels[index])}
+            return {"windows": self.bags[index], "labels": int(self.labels[index])}
 
-    class WeightedTrainer(Trainer):
+    class MessageTrainer(Trainer):
         def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
-            labels = inputs["labels"]
-            outputs = model(**inputs)
-            weights = outputs.logits.new_tensor([1.0, weight])
-            loss = torch.nn.functional.cross_entropy(outputs.logits.float(), labels, weight=weights.float())
+            loss, outputs = message_loss(model, inputs, weight)
             return (loss, outputs) if return_outputs else loss
+
+        def prediction_step(self, model, inputs, prediction_loss_only, ignore_keys=None):
+            inputs = self._prepare_inputs(inputs)
+            with torch.no_grad(), self.compute_loss_context_manager():
+                loss, outputs = self.compute_loss(model, inputs, return_outputs=True)
+            if prediction_loss_only:
+                return loss.detach(), None, None
+            return loss.detach(), outputs["logits"].detach(), inputs["labels"].detach()
 
     def metrics(eval_prediction):
         logits, labels = eval_prediction
@@ -125,19 +141,19 @@ def fit_rubert(model, tokenizer, splits, tmp, options, *, device, seed, batch_si
         load_best_model_at_end=True, metric_for_best_model="average_precision",
         greater_is_better=True, save_total_limit=2, report_to="none",
         use_cpu=device == "cpu", disable_tqdm=not show_progress,
+        remove_unused_columns=False, label_names=["labels"],
     )
-    trainer_cls = WeightedTrainer if options["balance"] == "weighted_loss" else Trainer
-    trainer = trainer_cls(model=model, args=args, train_dataset=Dataset(train_x, train_y),
+    trainer = MessageTrainer(model=model, args=args, train_dataset=Dataset(train_x, train_y),
                           eval_dataset=Dataset(val_x, val_y), compute_metrics=metrics,
-                          data_collator=DataCollatorWithPadding(tokenizer),
+                          data_collator=MessageCollator(tokenizer),
                           callbacks=[EarlyStoppingCallback(early_stopping_patience=options["early_stopping_patience"])])
-    if options["balance"] == "weighted_loss":
-        trainer.model_accepts_loss_kwargs = False
+    trainer.model_accepts_loss_kwargs = False
     trainer.train()
     if trainer.state.best_model_checkpoint is None:
         raise RuntimeError("No validation checkpoint was saved")
     history = trainer.state.log_history
     return trainer.model, {"training_profile": options, "positive_weight": weight,
+                           "text_processing": processing,
                            "effective_train_rows": len(train_y),
                            "actual_batch_size": trainer.state.train_batch_size,
                            "best_validation_average_precision": trainer.state.best_metric,
