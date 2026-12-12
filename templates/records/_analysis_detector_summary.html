@@ -1,0 +1,16 @@
+{% load dlp_ui %}
+{% dlp_prediction_groups analysis as prediction_groups %}
+{% for category, predictions in prediction_groups.items %}
+  <section class="evidence-category analyst-detector-card">
+    <header class="dlp-category-head"><h3>{{ category }}</h3></header>
+    {% for prediction in predictions %}
+      <div class="analyst-detector-row">
+        <div><strong>{{ prediction.rule_title }}</strong><small>{{ prediction.engine_title }}{% if prediction.document_title %} · {{ prediction.document_title }}{% endif %}</small></div>
+        <div class="analyst-detector-result"><span>{% if prediction.confidence != None %}{{ prediction.score_text }}{% else %}—{% endif %} / {% if prediction.threshold != None %}{{ prediction.threshold_text }}{% else %}—{% endif %}</span>
+          {% if prediction.matched == True %}<span class="badge HIGH">Сработал</span>{% elif prediction.matched == False %}<span class="badge UNKNOWN">Не сработал</span>{% else %}<span class="badge WARNING">Оценка недоступна</span>{% endif %}
+        </div>
+      </div>
+    {% endfor %}
+  </section>
+{% empty %}<p class="muted">Сохранённые оценки ML-детекторов недоступны. Это не означает, что проверки не выполнялись.</p>{% endfor %}
+{% if analysis.engine_errors or analysis.skipped_checks %}<p class="muted">Есть ошибки или пропущенные проверки. См. подробности анализа.</p>{% endif %}
