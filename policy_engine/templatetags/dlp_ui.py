@@ -15,8 +15,16 @@ def saved_detector_summary(analysis):
 
 
 @register.simple_tag
-def category_detector_rows(analysis, category_id):
+def category_detector_rows(analysis, category_id, category_groups=None, incident_evidence=False):
     from records.analysis_presentation import category_detector_summary
+    if incident_evidence:
+        # Do not attach a newer run to retained older findings.
+        saved = (analysis or {}).get("findings", [])
+        def identity(f):
+            return tuple(f.get(k) for k in ("category", "rule_id", "document_id", "start", "end", "configuration_sha256", "confidence"))
+        if not category_groups or any(not any(identity(match) == identity(f) for f in saved)
+                                      for group in category_groups for match in group["matches"]):
+            return category_detector_summary(None, category_id)
     return category_detector_summary(analysis, category_id)
 
 
