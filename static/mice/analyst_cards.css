@@ -14,3 +14,6 @@
 .analyst-category-summary .analyst-detector-row:first-child{border-top:0}
 .analyst-quiet{font-size:.85rem;margin:6px 0}
 .analyst-score{font-size:.85rem;color:var(--muted)}
+
+.analyst-evidence-preview{border-block-start:1px solid var(--border);padding-block:10px;font-size:.9rem}
+.analyst-evidence-preview blockquote{margin:8px 0 0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg);white-space:pre-wrap;overflow-wrap:anywhere;max-height:7rem;overflow:auto}
