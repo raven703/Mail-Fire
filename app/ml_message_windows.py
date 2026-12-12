@@ -31,14 +31,15 @@ def encode_message(tokenizer, text, processing, limit):
         return [dict(tokenizer(text, truncation=True, max_length=size, padding=False))]
     ids = tokenizer(text, add_special_tokens=False, truncation=False)["input_ids"]
     budget = size - tokenizer.num_special_tokens_to_add(pair=False)
+    if tokenizer.num_special_tokens_to_add(pair=False) != 2:
+        raise ValueError("Only BERT single-sequence special tokens are supported")
     overlap = processing["window_overlap"]
     if budget <= overlap:
         raise ValueError("window_overlap leaves no token stride")
     result = []
     for start in range(0, max(1, len(ids)), budget - overlap):
-        result.append(dict(tokenizer.prepare_for_model(
-            ids[start:start + budget], add_special_tokens=True, truncation=False,
-            return_attention_mask=True)))
+        sequence = [tokenizer.cls_token_id, *ids[start:start + budget], tokenizer.sep_token_id]
+        result.append({"input_ids": sequence, "attention_mask": [1] * len(sequence)})
         if start + budget >= len(ids):
             break
     return result

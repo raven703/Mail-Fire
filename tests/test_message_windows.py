@@ -13,6 +13,8 @@ from app.ml_training_options import read_profile, select_threshold
 
 class Tokenizer:
     model_max_length = 2048
+    cls_token_id = 101
+    sep_token_id = 102
 
     def num_special_tokens_to_add(self, pair=False):
         return 2
