@@ -29,12 +29,13 @@
     </dl>
   </div>
   {% if perms.identity.view_originals %}
+  {% message_policy_categories overview message.content.analysis.findings as category_policies %}
   {% if not message.content.analysis.findings %}
     <p class="empty">Сохранённых находок нет.</p>
   {% elif processing.previous_evidence %}
-    {% include 'records/_evidence.html' with findings=message.content.analysis.findings dlp=True previous_evidence=True compact_detectors=True detector_analysis=message.content.analysis %}
+    {% include 'records/_evidence.html' with findings=message.content.analysis.findings dlp=True previous_evidence=True compact_detectors=True detector_analysis=message.content.analysis show_message_policy=True %}
   {% else %}
-    {% include 'records/_evidence.html' with findings=message.content.analysis.findings dlp=True risk_findings=diagnostics.findings compact_detectors=True detector_analysis=message.content.analysis %}
+    {% include 'records/_evidence.html' with findings=message.content.analysis.findings dlp=True risk_findings=diagnostics.findings compact_detectors=True detector_analysis=message.content.analysis show_message_policy=True %}
   {% endif %}
   <details class="dlp-disclosure"><summary>Оценка риска и решения политик</summary>
   {% include 'records/_risk_diagnostics.html' %}

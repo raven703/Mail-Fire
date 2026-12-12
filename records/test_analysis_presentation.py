@@ -178,3 +178,30 @@ class AnalysisPresentationTests(SimpleTestCase):
         sections = trace_sections([{"role": "neural", "document": "Тема", "windows": [{"state": "negative"}]},
                                    {"role": "neural", "document": "Тело", "windows": [{"state": "confirmed"}]}])
         self.assertEqual([s["positive"] for s in sections[0]["steps"]], [0, 1])
+
+
+    def test_message_policy_mapping_uses_saved_findings_not_category_alone(self):
+        from policy_engine.templatetags.dlp_ui import message_policy_categories
+        finding = {"category": "c", "rule_id": "r", "excerpt": "synthetic example"}
+        accepted = {**finding, "risk": 95, "risk_source": "category"}
+        unrelated = {**finding, "rule_id": "other"}
+        overview = {"active_policies": [
+            {"policy_id": "p1", "name": "First", "findings": [accepted]},
+            {"policy_id": "p2", "name": "Second", "findings": [accepted]},
+            {"policy_id": "p3", "name": "Unrelated", "findings": [unrelated]},
+        ]}
+        result = message_policy_categories(overview, [finding, {"category": "other"}])
+        self.assertEqual([p["policy_id"] for p in result["c"]], ["p1", "p2"])
+        self.assertEqual(result["other"], [])
+        self.assertEqual(message_policy_categories({}, [finding]), {"c": []})
+
+    def test_compact_evidence_has_category_and_rule_labels(self):
+        html = render_to_string("records/_evidence.html", {
+            "findings": [{"category": "c", "rule_id": "r", "risk": 30,
+                          "source": "custom-regex", "excerpt": "synthetic example"}],
+            "dlp": True, "compact_detectors": True, "show_message_policy": True,
+            "category_policies": {"c": [{"policy_id": "p1", "name": "Saved policy"}]},
+            "detector_analysis": self.analysis,
+        })
+        for label in ("Политика", "Saved policy", "Категория", "Правила"):
+            self.assertIn(label, html)

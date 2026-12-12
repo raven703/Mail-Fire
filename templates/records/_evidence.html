@@ -2,14 +2,20 @@
 <div class="evidence-list">
 {% for category in categories %}<section class="{% if compact_detectors %}analyst-finding-section{% else %}evidence-category{% endif %}">
 {% if dlp %}
-<header class="dlp-category-head"><div><h2>{% config_link "category" category.category category.name %}</h2>{% if not compact_detectors %}<small>Методы: {{ category.method_labels|join:', ' }}</small>{% endif %}</div>
+{% if compact_detectors and show_message_policy %}
+{% saved_category_policies category_policies category.category as saved_policies %}
+<div class="analyst-policy-context"><small class="analyst-field-label">Политика{% if saved_policies|length > 1 %} (несколько){% endif %}</small>
+{% for policy in saved_policies %}<div><strong>{% config_link "policy" policy.policy_id policy.name %}</strong></div>{% empty %}<span class="muted">Связь с действующей политикой не подтверждена</span>{% endfor %}
+</div>
+{% endif %}
+<header class="dlp-category-head"><div><small class="analyst-field-label">Категория</small><h2>{% config_link "category" category.category category.name %}</h2>{% if not compact_detectors %}<small>Методы: {{ category.method_labels|join:', ' }}</small>{% endif %}</div>
 {% if compact_detectors %}<div class="analyst-category-risks">{% for risk in category.risk_rows %}<span class="badge {{ risk.band }}">Риск {{ risk.applied }}/100</span>{% endfor %}</div>{% else %}<span class="badge {% if previous_evidence or incident_evidence %}UNKNOWN{% else %}dlp-positive{% endif %}">{% if incident_evidence %}Сохранённые доказательства{% elif previous_evidence %}Предыдущие находки{% else %}Есть находки{% endif %}</span>{% endif %}</header>
 {% if category.risk_rows and not compact_detectors %}<ul class="dlp-category-risks">
 {% for risk in category.risk_rows %}<li>{% if compact_detectors %}<span class="badge {{ risk.band }}">Риск {{ risk.applied }}/100</span>{% else %}Риск категории: {{ risk.category_risk|default_if_none:'не сохранён' }} · <span class="badge {{ risk.band }}">Применённый риск {{ risk.applied }}/100</span> · {{ risk.source }} · Исходный риск: {{ risk.original|default_if_none:'не сохранён' }}{% endif %}</li>{% endfor %}
 </ul>{% endif %}
 {% if compact_detectors and not technical_evidence %}
 <div class="analyst-category-body">
-
+<small class="analyst-field-label">Правила</small>
 {% include "records/_category_detector_rows.html" with analysis=detector_analysis category_id=category.category category_groups=category.groups incident_evidence=incident_evidence %}
 </div>
 {% with first_group=category.groups|first %}
@@ -25,7 +31,7 @@
 {% if not compact_detectors or technical_evidence or not dlp %}
 {% for group in category.groups %}{% with finding=group.finding %}
 <article class="evidence-card">
-  <header><div><h3>{% if dlp %}{% config_link "rule" finding.rule_id finding.historical_rule.title|default:finding.method_title|default:"Обнаруженный признак" %}{% else %}{{ finding.historical_category|default:finding.category|default:'Обнаруженный признак' }}{% endif %}</h3>
+  <header><div>{% if dlp %}<small class="analyst-field-label">Правило</small>{% endif %}<h3>{% if dlp %}{% config_link "rule" finding.rule_id finding.historical_rule.title|default:finding.method_title|default:"Обнаруженный признак" %}{% else %}{{ finding.historical_category|default:finding.category|default:'Обнаруженный признак' }}{% endif %}</h3>
     <small>{% if dlp %}{{ finding.method_title }}{% else %}{{ finding.historical_rule.title|default:finding.method_title }}{% endif %} · Совпадений: {{ group.matches|length }}</small></div>
     <span class="badge {% if group.risk >= 70 %}HIGH{% elif group.risk >= 40 %}MEDIUM{% else %}LOW{% endif %}">{% if incident_evidence %}Сохранённый риск{% elif dlp %}Исходный риск{% else %}Риск{% endif %} {{ group.risk }}</span>
   </header>

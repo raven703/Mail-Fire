@@ -1,7 +1,7 @@
 {% load dlp_ui %}
 {% if compact_detectors and not technical_evidence %}
 <section class="analyst-policy-section">
-  <div class="analyst-panel-heading"><div><small class="muted">Политика</small><h3>{% config_link "policy" hit.policy_id hit.name|default:"Историческая политика" %}</h3></div>{% if hit.risk != None %}<strong class="badge {{ hit.risk|dlp_risk_band }}">{{ hit.risk }}/100</strong>{% endif %}</div>
+  <div class="analyst-panel-heading"><div><small class="analyst-field-label">Политика</small><h3>{% config_link "policy" hit.policy_id hit.name|default:"Историческая политика" %}</h3></div>{% if hit.risk != None %}<strong class="badge {{ hit.risk|dlp_risk_band }}">{{ hit.risk }}/100</strong>{% endif %}</div>
   {% if perms.identity.view_originals %}
     {% if hit.reason %}<p>{{ hit.reason }}</p>{% endif %}
     {% if hit.findings %}{% include "records/_evidence.html" with findings=hit.findings risk_findings=hit.risk_findings dlp=True incident_evidence=True previous_evidence=False compact_detectors=True detector_analysis=incident_analysis %}{% else %}<p class="muted">Доказательства не сохранены.</p>{% endif %}
@@ -10,7 +10,7 @@
 {% else %}
 <details class="incident-policy" {% if expand %}open{% endif %}>
   <summary class="incident-policy-summary">
-    <span><strong>{% config_link "policy" hit.policy_id hit.name|default:"Историческая политика" %}</strong><small>{{ hit.findings|length }} находок · {% if hit.active != True %}Историческое совпадение{% elif policy_evaluation_current %}Сохранённое действующее совпадение{% else %}Сохранённое совпадение{% endif %}</small></span>
+    <span><small class="analyst-field-label">Политика</small><strong>{% config_link "policy" hit.policy_id hit.name|default:"Историческая политика" %}</strong><small>{{ hit.findings|length }} находок · {% if hit.active != True %}Историческое совпадение{% elif policy_evaluation_current %}Сохранённое действующее совпадение{% else %}Сохранённое совпадение{% endif %}</small></span>
     {% if hit.risk != None %}<span class="badge {{ hit.risk|dlp_risk_band }}">Риск {{ hit.risk }}/100</span>{% endif %}
   </summary>
   <div class="incident-policy-body">
