@@ -93,3 +93,24 @@ class AnalysisPresentationTests(SimpleTestCase):
                      "_incident_detector_summary", "_dlp_results", "_evidence"):
             get_template(f"records/{name}.html")
         get_template("policy_engine/_diagnostic_cards.html")
+
+    def test_category_card_hides_quiet_local_rules_and_other_categories(self):
+        from records.analysis_presentation import category_detector_summary
+        self.analysis["grouped_detection"]["trace"][0]["windows"].append({"rules": [
+            {"id": "quiet", "title": "Quiet keyword", "kind": "regex", "match_count": 0},
+            {"id": "c2", "title": "2HEAD", "kind": "ml", "score": 0.0008, "threshold": 0.7},
+        ]})
+        self.analysis["grouped_detection"]["trace"].append({"category": "unrelated", "windows": [
+            {"rules": [{"id": "other", "title": "Unrelated hit", "match_count": 1}]}
+        ]})
+        summary = category_detector_summary(self.analysis, "c")
+        self.assertEqual(summary["quiet_count"], 1)
+        self.assertEqual(summary["other_count"], 1)
+        self.assertEqual([r["title"] for r in summary["visible"]], ["Старое правило", "2HEAD"])
+        self.assertEqual(summary["visible"][1]["max_score"], 0.0008)
+        self.assertEqual(summary["visible"][1]["threshold"], 0.7)
+        html = render_to_string("records/_category_detector_rows.html", {"analysis": self.analysis, "category_id": "c"})
+        self.assertIn("2HEAD", html)
+        self.assertNotIn("Quiet keyword", html)
+        self.assertNotIn("Unrelated hit", html)
+        self.assertIn("Другие правила без совпадений: 1", html)
