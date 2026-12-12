@@ -1,9 +1,9 @@
 .analyst-detector-card{margin-block:10px}
 .analyst-detector-card .dlp-category-head{padding-block-end:8px}
-.analyst-detector-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.analyst-detector-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:var(--ui-space-2) 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
 .analyst-detector-row>div:first-child{min-width:0}
-.analyst-detector-row small{display:block;color:var(--muted);margin-top:3px}
-.analyst-detector-result{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.analyst-detector-row small{display:block;color:var(--muted);margin-top:var(--ui-space-1)}
+.analyst-detector-result{display:flex;align-items:center;justify-content:flex-end;gap:var(--ui-space-2);flex-wrap:wrap;font-variant-numeric:tabular-nums}
 .analyst-analysis-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;margin-block:12px}
 @media(max-width:600px){.analyst-detector-row{align-items:flex-start;flex-direction:column}.analyst-detector-result{justify-content:flex-start}}
 
@@ -19,21 +19,100 @@
 .analyst-evidence-preview blockquote{margin:8px 0 0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg);white-space:pre-wrap;overflow-wrap:anywhere;max-height:7rem;overflow:auto}
 
 /* One report panel per page, findings separated by lines rather than nested cards. */
-.analyst-panel{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:18px;margin-block:16px;min-width:0}
+.analyst-panel{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:var(--ui-space-4);margin-block:var(--ui-space-4);min-width:0;line-height:1.5}
 .analyst-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .analyst-panel-heading h2,.analyst-panel-heading h3{margin:0}
-.analyst-policy-section,.analyst-finding-section{border:0;border-block-start:1px solid var(--border);border-radius:0;padding:14px 0;margin:0;background:transparent;min-width:0}
-.analyst-policy-section .analyst-finding-section{padding:12px 0 0;margin-top:12px}
+.analyst-policy-section,.analyst-finding-section{border:0;border-block-start:1px solid var(--border);border-radius:0;padding:var(--ui-space-4) 0 0;margin:0;background:transparent;min-width:0}
+.analyst-policy-section .analyst-finding-section{padding:var(--ui-space-3) 0 0;margin:0}
 .analyst-finding-section .dlp-category-head h2{font-size:1rem;margin:0}
 .analyst-panel-footer{display:flex;justify-content:flex-start;align-items:center;gap:12px;flex-wrap:wrap;border-block-start:1px solid var(--border);padding-top:14px;margin-top:12px}
 .analyst-panel-footer .editor-dialog-wide{width:min(1280px,calc(100vw - 32px));max-width:1280px}
 
 
-.analyst-panel .analyst-overview{border:0;border-radius:0;padding:0;margin:0 0 14px;background:transparent;box-shadow:none}
+.analyst-panel .analyst-overview{border:0;border-radius:0;padding:0;margin:0 0 var(--ui-space-4);gap:var(--ui-space-3);background:transparent;box-shadow:none}
 .analyst-panel .incident-risk-reason{border:0;border-block-start:1px solid var(--border);border-radius:0;background:transparent;padding:12px 0;margin:0}
 .analyst-panel .analyst-finding-section .dlp-category-risks{list-style:none;padding-inline-start:0;margin:6px 0}
-.analyst-panel .analyst-category-body{border:0;margin:6px 0}
+.analyst-panel .analyst-category-body{border:0;margin:0}
 
-.analyst-field-label{display:block;color:var(--muted);font-size:.85rem;font-weight:400;margin:0 0 4px;line-height:1.4}
-.analyst-policy-context{margin-bottom:14px}
-.analyst-policy-context>div+div{margin-top:4px}
+.analyst-field-label{display:block;color:var(--muted);font-size:.85rem;font-weight:400;margin:0 0 var(--ui-space-1);line-height:1.4}
+.analyst-policy-context{margin:0}
+.analyst-policy-context>div+div{margin-top:var(--ui-space-1)}
+
+/* Shared spacing rhythm for compact message and incident reports.
+   Gaps belong to the parent; children must not add another vertical margin. */
+.analyst-panel .analyst-policy-section,
+.analyst-panel .analyst-finding-section {
+  display:flex;
+  flex-direction:column;
+  gap:var(--ui-space-3);
+}
+.analyst-panel .analyst-policy-section {
+  gap:0;
+}
+.analyst-panel .analyst-policy-section > p {
+  padding-block:var(--ui-space-3);
+}
+.analyst-panel .dlp-category-head,
+.analyst-panel .analyst-panel-heading {
+  gap:var(--ui-space-3);
+}
+.analyst-panel .analyst-policy-context strong {
+  font-size:1rem;
+  font-weight:650;
+  line-height:1.4;
+}
+.analyst-panel .analyst-detector-row small {
+  font-size:.85rem;
+  line-height:1.5;
+}
+.analyst-panel .evidence-list {
+  gap:var(--ui-space-4);
+  margin:0;
+}
+.analyst-panel .analyst-finding-section > .dlp-category-head,
+.analyst-panel .analyst-finding-section > .analyst-category-body,
+.analyst-panel .analyst-finding-section > .analyst-evidence-preview,
+.analyst-panel .analyst-policy-section > .analyst-panel-heading {
+  margin:0;
+}
+.analyst-panel .analyst-finding-section h2,
+.analyst-panel .analyst-policy-section h3 {
+  font-size:1rem;
+  font-weight:650;
+  line-height:1.4;
+  margin:0;
+}
+.analyst-panel .analyst-category-summary {
+  display:flex;
+  flex-direction:column;
+  margin:0;
+}
+.analyst-panel .analyst-category-summary .analyst-detector-row {
+  padding:var(--ui-space-2) 0;
+  gap:var(--ui-space-3);
+}
+.analyst-panel .analyst-category-summary .analyst-detector-row:first-child {
+  padding-top:0;
+}
+.analyst-panel .analyst-category-summary .analyst-detector-row:last-of-type {
+  padding-bottom:0;
+}
+.analyst-panel .analyst-category-summary .analyst-quiet {
+  margin:var(--ui-space-2) 0 0;
+}
+.analyst-panel .analyst-evidence-preview {
+  padding:var(--ui-space-3) 0 0;
+}
+.analyst-panel .analyst-evidence-preview blockquote {
+  margin:var(--ui-space-2) 0 0;
+  padding:var(--ui-space-2) var(--ui-space-3);
+}
+.analyst-panel .analyst-finding-section > p,
+.analyst-panel .analyst-policy-section > p {
+  margin:0;
+}
+.analyst-panel .analyst-panel-footer {
+  gap:var(--ui-space-2);
+  padding-top:var(--ui-space-3);
+  margin-top:var(--ui-space-4);
+}
