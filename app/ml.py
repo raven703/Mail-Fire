@@ -3,6 +3,7 @@
 import hashlib
 import pickle
 import re
+import time
 
 import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -28,11 +29,15 @@ def snapshot_hash(examples):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def train(examples, min_f1=0.7, *, seed=42, parent_artifact=None, parent_metrics=None):
+def train(examples, min_f1=0.7, *, seed=42, parent_artifact=None, parent_metrics=None,
+          evaluate_test=True, target_recall=None, prediction_sink=None):
     from app.ml_split import partition
 
     if not 0 <= min_f1 <= 1:
         raise ValueError("Invalid F1 threshold")
+    if target_recall is not None and (not np.isfinite(target_recall) or not 0 < target_recall <= 1):
+        raise ValueError("Invalid target_recall")
+    started = time.monotonic()
     groups = {}
     for example in examples:
         # Recompute: a caller cannot put identical text in different splits.
@@ -60,8 +65,10 @@ def train(examples, min_f1=0.7, *, seed=42, parent_artifact=None, parent_metrics
             "test": keys[int(n * 0.8) :],
         }
     labels = MultiLabelBinarizer()
-    labels.fit([e["labels"] for e in groups.values()])
-    if len(labels.classes_) < 2:
+    # Development-only category discovery must not depend on held-out labels.
+    labels.fit([groups[k]["labels"] for name in ("train", "validation")
+                for k in partitions[name]] if not evaluate_test else [e["labels"] for e in groups.values()])
+    if len(labels.classes_) < (2 if evaluate_test else 1):
         raise ValueError("At least two labels required")
     previous = pickle.loads(parent_artifact) if parent_artifact is not None else None
     if previous is not None and previous["labels"] != list(labels.classes_):
@@ -70,6 +77,7 @@ def train(examples, min_f1=0.7, *, seed=42, parent_artifact=None, parent_metrics
     y = {
         split: labels.transform([groups[k]["labels"] for k in members])
         for split, members in partitions.items()
+        if evaluate_test or split != "test"
     }
     for split, matrix in y.items():
         if any(
@@ -98,8 +106,16 @@ def train(examples, min_f1=0.7, *, seed=42, parent_artifact=None, parent_metrics
             estimator.fit(features, y["train"][:, column])
     # Category thresholds are selected only on validation, never on test data.
     probabilities = pipeline.predict_proba(x["validation"])
+    if len(labels.classes_) == 1:
+        probabilities = probabilities[:, 1:2]
     thresholds = []
     for column in range(len(labels.classes_)):
+        if target_recall is not None:
+            from app.ml_training_options import select_threshold
+
+            thresholds.append(select_threshold(y["validation"][:, column], probabilities[:, column],
+                                               {"target_recall": target_recall}))
+            continue
         scores = []
         for threshold in (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8):
             _, _, f1, _ = precision_recall_fscore_support(
@@ -118,17 +134,26 @@ def train(examples, min_f1=0.7, *, seed=42, parent_artifact=None, parent_metrics
         "split_group_hashes": split_history(partitions, parent_metrics),
         "quality_gate_min_f1": min_f1,
         "continuation": parent_artifact is not None,
+        "seed": seed,
+        "training_seconds": time.monotonic() - started,
+        "text_processing": {"analyzer": "word", "ngram_range": [1, 2], "max_features": 50000,
+                            "truncation": False},
+        "target_recall": target_recall,
         "evaluation_history_known": bool((parent_metrics or {}).get("split_group_hashes"))
             and (parent_metrics or {}).get("evaluation_history_known", True) if parent_artifact else True,
     }
-    for split in ("validation", "test"):
-        predicted = pipeline.predict_proba(x[split]) >= np.array(thresholds)
-        precision, recall, f1, support = precision_recall_fscore_support(y[split], predicted, zero_division=0)
-        metrics[split] = {
-            str(label): {"precision": float(p), "recall": float(r), "f1": float(f), "support": int(s)}
-            for label, p, r, f, s in zip(labels.classes_, precision, recall, f1, support)
-        }
-    eligible = all(
+    from app.ml_training_options import binary_metrics
+
+    for split in ("validation", "test") if evaluate_test else ("validation",):
+        values = probabilities if split == "validation" else pipeline.predict_proba(x[split])
+        metrics[split] = {str(label): binary_metrics(y[split][:, column], values[:, column], thresholds[column])
+                          for column, label in enumerate(labels.classes_)}
+        if prediction_sink is not None:
+            for column, label in enumerate(labels.classes_):
+                prediction_sink(split, str(label), x[split], y[split][:, column], values[:, column], thresholds[column])
+    if not evaluate_test:
+        metrics["development_only"] = True
+    eligible = evaluate_test and all(
         record["f1"] >= min_f1 for split in ("validation", "test") for record in metrics[split].values()
     )
     artifact = pickle.dumps(
@@ -146,6 +171,8 @@ def infer(artifact, text):
 
 def _infer_loaded(model, text):
     probabilities = model["pipeline"].predict_proba([text])[0]
+    if len(model["labels"]) == 1:
+        probabilities = probabilities[1:2]
     return [
         {
             "category": label,

@@ -37,6 +37,40 @@ def test_untrained_and_conflicting_labels():
     assert group_hash("SAME   TEXT") == group_hash("same text")
 
 
+def test_development_single_category_keeps_test_closed(monkeypatch):
+    import pickle
+
+    import numpy as np
+    from sklearn.pipeline import Pipeline
+
+    data = examples()
+    for i, row in enumerate(data):
+        row["split"] = ("train", "validation", "test")[i % 3]
+        row["labels"] = [label for label in row["labels"] if label == "finance"]
+    original = Pipeline.predict_proba
+    calls = []
+    def predict(pipeline, texts):
+        assert not set(texts) & {r["text"] for r in data if r["split"] == "test"}
+        calls.append(list(texts))
+        return original(pipeline, texts)
+    monkeypatch.setattr(Pipeline, "predict_proba", predict)
+    saved = []
+    artifact, metrics, eligible = train(data, evaluate_test=False, target_recall=.95,
+                                       prediction_sink=lambda *args: saved.append(args))
+    assert not eligible and metrics["development_only"] and "test" not in metrics
+    assert len(calls) == len(saved) == 1 and saved[0][0:2] == ("validation", "finance")
+    assert metrics["validation"]["finance"]["recall"] >= .95
+    model = pickle.loads(artifact)
+    vectorizer = model["pipeline"].named_steps["tfidf"]
+    assert vectorizer.analyzer == "word" and vectorizer.ngram_range == (1, 2)
+    # One-column multilabel training still returns two binary probability columns.
+    np.testing.assert_allclose(saved[0][4], original(model["pipeline"], calls[0])[:, 1])
+    from app.ml import _infer_loaded
+
+    result = _infer_loaded(model, calls[0][0])[0]
+    assert result["confidence"] == pytest.approx(saved[0][4][0])
+
+
 def test_preassigned_grouped_training_keeps_semantic_groups_separate():
     data = []
     for split in ("train", "validation", "test"):

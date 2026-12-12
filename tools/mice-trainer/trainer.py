@@ -144,7 +144,7 @@ def training(args):
 
     profile_path = getattr(args, "profile", None)
     development_only = getattr(args, "development_only", False)
-    if development_only and (args.engine == "tfidf" or (profile_path is None and args.engine != "setfit")):
+    if development_only and args.engine == "rubert" and profile_path is None:
         raise ValueError("Development-only runs require a neural training profile")
     opts = None
     if profile_path is not None:
@@ -200,7 +200,20 @@ def training(args):
     dump(args.output / "split.json", [{"id": r["id"], "group_id": r["group_id"], "split": r["split"],
                                        "text_sha256": group_hash(r["text"]), "labels": r["labels"]} for r in rows])
     if args.engine == "tfidf":
-        artifact, metrics, eligible = train(rows, min_f1=args.min_f1, seed=args.seed)
+        from experiment_tools import write_predictions
+
+        by_hash = {group_hash(row["text"]): row for row in rows}
+        def tfidf_sink(split, label, texts, targets, scores, threshold):
+            folder = args.output if len(categories) == 1 else args.output / label
+            if folder != args.output:
+                # Categories are dataset input, not trusted path components.
+                folder = args.output / ("category-" + sha(label.encode()))
+                folder.mkdir(exist_ok=True)
+            write_predictions(folder, split, [by_hash[group_hash(text)] for text in texts],
+                              targets, scores, threshold)
+        artifact, metrics, eligible = train(rows, min_f1=args.min_f1, seed=args.seed,
+            evaluate_test=not development_only, target_recall=getattr(args, "target_recall", None),
+            prediction_sink=tfidf_sink)
         filename = "model.pkl"
     else:
         extra = {"training_options": opts} if opts is not None else {}
@@ -354,7 +367,7 @@ def main():
     p.add_argument("--max-steps", type=int, help="Optimizer steps; -1 means full epochs")
     p.add_argument("--max-length", type=int, help="SetFit window size (default 512)")
     p.add_argument("--window-overlap", type=int, help="SetFit overlap in tokens (default 128)")
-    p.add_argument("--target-recall", type=float, help="SetFit validation recall target (default .95)")
+    p.add_argument("--target-recall", type=float, help="TF-IDF/SetFit validation recall target (SetFit default .95)")
     p.add_argument("--min-f1", type=float, default=0.7)
     p.set_defaults(func=training)
     p = sub.add_parser("predict")
