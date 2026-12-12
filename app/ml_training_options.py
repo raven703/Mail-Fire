@@ -1,4 +1,5 @@
 """Opt-in local RuBERT training options; native artifact format is unchanged."""
+import json
 import math
 from pathlib import Path
 
@@ -18,7 +19,9 @@ DEFAULTS = {
 def read_profile(path):
     import yaml
 
-    value = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    path = Path(path)
+    text = path.read_text(encoding="utf-8")
+    value = json.loads(text) if path.suffix.lower() == ".json" else yaml.safe_load(text)
     if not isinstance(value, dict) or set(value) - DEFAULTS.keys():
         raise ValueError("Unknown or invalid profile fields")
     config = {**DEFAULTS, **value}
