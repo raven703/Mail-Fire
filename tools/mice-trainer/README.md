@@ -1,3 +1,63 @@
+# Multi-task RuBERT (development only)
+
+`trainer.py multitask` uses one shared RuBERT-tiny2 encoder, a SAFE/THREAT
+sequence head and an O/B-THREAT/I-THREAT token head. It does not modify the
+production runtime. Its explicitly typed `rubert-multitask` ZIP is **not** a
+drop-in production RuBERT artifact. Both heads and the tokenizer/config are
+saved; use `multitask predict` to reload them without remote code.
+
+Input must have explicit locked train/validation/test splits and the normal
+Trainer id/group_id/text/labels fields. `threat_spans` is a sorted list of
+nonoverlapping `{start, end}` objects in original Python Unicode character
+coordinates, start inclusive/end exclusive. Text is never stripped. The fast
+BERT tokenizer maps intersecting subwords to BIO; cuts inside a subword expand
+to that token. Unalignable spans or distinct spans sharing a subword fail.
+
+`span_annotation_status` semantics:
+
+- `complete`: all ordinary tokens supervised, outside spans is O.
+- `partial`: only annotated span tokens supervised; other tokens are -100.
+- `unannotated` or missing: sequence loss only, even if spans are present.
+
+Special/padding tokens are always ignored. Token loss uses each original token
+once (first overlapping window occurrence); inference averages token logits
+over its contexts and decodes BIO globally. Sequence loss uses the existing
+message-level max-margin aggregation, not positive labels on every window.
+Joint loss is `sequence_loss_weight * sequence_CE + token_loss_weight * token_CE`;
+both weights must be positive. Empty token supervision produces finite zero
+token loss. Oversampling is at message level, train only. Early stopping selects
+validation sequence AP; the final sequence threshold is reselected for target
+recall. Test is never scored by this development-only command.
+
+Default profile: `profiles/multitask.yaml`, windows 512/128, oversampling,
+seed 42, patience 2, CUDA with no CPU fallback. All base weights must already
+exist locally; no downloads. `--device cpu` is an explicit opt-in.
+
+```bash
+python /home/user/Mice-Trainer/tools/mice-trainer/trainer.py multitask validate \
+  --dataset ~/mice-trainer-data/datasets/mice_threat_multitask_real_v1.jsonl
+python /home/user/Mice-Trainer/tools/mice-trainer/trainer.py multitask smoke \
+  --dataset ~/mice-trainer-data/datasets/mice_threat_multitask_gemini_v1.jsonl \
+  --output ~/mice-trainer-data/runs/multitask-smoke --device cuda
+python /home/user/Mice-Trainer/tools/mice-trainer/trainer.py multitask predict \
+  --model ~/mice-trainer-data/runs/multitask-smoke --text 'Текст для проверки'
+```
+
+`smoke` selects a small train/validation subset (both sequence classes,
+available annotation statuses and a long train message), performs exactly two
+optimizer steps, then verifies export plumbing. Its quality metrics have no
+statistical meaning. `train` is a separate explicit command, not run by smoke;
+it accepts `--profile`, `--max-steps` and the same dataset/base/output options.
+
+Outputs: model.zip, training.json, profile.json, split.json, validation predictions,
+FP/FN and validation-spans.jsonl with original character offsets and text.
+Token precision/recall/F1 and token-aligned exact-span metrics use **complete
+messages only**. Partial annotations report known-token BIO accuracy and
+annotated-positive token recall separately; precision/F1 are null, not inferred
+from unknown tokens. Missing coverage reports null, never perfect scores.
+Extracted spans are model proposals, including on SAFE predictions, not proof
+of a threat. Full training is required before quality comparisons.
+
 # TF-IDF development-only
 
 Штатный TF-IDF — словесные n-граммы (1, 2), до 50000 признаков,

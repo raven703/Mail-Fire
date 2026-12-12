@@ -320,6 +320,10 @@ def smoke_data(args):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "multitask":
+        import multitask
+
+        return multitask.main(sys.argv[2:])
     if len(sys.argv) > 1 and sys.argv[1] == "multiscale":
         import runpy
 

@@ -16,15 +16,18 @@ DEFAULTS = {
 }
 
 
-def read_profile(path):
+def read_profile(path, *, multitask=False):
     import yaml
 
     path = Path(path)
     text = path.read_text(encoding="utf-8")
     value = json.loads(text) if path.suffix.lower() == ".json" else yaml.safe_load(text)
-    if not isinstance(value, dict) or set(value) - DEFAULTS.keys():
+    defaults = dict(DEFAULTS)
+    if multitask:
+        defaults.update(window_overlap=128, balance="oversampling", sequence_loss_weight=1.0, token_loss_weight=1.0)
+    if not isinstance(value, dict) or set(value) - defaults.keys():
         raise ValueError("Unknown or invalid profile fields")
-    config = {**DEFAULTS, **value}
+    config = {**defaults, **value}
     from app.ml_message_windows import processing_options
 
     processing_options(config)
@@ -47,6 +50,12 @@ def read_profile(path):
     layers = config["trainable_layers"]
     if layers != "all" and (type(layers) is not int or layers < 0):
         raise ValueError("Invalid trainable layers")
+    if multitask:
+        for key in ("sequence_loss_weight", "token_loss_weight"):
+            if type(config[key]) not in (int, float) or not math.isfinite(config[key]) or config[key] <= 0:
+                raise ValueError(f"{key} must be finite and positive for joint training")
+        if config["window_overlap"] is None:
+            raise ValueError("Multi-task requires window_overlap")
     return config
 
 
