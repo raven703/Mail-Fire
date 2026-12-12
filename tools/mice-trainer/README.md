@@ -1,3 +1,28 @@
+# SetFit: оконное обучение на уровне писем
+
+Профиль `profiles/setfit-windows.yaml`: окна 512 токенов, перекрытие 128,
+начальный batch size 4, одна полная контрастивная эпоха (5 итераций пар).
+`--max-steps -1` (по умолчанию) не ограничивает число шагов; `--epochs`
+и `--max-steps` задаются явно. Доступны `--max-length`, `--window-overlap`,
+`--target-recall` и JSON/YAML-профили. Для профилей нужен явный `--device cuda`.
+
+SetFit сохраняет двухэтапную схему: контрастивное обучение SentenceTransformer
+на парах **писем**, затем LogisticRegression на эмбеддингах писем. Все окна
+участвуют в среднем эмбеддинге письма; положительная метка не размножается
+на окна. Порции окон ограничены batch size, активации пересчитываются при
+backpropagation. При CUDA OOM весь запуск повторяется с исходных весов,
+тем же seed, новым optimizer и вдвое меньшим batch size, вплоть до 1;
+после этого OOM считается ошибкой. Перехода на CPU нет.
+
+`--development-only` обучает только на train, выбирает лучший checkpoint
+по message-level validation AP и порог по validation target recall, сохраняет
+`validation-predictions.jsonl`, FP/FN и запрещает eligibility. Test не оценивается.
+Сохраняются фактический batch size, повторы OOM, число optimizer steps,
+время и пики allocated/reserved CUDA VRAM, параметры обработки в config,
+manifest и training metadata. Числа VRAM — счётчики PyTorch, не общий расход GPU.
+Для production нужен совместимый runtime с `mean_embedding`; старый SetFit
+runtime, вызывающий напрямую `predict_proba(texts)`, для этих артефактов непригоден.
+
 # Context and multiscale research (offline, no training)
 
 Run from the existing Trainer checkout/environment. Four trusted local B6000
