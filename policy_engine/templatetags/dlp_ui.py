@@ -126,6 +126,7 @@ def dlp_overview(message, incidents, diagnostics, processing):
                 "risk": hit.get("risk"),
                 "incident_id": incident.pk,
                 "categories": hit_categories(hit, names),
+                "findings": hit.get("findings") or [],
             }
             if hit.get("active") is not True or previous or diagnostics.get("pending"):
                 historical.append(row)
@@ -147,6 +148,7 @@ def dlp_overview(message, incidents, diagnostics, processing):
                 if row["status"] == "matched":
                     hit = hits.get(policy_id, {})
                     row.update(risk=hit.get("risk"), categories=hit_categories(hit, names),
+                               findings=hit.get("findings") or [],
                                incident_id=saved_incidents.get(policy_id))
                     active.append(row)
                 else:
@@ -240,3 +242,37 @@ def detection_reason(context, finding):
         before, after = reason.split(title, 1)
         return format_html('{}{}{}', before, link, after)
     return format_html('{}: {}', link, reason)
+
+
+@register.simple_tag
+def message_policy_categories(overview, findings):
+    """Associate message findings with saved policy hits, never current settings."""
+    from app.evidence import ALIASES
+    from records.analysis_presentation import evidence_identity
+
+    def canonical(finding):
+        key = finding.get("category")
+        return ALIASES.get(key, key)
+
+    categories = {}
+    for finding in findings or []:
+        categories.setdefault(canonical(finding), []).append(finding)
+    result = {}
+    for category, items in categories.items():
+        policies = []
+        seen = set()
+        for row in overview.get("active_policies", []):
+            if any(evidence_identity(item) == evidence_identity(hit)
+                   for item in items for hit in row.get("findings", [])):
+                key = row.get("policy_id") or row["name"]
+                if key not in seen:
+                    policies.append(row)
+                    seen.add(key)
+        result[category] = policies
+    return result
+
+
+@register.simple_tag
+def saved_category_policies(mapping, category_id):
+    from app.evidence import ALIASES
+    return (mapping or {}).get(ALIASES.get(category_id, category_id), [])
