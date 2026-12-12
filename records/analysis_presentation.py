@@ -12,7 +12,7 @@ def detector_summary(analysis):
 
     def row(category, identifier, title, kind):
         return rows.setdefault((category, identifier or kind), {
-            "category_id": category, "kind": kind,
+            "category_id": category, "rule_id": identifier, "kind": kind,
             "category": categories.get(category) or category or "Общие проверки",
             "title": title or identifier or method_label(kind), "method": method_label(kind),
             "statuses": OrderedDict(), "documents": [], "scores": [], "thresholds": [],
@@ -84,6 +84,12 @@ def detector_summary(analysis):
         record(row(None, "ml-skipped", "ML: документы без проверки", "ml"), "Пропущен",
                document.get("filename") or document.get("document_id"))
     for target in rows.values():
+        statuses = target["statuses"]
+        target["result"] = ("Сработал" if "Сработал" in statuses else
+                            "Не сработал" if set(statuses) == {"Не сработал"} else
+                            "Ошибка" if "Ошибка" in statuses else
+                            "Пропущен" if set(statuses) == {"Пропущен"} else "Требуется проверка")
+        target["partial_result"] = any(s not in {"Сработал", "Не сработал"} for s in statuses)
         target["max_score"] = max(target.pop("scores"), default=None)
         target["threshold"] = target["thresholds"][0] if len(target["thresholds"]) == 1 else None
     return list(rows.values())
