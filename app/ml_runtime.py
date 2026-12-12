@@ -4,12 +4,17 @@
 def infer_models(active, text, *, rules=(), subject=""):
     import hashlib
 
-    from app.ml import infer
-    from app.ml_engines import infer_binary
-    from app.ml_thresholds import effective_threshold
+    from app.semantic_text import compatible, prepare
+
+    text = prepare(text)
+    subject = prepare(subject)
 
     import copy
     import json
+
+    from app.ml import infer
+    from app.ml_engines import infer_binary
+    from app.ml_thresholds import effective_threshold
 
     predictions, errors, cache = [], [], {}
     # No textual evidence: do not classify a logo from the email subject alone.
@@ -24,6 +29,7 @@ def infer_models(active, text, *, rules=(), subject=""):
                json.dumps(options, sort_keys=True, separators=(',', ':')))
         if key not in cache:
             try:
+                compatible(model.metrics.get('text_preparation_version'))
                 if model.engine == 'tfidf':
                     if model.category_id is not None or options is not None:
                         raise ValueError('TF-IDF must be global without BERT fragmentation')
@@ -37,6 +43,12 @@ def infer_models(active, text, *, rules=(), subject=""):
                         float(model.metrics['threshold']), options=options, subject=subject)]
             except Exception as exc:
                 cache[key] = exc
+            if not isinstance(cache[key], Exception):
+                for prediction in cache[key]:
+                    prediction.update(model_input_text=str(text), text_preparation=text.stats,
+                                      text_preparation_version=text.stats.get('version'),
+                                      span_source_text=str(text), span_coordinate_source='prepared_text',
+                                      original_threat_spans=text.mapped_spans(prediction.get('threat_spans', [])))
         if isinstance(cache[key], Exception):
             raise cache[key]
         return copy.deepcopy(cache[key])

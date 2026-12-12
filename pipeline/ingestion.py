@@ -77,6 +77,7 @@ def parse(job):
             job.token,
             {
                 "text": parsed["text"],
+                "body_representations": parsed.get("body_representations", []),
                 "attachments": attachments,
                 "next_stage": "extraction",
             },

@@ -159,6 +159,8 @@ def score_pairs(pairs, *, device="cpu"):
 
 def analyze_document(text, rules, *, scorer=score_pairs, budget=None):
     """Return rule-ID keyed predictions plus explicit partial checks. No labels."""
+    from app.semantic_text import prepare
+    text = prepare(text)
     budget = budget if budget is not None else {"pairs": MAX_PAIRS, "windows": MAX_WINDOWS}
     errors, predictions = [], {}
     if not text.strip():

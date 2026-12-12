@@ -51,7 +51,8 @@ def prepare_trial(job):
         "ocr_enabled": ocr["enabled"], "ocr_provider": ocr["provider"],
     }).encode())
     parsed, rows, evidence = validate(result)
-    config = {**config, "attachment_ocr": {row["id"]: row["details"] for row in rows}}
+    config = {**config, "attachment_ocr": {row["id"]: row["details"] for row in rows},
+              "body_representations": parsed.get("body_representations", [])}
     trial = {**job.payload["trial"], "sender": parsed["sender"], "recipients": parsed["recipients"],
              "subject": parsed["subject"], "parse_ms": round((monotonic() - tick) * 1000, 2),
              "extraction": [{"document": row["name"], "status": row["status"], "chars": len(row["text"])} for row in rows]}
@@ -94,7 +95,15 @@ def start_trial(request, category, groups):
                            "exists": incident is not None, "risk": incident.risk if incident else 0})
     from records.models import Attachment
     attachments = list(Attachment.objects.filter(message=message).order_by("pk"))
-    config = {**config, "attachment_ocr": {row.pk: row.details for row in attachments}}
+    representations = message.content.analysis.get("body_representations", [])
+    if not representations:
+        from app.semantic_text import body_representations
+        reconstructed, recovered = body_representations(bytes(message.original_sha_ref.data))
+        length = message.content.analysis.get('semantic_body_length')
+        if type(length) is int and reconstructed == message.content.text[:length]:
+            representations = recovered
+    config = {**config, "attachment_ocr": {row.pk: row.details for row in attachments},
+              "body_representations": representations}
     trial["extraction"] = [{"document": row.name, "status": row.status, "chars": len(row.text)}
                            for row in attachments]
     body_length = message.content.analysis.get("semantic_body_length")

@@ -7,6 +7,22 @@ from pipeline.grouped_detection import analyze, priority_result, filter_ocr_text
 
 
 class GroupedDetectionTests(SimpleTestCase):
+    @patch('pipeline.grouped_detection.ml_models', return_value={})
+    @patch('pipeline.grouped_detection.local_prediction', return_value={'confidence': .1, 'threshold': .7})
+    def test_preparation_before_windows_keeps_original_for_local_rules(self, predict, _):
+        group = {'title': 'Mixed', 'role': 'neural', 'mode': 'any', 'rules': ['e', 'm'], 'scope': 'document'}
+        config = self.config(group)
+        bucket = config['groups'][0]
+        bucket['category']['id'] = 'semantic-preparation'
+        bucket['rules'] = [r for r in bucket['rules'] if r['id'] in group['rules']]
+        next(r for r in bucket['rules'] if r['id'] == 'e')['config'] = {
+            'phrases': ['trackingmarker'], 'independent_detection': True}
+        raw = 'Сообщение https://example.org/trackingmarker?token=' + 'a' * 20000 + '\nЦена 500 ₽ 😀'
+        result = analyze([('body', '', raw)], config)
+        self.assertEqual(predict.call_args.args[1], 'Сообщение\nЦена 500 ₽ 😀')
+        self.assertTrue(any(hit['rule_id'] == 'e' for hit in result['findings']))
+        self.assertEqual(result['trace'][0]['text_preparation']['removed_urls'], 1)
+
     def group(self, **overrides):
         return {"title": "Models", "mode": "priority", "rules": ["h", "m"],
                 "leader": "h", "supporter": "m", "upper": .85, "lower": .55,

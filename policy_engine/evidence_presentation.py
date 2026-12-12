@@ -124,13 +124,18 @@ def highlighted_body(text, analysis):
         limit = len(text)
     ranges = []
     for finding in ((analysis or {}).get("findings") or [])[:2000]:
+        if finding.get('document_id') == 'body':
+            for span in finding.get('original_threat_spans', []):
+                a, b = span.get('start'), span.get('end')
+                if type(a) is int and type(b) is int and 0 <= a < b <= limit and span.get('text') == text[a:b]:
+                    ranges.append((a, b))
         if finding.get('document_id') == 'body' and finding.get('span_source_text') == text:
             for span in finding.get('threat_spans', []):
                 start, end = span.get('start'), span.get('end')
                 if (type(start) is int and type(end) is int and 0 <= start < end <= limit
                         and span.get('text') == text[start:end]):
                     ranges.append((start, end))
-        if finding.get("document_id") != "body" or finding.get("source") in CONTEXTUAL:
+        if finding.get("document_id") != "body" or finding.get("source") in CONTEXTUAL or finding.get('coordinate_source') == 'prepared_text':
             continue
         start, end = finding.get("start"), finding.get("end")
         if type(start) is not int or type(end) is not int or not 0 <= start < end <= limit:

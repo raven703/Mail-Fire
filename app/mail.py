@@ -68,7 +68,7 @@ def parse_mail(data):
                     attachments=attachments,
                 )
     msg = BytesParser(_class=_MailPart, policy=policy.default).parsebytes(data)
-    texts, attachments = [], []
+    texts, attachments, representations = [], [], []
     parts = [msg]
     while parts:
         part = parts.pop()
@@ -86,11 +86,14 @@ def parse_mail(data):
             attachments.append((part.get_filename() or "inline", mime, payload))
         else:
             text = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
-            texts.append(
+            extracted = (
                 BeautifulSoup(text, "html.parser").get_text(" ")
                 if mime == "text/html"
                 else text
             )
+            start = sum(map(len, texts)) + len(texts)
+            representations.append({"start": start, "end": start + len(extracted), "mime": mime})
+            texts.append(extracted)
     return dict(
         subject=str(msg.get("Subject", "")),
         sender=getaddresses([str(msg.get("From", ""))])[0][1] if msg.get("From") else "",
@@ -102,6 +105,7 @@ def parse_mail(data):
         ],
         headers={k: str(v) for k, v in msg.items()},
         text="\n".join(texts),
+        body_representations=representations,
         attachments=attachments,
     )
 

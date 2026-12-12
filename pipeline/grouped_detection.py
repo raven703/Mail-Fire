@@ -2,22 +2,23 @@
 import hashlib
 from functools import partial
 from pathlib import PurePath
-from types import SimpleNamespace
 from time import monotonic
+from types import SimpleNamespace
 
 from django.db import transaction
 
 from app.categories import _hits, _make_finding
 from app.horizon import analyze_document, chunks, score_pairs
-from app.rule_groups import grouped, effective_groups
-from pipeline.inference import enabled
+from app.rule_groups import effective_groups, grouped
+from app.semantic_text import prepare
 from pipeline.evidence import same_generation
+from pipeline.inference import enabled
 from pipeline.parser_client import call
 from pipeline.parser_errors import ParserError
 from pipeline.semantic_detection import documents
 from pipeline.services import enqueue, finish, locked_current
+from pipeline.trial_progress import observed_call, observed_result, observed_scope, trial_execution
 from records.models import Category, CategoryRule, Content, Message, MLModel
-from pipeline.trial_progress import observed_call, observed_scope, observed_result, trial_execution
 
 OFFICE_EXTENSIONS = {".xls", ".xlsx", ".xlsm", ".csv", ".doc", ".docx", ".odt"}
 MAX_TEXT = 250_000
@@ -178,12 +179,13 @@ def analyze(parts, config, references=()):
     models = ml_models(buckets)
     findings, trace, disputes = [], [], []
     settings = config["settings"]
-    subject = next((text for identifier, _, text in parts if identifier == "subject"), "")
+    subject = prepare(next((text for identifier, _, text in parts if identifier == "subject"), ""))
     flags = settings.get("detectors", {})
     compiled = CompiledRuleSet()
     budgets = {b['category']['id']: MAX_WINDOWS for b in buckets}
     for identifier, filename, original in sorted(parts, key=lambda p: {"subject": 0, "body": 1}.get(p[0], 2)):
         with observed_scope(filename or identifier, "document"):
+            semantic_inputs = {}
             normalizer = settings.get("normalizer", {})
             local_refs = [{**hit, "reference_id": hit.get("reference_id", hit.get("rule_id"))} for hit in references
                           if hit.get("document_id") == identifier and hit.get("source") in {"fingerprint", "custom-reference"}]
@@ -261,6 +263,35 @@ def analyze(parts, config, references=()):
                             members = [rules[key] for key in group["rules"] if key in rules]
                             if not members:
                                 continue
+                            # Local rules retain exact original coordinates; semantic
+                            # groups use one prepared view BEFORE chunks and limits.
+                            semantic_group = any(r.kind in {"ml", "horizon", "llm"} for r in members)
+                            raw_text = filtered if windowed and not any(g.get("scope") == "document" for g in groups) else original
+                            if semantic_group:
+                                if raw_text not in semantic_inputs:
+                                    with observed_scope('Подготовка содержательного текста', 'text_preparation'):
+                                        semantic_inputs[raw_text] = prepare(raw_text, representations=config.get('body_representations', ()) if identifier == 'body' else ())
+                                text = semantic_inputs[raw_text]
+                                office = windowed and len(text) > OFFICE_MIN_CHARS and PurePath(filename.lower()).suffix in OFFICE_EXTENSIONS
+                                candidates = dict(chunks(text[:MAX_TEXT])) if windowed else {}
+                                candidates = {a: f for a, f in candidates.items() if f.strip()}
+                                total_windows = len(candidates)
+                            else:
+                                text = raw_text
+                                candidates = dict(chunks(text[:MAX_TEXT])) if windowed else {}
+                                candidates = {a: f for a, f in candidates.items() if f.strip()}
+                                total_windows = len(candidates)
+                            if windowed and office and total_windows > OFFICE_FALLBACK_WINDOWS:
+                                def intersects(fragment_start, fragment, hit):
+                                    if not semantic_group:
+                                        return hit['start'] < fragment_start + len(fragment) and hit['end'] > fragment_start
+                                    return any(hit['start'] < b and hit['end'] > a
+                                               for point in text.offsets[fragment_start:fragment_start + len(fragment)]
+                                               if point is not None for a, b in [point])
+                                marked = {a: f for a, f in candidates.items() if any(
+                                    intersects(a, f, hit) for hits in exact.values() for hit in hits)}
+                                starts = list(candidates)
+                                candidates = marked or {a: candidates[a] for a in (starts[0], starts[-1])}
                             # Explicit exact detection is independent of the neural/group
                             # decision, but still goes through the normal policy engine.
                             for rule in members:
@@ -290,7 +321,7 @@ def analyze(parts, config, references=()):
                             budget = budgets[category.id]
                             exact_only = all(rule.kind in EXACT for rule in members)
                             spans = [(0, text)] if exact_only or whole else list(candidates.items())
-                            coverage = "incomplete" if (not exact_only and not whole and (len(original) > MAX_TEXT or len(spans) > budget)) or (ocr and ocr["reason"] not in {"", "ocr_empty"}) else (
+                            coverage = "incomplete" if (not exact_only and not whole and (len(text) > MAX_TEXT or len(spans) > budget)) or (ocr and ocr["reason"] not in {"", "ocr_empty"}) else (
                                 "targeted" if office and not exact_only and not whole and len(spans) < total_windows else "full")
                             step = {"category": category.id, "category_name": category.name, "group": group["title"],
                                     "document_id": identifier, "document": filename or ("Тема" if identifier == "subject" else "Тело письма"),
@@ -300,6 +331,9 @@ def analyze(parts, config, references=()):
                                     "windows_selected": len(spans) if exact_only or whole else min(len(spans), budget)}
                             if ocr:
                                 step["ocr"] = ocr
+                            if semantic_group:
+                                step['text_preparation'] = text.stats
+                                step['coordinate_source'] = 'prepared_text'
                             trace.append(step)
                             selected_spans = spans if exact_only or whole else spans[:budget]
                             if not exact_only and not whole and not context_only and group["mode"] == "any":
@@ -320,6 +354,10 @@ def analyze(parts, config, references=()):
                                     if rule.id in exact:
                                         hits = exact[rule.id] if exact_only or whole else [hit for hit in exact[rule.id]
                                             if rule.kind == "reference" or (hit["start"] < end and hit["end"] > start)]
+                                        if semantic_group and not whole:
+                                            ranges = [point for point in text.offsets[start:end] if point is not None]
+                                            hits = [h for h in exact[rule.id] if rule.kind == 'reference' or
+                                                    any(h['start'] < b and h['end'] > a for a, b in ranges)]
                                         scores[rule.id], thresholds[rule.id] = (max((h.get("confidence") if h.get("confidence") is not None else 1. for h in hits), default=0.) if group.get("legacy_priority") else float(bool(hits))), 1
                                         evidence[rule.id] = hits[:1] if group.get("legacy_priority") else hits
                                         details[rule.id] = {"duration_ms": exact_times[rule.id] if exact_only else None,
@@ -337,6 +375,7 @@ def analyze(parts, config, references=()):
                                         prediction = predictions[key]
                                         model = models.get(rule.config.get("model_sha256")) if rule.kind == "ml" else None
                                         details[rule.id] = {"duration_ms": prediction_times[key],
+                                            "model_input_text": str(model_input),
                                             "model": getattr(model, "name", "") if model else ("Horizon" if rule.kind == "horizon" else ""),
                                             "model_sha256": (prediction or {}).get("model_weights_sha256") or
                                                 (prediction or {}).get("model_sha256") or rule.config.get("model_sha256", ""),
@@ -354,7 +393,9 @@ def analyze(parts, config, references=()):
                                             if prediction.get('threat_spans'):
                                                 # Local model coordinates address this exact fragment only.
                                                 span_evidence = {'threat_spans': prediction['threat_spans'],
-                                                                 'span_source_text': model_input}
+                                                                  'span_source_text': str(model_input),
+                                                                  'span_coordinate_source': 'prepared_text',
+                                                                  'original_threat_spans': model_input.mapped_spans(prediction['threat_spans'])}
                                             if rule.kind == "ml" and whole and not multitask:
                                                 excerpt = max(fragment_evidence, key=lambda row: row["score"], default={}).get("excerpt", "")
                                             evidence[rule.id] = [{**_make_finding(category, rule, excerpt, source,
@@ -362,6 +403,9 @@ def analyze(parts, config, references=()):
                                                 "start": prediction.get("start", 0 if whole else start),
                                                 "end": prediction.get("end", 0 if whole else end),
                                                 "threshold": thresholds[rule.id],
+                                                "model_input_text": str(model_input),
+                                                "coordinate_source": "prepared_text",
+                                                "text_preparation": text.stats,
                                                 **span_evidence,
                                                 **{k: prediction[k] for k in ("model_id", "model_sha256", "horizon_score",
                                                                              "fragments", "threshold_source", "experimental") if k in prediction},
@@ -389,6 +433,7 @@ def analyze(parts, config, references=()):
                                                "excerpt": (observed.get("excerpt", "") if observed else fragment[:500])
                                                           if not exact_only or observed else "",
                                                "input_excerpt": fragment[:8000] if not exact_only else "",
+                                               "input_excerpt_truncated": not exact_only and len(fragment) > 8000,
                                                "first_line": text.count("\n", 0, start) + 1 if office else None,
                                                "rules": [{"id": rule.id, "title": rule.title or rule.kind, "kind": rule.kind,
                                                           "score": scores.get(rule.id),
@@ -449,17 +494,18 @@ def analyze(parts, config, references=()):
 
 
 def trial_result(job, result):
-    from policy_engine.rules import classify_direction
     from policy_engine.risk import policy_decision
+    from policy_engine.rules import classify_direction
     trial = job.payload["trial"]
     direction = classify_direction(trial["sender"], trial["recipients"], trial["internal_domains"])
     from app.evidence import unique_findings
     findings = unique_findings(result["findings"])
     with observed_scope('Объединение результатов', 'aggregation'):
         evaluations = [policy_decision(policy, findings, direction, trial["sender"]) for policy in trial["policies"]]
-    from policy_engine.trial_presentation import extraction_incomplete
     from django.utils import timezone
     from django.utils.dateparse import parse_datetime
+
+    from policy_engine.trial_presentation import extraction_incomplete
     submitted_at = parse_datetime(trial.get("submitted_at", ""))
     if submitted_at is not None and timezone.is_aware(submitted_at):
         result["elapsed_ms"] = round((timezone.now() - submitted_at).total_seconds() * 1000, 2)
@@ -544,7 +590,15 @@ def read_inputs(job):
     from records.models import Attachment
     config = source.analysis["configuration_snapshot"]
     ocr = dict(Attachment.objects.filter(message_id=message.pk).values_list("pk", "details"))
-    return [("subject", "", message.subject), *documents(source, message.pk)], {**config, "attachment_ocr": ocr}, source.analysis["findings"]
+    representations = source.analysis.get('body_representations', [])
+    if not representations:
+        from app.semantic_text import body_representations
+        reconstructed, recovered = body_representations(bytes(message.original_sha_ref.data))
+        if reconstructed == documents(source, message.pk)[0][2]:
+            representations = recovered
+    return [("subject", "", message.subject), *documents(source, message.pk)], {
+        **config, "attachment_ocr": ocr,
+        "body_representations": representations}, source.analysis["findings"]
 
 
 @trial_execution('Анализ сообщения', 'analysis')
@@ -603,8 +657,9 @@ def adjudicate(job):
     subject, body = texts.get("subject", ""), texts.get("body", "")
     options = configuration()
     buckets = {b["category"]["id"]: b for b in config["groups"] if grouped(b)}
-    from app.text_normalizer import DEFAULTS
     from time import monotonic
+
+    from app.text_normalizer import DEFAULTS
     from pipeline.config import limits
     llm_started = monotonic()
     deadline = llm_started + min(240, limits("llm")["soft"] - 5)
@@ -633,7 +688,8 @@ def adjudicate(job):
             return
         identifier = str(index)
         use_filtered = all(g.get("scope") != "document" for g in effective_groups(category, bucket["rules"]))
-        text = (filtered_texts if use_filtered else texts)[dispute["document_id"]]
+        text = prepare((filtered_texts if use_filtered else texts)[dispute["document_id"]],
+                       representations=config.get('body_representations', ()) if dispute['document_id'] == 'body' else ())
         fragment = text[dispute["start"]:dispute["end"]]
         limit = options["max_chars"]
         if not fragment.strip() or (len(fragment) > limit and not dispute.get("direct")):
@@ -651,8 +707,8 @@ def adjudicate(job):
             direct_rules = [r for r in bucket["rules"] if r["id"] in dispute["direct"]]
             specs = [{"id": r["id"], "category": category["name"], "criterion": r["config"]["criterion"]}
                      for r in direct_rules]
-            from app.text_normalizer import DEFAULTS as norm_defaults
             from app.llm_analyzer import BATCH_SIZE
+            from app.text_normalizer import DEFAULTS as norm_defaults
             predictions = {}
             errors = []
             for offset in range(0, len(specs), BATCH_SIZE):
@@ -669,7 +725,8 @@ def adjudicate(job):
                 for item in observation["rules"]:
                     if item.get("id") in {spec["id"] for spec in specs[offset:offset + BATCH_SIZE]}:
                         item.update(batch_duration_ms=duration, model=options.get("model", ""),
-                                    input_excerpt=fragment[:options["max_chars"]])
+                                    input_excerpt=fragment[:options["max_chars"]],
+                                    model_input_text=str(fragment[:options["max_chars"]]))
                 predictions.update(batch)
                 errors.extend(failures)
             if errors:
@@ -685,7 +742,8 @@ def adjudicate(job):
                 thresholds[key] = row["config"].get("min_confidence", .75)
                 evidence[key] = [{**_make_finding(SimpleNamespace(**category), SimpleNamespace(**row),
                     fragment, "custom-llm", confidence=scores[key]), "start": dispute["start"],
-                    "end": dispute["end"], "model": prediction["model"]}]
+                    "end": dispute["end"], "model": prediction["model"],
+                    "coordinate_source": "prepared_text", "model_input_text": str(fragment[:options['max_chars']])}]
             for row, item in zip([r for key in group["rules"] for r in bucket["rules"] if r["id"] == key],
                                  observation["rules"]):
                 item.update(score=scores.get(row["id"]), threshold=(group["lower"] if row["id"] == group.get("leader") else
@@ -715,6 +773,7 @@ def adjudicate(job):
             observation["llm"] = {"status": "unavailable"}
             continue
         request_options["timeout_seconds"] = min(options["timeout_seconds"], max(2, int(deadline - monotonic())))
+        payload = prepare(payload)
         arbitration_count += 1
         tick = monotonic()
         predictions, errors = observed_call(group['title'], 'llm', score_rules, payload, [{"id": identifier, "category": category["name"],
@@ -732,6 +791,7 @@ def adjudicate(job):
                               "duration_ms": round((monotonic() - tick) * 1000, 2),
                               "input_excerpt": payload[:min(limit, 2000)], "input_chars": min(len(payload), limit),
                               "preview_truncated": min(len(payload), limit) > 2000}
+        observation['llm']['model_input_text'] = str(payload[:limit])
         if agreed:
             result["findings"].extend({**hit, "confirmation": "llm_confirmed", "adjudication": observation["llm"]}
                                       for hit in dispute["hits"])

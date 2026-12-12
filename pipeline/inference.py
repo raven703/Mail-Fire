@@ -78,12 +78,21 @@ def run(job):
                                               eligible=metadata.get('eligible', True),
                                               artifact=ArtifactRef(metadata['sha256'], size)))
             from pipeline.semantic_detection import documents
+            message = Message.objects.get(pk=job.payload['message_id'])
+            representations = source.analysis.get('body_representations', [])
+            if not representations:
+                from app.semantic_text import body_representations
+                reconstructed, recovered = body_representations(bytes(message.original_sha_ref.data))
+                if reconstructed == documents(source, message.pk)[0][2]:
+                    representations = recovered
             analysis['ml_skipped_documents'] = []
             for identifier, filename, document_text in documents(source, job.payload['message_id']):
                 if not document_text.strip():
                     analysis['ml_skipped_documents'].append({'document_id': identifier, 'filename': filename, 'reason': 'no_extracted_text'})
                     continue
-                local, failures = infer_models(models, document_text)
+                from app.semantic_text import prepare
+                prepared = prepare(document_text, representations=representations if identifier == 'body' else ())
+                local, failures = infer_models(models, prepared, subject=message.subject if identifier == 'body' else '')
                 predictions.extend({**p, 'document_id':identifier, 'filename':filename} for p in local)
                 errors.extend({**e, 'document_id':identifier} for e in failures)
             # Preserve original prediction metadata; policy ML rules consume

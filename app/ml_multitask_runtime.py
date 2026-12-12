@@ -7,6 +7,11 @@ from app.ml_message_windows import processing_options
 
 
 def validate_metadata(manifest, config):
+    from app.semantic_text import compatible
+    compatible(manifest.get('text_preparation_version'))
+    compatible(config.get('mice_text_preparation_version'))
+    if manifest.get('text_preparation_version') != config.get('mice_text_preparation_version'):
+        raise ValueError('Incompatible text preparation metadata')
     category = manifest.get('category')
     meta = config.get('mice_multitask', {})
     processing = config.get('mice_text_processing', {})

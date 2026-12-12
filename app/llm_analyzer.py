@@ -57,6 +57,8 @@ BATCH_SIZE = 8
 
 def score_rules(text, rules, options, norm_options):
     """Return one raw score per explicit rule; omitted/invalid is unknown."""
+    from app.semantic_text import prepare
+    text = prepare(text)
     if not options.get("enabled") or not options.get("allow_external_content") or not valid_base_url(options.get("base_url")):
         return {}, ["llm_external_transfer_not_authorized"]
     if not options.get("model"):

@@ -5,6 +5,7 @@ import os
 
 from django.db import transaction
 
+from app.semantic_text import prepare
 from pipeline.services import enqueue, finish, locked_current
 from records.models import Attachment, Content, Message, Reference, SemanticChunk
 
@@ -72,7 +73,7 @@ def compare_documents(parts, references, minimum):
         return [], errors, "PARTIAL"
     pending = [(identifier, filename, index, fragment)
                for identifier, filename, text in parts
-               for index, fragment in enumerate(chunks(text))]
+                for index, fragment in enumerate(chunks(prepare(text)))]
     if len(pending) > MAX_CHUNKS:
         errors.append({"engine": "semantic", "error": "document_chunk_limit"})
         pending = pending[:MAX_CHUNKS]
