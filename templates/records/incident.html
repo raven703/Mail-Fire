@@ -22,7 +22,7 @@
       {% endif %}
       {% if overview.highest_hits %}<div class="incident-risk-reason"><small>Наибольший риск среди сохранённых совпадений{% if policy_evaluation_current %} действующих политик{% endif %}</small><p>{% for hit in overview.highest_hits %}<strong>{{ hit.name|default:'Политика' }}</strong>{% if not forloop.last %}, {% endif %}{% endfor %} · {{ overview.active_risk }}/100</p></div>{% endif %}
       <h2 class="section-divider">Почему создан инцидент — актуальные основания</h2>
-      {% for hit in overview.active %}{% include 'records/_incident_policy_evidence.html' with expand=forloop.first %}{% empty %}<p class="muted">Нет действующих совпадений политик.</p>{% endfor %}
+      {% for hit in overview.active %}{% include 'records/_incident_policy_evidence.html' with expand=forloop.first compact_detectors=True %}{% empty %}<p class="muted">Нет действующих совпадений политик.</p>{% endfor %}
       {% if overview.historical %}<details class="dlp-disclosure"><summary>Исторические совпадения ({{ overview.historical|length }})</summary>{% for hit in overview.historical %}{% include 'records/_incident_policy_evidence.html' with expand=False %}{% endfor %}</details>{% endif %}
       {% if perms.identity.view_originals and overview.unmatched %}<details class="dlp-disclosure"><summary>Другие сохранённые доказательства ({{ overview.unmatched|length }})</summary><p class="muted">Связь с конкретной политикой не сохранена.</p>{% include 'records/_evidence.html' with findings=overview.unmatched dlp=True incident_evidence=True %}</details>{% endif %}
       {% if risk_history %}<details class="dlp-disclosure"><summary>История оценок риска</summary>
@@ -37,7 +37,6 @@
           {% if perms.identity.view_originals and item.legacy_findings %}{% include 'records/_evidence.html' with findings=item.legacy_findings dlp=True incident_evidence=True %}{% endif %}
         </details>{% endfor %}
       </details>{% endif %}
-      {% if perms.identity.view_originals %}<h2 class="section-divider">Участвовавшие детекторы</h2>{% include 'records/_incident_detector_summary.html' %}{% endif %}
       {% if perms.identity.view_originals %}<div class="analyst-analysis-actions">{% include 'records/_analysis_dialog.html' with dialog_id='incident-analysis-dialog' incident_mode=True %}</div>{% endif %}
       <h2 class="section-divider">Сведения о письме</h2>
       {% include 'records/_incident_mail_context.html' %}
