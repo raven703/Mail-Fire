@@ -142,6 +142,7 @@ class AnalysisPresentationTests(SimpleTestCase):
         self.assertTrue(category_detector_rows(self.analysis, "c", [{"matches": self.analysis["findings"]}], True)["evidence_only"])
 
     def test_old_and_new_models_show_saved_scores_and_thresholds_together(self):
+        self.analysis["grouped_detection"]["trace"][0]["coverage"] = "full"
         self.analysis["grouped_detection"]["trace"][0]["windows"] = [{"rules": [
             {"id": "old", "title": "Старая RuBERT", "kind": "ml", "score": .91, "threshold": .8},
             {"id": "new", "title": "2HEAD", "kind": "ml", "score": .0008, "threshold": .7},

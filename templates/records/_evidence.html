@@ -16,7 +16,7 @@
 {% with first_match=first_group.matches|first %}
 {% if first_match.excerpt_parts %}<div class="analyst-evidence-preview"><strong>{% if first_match.excerpt_has_exact %}Обнаруженный фрагмент{% else %}Фрагмент, оценённый детектором{% endif %}</strong><blockquote>{% for part in first_match.excerpt_parts %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</blockquote></div>{% endif %}
 {% if first_match.combination_display.mode %}<p class="analyst-quiet">Объединение: {{ first_match.combination_display.mode }}</p>{% endif %}
-{% if first_match.combination_display.reason %}<p class="analyst-quiet">Причина: {{ first_match.combination_display.reason }}</p>{% elif first_match.reason %}<p class="analyst-quiet">Причина: {{ first_match.reason }}</p>{% endif %}{% if first_group.finding.rule_id %}<p class="analyst-quiet">Перейти к правилу: {% config_link "rule" first_group.finding.rule_id first_group.finding.historical_rule.title|default:first_group.finding.rule_id %}</p>{% endif %}
+{% if first_match.combination_display.reason or first_match.reason %}<p class="analyst-quiet">Причина: {% detection_reason first_match %}</p>{% endif %}
 {% endwith %}{% endwith %}
 {% else %}
 <details class="dlp-category-rules" {% if incident_evidence and not compact_detectors %}open{% endif %}><summary>{% if compact_detectors %}Обнаруженные фрагменты{% else %}Правила и совпадения{% endif %} ({{ category.groups|length }})</summary>
@@ -35,7 +35,7 @@
     <div class="evidence-match">
       <div class="evidence-match-heading"><strong>{{ match.document_label }}</strong><small>№{{ forloop.counter }} · Риск {{ match.risk|default:0 }}{% if match.confidence != None %} · Оценка {{ match.display_confidence }}{% endif %}</small></div>
       {% if match.excerpt_parts %}<p class="evidence-excerpt-label">{% if match.excerpt_has_exact %}Совпавший текст выделен{% else %}Фрагмент, использованный детектором{% endif %}</p><blockquote>{% for part in match.excerpt_parts %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</blockquote>{% endif %}
-      {% if match.reason %}<p>{{ match.reason }}</p>{% endif %}
+      {% if match.reason %}<p>{% detection_reason match %}</p>{% endif %}
       {% if match.combination_display %}{% if incident_evidence %}<details><summary>{{ match.combination_display.mode }} — подробности комбинации</summary>{% include 'records/_detector_decision.html' with decision=match.combination_display only %}</details>{% else %}{% include 'records/_detector_decision.html' with decision=match.combination_display only %}{% endif %}{% endif %}
       {% if dlp and match.confidence != None and match.threshold != None %}{% include 'records/_dlp_score.html' with score=match.confidence threshold=match.threshold score_text=match.display_confidence threshold_text=match.display_threshold only %}{% endif %}
       {% if technical_evidence or not dlp %}

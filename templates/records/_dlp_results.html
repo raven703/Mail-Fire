@@ -38,11 +38,11 @@
   {% endif %}
   <details class="dlp-disclosure"><summary>Оценка риска и решения политик</summary>
   {% include 'records/_risk_diagnostics.html' %}
-  {% for row in overview.active_policies %}{% include 'records/_dlp_policy_hit.html' with row=row request=request only %}{% endfor %}
-  {% if overview.decisions %}{% include 'records/_dlp_policy_decisions.html' with decisions=overview.decisions request=request only %}{% endif %}
+  {% for row in overview.active_policies %}{% include 'records/_dlp_policy_hit.html' with row=row %}{% endfor %}
+  {% if overview.decisions %}{% include 'records/_dlp_policy_decisions.html' with decisions=overview.decisions %}{% endif %}
   {% if overview.historical_policies %}<details class="dlp-disclosure">
     <summary>Исторические совпадения ({{ overview.historical_policies|length }})</summary>
-    {% for row in overview.historical_policies %}{% include 'records/_dlp_policy_hit.html' with row=row only %}{% endfor %}
+    {% for row in overview.historical_policies %}{% include 'records/_dlp_policy_hit.html' with row=row %}{% endfor %}
   </details>{% endif %}
   {% if not overview.current_decisions %}<p class="muted">Текущие решения политик недоступны.</p>{% endif %}
   {% if overview.historical_risk %}<p class="muted">В сохранённый риск инцидента могут входить исторические совпадения. Решение аналитика сохраняется.</p>{% endif %}

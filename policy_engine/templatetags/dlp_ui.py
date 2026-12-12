@@ -27,8 +27,14 @@ def category_detector_rows(analysis, category_id, category_groups=None, incident
                 "rule_id", "source", "document_id", "start", "end", "configuration_sha256",
                 "rule_version", "confidence", "threshold", "model_id", "model_sha256",
                 "excerpt", "original_excerpt", "combination"))
-        if not category_groups or any(not any(identity(match) == identity(f) for f in saved)
-                                      or not match.get("configuration_sha256")
+        from records.analysis_presentation import evidence_identity
+        evaluated = (analysis or {}).get("_evaluation_findings", [])
+        def linked(match):
+            signature = evidence_identity(match)
+            return (any(signature == evidence_identity(f) for f in evaluated)
+                    and any(signature == evidence_identity(f) for f in saved))
+        if not category_groups or any(not linked(match) and (not any(identity(match) == identity(f) for f in saved)
+                                      or not match.get("configuration_sha256"))
                                       for group in category_groups for match in group["matches"]):
             # Only the incident evidence itself is authoritative here. Never infer
             # negative results from another revision.
@@ -42,7 +48,7 @@ def category_detector_rows(analysis, category_id, category_groups=None, incident
 @register.simple_tag
 def saved_trace_sections(analysis):
     from policy_engine.trial_presentation import trace_sections
-    return trace_sections((analysis or {}).get("grouped_detection", {}).get("trace", []))
+    return trace_sections((analysis or {}).get("grouped_detection", {}).get("trace", []), configuration_labels(analysis)[0])
 
 
 @register.simple_tag
@@ -180,16 +186,39 @@ def config_link(context, kind, identifier, label):
     user = getattr(request, "user", None)
     if not identifier or not user or not user.has_perm("identity.access_mice") or not user.has_perm("identity.administer"):
         return label
+    identifier = str(identifier)
+    cache = context.render_context.dicts[0].setdefault("mice_config_links", {})
+    if not cache:
+        identifiers = {identifier}
+        def collect(value):
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if key in {"id", "category", "category_id", "rule_id", "policy_id"} and isinstance(item, str):
+                        identifiers.add(item)
+                    if isinstance(item, (dict, list, tuple)):
+                        collect(item)
+            elif isinstance(value, (list, tuple)):
+                for item in value:
+                    collect(item)
+        for value in context.flatten().values():
+            collect(value)
+        for message in (context.get("message"), getattr(context.get("incident"), "message", None)):
+            if message and getattr(message, "content_id", None):
+                collect(message.content.analysis)
+        identifiers.update(LEGACY_ALIASES.get(key, key) for key in list(identifiers))
+        cache["policy"] = set(Policy.objects.filter(pk__in=identifiers, archived=False).values_list("pk", flat=True))
+        cache["category"] = set(Category.objects.filter(pk__in=identifiers).values_list("pk", flat=True))
+        cache["rule"] = {rule.pk: rule for rule in CategoryRule.objects.select_related("category").filter(pk__in=identifiers)}
     url = None
     if kind == "policy":
-        if Policy.objects.filter(pk=identifier, archived=False).exists():
+        if identifier in cache["policy"]:
             url = reverse("policies-page") + "?" + urlencode({"edit": identifier})
     elif kind == "category":
         identifier = LEGACY_ALIASES.get(identifier, identifier)
-        if Category.objects.filter(pk=identifier).exists():
-            url = reverse("category-detail", kwargs={"category_id": identifier})
+        if identifier in cache["category"]:
+            url = reverse("category-detail", kwargs={"category_id": identifier}) + "?edit=1"
     elif kind == "rule":
-        rule = CategoryRule.objects.select_related("category").filter(pk=identifier).first()
+        rule = cache["rule"].get(identifier)
         if rule and rule.category_id not in LEGACY_ALIASES:
             system = rule.category.mode in {"builtin", "label"}
             if not system or (rule.category_id in CONTEXT_CATEGORIES and rule.config.get(CONTEXT_MARKER) is True):
@@ -197,3 +226,17 @@ def config_link(context, kind, identifier, label):
     if not url:
         return label
     return format_html('<a href="{}" target="_blank" rel="noopener noreferrer" hx-boost="false" title="Открыть текущие настройки в новой вкладке">{}</a>', url, label)
+
+
+@register.simple_tag(takes_context=True)
+def detection_reason(context, finding):
+    from django.utils.html import format_html
+    reason = (finding.get("combination_display") or {}).get("reason") or finding.get("reason")
+    if not reason:
+        return ""
+    title = (finding.get("historical_rule") or {}).get("title")
+    link = config_link(context, "rule", finding.get("rule_id"), title or "Правило")
+    if title and title in reason:
+        before, after = reason.split(title, 1)
+        return format_html('{}{}{}', before, link, after)
+    return format_html('{}: {}', link, reason)
