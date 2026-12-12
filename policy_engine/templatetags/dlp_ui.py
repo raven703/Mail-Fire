@@ -15,6 +15,12 @@ def saved_detector_summary(analysis):
 
 
 @register.simple_tag
+def category_detector_rows(analysis, category_id):
+    from records.analysis_presentation import category_detector_summary
+    return category_detector_summary(analysis, category_id)
+
+
+@register.simple_tag
 def saved_trace_sections(analysis):
     from policy_engine.trial_presentation import trace_sections
     return trace_sections((analysis or {}).get("grouped_detection", {}).get("trace", []))
