@@ -1,0 +1,25 @@
+{% extends 'identity/base.html' %}
+{% block body %}
+<section class="ui-panel">
+  <h1>Пробный прогон модели: {{ model.name }}</h1>
+  <p>Только ручная диагностика. Модель не активируется; письма, политики, инциденты и уведомления не изменяются. Выделение BIO — гипотеза модели, не доказательство. Отсутствие выделения не отменяет оценку классификатора.</p>
+  <p>Engine: {{ model.engine }} · SHA-256: {{ model.artifact_sha256 }}</p>
+  <form method="post">{% csrf_token %}{{ form.as_p }}<button type="submit">Выполнить пробный прогон</button></form>
+  {% if job %}
+    <h2>Состояние: {{ job.status }}</h2>
+    {% if job.error %}<p role="alert">{{ job.error }}</p>{% endif %}
+    <a class="action-button" href="?job={{ job.pk }}">Обновить результат</a>
+    {% for result in job.output.results %}
+      <h3>{{ result.filename|default:result.document_id }}</h3>
+      {% if result.skipped %}<p>Нет текста: пропущено.</p>{% endif %}
+      {% for error in result.errors %}<p role="alert">Неполный анализ: {{ error.error }} {{ error.reason }}</p>{% endfor %}
+      {% for prediction in result.predictions %}
+        <p>{{ prediction.category }} · Оценка {{ prediction.confidence }} · Порог {{ prediction.threshold }} · {{ prediction.matched|yesno:'Сработало,Не сработало' }} · {{ prediction.coverage }}</p>
+        <p>Unicode-координаты конкретного источника (начало включительно, конец исключительно).</p>
+        {% for span in prediction.threat_spans %}<p>{{ span.start }}–{{ span.end }}: <mark>{{ span.text }}</mark></p>{% empty %}<p>BIO-фрагменты отсутствуют.</p>{% endfor %}
+      {% endfor %}
+      <div style="white-space: pre-wrap">{% for part in result.parts %}{% if part.marked %}<mark>{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</div>
+    {% endfor %}
+  {% endif %}
+</section>
+{% endblock %}

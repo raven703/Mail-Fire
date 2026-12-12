@@ -33,6 +33,7 @@ def defaults():
         "networks": settings.MICE_SMTP_NETWORKS,
         "max_bytes": settings.MICE_MAX_MESSAGE_BYTES,
         "starttls": False,
+        "internal_domains": settings.MICE_INTERNAL_DOMAINS,
     }
 
 
@@ -51,7 +52,35 @@ def validate(values):
     return {
         "enabled": result["enabled"], "networks": ", ".join(map(str, networks)),
         "max_bytes": size, "starttls": result["starttls"],
+        "internal_domains": parse_domains(result['internal_domains']),
     }
+
+
+def parse_domains(value):
+    if not isinstance(value, str) or len(value) > 8192:
+        raise ValueError('Invalid internal domains')
+    result = []
+    for token in re.split(r'[,\s;]+', value.strip()):
+        if not token:
+            continue
+        try:
+            domain = token.lstrip('@').rstrip('.').encode('idna').decode('ascii').lower()
+        except UnicodeError as exc:
+            raise ValueError('Invalid internal domain') from exc
+        if (len(domain) > 253 or not domain or any(not re.fullmatch(
+                r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label) for label in domain.split('.'))):
+            raise ValueError('Invalid internal domain')
+        if domain not in result:
+            result.append(domain)
+    if len(result) > 128:
+        raise ValueError('Too many internal domains')
+    return ', '.join(result)
+
+
+def internal_domains():
+    """Direction setting is independent of SMTP enablement and source transport."""
+    row = Setting.objects.filter(pk=CONFIG_KEY).first()
+    return parse_domains((row.value if row else {}).get('internal_domains', settings.MICE_INTERNAL_DOMAINS))
 
 
 def configuration():

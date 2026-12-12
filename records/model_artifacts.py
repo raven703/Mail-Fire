@@ -21,6 +21,9 @@ def save_model(model, *args, **kwargs):
 
 
 def _save_model(model, database_alias, *args, **kwargs):
+    if (model.engine == 'rubert-multitask' or model.metrics.get('development_only')
+            or model.metrics.get('smoke_only')) and (model.active or model.eligible):
+        raise ValueError('Experimental/smoke models cannot be eligible or active')
     if model._state.adding or 'artifact' in model.__dict__ and (
             kwargs.get('update_fields') is None or 'artifact' in kwargs['update_fields']):
         artifact = bytes(model.artifact)

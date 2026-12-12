@@ -44,6 +44,10 @@ def import_models(source, selected=None, *, trusted=False, commit=False, name="M
         raw = (source / filename).read_bytes()
         if hashlib.sha256(raw).hexdigest() != meta["artifact_sha256"]:
             raise ValueError("Artifact digest mismatch")
+        # Trainer C2 development exports identify the category at top level,
+        # unlike older binary exports which repeat it in metrics.labels.
+        if meta['engine'] == 'rubert-multitask' and 'labels' not in meta['metrics']:
+            meta['metrics']['labels'] = [meta['category_id']]
         meta.update(categories=meta["metrics"]["labels"],
                     thresholds=meta["metrics"].get("thresholds", [meta["metrics"].get("threshold")]))
         validate_model(meta)
@@ -77,7 +81,14 @@ def import_models(source, selected=None, *, trusted=False, commit=False, name="M
     for meta, raw in entries:
         model = SimpleNamespace(id="import-check", engine=meta["engine"], category_id=meta["category_id"],
                                 artifact=raw, metrics=meta["metrics"])
-        predictions, errors = infer_models([model], "Проверка импорта обученной модели")
+        predictions, errors = infer_models([model], "Проверка импорта обученной модели",
+                                          **({'experimental': True} if meta['engine'] == 'rubert-multitask' else {}))
+        if meta['engine'] == 'rubert-multitask':
+            from app.model_cache import cache
+            from app.ml_engines import _load_binary
+            with cache.use(raw, 'neural', _load_binary) as loaded:
+                if loaded[1].config.mice_multitask['threshold'] != meta['metrics']['threshold']:
+                    raise ValueError('Multi-task artifact threshold differs from training metadata')
         if errors or {p["category"] for p in predictions} != set(meta["categories"]):
             raise ValueError(f"CPU inference/labels check failed: {errors}")
         expected = dict(zip(meta["categories"], meta["thresholds"]))

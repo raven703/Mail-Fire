@@ -24,7 +24,7 @@ class MultiTaskRuBERT(BertPreTrainedModel):
 
 
 
-def predict_rows(model, tokenizer, rows):
+def predict_rows(model, tokenizer, rows, *, max_windows=None):
     """Mean token logits over overlapping contexts, max sequence probability."""
     model.eval()
     device = next(model.parameters()).device
@@ -32,6 +32,8 @@ def predict_rows(model, tokenizer, rows):
     options = model.config.mice_text_processing
     for row in rows:
         encoded = encode_row(tokenizer, row, options, model.config.max_position_embeddings)
+        if max_windows is not None and len(encoded['windows']) > max_windows:
+            raise ValueError('Incomplete multi-task analysis: window limit exceeded')
         totals = np.zeros((len(encoded["offsets"]), len(BIO)), dtype=np.float64)
         counts = np.zeros(len(totals), dtype=int)
         best = 0.0
@@ -40,6 +42,8 @@ def predict_rows(model, tokenizer, rows):
                                    padding=True, return_tensors="pt")
             with torch.inference_mode():
                 output = model(**{k: v.to(device) for k, v in tokens.items()})
+            if not all(torch.isfinite(output[key]).all() for key in ('logits', 'token_logits')):
+                raise ValueError('Nonfinite multi-task logits')
             best = max(best, float(output["logits"].float().softmax(-1)[0, 1].cpu()))
             values = output["token_logits"][0].float().cpu().numpy()
             for position, index in enumerate(window["token_indices"]):

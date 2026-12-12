@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from django.conf import settings
+from pipeline.smtp_config import internal_domains
 from django.db import transaction
 from django.utils import timezone
 
@@ -87,7 +87,7 @@ def request_evaluation(message_id, request_id):
     config = {
         "detectors": detector_config.value if detector_config else {},
         "active_categories": sorted(Category.objects.filter(active=True).values_list("id", flat=True)),
-        "internal_domains": settings.MICE_INTERNAL_DOMAINS,
+        "internal_domains": internal_domains(),
         "event_ids": sorted(MailEvent.objects.filter(message=message).values_list("id", flat=True)),
         "active_rule_ids": list(CategoryRule.objects.filter(
             enabled=True, category__active=True).values_list("pk", flat=True)),

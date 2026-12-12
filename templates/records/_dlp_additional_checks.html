@@ -27,6 +27,7 @@
       </tr>
       <tr class="dlp-prediction-details"><td colspan="4">
         <details><summary>Подробности оценки</summary>
+          {% for span in prediction.threat_spans %}<p>BIO {{ span.start }}–{{ span.end }}: <mark>{{ span.text }}</mark></p>{% endfor %}
           {% if prediction.fragments %}<p class="muted">Оценка относится к фрагменту целиком.</p>
           {% for fragment in prediction.fragments %}<p>Оценка {{ fragment.score }}</p><blockquote>{{ fragment.excerpt }}</blockquote>{% endfor %}{% endif %}
           <p>Правило: {{ prediction.rule_id }} · Документ: {{ prediction.document_id }} · Модель: {{ prediction.model_id }} · SHA-256: {{ prediction.model_sha256 }}</p>

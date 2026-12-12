@@ -18,7 +18,7 @@ import numpy as np
 from sklearn.metrics import precision_recall_fscore_support
 from sklearn.model_selection import train_test_split
 
-SUPPORTED = {"tfidf", "setfit", "rubert"}
+SUPPORTED = {"tfidf", "setfit", "rubert", "rubert-multitask"}
 MAX_ARTIFACT = 600 * 1024 * 1024
 
 
@@ -370,14 +370,19 @@ def _load_binary(artifact):
     temporary = tempfile.TemporaryDirectory(prefix="mailfire-local-model-")
     folder = Path(temporary.name)
     with zipfile.ZipFile(io.BytesIO(artifact)) as z:
-        entries = z.namelist()
+        from app.trainer_package import safe_entries
+        entries = safe_entries(z)
         if len(entries) > 300 or any(
-            not x.startswith(("model/", "manifest.json")) or ".." in Path(x).parts for x in entries
+            item.filename != 'manifest.json' and not item.filename.startswith('model/') for item in entries
         ):
             raise ValueError("Некорректный архив модели")
         meta = json.loads(z.read("manifest.json"))
-        if meta["engine"] not in {"setfit", "rubert"}:
+        if meta["engine"] not in {"setfit", "rubert", "rubert-multitask"}:
             raise ValueError("Неизвестный движок модели")
+        if meta['engine'] == 'rubert-multitask' and set(z.namelist()) != {
+                'manifest.json', 'model/config.json', 'model/model.safetensors',
+                'model/tokenizer.json', 'model/tokenizer_config.json'}:
+            raise ValueError('Multi-task accepts only local safetensors and tokenizer JSON')
         if sum(item.file_size for item in z.infolist()) > MAX_ARTIFACT:
             raise ValueError("Превышен суммарный лимит распаковки модели")
         for item in z.infolist():
@@ -389,6 +394,11 @@ def _load_binary(artifact):
                 with z.open(item) as source, dest.open('wb') as target:
                     shutil.copyfileobj(source, target, length=1024 * 1024)
     path = str(folder / "model")
+    if meta['engine'] == 'rubert-multitask':
+        from app.ml_multitask_runtime import load
+        model, tokenizer = load(path, meta)
+        model._mailfire_temporary = temporary
+        return meta, model, tokenizer
     if meta["engine"] == "setfit":
         from setfit import SetFitModel
 
@@ -416,6 +426,9 @@ def _infer_loaded(loaded, text, category, threshold, *, options=None, subject=''
     meta, model, tokenizer = loaded
     if meta["category"] != category:
         raise ValueError("Модель относится к другой категории")
+    if meta['engine'] == 'rubert-multitask':
+        from app.ml_multitask_runtime import infer
+        return infer(model, tokenizer, text, category, threshold, options)
     extra = {}
     if options is None:
         score = float(_scores(meta["engine"], model, [text], tokenizer)[0])

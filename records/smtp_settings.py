@@ -13,6 +13,17 @@ from records.operations import admin_access
 
 
 class IntakeForm(forms.Form):
+    internal_domains = forms.CharField(required=False, max_length=8192,
+        widget=forms.Textarea(attrs={'rows': 3}), label='Внутренние почтовые домены',
+        help_text='Через запятую или с новой строки; поддомены включены. Внешний отправитель → внутренний получатель: входящее; внутренний → внешний: исходящее; только внутренние: внутреннее. При смешанных адресатах приоритет у исходящего. Пусто: направление неизвестно. Применяется к новым оценкам, историю не меняет.')
+
+    def clean_internal_domains(self):
+        from pipeline.smtp_config import parse_domains
+        try:
+            return parse_domains(self.cleaned_data['internal_domains'])
+        except ValueError as exc:
+            raise forms.ValidationError('Укажите домены без URL, адресов ящиков и масок.') from exc
+
     enabled = forms.BooleanField(required=False, label="Разрешить приём SMTP")
     networks = forms.CharField(required=False, max_length=8192, widget=forms.Textarea(attrs={"rows": 4}),
         label="Разрешённые IP-адреса и подсети", help_text="Один адрес или CIDR на строку или через запятую.")

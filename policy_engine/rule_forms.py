@@ -25,6 +25,9 @@ class StructuredRuleForm(forms.ModelForm):
     min_similarity = forms.FloatField(required=False, initial=.8, min_value=.5, max_value=1, label="Минимальное сходство")
     min_confidence = forms.FloatField(required=False, min_value=0, max_value=1, label="Индивидуальный порог правила")
     model_sha256 = forms.ChoiceField(required=False, label='Режим выбора ML-модели')
+    allow_experimental = forms.BooleanField(required=False,
+        label='Явно разрешить экспериментальную модель в этом правиле',
+        help_text='Не означает прохождение quality gate. Правило может создавать инциденты и запускать действия политик. Smoke-модели запрещены. Глобальная активация не изменяется.')
     model_thresholds = forms.BooleanField(required=False, initial=True,
         label='Наследовать порог обученной модели',
         help_text='Выключите только для явного переопределения. Используется один порог: модели либо правила.')
@@ -79,6 +82,7 @@ class StructuredRuleForm(forms.ModelForm):
         import json
         self.fields['model_sha256'].widget.attrs['data-model-thresholds'] = json.dumps(thresholds)
         self.initial['model_sha256'] = config.get('model_sha256', '')
+        self.initial['allow_experimental'] = config.get('allow_experimental') is True
         from app.ml_thresholds import uses_model_threshold
         self.initial['model_thresholds'] = uses_model_threshold(config)
         if self.instance.pk and not config.get('model_thresholds'):
@@ -155,9 +159,21 @@ class StructuredRuleForm(forms.ModelForm):
                 if self.instance.category_id and selected.category_id not in (None, self.instance.category_id):
                     raise forms.ValidationError('Модель обучена для другой категории')
                 config['model_sha256'] = sha
-                if not selected.eligible:
+                development = selected.engine == 'rubert-multitask' or selected.metrics.get('development_only')
+                consent = values.get('allow_experimental') is True
+                if selected.metrics.get('smoke_only'):
+                    raise forms.ValidationError('Smoke-модели запрещены в правилах')
+                if development and not consent:
+                    raise forms.ValidationError('Явно разрешите экспериментальное использование этой модели')
+                if not selected.eligible and not (development and consent):
                     raise forms.ValidationError('Модель не прошла quality gate')
+                if consent:
+                    config['allow_experimental'] = True
+            elif values.get('allow_experimental'):
+                raise forms.ValidationError('Для экспериментального использования выберите конкретную модель')
             if values.get('configure_context'):
+                if sha and self._models[sha].engine == 'rubert-multitask':
+                    raise forms.ValidationError('Multi-task использует окна из метаданных модели; дополнительная фрагментация запрещена')
                 if not sha or self._models[sha].engine == 'tfidf':
                     raise forms.ValidationError('Выберите SetFit или RuBERT для фрагментации')
                 config['context'] = dict(text_mode=values.get('text_mode') or 'whole',
@@ -188,7 +204,7 @@ class StructuredRuleForm(forms.ModelForm):
                 if kind == 'ml':
                     # Explicitly clearing a selected model/context must not leave
                     # obsolete keys behind through the legacy preservation merge.
-                    for key in ('model_sha256', 'context', 'min_confidence', 'model_thresholds'):
+                    for key in ('model_sha256', 'context', 'min_confidence', 'model_thresholds', 'allow_experimental'):
                         if key not in validated:
                             updated.pop(key, None)
                 self.instance.config = updated

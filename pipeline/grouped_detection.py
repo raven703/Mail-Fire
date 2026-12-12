@@ -66,10 +66,14 @@ def ml_models(buckets):
     if automatic_categories:
         selection |= Q(active=True) & (Q(engine="tfidf", category_id__isnull=True)
                                       | Q(category_id__in=automatic_categories))
-    rows = MLModel.objects.filter(selection, eligible=True).defer("artifact").order_by("created_at", "pk")
+    experimental_bindings = {r['config']['model_sha256'] for b in buckets for r in b['rules']
+        if r['kind'] == 'ml' and r['config'].get('model_sha256')
+        and r['config'].get('allow_experimental') is True}
+    rows = MLModel.objects.filter(selection).filter(
+        Q(eligible=True) | Q(artifact_sha256__in=experimental_bindings)).defer('artifact').order_by('created_at', 'pk')
     return {row.artifact_sha256: SimpleNamespace(
             id=row.pk, name=row.name, engine=row.engine, metrics=row.metrics, active=row.active,
-            eligible=True, category_id=row.category_id,
+            eligible=row.eligible, category_id=row.category_id,
             artifact=ArtifactRef(row.artifact_sha256, row.artifact_size)) for row in rows}
 
 
@@ -83,7 +87,9 @@ def local_prediction(rule, text, category, models, settings):
         sha = config.get("model_sha256")
         if not sha:
             from app.ml_thresholds import effective_threshold
-            active_models = [model for model in models.values() if model.active
+            active_models = [model for model in models.values() if model.active and model.eligible
+                             and not model.metrics.get('development_only') and not model.metrics.get('smoke_only')
+                             and model.engine != 'rubert-multitask'
                              and model.category_id in (None, category.id)]
             predictions, _ = infer_models(active_models, text, subject=settings.get("_subject", ""))
             resolved = []
@@ -264,6 +270,11 @@ def analyze(parts, config, references=()):
                                         for hit in exact.get(rule.id, []))
                 context_only = group.get("role") == "context" and group.get("context_only", True)
                 whole = group.get("scope") == "document"
+                # The shared-encoder artifact owns its token windows. A group
+                # containing it must compare document-level detector scores,
+                # not re-score the complete document for each external window.
+                whole |= any(r.kind == 'ml' and getattr(models.get(r.config.get('model_sha256')),
+                             'engine', '') == 'rubert-multitask' for r in members)
                 if group.get("legacy_priority") and not context_only:
                     # Historical priority ignored rules outside the selected pair.
                     members = [r for r in members if r.id in {group.get("leader"), group.get("supporter")}]
@@ -315,10 +326,12 @@ def analyze(parts, config, references=()):
                                 "match_count": len(hits), "matches": [{"start": h["start"], "end": h["end"],
                                 "excerpt": h.get("excerpt", "")[:500]} for h in hits[:10]]}
                         elif rule.kind in {"ml", "horizon"}:
-                            key = (rule.id, start, end, whole)
+                            multitask = rule.kind == 'ml' and getattr(models.get(rule.config.get('model_sha256')), 'engine', '') == 'rubert-multitask'
+                            model_input = text if multitask else fragment
+                            key = (rule.id, 0, len(original), True) if multitask else (rule.id, start, end, whole)
                             if key not in predictions:
                                 tick = monotonic()
-                                predictions[key] = local_prediction(rule, fragment, category, models,
+                                predictions[key] = local_prediction(rule, model_input, category, models,
                                     {**settings, "_group_scope": group.get("scope"), "_subject": subject if whole else ""})
                                 prediction_times[key] = round((monotonic() - tick) * 1000, 2)
                             prediction = predictions[key]
@@ -335,15 +348,23 @@ def analyze(parts, config, references=()):
                                 source = "custom-" + rule.kind
                                 fragment_evidence = prediction.get("fragments", [])
                                 excerpt = prediction.get("excerpt", fragment)
-                                if rule.kind == "ml" and whole:
+                                if multitask:
+                                    excerpt = model_input
+                                span_evidence = {}
+                                if prediction.get('threat_spans'):
+                                    # Local model coordinates address this exact fragment only.
+                                    span_evidence = {'threat_spans': prediction['threat_spans'],
+                                                     'span_source_text': model_input}
+                                if rule.kind == "ml" and whole and not multitask:
                                     excerpt = max(fragment_evidence, key=lambda row: row["score"], default={}).get("excerpt", "")
                                 evidence[rule.id] = [{**_make_finding(category, rule, excerpt, source,
                                     confidence=scores[rule.id]),
                                     "start": prediction.get("start", 0 if whole else start),
                                     "end": prediction.get("end", 0 if whole else end),
                                     "threshold": thresholds[rule.id],
+                                    **span_evidence,
                                     **{k: prediction[k] for k in ("model_id", "model_sha256", "horizon_score",
-                                                                 "fragments", "threshold_source") if k in prediction},
+                                                                 "fragments", "threshold_source", "experimental") if k in prediction},
                                     **({"ml_engine": prediction.get("engine")} if rule.kind == "ml" else {})}]
                     direct = [rule.id for rule in members if rule.kind == "llm" and flags.get("llm", True)]
                     matched = {key for key, value in scores.items() if value >= thresholds[key]}

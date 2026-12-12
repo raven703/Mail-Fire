@@ -6,6 +6,7 @@ from time import monotonic
 from django.utils import timezone
 
 from django.conf import settings
+from pipeline.smtp_config import internal_domains
 from django.db import transaction
 from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
@@ -29,7 +30,7 @@ def draft_config(category, groups):
 
 def trial_settings(request):
     return {"owner": str(request.user.pk), "submitted_at": timezone.now().isoformat(), "allow_llm": request.POST.get("allow_llm") == "on",
-            "internal_domains": settings.MICE_INTERNAL_DOMAINS,
+            "internal_domains": internal_domains(),
             "policies": list(Policy.objects.order_by("priority", "id").values(
                 "id", "name", "enabled", "archived", "shadow", "conditions"))}
 

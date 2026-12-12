@@ -64,6 +64,7 @@
     <p class="muted">Статус не подтверждает успешную загрузку моделей или доступность воркера.</p>
     <p class="muted">Публикация модели не включает ML-анализ автоматически. Статус отражает конфигурацию, а не проверку выполнения.</p>
     {% for row in models %}
+    {% if admin and can_label %}<a class="action-button" href="{% url 'model-trial' row.pk %}">Пробный прогон без политик</a>{% endif %}
     <div class="policy-row">
       <span class="policy-icon" aria-hidden="true">◎</span>
       <div class="policy-info"><strong>{{ row.name }}</strong><p>{{ row.created_at }} · {{ row.engine }} · {{ row.category.name|default:'Общая модель' }}{% if row.metrics.labels %} · {{ row.metrics.labels|join:', ' }}{% endif %}</p>{% if row.metrics.parent_model_id %}<p>Дообучена из: {{ row.metrics.parent_model_name }} · {{ row.metrics.parent_model_id }}</p>{% endif %}</div>
