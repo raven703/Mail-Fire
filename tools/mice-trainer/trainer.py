@@ -144,18 +144,28 @@ def training(args):
 
     profile_path = getattr(args, "profile", None)
     development_only = getattr(args, "development_only", False)
-    if development_only and (profile_path is None or args.engine != "rubert"):
-        raise ValueError("Development-only runs require a RuBERT profile")
+    if development_only and (args.engine == "tfidf" or (profile_path is None and args.engine != "setfit")):
+        raise ValueError("Development-only runs require a neural training profile")
     opts = None
     if profile_path is not None:
         from app.ml_training_options import read_profile
 
-        if args.engine != "rubert":
-            raise ValueError("Profiles currently support RuBERT only")
+        if args.engine not in {"rubert", "setfit"}:
+            raise ValueError("Profiles require a neural engine")
         opts = read_profile(profile_path)
         args.batch_size = opts["batch_size"] if args.batch_size is None else args.batch_size
         args.epochs = opts["epochs"] if args.epochs is None else args.epochs
         args.max_steps = -1 if args.max_steps is None else args.max_steps
+    if args.engine == "setfit":
+        from app.ml_training_options import DEFAULTS
+
+        opts = opts or {**DEFAULTS, "epochs": 1, "batch_size": 4, "window_overlap": 128}
+        for name in ("max_length", "window_overlap", "target_recall"):
+            value = getattr(args, name, None)
+            if value is not None:
+                opts[name] = value
+        args.batch_size = opts["batch_size"] if args.batch_size is None else args.batch_size
+        args.epochs = opts["epochs"] if args.epochs is None else args.epochs
     if args.batch_size is None:
         args.batch_size = 8
     if not 0 <= args.min_f1 <= 1:
@@ -338,10 +348,13 @@ def main():
     p.add_argument("--base", type=Path, default=BASE)
     p.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     p.add_argument("--batch-size", type=int)
-    p.add_argument("--profile", type=Path, help="Local YAML/JSON RuBERT training profile")
+    p.add_argument("--profile", type=Path, help="Local YAML/JSON neural training profile")
     p.add_argument("--development-only", action="store_true", help="Do not evaluate held-out test or mark export eligible")
     p.add_argument("--epochs", type=int)
-    p.add_argument("--max-steps", type=int)
+    p.add_argument("--max-steps", type=int, help="Optimizer steps; -1 means full epochs")
+    p.add_argument("--max-length", type=int, help="SetFit window size (default 512)")
+    p.add_argument("--window-overlap", type=int, help="SetFit overlap in tokens (default 128)")
+    p.add_argument("--target-recall", type=float, help="SetFit validation recall target (default .95)")
     p.add_argument("--min-f1", type=float, default=0.7)
     p.set_defaults(func=training)
     p = sub.add_parser("predict")

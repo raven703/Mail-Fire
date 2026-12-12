@@ -142,6 +142,10 @@ def _bundle(folder, engine, category):
 
 def _scores(engine, model, texts, tokenizer=None):
     if engine == "setfit":
+        from app.ml_setfit_windows import score_setfit, setfit_processing
+
+        if setfit_processing(model) is not None:
+            return score_setfit(model, texts)
         probabilities = model.predict_proba(texts)
         if hasattr(probabilities, "detach"):
             probabilities = probabilities.detach().cpu().numpy()
@@ -178,10 +182,12 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
     """Train using native artifact formats; CPU remains the server default."""
     if engine not in {"setfit", "rubert"}:
         raise ValueError("Неизвестный нейросетевой движок")
-    if not evaluate_test and (engine != "rubert" or training_options is None):
-        raise ValueError("Development-only runs require a RuBERT profile")
-    if training_options is not None and engine != "rubert":
-        raise ValueError("Training profiles currently support RuBERT only")
+    if engine == "setfit":
+        from app.ml_training_options import DEFAULTS
+
+        training_options = {**DEFAULTS, "epochs": 1, "window_overlap": 128, **(training_options or {})}
+    if not evaluate_test and training_options is None:
+        raise ValueError("Development-only runs require a neural training profile")
     advanced_metrics = {}
     if device not in {"auto", "cpu", "cuda"}:
         raise ValueError("device must be auto, cpu or cuda")
@@ -209,43 +215,11 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
         path = _base_path(engine) if parent_artifact is None else _extract_parent(parent_artifact, engine, category, Path(tmp) / "parent")
         output = Path(tmp) / "trained"
         if engine == "setfit":
-            try:
-                from datasets import Dataset
-                from setfit import SetFitModel, Trainer, TrainingArguments
-            except ImportError as exc:
-                raise RuntimeError("Установите опциональные зависимости ml-neural") from exc
-            model = SetFitModel.from_pretrained(
-                path, labels=["negative", "positive"], device=device, local_files_only=True
-            )
-            data = Dataset.from_dict({"text": x_train, "label": list(map(int, y_train))})
-            args = TrainingArguments(
-                seed=seed,
-                batch_size=batch_size,
-                num_epochs=epochs if epochs is not None else 1,
-                max_steps=max_steps if max_steps is not None else 120,
-                num_iterations=5,
-                end_to_end=False,
-                show_progress_bar=show_progress,
-                output_dir=str(Path(tmp) / "setfit-checkpoints"),
-                report_to="none",
-                save_strategy="no",
-            )
-            with _training_device(device):
-                trainer = Trainer(model=model, args=args, train_dataset=data)
-                # SetFit does not expose Transformers' use_cpu parameter.
-                # Rebuild the underlying arguments/Accelerator before training;
-                # env-only selection is insufficient in Transformers 5.x.
-                if device == "cpu":
-                    from dataclasses import replace
+            from app.ml_setfit_windows import fit_setfit
 
-                    inner = trainer.st_trainer
-                    inner.args = replace(inner.args, use_cpu=True)
-                    inner.create_accelerator_and_postprocess()
-                    inner.model.to("cpu")
-                trainer.train()
-            actual_device = model.model_body.device.type
-            if actual_device != device:
-                raise RuntimeError(f"SetFit trained on {actual_device}, requested {device}")
+            model, advanced_metrics = fit_setfit(path, splits, Path(tmp), training_options,
+                device=device, seed=seed, batch_size=batch_size, epochs=epochs, max_steps=max_steps,
+                show_progress=show_progress)
             model.save_pretrained(str(output))
         else:
             try:
@@ -316,7 +290,7 @@ def train_binary(examples, engine, category, min_f1, *, device="cpu", batch_size
             "seed": seed,
             "batch_size": batch_size,
             "epochs": epochs if epochs is not None else (1 if engine == "setfit" else 2),
-            "max_steps": max_steps if max_steps is not None else (120 if engine == "setfit" else 150),
+            "max_steps": max_steps if max_steps is not None else (-1 if engine == "setfit" else 150),
         }
         from app.ml import group_hash
         from app.ml_split import split_history
@@ -432,6 +406,10 @@ def _load_binary(artifact):
         from setfit import SetFitModel
 
         model = SetFitModel.from_pretrained(path, device="cpu", local_files_only=True)
+        from app.ml_setfit_windows import setfit_processing
+
+        if meta.get("text_processing") != setfit_processing(model):
+            raise ValueError("Artifact text processing metadata mismatch")
         model._mailfire_temporary = temporary
         return meta, model, None
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
@@ -460,10 +438,11 @@ def _infer_loaded(loaded, text, category, threshold, *, options=None, subject=''
     if meta["category"] != category:
         raise ValueError("Модель относится к другой категории")
     extra = {}
-    if meta["engine"] == "rubert":
+    if meta["engine"] in {"rubert", "setfit"}:
         from app.ml_message_windows import model_processing
+        from app.ml_setfit_windows import setfit_processing
 
-        processing = model_processing(model)
+        processing = setfit_processing(model) if meta["engine"] == "setfit" else model_processing(model)
         if processing is not None:
             if options is not None:
                 raise ValueError("Profile model uses frozen message processing; context overrides are not allowed")
