@@ -112,6 +112,10 @@ def run(job):
             if models:
                 analysis["engine_errors"] = [e for e in analysis.get("engine_errors", []) if e.get("engine") != "category_ml"]
         analysis["skipped_checks"] = [value for value in analysis.get("skipped_checks", []) if value != engine]
+    else:
+        # The job was scheduled while enabled; disabling before execution is not a negative result.
+        errors.append({"engine": engine, "error": "deployment_disabled_after_enqueue"})
+    errors = [{"engine": engine, **error} for error in errors]
     analysis["findings"] = analysis.get("findings", []) + findings
     analysis["engine_errors"] = analysis.get("engine_errors", []) + errors
     analysis["inference_snapshot"] = snapshot

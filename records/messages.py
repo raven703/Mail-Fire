@@ -10,6 +10,7 @@ from django.shortcuts import render
 from django.views.decorators.http import require_GET
 
 from records.processing_status import describe, latest_jobs
+from records.dlp_completeness import cycle_states
 from records.models import Attachment, Content, ImportRecord, Incident, MailEvent, Message, ReadReceipt
 from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period, date_sort, column_sort
 from records.workspace import HIGH_RISK, MEDIUM_RISK, access, severity
@@ -100,8 +101,9 @@ def messages(request):
         for row in model.objects.filter(message_id__in=identifiers).values("message_id").annotate(total=Count("pk")):
             counts.setdefault(row["message_id"], {})[key] = row["total"]
     jobs = latest_jobs(page)
+    cycles = cycle_states(page)
     for row in page:
-        row.processing = describe(row, jobs.get(row.pk))
+        row.processing = describe(row, jobs.get(row.pk), cycles.get(row.pk))
         row.attachment_count = counts.get(row.pk, {}).get("attachment_count", 0)
         row.incident_count = counts.get(row.pk, {}).get("incident_count", 0)
         row.delivery = deliveries.get(row.pk)

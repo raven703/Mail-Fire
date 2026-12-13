@@ -7,9 +7,10 @@
     <div><h2>Результаты анализа сообщения</h2>
       <p><span class="badge {{ processing.state }}">{{ processing.label }}</span>
       {% if processing.previous_evidence %}<span class="badge UNKNOWN">Предыдущие результаты</span>{% endif %}</p>
-      {% if overview.current_decisions and overview.active_policies %}<strong>Есть действующие срабатывания политик</strong>
+      {% if overview.current_decisions and overview.active_policies %}<strong>Есть действующие срабатывания политик</strong>{% if processing.state != 'ANALYZED' %}<p class="muted">Проверка не завершена полностью; сохранённые результаты могут быть дополнены.</p>{% endif %}
       {% elif overview.incident_count %}<strong>Есть сохранённые инциденты</strong>
-      {% else %}<strong>Связанных инцидентов нет</strong>{% endif %}
+      {% elif overview.current_decisions and processing.state == 'ANALYZED' %}<strong>Ни одна политика не сработала</strong>
+      {% else %}<strong>Связанных инцидентов нет</strong>{% if processing.state != 'ANALYZED' %}<p class="muted">Отсутствие инцидента не подтверждает отсутствие нарушения.</p>{% endif %}{% endif %}
     </div>
     {% if overview.incident_count or overview.current_risk != None %}
     <div class="dlp-risk-total">
@@ -45,7 +46,7 @@
     <summary>Исторические совпадения ({{ overview.historical_policies|length }})</summary>
     {% for row in overview.historical_policies %}{% include 'records/_dlp_policy_hit.html' with row=row %}{% endfor %}
   </details>{% endif %}
-  {% if not overview.current_decisions %}<p class="muted">Текущие решения политик недоступны.</p>{% endif %}
+  {% if not overview.current_decisions and not diagnostics.pending and diagnostics.policy_state != 'error' and not diagnostics.legacy %}<p class="muted">Текущие решения политик недоступны.</p>{% endif %}
   {% if overview.historical_risk %}<p class="muted">В сохранённый риск инцидента могут входить исторические совпадения. Решение аналитика сохраняется.</p>{% endif %}
   </details>
   {% else %}<p class="muted">Для просмотра обнаружений и решений политик требуется доступ к оригиналам.</p>{% endif %}

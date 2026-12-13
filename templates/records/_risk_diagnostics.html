@@ -1,5 +1,9 @@
-{% if processing.previous_evidence or diagnostics.pending %}
+{% if diagnostics.policy_state == 'error' %}
+<p role="alert">Ошибка или отмена оценки политик. Сохранённые находки не подтверждают завершение проверки. Можно переоценить политики после устранения причины.</p>
+{% elif processing.previous_evidence or diagnostics.pending %}
 <p role="status">Оценка политик для текущего анализа ещё не завершена. Отсутствие решения не означает отсутствие нарушения.</p>
+{% elif diagnostics.policy_state == 'unknown' %}
+<p role="status">Актуальная оценка политик не сохранена. Проверьте состояние детекторов и заданий; отсутствие решения не означает отсутствие нарушения.</p>
 {% elif diagnostics.legacy %}
 <p class="muted">Для этой исторической оценки подробные причины не сохранялись. Выполните «Переоценить политики», чтобы получить диагностику без повторного запуска детекторов.</p>
 {% elif diagnostics.evaluation %}

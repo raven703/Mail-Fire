@@ -8,6 +8,17 @@ from records.analysis_presentation import detector_summary
 
 
 class AnalysisPresentationTests(SimpleTestCase):
+    def test_saved_ml_result_colors_and_scores(self):
+        analysis = {"ml_predictions": [
+            {"category": "test", "confidence": .8, "threshold": .7, "matched": True},
+            {"category": "test", "confidence": .2, "threshold": .7, "matched": False},
+            {"category": "test", "confidence": None, "matched": None},
+        ]}
+        html = render_to_string("records/_dlp_additional_checks.html", {"analysis": analysis})
+        self.assertIn('badge HIGH">Сработало', html)
+        self.assertIn('badge dlp-positive">Не сработало', html)
+        self.assertIn('badge WARNING">Оценка недоступна', html)
+
     def setUp(self):
         self.analysis = {
             "configuration_snapshot": {"groups": [{

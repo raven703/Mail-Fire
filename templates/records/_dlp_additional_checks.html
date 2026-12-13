@@ -21,8 +21,8 @@
         <td><strong>{{ prediction.rule_title }}</strong></td>
         <td>{{ prediction.engine_title }}<small>{{ prediction.document_title }}</small></td>
         <td>{% include 'records/_dlp_score.html' with score=prediction.confidence threshold=prediction.threshold score_text=prediction.score_text threshold_text=prediction.threshold_text only %}</td>
-        <td>{% if prediction.matched == True %}<span class="badge dlp-positive">Сработало</span>
-            {% elif prediction.matched == False %}<span class="badge UNKNOWN">Не сработало</span>
+        <td>{% if prediction.matched == True %}<span class="badge HIGH">Сработало</span>
+            {% elif prediction.matched == False %}<span class="badge dlp-positive">Не сработало</span>
             {% else %}<span class="badge WARNING">Оценка недоступна</span>{% endif %}</td>
       </tr>
       <tr class="dlp-prediction-details"><td colspan="4">

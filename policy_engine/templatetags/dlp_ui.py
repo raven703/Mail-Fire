@@ -9,9 +9,9 @@ register = template.Library()
 
 
 @register.simple_tag
-def saved_detector_summary(analysis):
+def saved_detector_summary(analysis, cycle=None):
     from records.analysis_presentation import detector_summary
-    return detector_summary(analysis)
+    return detector_summary(analysis, cycle)
 
 
 @register.simple_tag
@@ -162,6 +162,7 @@ def dlp_overview(message, incidents, diagnostics, processing):
         decisions=other_decisions,
         current_risk=current_risk,
         current_decisions=evaluation is not None and not diagnostics.get("legacy"),
+        policy_state=diagnostics.get("policy_state", ""),
         historical_risk=bool(historical) or (bool(risks) and evaluation is not None and current_risk is None),
     )
     return overview

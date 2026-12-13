@@ -67,5 +67,5 @@ class AnalysisCompletenessTests(SimpleTestCase):
         html = render_to_string("records/messages.html", {"page": [message]})
         self.assertIn("Неполный анализ", html)
         self.assertNotIn("private diagnostic", html)
-        technical = Path(__file__).resolve().parents[1] / "templates/records/_message_tabs.html"
-        self.assertIn("message.content.analysis.engine_errors", technical.read_text())
+        technical = Path(__file__).resolve().parents[1] / "templates/records/_dlp_additional_checks.html"
+        self.assertIn("analysis.engine_errors", technical.read_text())

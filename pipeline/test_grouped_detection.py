@@ -7,6 +7,12 @@ from pipeline.grouped_detection import analyze, priority_result, filter_ocr_text
 
 
 class GroupedDetectionTests(SimpleTestCase):
+    def test_missing_score_is_incomplete_not_successful_negative(self):
+        from pipeline.grouped_detection import review_needed
+        for state, expected in (("incomplete", True), ("negative", False), ("review", True)):
+            self.assertEqual(review_needed({"trace": [{"coverage": "full", "windows": [
+                {"state": state}]}]}), expected)
+
     @patch('pipeline.grouped_detection.ml_models', return_value={})
     @patch('pipeline.grouped_detection.local_prediction', return_value={'confidence': .1, 'threshold': .7})
     def test_preparation_before_windows_keeps_original_for_local_rules(self, predict, _):
@@ -394,7 +400,7 @@ class GroupedTrialTests(TestCase):
                     "parts": [["body", "", "Synthetic benchmark content"]]}, f"test-trial:{score}:{limit}")
                 with (patch("pipeline.grouped_detection.ml_models", return_value={}),
                       patch("pipeline.grouped_detection.local_prediction", side_effect=lambda r, *a: {
-                          "confidence": .2 if r.id == "h" else .9}),
+                          "confidence": .2 if r.id == "h" else .9, "threshold": .7}),
                       patch("pipeline.llm_control.configuration", return_value={**options, "max_chars": limit}),
                       patch("pipeline.llm_control.active", return_value=True),
                       patch("pipeline.llm_control.current_matches", return_value=True),
