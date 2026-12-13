@@ -77,7 +77,9 @@ class AnalyticsDashboardTests(TestCase):
         self.assertTrue(all(row["t"].endswith("+00:00") for row in data["traffic"]))
         for query in queries:
             self.assertTrue(query["sql"].lstrip().upper().startswith("SELECT"))
-            self.assertNotIn('"messages"."subject"', query["sql"])
+            for field in ('"subject"', '"body"', '"results"', '"risk_findings"',
+                          '"policy_snapshot"', '"original_sha"'):
+                self.assertNotIn(field, query["sql"])
 
     def test_live_rates_queue_and_saved_results_are_real(self):
         from pipeline.models import WorkItem
@@ -119,6 +121,83 @@ class AnalyticsDashboardTests(TestCase):
         self.assertGreaterEqual(sum(row["count"] for row in activity["completion_series"]), 1)
         self.assertEqual(snapshot(now+timedelta(seconds=61))["activity"]["received"], 0)
         self.assertEqual(snapshot(now+timedelta(seconds=61))["activity"]["completed"], 0)
+
+    def test_live_saved_outcomes_windows_and_excluded_reevaluations(self):
+        from pipeline.models import WorkItem
+        from policy_engine.models import AnalysisRevision, Evaluation
+        from records.analytics_dashboard import live_completed, utc_stamp
+
+        now = self.now.replace(hour=0, minute=0, second=30, microsecond=0)
+        revisions = {}
+        sequence = 0
+
+        def result(key, seconds, *, trigger="analysis", status="DONE", complete=True,
+                   saved=True, message_status="ANALYZED", risk=0, incomplete=False,
+                   matches=0, previous=None):
+            nonlocal sequence
+            if key not in revisions:
+                mail = self.mail(key)
+                revisions[key] = AnalysisRevision.objects.create(message=mail, fingerprint=f"{key:064x}",
+                    detector_version="test", message_status=message_status, results={"private": "NOT READ"})
+            revision = revisions[key]
+            sequence += 1
+            job = WorkItem.objects.create(kind="policy.evaluate", queue="policy", status=status,
+                deduplication_key=f"policy:{revision.message_id}:{trigger}:{sequence}",
+                payload={"message_id": revision.message_id}, finished_at=now-timedelta(seconds=seconds),
+                output={"evaluation_complete": complete, "matches": matches})
+            if saved:
+                Evaluation.objects.create(job=job, analysis=revision, policy_revisions=[], policy_snapshot=[],
+                    settings_snapshot={"incident_assessment": {
+                        "risk": risk, "incomplete": incomplete, "previous_risk": previous}})
+
+        result(201, 40, risk=90)  # Previous calendar minute, still in rolling window.
+        result(201, 10, trigger="inference")  # Latest rolling result wins: clean.
+        result(201, 5, trigger="grouped", risk=90, complete=False)  # Superseded/non-result.
+        result(202, 9, trigger="semantic", risk=20, matches=1)
+        result(203, 8, trigger="grouped", risk=50)
+        result(204, 7, trigger="inference", risk=90)
+        result(205, 6, message_status="PARTIAL", risk=90)
+        result(206, 6, incomplete=True)
+        result(207, 6, risk="legacy malformed risk")
+        result(208, 6, previous=30)  # Saved zero with previous incident is LOW, not clean.
+        result(209, 60)  # Inclusive lower bound.
+        result(210, 61)  # Historical graph only.
+        for i, trigger in enumerate(("delivery", "batch", "before-inference", "before-semantic")):
+            result(220+i, 4, trigger=trigger, risk=90)
+        result(225, 4, saved=False)
+        result(226, 4, status="CANCELLED")
+        result(227, 0)  # Exclusive upper bound.
+        rates, series = live_completed(now, now-timedelta(minutes=60), now-timedelta(seconds=60))
+        self.assertEqual(rates, {"clean": 2, "low": 2, "medium": 1, "high": 1, "pending": 3})
+        self.assertEqual(series, [
+            {"t": utc_stamp(now.replace(minute=0, second=0)-timedelta(minutes=1)), "count": 3},
+            {"t": utc_stamp(now.replace(second=0)), "count": 8},
+        ])
+
+    def test_live_receipts_midnight_boundaries_and_orphan_jobs(self):
+        from pipeline.models import WorkItem
+
+        now = self.now.replace(hour=0, minute=0, second=30, microsecond=0)
+        for key, seconds, direction in ((301, 60, "OUTBOUND"), (302, 59, "INTERNAL"),
+                                        (303, 1, None), (304, 61, "INBOUND"), (305, 0, "INBOUND")):
+            mail = self.mail(key)
+            Message.objects.filter(pk=mail.pk).update(created_at=now-timedelta(seconds=seconds))
+            if direction is None:
+                MailEvent.objects.filter(message=mail).delete()
+            else:
+                MailEvent.objects.filter(message=mail).update(direction=direction, source="smtp",
+                                                             created_at=now-timedelta(seconds=seconds))
+        for key, payload in (("orphan", {"message_id": "missing"}), ("null", {"message_id": None}),
+                             ("absent", {})):
+            WorkItem.objects.create(kind="analysis.analyze", queue="analysis", status="RUNNING",
+                                    deduplication_key=key, payload=payload)
+        data = snapshot(now)
+        self.assertEqual(data["flow"]["total"], 1)
+        self.assertEqual(data["activity"]["received"], 3)
+        self.assertEqual(data["activity"]["directions"],
+                         {"INBOUND": 0, "OUTBOUND": 1, "INTERNAL": 1, "UNKNOWN": 1})
+        self.assertEqual(data["activity"]["smtp_receipts"], 2)
+        self.assertEqual(data["activity"]["queue"], {"queued": 0, "running": 0})
 
     def test_permissions_for_pages_polling_and_exports(self):
         paths = ("/analytics/", "/analytics/?live_data=1", "/analytics/?export=summary",
@@ -254,6 +333,10 @@ class AnalyticsDashboardBrowserTests(StaticLiveServerTestCase):
             page.locator(".analytics-tabs").get_by_role("link", name="Мониторинг Live", exact=True).click()
             host = page.locator('[data-chart="flow"]')
             expect(host.locator("svg")).to_be_visible()
+            expect(page.locator('[data-chart="live-kpis"] .analytics-kpi')).to_have_count(6)
+            expect(page.locator('[data-chart="live-kpis"]')).to_contain_text("SMTP: 0 доставок/мин")
+            expect(page.locator('[data-chart="live-timeline"]')).to_contain_text("Обработано (оценки)")
+            expect(host.locator('[data-flow-channel="INBOUND"] [data-flow-rate]')).to_have_text("10 /мин")
             page.evaluate("""() => {
               window.flowSVG=document.querySelector('[data-chart=flow] svg');
               window.flowDots=[...flowSVG.querySelectorAll('[data-flow-particle]')];
@@ -333,11 +416,23 @@ class AnalyticsDashboardBrowserTests(StaticLiveServerTestCase):
             data['activity'].update(received=0, completed=0)
             with page.expect_response(lambda response: 'live_data=1' in response.url):
                 pass
-            page.wait_for_timeout(850)
+            page.wait_for_timeout(250)
+            dot = host.locator('[data-flow-channel="INBOUND"] circle').first
+            opacity = float(dot.evaluate("el=>getComputedStyle(el).opacity"))
+            assert 0 < opacity < 1, opacity
+            page.wait_for_timeout(600)
             assert page.evaluate('flowFrames.pending.size') == 0
             assert host.locator('[data-flow-particle][visibility="visible"]').count() == 0
             assert float(line.get_attribute('stroke-width')) > 1
             fixture_live_count(data, 1)
+            with page.expect_response(lambda response: 'live_data=1' in response.url):
+                pass
+            page.wait_for_timeout(850)
+            expect(dot).to_be_visible()
+            before = dot.get_attribute("cx"), dot.get_attribute("cy")
+            page.wait_for_timeout(200)
+            assert (dot.get_attribute("cx"), dot.get_attribute("cy")) != before
+            assert page.evaluate('flowFrames.pending.size') == 1
             for _ in range(3):
                 page.locator(".analytics-tabs").get_by_role("link", name="Общая статистика", exact=True).click()
                 expect(page.locator('[data-analytics-root]')).to_have_attribute("data-tab", "summary")
