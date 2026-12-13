@@ -422,6 +422,17 @@ def infer_binary(artifact, text, category, threshold, *, options=None, subject="
         return _infer_loaded(loaded, text, category, threshold, options=options, subject=subject)
 
 
+def infer_binary_dual(artifact, text, category, lower, upper, *, exact_spans=()):
+    from app.model_cache import cache
+    from app.ml_dual import confirm
+    with cache.use(artifact, 'neural', _load_binary) as loaded:
+        if loaded[0]['engine'] != 'rubert-multitask':
+            raise ValueError('Dual thresholds require rubert-multitask')
+        def classify(part):
+            return _infer_loaded(loaded, part, category, lower)
+        return confirm(text, classify(text), lower, upper, classify, exact_spans)
+
+
 def _infer_loaded(loaded, text, category, threshold, *, options=None, subject=''):
     meta, model, tokenizer = loaded
     if meta["category"] != category:

@@ -209,21 +209,32 @@
       const mlThreshold = editor.querySelector('[name$="min_confidence"]');
       const modelThresholds = editor.querySelector('[name$="model_thresholds"]');
       const splitting = editor.querySelector('[name$="configure_context"]');
+      const dual = editor.querySelector('[name$="dual_threshold"]');
       const updateML = () => {
         if (!mlModel) return;
         const explicit = Boolean(mlModel.value);
+        const multitask = JSON.parse(mlModel.dataset.modelEngines || '{}')[mlModel.value] === 'rubert-multitask';
+        if (dual) {
+          editor.querySelector('[data-ml-dual]').hidden = !multitask;
+          dual.disabled = kind.value !== 'ml' || !multitask;
+          if (!multitask) dual.checked = false;
+          if (dual.checked) { modelThresholds.checked = false; splitting.checked = false; }
+          modelThresholds.disabled = kind.value !== 'ml' || dual.checked;
+        }
         editor.querySelector('[data-ml-threshold]').hidden = modelThresholds.checked;
         mlThreshold.disabled = kind.value !== 'ml' || modelThresholds.checked;
         const effective = editor.querySelector('[data-ml-effective-threshold]');
         if (effective && explicit) {
           const value = modelThresholds.checked ? JSON.parse(mlModel.dataset.modelThresholds || '{}')[mlModel.value] : mlThreshold.value;
-          effective.textContent = 'Фактический порог: ' + (value ?? 'неизвестен') + ' · Источник: ' + (modelThresholds.checked ? 'Модель' : 'Индивидуальное правило');
+          effective.textContent = dual?.checked
+            ? 'Нижний порог: ' + (JSON.parse(mlModel.dataset.modelThresholds || '{}')[mlModel.value] ?? 'неизвестен') + ' · Верхний порог: ' + mlThreshold.value
+            : 'Фактический порог: ' + (value ?? 'неизвестен') + ' · Источник: ' + (modelThresholds.checked ? 'Модель' : 'Индивидуальное правило');
         } else if (effective && !modelThresholds.checked) {
           effective.textContent = 'Фактический порог: ' + mlThreshold.value + ' · Источник: Индивидуальное правило';
         } else if (effective) {
           effective.textContent = 'Источник: Модель · Пороги активных моделей: ' + (mlModel.dataset.activeThresholds || 'нет доступных моделей');
         }
-        editor.querySelector('[data-ml-context]').hidden = !explicit;
+        editor.querySelector('[data-ml-context]').hidden = !explicit || multitask;
         editor.querySelector('[data-ml-context-options]').hidden = !splitting.checked;
       };
       if (mlModel) {
@@ -233,6 +244,7 @@
           if (!mlModel.value) splitting.checked = false;
           updateML();
         });
+        dual?.addEventListener('change', updateML);
         modelThresholds.addEventListener('change', updateML);
         mlThreshold.addEventListener('input', updateML);
         splitting.addEventListener('change', updateML);
