@@ -444,6 +444,7 @@ def message_detail(request, message_id):
     return render(request, "records/message.html", {
         "processing": processing,
         "message": row, "events": MailEvent.objects.filter(message=row).order_by("created_at"),
+        "message_delivery": MailEvent.objects.filter(message=row).order_by("created_at", "pk").first(),
         "reader_headers": message_reader_headers(row) if request.user.has_perm("identity.view_originals") else {},
         "history": Audit.objects.filter(target=row.pk).order_by("-created_at")[:100],
         "incidents": Incident.objects.filter(message=row).select_related("policy").only(

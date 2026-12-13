@@ -163,3 +163,11 @@ a.config-link .config-link-icon { display: inline-block; width: .85em; height: .
 a.config-link:hover, a.config-link:focus-visible { color: var(--accent); text-decoration: none; }
 a.config-link:hover .config-link-icon, a.config-link:focus-visible .config-link-icon { color: var(--accent); }
 a.config-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+
+.mail-direction{display:inline-flex;align-items:center;vertical-align:middle;color:var(--muted);flex-shrink:0}
+.mail-direction svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.mail-direction-in{color:var(--accent)}
+.mail-direction-out{color:var(--medium)}
+.mail-direction-internal{color:#237a53}
+:root[data-theme=dark] .mail-direction-internal{color:#83d6ac}
+.ui-data-table .mail-direction svg{width:20px;height:20px}
