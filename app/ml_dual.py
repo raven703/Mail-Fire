@@ -75,6 +75,7 @@ def confirm(text, primary, lower, upper, classify, exact_spans=()):
     trace = {"primary_score": score, "model_threshold": lower, "rule_threshold": upper,
              "bio_spans": primary.get("threat_spans", []), "checks": []}
     result = {**primary, "dual_threshold": trace}
+    result.update(threshold=upper, matched=score >= upper)
     if score >= upper:
         trace["decision"] = "primary_confirmed"
         return result
@@ -97,10 +98,12 @@ def confirm(text, primary, lower, upper, classify, exact_spans=()):
     if best and best["score"] >= upper:
         trace["decision"] = "context_confirmed"
         result["confidence"] = best["score"]
+        result["matched"] = True
         result["confirmed_context"] = best
     elif any("error" in row for row in trace["checks"]):
         trace["decision"] = "incomplete"
         result["coverage"] = "incomplete"
+        result["matched"] = None
     else:
         trace["decision"] = "unconfirmed"
     return result

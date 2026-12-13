@@ -103,6 +103,10 @@ def local_prediction(rule, text, category, models, settings):
         if model and model.category_id in (None, category.id):
             if model.engine in {"rubert", "setfit"} and "context" not in config and settings.get("_group_scope") != "document":
                 config["context"] = {"text_mode": "windows", "context_size": 512, "overlap": .25}
+            if config.get('dual_threshold'):
+                # Only the bound rule is consumed here; avoid an unused global
+                # prediction and a second model load if the cache cannot retain it.
+                model = SimpleNamespace(**{**vars(model), 'active': False})
             predictions, _ = infer_models([model], text, rules=[{**vars(rule), "config": config}], subject=settings.get("_subject", ""))
             return next((p for p in predictions if p.get("category") == category.id
                          and p.get("rule_id") == rule.id), None)
@@ -374,11 +378,15 @@ def analyze(parts, config, references=()):
                                             if multitask and rule.config.get('dual_threshold'):
                                                 # Project exact findings onto prepared text; do not invent offsets.
                                                 ranges = sorted((h['start'], h['end']) for hits in exact.values() for h in hits)
+                                                from bisect import bisect_left, bisect_right
+                                                points = [(i, point[0], point[1]) for i, point in enumerate(model_input.offsets)
+                                                          if point is not None]
+                                                starts = [p[1] for p in points]
+                                                ends = [p[2] for p in points]
                                                 for a, b in ranges[:100]:
-                                                    positions = [i for i, point in enumerate(model_input.offsets)
-                                                                 if point is not None and point[0] < b and point[1] > a]
-                                                    if positions:
-                                                        context_spans.append({'start': positions[0], 'end': positions[-1] + 1})
+                                                    left, right = bisect_right(ends, a), bisect_left(starts, b)
+                                                    if left < right:
+                                                        context_spans.append({'start': points[left][0], 'end': points[right - 1][0] + 1})
                                             tick = monotonic()
                                             predictions[key] = observed_call(rule.title, rule.kind, local_prediction, rule, model_input, category, models,
                                                 {**settings, "_group_scope": group.get("scope"), "_subject": subject if whole else "",

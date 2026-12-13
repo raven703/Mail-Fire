@@ -235,6 +235,7 @@
           effective.textContent = 'Источник: Модель · Пороги активных моделей: ' + (mlModel.dataset.activeThresholds || 'нет доступных моделей');
         }
         editor.querySelector('[data-ml-context]').hidden = !explicit || multitask;
+        if (multitask) splitting.checked = false;
         editor.querySelector('[data-ml-context-options]').hidden = !splitting.checked;
       };
       if (mlModel) {

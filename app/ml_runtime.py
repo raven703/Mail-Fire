@@ -23,7 +23,8 @@ def infer_models(active, text, *, rules=(), subject=""):
         return predictions, errors
 
     def raw(model, sha, options=None, subject="", dual=None, exact_spans=()):
-        # Thresholds never change raw scores. Keep every computation input in
+        # Dual mode changes the secondary pass, not the primary raw score.
+        # Keep every computation input in
         # the request-local cache key, including subject and context options.
         key = (sha, model.engine, model.category_id, text, subject,
                json.dumps(options, sort_keys=True, separators=(',', ':')), dual,
@@ -90,7 +91,7 @@ def infer_models(active, text, *, rules=(), subject=""):
                         base = {**prediction, 'threshold': prediction.get('threshold', model.metrics.get('threshold'))}
                         cutoff, source = effective_threshold(config, base)
                         resolved.append({**prediction, 'threshold': cutoff, 'threshold_source': source,
-                                         'matched': prediction['confidence'] >= cutoff,
+                                         'matched': None if prediction.get('coverage') == 'incomplete' else prediction['confidence'] >= cutoff,
                                          'uncertain': abs(prediction['confidence'] - cutoff) < .1})
                     outputs = resolved
                     predictions.extend({**p, 'rule_id': rule['id'], 'model_sha256': sha,
