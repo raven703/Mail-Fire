@@ -5,6 +5,7 @@ from datetime import timedelta, timezone as utc_zone
 from django.db import connection
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import TruncDay, TruncHour, TruncMinute, TruncWeek, TruncMonth, ExtractIsoWeekDay, ExtractHour
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
@@ -93,6 +94,101 @@ def saved_breakdown(start, end):
     names = dict(Category.objects.filter(pk__in=[r[0] for r in raw]).values_list("pk", "name"))
     return policies, [{"id": k, "name": names.get(k, k), "messages": m, "count": c} for k, m, c in raw]
 
+MAIL_WORK_KINDS = (
+    "analysis.analyze", "ingestion.parse", "extraction.extract", "ocr.complete",
+    "detection.detect", "analysis.grouped", "neural.grouped", "llm.grouped",
+    "semantic.detect", "ml.infer", "neural.infer", "policy.evaluate",
+)
+OUTCOMES = ("clean", "low", "medium", "high", "pending")
+
+
+def live_queue():
+    """Unique existing messages across all dates; RUNNING takes precedence."""
+    from pipeline.models import WorkItem
+
+    jobs = WorkItem.objects.filter(kind__in=MAIL_WORK_KINDS, status__in=("PENDING", "RUNNING"),
+                                   payload__has_key="message_id").annotate(
+        mail_key=KeyTextTransform("message_id", "payload")
+    ).exclude(mail_key__isnull=True)
+    active = jobs.values("mail_key")
+    running = jobs.filter(status="RUNNING").values("mail_key")
+    return Message.objects.filter(pk__in=active).aggregate(
+        queued=Count("pk", filter=~Q(pk__in=running)),
+        running=Count("pk", filter=Q(pk__in=running)),
+    )
+
+
+def live_completed(now, recent, minute_ago):
+    """Saved pipeline-triggered policy results, not incident creation or job attempts.
+
+    Keep the last result for each message in each UTC minute, and separately
+    in the rolling 60-second window. Policy-only batch/delivery reevaluations,
+    superseded evaluations and preliminary before-inference jobs are excluded.
+    Incomplete saved evaluations are real results, not a claim of full analysis.
+    Only scalar assessment fields are read, never originals/evidence.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT bucket, outcome, count(*) FROM (
+              WITH recent_results AS (
+                SELECT ar.message_id, w.finished_at, w.id,
+                  date_trunc('minute', w.finished_at) AS bucket,
+                  CASE
+                    WHEN ar.message_status <> 'ANALYZED'
+                      OR e.settings_snapshot #>> '{incident_assessment,incomplete}' IS DISTINCT FROM 'false'
+                      OR jsonb_typeof(e.settings_snapshot #> '{incident_assessment,risk}') IS DISTINCT FROM 'number'
+                      THEN 'pending'
+                    WHEN (e.settings_snapshot #>> '{incident_assessment,risk}')::numeric >= %s THEN 'high'
+                    WHEN (e.settings_snapshot #>> '{incident_assessment,risk}')::numeric >= %s THEN 'medium'
+                    WHEN w.output->>'matches' = '0'
+                      AND e.settings_snapshot #>> '{incident_assessment,previous_risk}' IS NULL
+                      AND (e.settings_snapshot #>> '{incident_assessment,risk}')::numeric = 0 THEN 'clean'
+                    ELSE 'low'
+                  END AS outcome
+                FROM mice_work_items w
+                JOIN mice_policy_evaluations e ON e.job_id = w.id
+                JOIN mice_analysis_revisions ar ON ar.id = e.analysis_id
+                WHERE w.status = 'DONE' AND w.kind = 'policy.evaluate'
+                  AND w.finished_at >= %s AND w.finished_at < %s
+                  AND w.output->>'evaluation_complete' = 'true'
+                  AND split_part(w.deduplication_key, ':', 3) IN ('analysis','semantic','inference','grouped')
+              ), minute_results AS (
+                SELECT DISTINCT ON (bucket, message_id) bucket, message_id, outcome
+                FROM recent_results ORDER BY bucket, message_id, finished_at DESC, id DESC
+              ), rolling_results AS (
+                SELECT DISTINCT ON (message_id) message_id, outcome
+                FROM recent_results WHERE finished_at >= %s
+                ORDER BY message_id, finished_at DESC, id DESC
+              )
+              SELECT bucket, outcome FROM minute_results
+              UNION ALL
+              SELECT NULL, outcome FROM rolling_results
+            ) results GROUP BY bucket, outcome ORDER BY bucket NULLS LAST
+        """, [HIGH_RISK, MEDIUM_RISK, recent, now, minute_ago])
+        rows = cursor.fetchall()
+    rates = dict.fromkeys(OUTCOMES, 0)
+    buckets = {}
+    for bucket, outcome, count in rows:
+        if bucket is None:
+            rates[outcome] = count
+        else:
+            stamp = utc_stamp(bucket)
+            buckets[stamp] = buckets.get(stamp, 0) + count
+    return rates, [{"t": stamp, "count": count} for stamp, count in sorted(buckets.items())]
+
+
+def live_activity(now, recent):
+    minute_ago = now - timedelta(seconds=60)
+    directions = {row["key"]: row["count"] for row in direction_rows(cohort(minute_ago, now))}
+    smtp = MailEvent.objects.filter(source="smtp", created_at__gte=minute_ago, created_at__lt=now).count()
+    outcomes, completed = live_completed(now, recent, minute_ago)
+    return {
+        "window_seconds": 60, "received": sum(directions.values()), "smtp_receipts": smtp,
+        "directions": directions, "completed": sum(outcomes.values()), "outcomes": outcomes,
+        "queue": live_queue(), "completion_series": completed,
+    }
+
+
 def snapshot(now):
     # The application's frozen legacy schema stores naive UTC timestamps.
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -118,6 +214,7 @@ def snapshot(now):
                        "label": "Задание выполняется", "detail": row["queue"].upper()})
     return {"updated": utc_stamp(now), "start": utc_stamp(today), "flow": flow,
             "directions": direction_rows(messages), "traffic": series, "incidents": incident_series,
+            "activity": live_activity(now, recent),
             "events": sorted(events, key=lambda e: e["time"], reverse=True)[:12]}
 
 def statistics(start, end, originals=False):

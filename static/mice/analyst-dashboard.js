@@ -43,7 +43,7 @@
   const NS='http://www.w3.org/2000/svg';
   const colors={HIGH:'#ef4444',MEDIUM:'#eab308',LOW:'#22c55e',INBOUND:'#60a5fa',OUTBOUND:'#a78bfa',INTERNAL:'#2dd4bf',UNKNOWN:'#94a3b8'};
   const directions={INBOUND:'Входящие',OUTBOUND:'Исходящие',INTERNAL:'Внутренние',UNKNOWN:'Неизвестно'};
-  const paths={mail:'M3 5h18v14H3z M3 6l9 7 9-7',shield:'M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z M8 12l3 3 5-6',activity:'M2 12h5l3-7 4 14 3-7h5',alert:'M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z M12 8v5m0 3h.01'};
+  const paths={mail:'M3 5h18v14H3z M3 6l9 7 9-7',shield:'M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z M8 12l3 3 5-6',activity:'M2 12h5l3-7 4 14 3-7h5',alert:'M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z M12 8v5m0 3h.01',receive:'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4',queue:'M3 6h18M3 12h18M3 18h18',cpu:'M7 7h10v10H7z M9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4'};
   const number=n=>Number(n||0).toLocaleString('ru-RU');
   const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
   function svgEl(tag,attrs={},text){const e=document.createElementNS(NS,tag);Object.entries(attrs).forEach(([k,v])=>e.setAttribute(k,String(v)));if(text!==undefined)e.textContent=text;return e;}
@@ -52,14 +52,14 @@
   const label=(s,x,y,t,attrs={})=>append(s,'text',{x,y,...attrs},t);
   function link(root,path,params={}){const p=new URLSearchParams(root.dataset.dateQuery);Object.entries(params).forEach(([k,v])=>p.set(k,v));return path+'?'+p;}
   function legend(host,rows){const d=el('div','analytics-legend');rows.forEach(r=>{const x=el('span'),dot=el('i','analytics-dot');dot.style.background=r.color;x.append(dot,document.createTextNode(r.label));d.append(x);});host.append(d);}
-  function kpis(host,rows){host.replaceChildren(...rows.map(r=>{const e=el(r.href?'a':'div','analytics-kpi');if(r.href)e.href=r.href;if(r.icon){const s=svgEl('svg',{viewBox:'0 0 24 24','aria-hidden':'true'});append(s,'path',{d:paths[r.icon]});s.style.color=r.color;e.append(s);}const v=el('strong','',number(r.value)+(r.suffix||''));if(r.color)v.style.color=r.color;e.append(v,el('small','',r.label));return e;}));}
+  function kpis(host,rows){host.replaceChildren(...rows.map(r=>{const e=el(r.href?'a':'div','analytics-kpi');if(r.href)e.href=r.href;if(r.icon){const s=svgEl('svg',{viewBox:'0 0 24 24','aria-hidden':'true'});append(s,'path',{d:paths[r.icon]});s.style.color=r.color;e.append(s);}const v=el('strong','',number(r.value)+(r.suffix||''));if(r.color)v.style.color=r.color;e.append(v,el('small','',r.label));if(r.detail)e.append(el('small','analytics-kpi-detail',r.detail));return e;}));}
   // Fixed logarithmic scale: independent of the total or other channels.
   // Counts are today's cumulative counts, not measured instantaneous throughput.
-  function flowMetrics(value) {
-    const n=Number.isFinite(Number(value))?Math.max(0,Math.floor(Number(value))):0;
-    if(!n)return {width:1,particles:0,duration:0};
-    const t=Math.min(1,Math.log10(1+n)/Math.log10(10001));
-    return {width:6+30*t,particles:2+Math.floor(6*t),duration:6-3.5*t};
+  function flowMetrics(value,rate=value) {
+    const valid=n=>Number.isFinite(Number(n))?Math.max(0,Math.floor(Number(n))):0;
+    const scale=n=>Math.min(1,Math.log10(1+n)/Math.log10(10001));
+    const n=valid(value),r=valid(rate),t=scale(r);
+    return {width:n?6+30*scale(n):1,particles:r?2+Math.floor(6*t):0,duration:r?6-3.5*t:0};
   }
   function barScale(value) {
     const max=Math.max(0,Math.ceil(value));
@@ -105,7 +105,7 @@
   const indexes=[...new Set([0,Math.floor((rows.length-1)/4),Math.floor((rows.length-1)/2),Math.floor((rows.length-1)*.75),rows.length-1])].filter(i=>i>=0&&i<rows.length);indexes.forEach(i=>{const d=new Date(rows[i].t),o=opts.minute?{hour:'2-digit',minute:'2-digit'}:opts.hour?{day:'2-digit',month:'2-digit',hour:'2-digit'}:{day:'2-digit',month:'2-digit',timeZone:'UTC'};label(s,x(i),h-10,d.toLocaleString('ru-RU',o),{'text-anchor':i===0?'start':i===rows.length-1?'end':'middle',opacity:.7});});legend(host,keys.map(k=>({label:k.label,color:k.color})));}
   function mergeSeries(a,b,ak,bk){const map=new Map();a.forEach(r=>map.set(r.t,{t:r.t,[ak]:r.count??((r.high||0)+(r.medium||0)+(r.low||0))}));b.forEach(r=>map.set(r.t,{...(map.get(r.t)||{t:r.t}),[bk]:r.count??((r.high||0)+(r.medium||0)+(r.low||0))}));return [...map.values()].sort((x,y)=>x.t.localeCompare(y.t));}
   function padded(rows,start,end,bucket){const map=new Map(rows.map(r=>[new Date(r.t).getTime(),r])),d=new Date(start);d.setUTCSeconds(0,0);if(bucket!=='minute')d.setUTCMinutes(0);if(!['hour','minute'].includes(bucket))d.setUTCHours(0);if(bucket==='week')d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7));if(bucket==='month')d.setUTCDate(1);const result=[];while(d<new Date(end)&&result.length<1500){result.push({t:d.toISOString(),...(map.get(d.getTime())||{})});if(bucket==='month')d.setUTCMonth(d.getUTCMonth()+1);else d.setTime(d.getTime()+({minute:60000,hour:3600000,day:86400000,week:604800000}[bucket]||86400000));}return result;}
-  function minuteSeries(data){const end=new Date(data.updated);end.setUTCSeconds(0,0);end.setUTCMinutes(end.getUTCMinutes()+1);return padded(mergeSeries(data.traffic,data.incidents,'mail','incidents'),new Date(end.getTime()-60*60000),end,'minute');}
+  function minuteSeries(data){const end=new Date(data.updated);end.setUTCSeconds(0,0);end.setUTCMinutes(end.getUTCMinutes()+1);return padded(mergeSeries(data.traffic,data.activity.completion_series,'mail','completed'),new Date(end.getTime()-60*60000),end,'minute');}
   function heat(host,rows){const s=chart(host,520,178,'Инциденты по дням недели и часам (UTC)');const max=Math.max(1,...rows.map(r=>r.count)),map=new Map(rows.map(r=>[r.day+':'+r.hour,r.count]));['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].forEach((day,i)=>{label(s,27,19+i*21,day,{'text-anchor':'end',opacity:.7});for(let j=0;j<24;j++){const v=map.get((i+1)+':'+j)||0;const r=append(s,'rect',{x:35+j*19,y:5+i*21,width:16,height:17,rx:2,fill:'#6366f1',opacity:v?.15+.85*v/max:.07});append(r,'title',{},day+' '+String(j).padStart(2,'0')+':00 UTC — '+v);}});[0,6,12,18,23].forEach(i=>label(s,43+i*19,171,String(i).padStart(2,'0'),{'text-anchor':'middle',opacity:.7}));legend(host,[{label:'Интенсивность инцидентов (0 → '+max+')',color:'#6366f1'}]);}
   function categories(root,host,rows){const wrap=el('div','ui-table-scroll'),t=el('table','ui-data-table');const head=t.createTHead().insertRow();['Категория','Писем','Инцидентов'].forEach(n=>head.append(el('th','',n)));const body=t.createTBody();rows.forEach(r=>{const tr=body.insertRow(),a=el('a','',r.name);a.href=link(root,'/incidents/',{category:r.id,status:''});tr.insertCell().append(a);tr.insertCell().textContent=number(r.messages);tr.insertCell().textContent=number(r.count);});if(!rows.length){const c=body.insertRow().insertCell();c.colSpan=3;c.textContent='Нет действующих оснований за период';}wrap.append(t);host.replaceChildren(wrap);}
   const flowInk={HIGH:'var(--live-high-ink)',MEDIUM:'var(--live-medium-ink)',LOW:'var(--live-low-ink)',INBOUND:'var(--live-inbound-ink)',OUTBOUND:'var(--live-outbound-ink)',INTERNAL:'var(--live-internal-ink)',UNKNOWN:'var(--live-unknown-ink)'};
@@ -114,17 +114,21 @@
   const FLOW_PHASES=[0,.5,.25,.75,.125,.625,.375,.875];
   const FLOW_SAMPLES=128;
   const flowControllers=new WeakMap();
-  function newFlowState(count){
-    const m=flowMetrics(count),speed=m.duration?1/m.duration:0,opacity=m.particles?1:0;
-    return {width:m.width,speed,opacity,fromWidth:m.width,fromSpeed:speed,fromOpacity:opacity,
-      targetWidth:m.width,targetSpeed:speed,targetOpacity:opacity,particles:m.particles,phase:0,elapsed:FLOW_TWEEN_MS};
+  function newFlowState(count,rate=count){
+    const m=flowMetrics(count,rate),speed=m.duration?1/m.duration:0,opacity=count||rate?1:0,dotOpacity=m.particles?1:0;
+    return {width:m.width,speed,opacity,dotOpacity,fromWidth:m.width,fromSpeed:speed,fromOpacity:opacity,
+      fromDotOpacity:dotOpacity,targetWidth:m.width,targetSpeed:speed,targetOpacity:opacity,targetDotOpacity:dotOpacity,
+      particles:m.particles,targetParticles:m.particles,phase:0,elapsed:FLOW_TWEEN_MS};
   }
-  function retargetFlow(state,count){
-    const m=flowMetrics(count),speed=m.duration?1/m.duration:0,opacity=m.particles?1:0;
-    if(state.targetWidth===m.width&&state.targetSpeed===speed&&state.targetOpacity===opacity&&state.particles===m.particles)return;
-    state.fromWidth=state.width;state.fromSpeed=state.speed;state.fromOpacity=state.opacity;
-    state.targetWidth=m.width;state.targetSpeed=speed;state.targetOpacity=opacity;
-    state.particles=m.particles;state.elapsed=0;
+  function retargetFlow(state,count,rate=count){
+    const m=flowMetrics(count,rate),speed=m.duration?1/m.duration:0,opacity=count||rate?1:0,dotOpacity=m.particles?1:0;
+    if(state.targetWidth===m.width&&state.targetSpeed===speed&&state.targetOpacity===opacity&&state.targetParticles===m.particles)return;
+    state.fromWidth=state.width;state.fromSpeed=state.speed;state.fromOpacity=state.opacity;state.fromDotOpacity=state.dotOpacity;
+    state.targetWidth=m.width;state.targetSpeed=speed;state.targetOpacity=opacity;state.targetDotOpacity=dotOpacity;
+    state.targetParticles=m.particles;
+    // Keep existing particles until a zero-rate channel has decelerated and faded.
+    if(m.particles)state.particles=m.particles;
+    state.elapsed=0;
   }
   function advanceFlow(state,ms){
     state.elapsed=Math.min(FLOW_TWEEN_MS,state.elapsed+ms);
@@ -132,19 +136,21 @@
     state.width=state.fromWidth+(state.targetWidth-state.fromWidth)*ease;
     state.speed=state.fromSpeed+(state.targetSpeed-state.fromSpeed)*ease;
     state.opacity=state.fromOpacity+(state.targetOpacity-state.fromOpacity)*ease;
+    state.dotOpacity=state.fromDotOpacity+(state.targetDotOpacity-state.fromDotOpacity)*ease;
     if(state.particles)state.phase=(state.phase+state.speed*ms/1000)%1;
+    if(t===1)state.particles=state.targetParticles;
   }
   function flowRows(data){
-    const f=data.flow;
+    const f=data.flow,activity=data.activity;
     const counts=new Map(data.directions.map(r=>[r.key,r.count]));
-    const left=Object.keys(directions).map((key,i)=>({key,label:directions[key],count:counts.get(key)||0,color:colors[key],ink:flowInk[key],y:44+i*84,left:true}));
+    const left=Object.keys(directions).map((key,i)=>({key,label:directions[key],count:counts.get(key)||0,rate:activity.directions[key]||0,color:colors[key],ink:flowInk[key],y:44+i*84,left:true}));
     const right=[
       {key:'clean',label:'Без инцидентов',count:f.no_incident,color:'#4ade80',ink:flowInk.LOW},
       {key:'LOW',label:'LOW',count:f.low,color:colors.LOW,ink:flowInk.LOW},
       {key:'MEDIUM',label:'MEDIUM',count:f.medium,color:colors.MEDIUM,ink:flowInk.MEDIUM},
       {key:'HIGH',label:'HIGH',count:f.high,color:colors.HIGH,ink:flowInk.HIGH},
       {key:'pending',label:'В обработке / неполный',count:Math.max(0,f.total-f.analyzed),color:'#94a3b8',ink:flowInk.UNKNOWN}
-    ].map((r,i)=>({...r,key:'out-'+r.key,y:35+i*72,left:false}));
+    ].map((r,i)=>({...r,rate:activity.outcomes[r.key.toLowerCase()]||0,key:'out-'+r.key,y:35+i*72,left:false}));
     return [...left,...right];
   }
   function createFlow(host,data){
@@ -153,7 +159,7 @@
     for(const row of flowRows(data)){
       const y=row.y,d=row.left?'M230 '+y+' C335 '+y+',320 182,407 182':'M493 182 C580 182,575 '+y+',659 '+y;
       const group=append(svg,'g',{'data-flow-channel':row.key});
-      const state=newFlowState(row.count);
+      const state=newFlowState(row.count,row.rate);
       const path=append(group,'path',{d,stroke:row.ink,'stroke-width':state.width,'vector-effect':'non-scaling-stroke',fill:'none',class:'analytics-flow-line','data-flow-line':''});
       const length=path.getTotalLength();
       // Cache arc-length samples once, not once per particle and frame.
@@ -163,7 +169,8 @@
       const attrs=row.left?{'text-anchor':'end'}:{};
       label(group,row.left?205:680,y-4,row.label,{...attrs,style:'font-size:15px'});
       const count=label(group,row.left?205:680,y+15,number(row.count),{...attrs,style:'font-size:15px;font-weight:650;fill:'+row.ink,'data-flow-count':''});
-      channels.set(row.key,{state,path,points,particles,count,lastWidth:null,lastOpacity:null});
+      const rateLabel=row.left?label(group,205,y+29,number(row.rate)+' /мин',{'text-anchor':'end',style:'font-size:11px;fill:var(--muted)','data-flow-rate':''}):append(group,'title',{},row.label+': '+number(row.rate)+' писем/мин');
+      channels.set(row.key,{state,path,points,particles,count,rateLabel,lastWidth:null,lastOpacity:null,lastDotOpacity:null});
     }
     append(svg,'rect',{x:393,y:119,width:114,height:126,rx:13,fill:'var(--live-node-bg)',stroke:'var(--live-node-border)','stroke-width':1.5});
     for(const theme of ['light','dark']){
@@ -171,6 +178,9 @@
       if(href)append(svg,'image',{href,x:401,y:133,width:98,height:98,preserveAspectRatio:'xMidYMid meet',class:'analytics-brand-'+theme,'aria-hidden':'true'});
     }
     append(svg,'title',{},'MICE');
+    append(svg,'rect',{x:393,y:258,width:114,height:48,rx:7,fill:'var(--live-node-bg)',stroke:'var(--live-medium-ink)','stroke-opacity':.6});
+    label(svg,450,275,'В очереди',{'text-anchor':'middle',style:'font-size:11px;fill:var(--muted)'});
+    const queueLabel=label(svg,450,294,number(data.activity.queue.queued),{'text-anchor':'middle',style:'font-size:17px;font-weight:650;fill:var(--live-medium-ink)','data-flow-queue':''});
     // Live traffic is an explicitly opened animated monitor, independent of OS motion preferences.
     let frame=null,last=null,stale=false,disposed=false;
     function draw(channel){
@@ -178,6 +188,8 @@
       const width=state.width.toFixed(3),opacity=state.opacity.toFixed(3);
       if(channel.lastWidth!==width){path.setAttribute('stroke-width',width);channel.lastWidth=width;}
       if(channel.lastOpacity!==opacity){path.style.setProperty('--flow-strength',opacity);channel.lastOpacity=opacity;}
+      const dotOpacity=state.dotOpacity.toFixed(3);
+      if(channel.lastDotOpacity!==dotOpacity){particles.forEach(dot=>dot.style.opacity=dotOpacity);channel.lastDotOpacity=dotOpacity;}
       particles.forEach((dot,i)=>{
         const visible=i<state.particles;
         const visibility=visible?'visible':'hidden';
@@ -225,8 +237,10 @@
         const channel=channels.get(row.key);
         if(!channel)continue;
         channel.count.textContent=number(row.count);
-        retargetFlow(channel.state,row.count);
+        channel.rateLabel.textContent=row.left?number(row.rate)+' /мин':row.label+': '+number(row.rate)+' писем/мин';
+        retargetFlow(channel.state,row.count,row.rate);
       }
+      queueLabel.textContent=number(next.activity.queue.queued);
       sync();
     }
     function setStale(value){stale=value;sync();}
@@ -248,7 +262,14 @@
   function render(root,data){const f=data.flow;root.querySelectorAll('[data-chart]').forEach(host=>{switch(host.dataset.chart){
     case 'period':host.textContent='Период: '+new Date(data.start).toLocaleString('ru-RU')+' — '+new Date(data.end).toLocaleString('ru-RU');break;
     case 'kpis':kpis(host,[{label:'Получено писем',value:f.total,href:link(root,'/messages/')},{label:'Проанализировано',value:f.analyzed,href:link(root,'/messages/',{status:'ANALYZED'})},{label:'Инцидентов',value:data.total,href:link(root,'/incidents/',{status:''})},{label:'Доля писем с инцидентами',value:data.rate,suffix:'%',href:link(root,'/messages/',{incidents:'yes'})}]);break;
-    case 'live-kpis':kpis(host,[{label:'Писем сегодня',value:f.total,color:flowInk.INBOUND,icon:'mail'},{label:'Проверено',value:f.analyzed,color:flowInk.LOW,icon:'shield'},{label:'В обработке',value:f.pending,color:flowInk.MEDIUM,icon:'activity'},{label:'HIGH · обработанные письма',value:f.high,color:flowInk.HIGH,icon:'alert'}]);break;
+    case 'live-kpis':{const a=data.activity;kpis(host,[
+      {label:'Писем сегодня',value:f.total,color:flowInk.INBOUND,icon:'mail'},
+      {label:'Приём · писем/мин',value:a.received,color:flowInk.INBOUND,icon:'receive',detail:'SMTP: '+number(a.smtp_receipts)+' доставок/мин'},
+      {label:'Анализ · писем/мин',value:a.completed,color:flowInk.LOW,icon:'activity',detail:'Сохранённые оценки, включая неполные'},
+      {label:'В очереди',value:a.queue.queued,color:flowInk.MEDIUM,icon:'queue'},
+      {label:'Анализируются',value:a.queue.running,color:flowInk.INTERNAL,icon:'cpu'},
+      {label:'HIGH сегодня',value:f.high,color:flowInk.HIGH,icon:'alert'}
+    ]);break;}
     case 'investigation-kpis':kpis(host,[{label:'Инцидентов периода',value:data.total},{label:'Открытые сейчас',value:data.open},{label:'Закрытия по аудиту',value:data.closed_count},{label:'Ложные срабатывания',value:data.false_positive}]);break;
     case 'timeline':timeline(host,padded(data.timeline,data.start,data.end,data.bucket),[{key:'low',label:'LOW',color:colors.LOW},{key:'medium',label:'MEDIUM',color:colors.MEDIUM},{key:'high',label:'HIGH',color:colors.HIGH}],{stacked:true,hour:data.bucket==='hour'});break;
     case 'directions':donut(host,data.directions.map(r=>({label:directions[r.key],count:r.count,color:colors[r.key]})),'писем');break;
@@ -262,7 +283,7 @@
     case 'analysts':bars(host,data.analysts);break;
     case 'domains':bars(host,data.domains);break;
     case 'flow':flow(host,data);break;
-    case 'live-timeline':timeline(host,minuteSeries(data),[{key:'mail',label:'Почтовый трафик',color:'#60a5fa'},{key:'incidents',label:'Инциденты',color:colors.HIGH}],{area:true,minute:true});break;
+    case 'live-timeline':timeline(host,minuteSeries(data),[{key:'mail',label:'Поступило',color:flowInk.INBOUND},{key:'completed',label:'Обработано (оценки)',color:flowInk.LOW}],{area:true,minute:true});break;
     case 'events':{const previous=new Set(JSON.parse(host.dataset.events||'[]'));const keys=data.events.map(e=>e.id);host.replaceChildren(...data.events.map((e,i)=>{const d=el('div','analytics-event'+(previous.has(keys[i])?'':' new-event')),badge=el('b','',e.kind);badge.style.color=flowInk[e.kind]||flowInk.INBOUND;const text=el('div');text.append(el('strong','',e.label),el('small','',e.detail));d.append(el('small','',new Date(e.time).toLocaleTimeString('ru-RU')),badge,text);return d;}));host.dataset.events=JSON.stringify(keys);if(!data.events.length)host.append(el('p','muted','За последние 60 минут новых событий нет'));break;}
   }});const stamp=root.querySelector('[data-live-time]');if(stamp)stamp.textContent='Обновлено: '+new Date(data.updated).toLocaleTimeString('ru-RU');}
   let poll=null;

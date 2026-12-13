@@ -95,3 +95,10 @@ a.analytics-horizontal-row:focus-visible{outline:2px solid var(--accent);outline
 .analytics-horizontal-ticks .last{transform:translateX(-100%)}
 .analytics-live .toolbar-icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 @media(max-width:520px){.analytics-horizontal-row,.analytics-horizontal-axis{grid-template-columns:minmax(0,36%) minmax(0,1fr) minmax(3ch,6ch);gap:6px}.analytics-horizontal-ticks{font-size:.66rem}}
+
+/* Six operational KPIs, scoped to Live. */
+.analytics-live .analytics-kpis{grid-template-columns:repeat(6,minmax(0,1fr))}
+.analytics-live .analytics-kpi-detail{font-size:.75rem;line-height:1.35}
+@media(max-width:1350px){.analytics-live .analytics-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:650px){.analytics-live .analytics-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.analytics-stale .analytics-flow-particle{opacity:.25!important}
