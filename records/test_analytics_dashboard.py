@@ -181,7 +181,7 @@ class AnalyticsDashboardBrowserTests(StaticLiveServerTestCase):
         data["directions"][0]["count"] = 10
         with patch("records.analytics_dashboard.snapshot", side_effect=lambda now: data), sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("MICE_CHROMIUM_PATH"))
-            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page = browser.new_page(viewport={"width": 1440, "height": 1000}, reduced_motion="reduce")
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.add_init_script("""(() => {
@@ -208,8 +208,10 @@ class AnalyticsDashboardBrowserTests(StaticLiveServerTestCase):
               window.flowDots=[...flowSVG.querySelectorAll('[data-flow-particle]')];
               window.firstDot=flowDots[0];
             }""")
+            assert page.evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches")
             for key in ("INBOUND", "out-clean"):
                 dot = host.locator(f'[data-flow-channel="{key}"] circle').first
+                expect(dot).to_be_visible()
                 before = float(dot.get_attribute("cx"))
                 page.wait_for_timeout(200)
                 assert float(dot.get_attribute("cx")) > before, key
@@ -243,14 +245,19 @@ class AnalyticsDashboardBrowserTests(StaticLiveServerTestCase):
             assert page.evaluate("flowSVG===document.querySelector('[data-chart=flow] svg')")
             page.get_by_role("button", name="Выйти из полноэкранного режима", exact=True).click()
             page.wait_for_function("document.fullscreenElement === null")
-            page.emulate_media(reduced_motion="reduce")
-            page.wait_for_timeout(100)
-            calls = page.evaluate("flowFrames.calls")
-            page.wait_for_timeout(200)
-            assert page.evaluate("flowFrames.calls") == calls
-            page.emulate_media(reduced_motion="no-preference")
-            page.wait_for_timeout(100)
-            assert page.evaluate("flowFrames.calls") > calls
+            # Changing OS motion preferences must never interrupt the Live flow.
+            for preference in ("no-preference", "reduce"):
+                page.emulate_media(reduced_motion=preference)
+                assert page.evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches") == (preference == "reduce")
+                dot = host.locator('[data-flow-channel="INBOUND"] circle').first
+                expect(dot).to_be_visible()
+                calls = page.evaluate("flowFrames.calls")
+                before = dot.get_attribute("cx"), dot.get_attribute("cy")
+                page.wait_for_timeout(200)
+                assert page.evaluate("flowFrames.calls") > calls
+                assert (dot.get_attribute("cx"), dot.get_attribute("cy")) != before
+                assert page.evaluate("flowFrames.pending.size") == 1
+                assert page.evaluate("firstDot===document.querySelector('[data-flow-particle]')")
             # Exercise visibility handling without relying on headless tab activation.
             page.evaluate("Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'))")
             calls = page.evaluate("flowFrames.calls")
@@ -338,9 +345,15 @@ class AnalyticsDashboardBrowserTests(StaticLiveServerTestCase):
                     page.wait_for_timeout(200)
                     assert first.get_attribute("cx") != before
             page.emulate_media(reduced_motion="reduce")
-            expect(page.locator('[data-flow-particle]').first).not_to_be_visible()
-            page.emulate_media(reduced_motion="no-preference")
-            expect(page.locator('[data-flow-particle]').first).to_be_visible()
+            assert page.evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches")
+            particle = page.locator('[data-flow-particle]').first
+            for theme in ("light", "dark"):
+                page.evaluate("theme=>document.documentElement.dataset.theme=theme", theme)
+                expect(particle).to_be_visible()
+                before = particle.get_attribute("cx"), particle.get_attribute("cy")
+                page.wait_for_timeout(200)
+                assert (particle.get_attribute("cx"), particle.get_attribute("cy")) != before
+            # Keep reduced motion enabled during the network failure/recovery test.
             page.route("**/*live_data=1", lambda route: route.abort())
             expect(page.locator("[data-live-screen]")).to_have_class("analytics-live analytics-stale", timeout=7000)
             particle = page.locator('[data-flow-particle]').first
