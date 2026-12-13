@@ -35,8 +35,7 @@
 .analytics-bars{display:grid;gap:10px}
 .analytics-bar-row{display:block;color:var(--text);text-decoration:none}
 .analytics-bar-label{justify-content:space-between;overflow-wrap:anywhere}
-.analytics-bar-track{height:8px;border-radius:6px;background:var(--border);margin-top:5px;overflow:hidden}
-.analytics-bar-fill{display:block;height:100%;border-radius:6px;transition:width .45s ease}
+.analytics-chart svg.analytics-bar-track{height:8px;border-radius:6px;margin-top:5px;overflow:hidden}
 .analytics-donut{max-width:290px;margin:auto}
 .analytics-live{--card:#111c2c;--bg:#0b1422;--text:#e2e8f0;--muted:#a3b3c9;--border:#2a3c53;--accent:#93c5fd;color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:20px}
 .analytics-live:fullscreen{overflow:auto;border-radius:0;padding:24px}

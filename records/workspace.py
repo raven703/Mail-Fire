@@ -129,9 +129,11 @@ def incidents(request):
         rows = rows.filter(criteria)
     policy = request.GET.get("policy", "").strip()[:200]
     if policy:
+        comparison = "= %s" if request.GET.get("policy_exact") == "1" else "ILIKE %s"
+        value = policy if request.GET.get("policy_exact") == "1" else "%" + policy.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         matches = Incident.objects.extra(where=[
-            "EXISTS (SELECT 1 FROM jsonb_array_elements(incidents.policy_hits) AS hit WHERE hit->>'active' = 'true' AND hit->>'name' ILIKE %s)",
-        ], params=["%" + policy.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"])
+            "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE jsonb_typeof(incidents.policy_hits) WHEN 'array' THEN incidents.policy_hits ELSE '[]'::jsonb END) AS hit WHERE hit->>'active' = 'true' AND hit->>'name' " + comparison + ")",
+        ], params=[value])
         rows = rows.filter(pk__in=matches.values("pk"))
     if query:
         criteria = Q(pk=query) | Q(message_id=query) | Q(policy__name__unicode_icontains=query)
@@ -167,6 +169,8 @@ def incidents(request):
     elif assignee:
         rows = rows.filter(assignee_ref__username__unicode_icontains=assignee)
     sort = {"date": "created_at", "risk": "risk"}.get(request.GET.get("sort"), "created_at")
+    if request.GET.get("sort") == "subject" and request.user.has_perm("identity.view_originals"):
+        sort = "message__subject"
     if request.GET.get("sort") == "sender" and request.user.has_perm("identity.view_originals"):
         sort = "message__sender"
     from policy_engine.models import Evaluation
@@ -190,9 +194,7 @@ def incidents(request):
         "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"), "claim_notice": request.session.pop("incident_claim_notice", None),
         "claim_query": request.GET.urlencode(),
         "selected_status": status, "selected_assignee": assignee, "pagination_query": pagination_query(request.GET),
-        "categories": Category.objects.filter(active=True).exclude(mode="label").exclude(
-            pk__in=[key for key in ("RU_INN", "RU_PHONE") if key not in selected_categories]
-        ).order_by("name"), "selected_categories": selected_categories,
+        "categories": Category.objects.filter(Q(active=True) | Q(pk__in=selected_categories)).exclude(mode="label").order_by("name"), "selected_categories": selected_categories,
         "policy_options": Policy.objects.order_by("name").values_list("name", flat=True).distinct(),
         "sources": MailEvent.objects.values_list("source", flat=True).distinct().order_by("source"),
     })

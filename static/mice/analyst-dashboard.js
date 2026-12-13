@@ -15,13 +15,27 @@
         options.forEach(row=>{row.hidden=!normalize(row.textContent+' '+row.querySelector('input').value).includes(q);if(!row.hidden)count++;});
         root.querySelector('[data-category-empty]').hidden=count>0;
       });
+      search.addEventListener('change',e=>e.stopPropagation());
       search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();}if(e.key==='Escape'){root.querySelector('details').open=false;}});
       root.addEventListener('change',()=>{const n=options.filter(r=>r.querySelector('input').checked).length;summary.textContent=n?'Выбрано: '+n:'Все категории';});
       root.querySelector('[data-category-clear]').addEventListener('click',()=>{const checked=options.map(r=>r.querySelector('input')).filter(x=>x.checked);checked.forEach(x=>x.checked=false);if(checked.length)checked[0].dispatchEvent(new Event('change',{bubbles:true}));});
     });
   }
+  let pickerState=null;
+  document.addEventListener('htmx:beforeRequest',event=>{
+    if(event.detail.target?.id!=='mice-content')return;
+    const form=event.detail.elt.closest('form[data-live-filter]');
+    const picker=form?.querySelector('[data-analyst-categories]');
+    pickerState=picker?{open:picker.querySelector('details').open,search:picker.querySelector('[data-category-search]').value,scroll:picker.querySelector('.analyst-category-options').scrollTop}:null;
+  });
+  document.addEventListener('htmx:afterSettle',event=>{
+    initialize();
+    if(event.detail.target?.id!=='mice-content')return;
+    const picker=document.querySelector('[data-analyst-categories]');
+    if(picker&&pickerState){picker.querySelector('details').open=pickerState.open;const search=picker.querySelector('[data-category-search]');search.value=pickerState.search;search.dispatchEvent(new Event('input',{bubbles:true}));picker.querySelector('.analyst-category-options').scrollTop=pickerState.scroll;}
+    pickerState=null;
+  });
   document.addEventListener('DOMContentLoaded',initialize);
-  document.addEventListener('htmx:afterSettle',initialize);
 })();
 
 /* Native SVG analytics and read-only live polling. No third-party libraries. */
@@ -39,7 +53,7 @@
   function link(root,path,params={}){const p=new URLSearchParams(root.dataset.dateQuery);Object.entries(params).forEach(([k,v])=>p.set(k,v));return path+'?'+p;}
   function legend(host,rows){const d=el('div','analytics-legend');rows.forEach(r=>{const x=el('span'),dot=el('i','analytics-dot');dot.style.background=r.color;x.append(dot,document.createTextNode(r.label));d.append(x);});host.append(d);}
   function kpis(host,rows){host.replaceChildren(...rows.map(r=>{const e=el(r.href?'a':'div','analytics-kpi');if(r.href)e.href=r.href;if(r.icon){const s=svgEl('svg',{viewBox:'0 0 24 24','aria-hidden':'true'});append(s,'path',{d:paths[r.icon]});s.style.color=r.color;e.append(s);}const v=el('strong','',number(r.value)+(r.suffix||''));if(r.color)v.style.color=r.color;e.append(v,el('small','',r.label));return e;}));}
-  function bars(host,rows){const max=Math.max(1,...rows.map(r=>r.count));const b=el('div','analytics-bars');rows.slice(0,30).forEach(r=>{const a=el(r.href?'a':'div','analytics-bar-row');if(r.href)a.href=r.href;const l=el('div','analytics-bar-label');l.append(el('span','',r.name),el('b','',number(r.count)));const track=el('div','analytics-bar-track'),fill=el('span','analytics-bar-fill');fill.style.width=r.count/max*100+'%';fill.style.background=r.color||'#60a5fa';track.append(fill);a.append(l,track);b.append(a);});if(!rows.length)b.append(el('p','muted','Нет данных за период'));host.replaceChildren(b);}
+  function bars(host,rows){const max=Math.max(1,...rows.map(r=>r.count));const b=el('div','analytics-bars');rows.slice(0,30).forEach(r=>{const a=el(r.href?'a':'div','analytics-bar-row');if(r.href)a.href=r.href;const l=el('div','analytics-bar-label');l.append(el('span','',r.name),el('b','',number(r.count)));const track=svgEl('svg',{viewBox:'0 0 100 8',preserveAspectRatio:'none',role:'img','aria-label':r.name+': '+number(r.count),class:'analytics-bar-track'});append(track,'rect',{width:100,height:8,rx:4,fill:'var(--border)'});append(track,'rect',{width:r.count/max*100,height:8,rx:4,fill:r.color||'#60a5fa'});a.append(l,track);b.append(a);});if(!rows.length)b.append(el('p','muted','Нет данных за период'));host.replaceChildren(b);}
   function donut(host,rows,title){const total=rows.reduce((s,r)=>s+r.count,0),s=chart(host,260,180,title);s.classList.add('analytics-donut');const cx=130,cy=86,r=58,c=2*Math.PI*r;append(s,'circle',{cx,cy,r,fill:'none',stroke:'var(--border)','stroke-width':22});let offset=0;rows.forEach(row=>{if(!row.count)return;const length=c*row.count/total;const g=append(s,'circle',{cx,cy,r,fill:'none',stroke:row.color,'stroke-width':22,'stroke-dasharray':length+' '+(c-length),'stroke-dashoffset':-offset,transform:'rotate(-90 130 86)'});append(g,'title',{},row.label+': '+number(row.count));offset+=length;});label(s,130,86,number(total),{'text-anchor':'middle',style:'font-size:27px;font-weight:700'});label(s,130,105,title,{'text-anchor':'middle',opacity:.65});const l=el('div','analytics-bars');rows.forEach(row=>{const a=el(row.href?'a':'div','analytics-bar-label');if(row.href)a.href=row.href;const left=el('span'),d=el('i','analytics-dot');d.style.background=row.color;left.append(d,document.createTextNode(' '+row.label));a.append(left,el('b','',number(row.count)+(total?' · '+Math.round(row.count/total*100)+'%':'')));l.append(a);});host.append(l);}
   function timeline(host,rows,keys,opts={}){const s=chart(host,800,230,opts.title||'Динамика');const w=800,h=230,l=48,r=12,t=12,b=34,pw=w-l-r,ph=h-t-b;const largest=Math.max(0,...rows.map(row=>opts.stacked?keys.reduce((sum,k)=>sum+(row[k.key]||0),0):Math.max(...keys.map(k=>row[k.key]||0))));const max=Math.max(4,Math.ceil(largest/4)*4);const y=v=>t+ph*(1-v/max);for(let i=0;i<=4;i++){const v=max*i/4,yy=y(v);append(s,'line',{x1:l,x2:w-r,y1:yy,y2:yy,stroke:'currentColor',opacity:.12,'stroke-dasharray':'3 4'});label(s,l-7,yy+4,number(v),{'text-anchor':'end',opacity:.65});}if(!largest)label(s,400,110,'Нет событий за период',{'text-anchor':'middle',opacity:.7});const step=pw/Math.max(1,rows.length),x=i=>l+step*(i+.5);if(opts.stacked){rows.forEach((row,i)=>{let sum=0;keys.forEach(k=>{const v=row[k.key]||0;if(v){const bar=append(s,'rect',{x:x(i)-step*.32,y:y(sum+v),width:Math.max(.5,step*.64),height:ph*v/max,fill:k.color,rx:1});append(bar,'title',{},row.t+' '+k.label+': '+v);}sum+=v;});});}else{keys.forEach((k,i)=>{const pts=rows.map((row,j)=>x(j)+','+y(row[k.key]||0));if(!pts.length)return;if(i===0&&opts.area){append(s,'path',{d:'M'+pts.join(' L')+' L'+x(rows.length-1)+','+y(0)+' L'+x(0)+','+y(0)+' Z',fill:k.color,opacity:.13});}append(s,'polyline',{points:pts.join(' '),fill:'none',stroke:k.color,'stroke-width':2.5,'stroke-linejoin':'round'});if(pts.length===1)append(s,'circle',{cx:x(0),cy:y(rows[0][k.key]||0),r:3,fill:k.color});});}
   const indexes=[...new Set([0,Math.floor((rows.length-1)/4),Math.floor((rows.length-1)/2),Math.floor((rows.length-1)*.75),rows.length-1])].filter(i=>i>=0&&i<rows.length);indexes.forEach(i=>{const d=new Date(rows[i].t),o=opts.minute?{hour:'2-digit',minute:'2-digit'}:opts.hour?{day:'2-digit',month:'2-digit',hour:'2-digit'}:{day:'2-digit',month:'2-digit',timeZone:'UTC'};label(s,x(i),h-10,d.toLocaleString('ru-RU',o),{'text-anchor':i===0?'start':i===rows.length-1?'end':'middle',opacity:.7});});legend(host,keys.map(k=>({label:k.label,color:k.color})));}
@@ -57,7 +71,7 @@
     case 'timeline':timeline(host,padded(data.timeline,data.start,data.end,data.bucket),[{key:'low',label:'LOW',color:colors.LOW},{key:'medium',label:'MEDIUM',color:colors.MEDIUM},{key:'high',label:'HIGH',color:colors.HIGH}],{stacked:true,hour:data.bucket==='hour'});break;
     case 'directions':donut(host,data.directions.map(r=>({label:directions[r.key],count:r.count,color:colors[r.key]})),'писем');break;
     case 'bands':donut(host,['high','medium','low'].map(k=>({label:k.toUpperCase(),count:data.bands[k],color:colors[k.toUpperCase()],href:link(root,'/incidents/',{status:'',severity:k})})),'инцидентов');break;
-    case 'policies':bars(host,data.policies.map(r=>({...r,href:link(root,'/incidents/',{status:'',policy:r.name})})));break;
+    case 'policies':bars(host,data.policies.map(r=>({...r,href:link(root,'/incidents/',{status:'',policy:r.name,policy_exact:'1'})})));break;
     case 'incident-directions':bars(host,data.incident_directions.map(r=>({name:directions[r.key],count:r.count,color:colors[r.key]})));break;
     case 'heat':heat(host,data.heat);break;
     case 'categories':categories(root,host,data.categories);break;
@@ -67,9 +81,47 @@
     case 'domains':bars(host,data.domains);break;
     case 'flow':if(host.dataset.values!==JSON.stringify([f,data.directions])){flow(host,data);host.dataset.values=JSON.stringify([f,data.directions]);}break;
     case 'live-timeline':timeline(host,minuteSeries(data),[{key:'mail',label:'Почтовый трафик',color:'#60a5fa'},{key:'incidents',label:'Инциденты',color:colors.HIGH}],{area:true,minute:true});break;
-    case 'events':{const previous=new Set(JSON.parse(host.dataset.events||'[]'));const keys=data.events.map(e=>JSON.stringify(e));host.replaceChildren(...data.events.map((e,i)=>{const d=el('div','analytics-event'+(previous.has(keys[i])?'':' new-event')),badge=el('b','',e.kind);badge.style.color=colors[e.kind]||'#93c5fd';const text=el('div');text.append(el('strong','',e.label),el('small','',e.detail));d.append(el('small','',new Date(e.time).toLocaleTimeString('ru-RU')),badge,text);return d;}));host.dataset.events=JSON.stringify(keys);if(!data.events.length)host.append(el('p','muted','За последние 60 минут новых событий нет'));break;}
+    case 'events':{const previous=new Set(JSON.parse(host.dataset.events||'[]'));const keys=data.events.map(e=>e.id);host.replaceChildren(...data.events.map((e,i)=>{const d=el('div','analytics-event'+(previous.has(keys[i])?'':' new-event')),badge=el('b','',e.kind);badge.style.color=colors[e.kind]||'#93c5fd';const text=el('div');text.append(el('strong','',e.label),el('small','',e.detail));d.append(el('small','',new Date(e.time).toLocaleTimeString('ru-RU')),badge,text);return d;}));host.dataset.events=JSON.stringify(keys);if(!data.events.length)host.append(el('p','muted','За последние 60 минут новых событий нет'));break;}
   }});const stamp=root.querySelector('[data-live-time]');if(stamp)stamp.textContent='Обновлено: '+new Date(data.updated).toLocaleTimeString('ru-RU');}
   let poll=null;
-  function initialize(){const root=document.querySelector('[data-analytics-root]');if(poll&&(!root||poll.root!==root)){clearInterval(poll.timer);poll.controller?.abort();poll=null;}if(!root||root.dataset.analyticsReady)return;root.dataset.analyticsReady='1';const data=JSON.parse(root.querySelector('#mice-analytics-data').textContent);render(root,data);root.querySelector('[data-print-report]')?.addEventListener('click',()=>window.print());if(root.dataset.tab!=='live')return;const screen=root.querySelector('[data-live-screen]'),status=root.querySelector('[data-live-status]');root.querySelector('[data-live-fullscreen]').addEventListener('click',()=>{if(document.fullscreenElement)document.exitFullscreen();else if(screen.requestFullscreen)screen.requestFullscreen().catch(()=>{status.textContent='Полноэкранный режим недоступен';});});const state={root,timer:null,controller:null};poll=state;async function refresh(){if(!root.isConnected||document.hidden||state.controller)return;state.controller=new AbortController();const timeout=setTimeout(()=>state.controller?.abort(),12000);try{const res=await fetch(root.dataset.url+'?live_data=1',{credentials:'same-origin',cache:'no-store',signal:state.controller.signal});if(!res.ok||!res.headers.get('content-type')?.includes('application/json'))throw Error('snapshot');const next=await res.json();if(root.isConnected){render(root,next);status.textContent='● LIVE';status.classList.remove('stale');}}catch(e){if(root.isConnected){status.textContent='● Нет обновления';status.classList.add('stale');}}finally{clearTimeout(timeout);state.controller=null;}}state.timer=setInterval(refresh,5000);}
+  function initialize(){
+    const root=document.querySelector('[data-analytics-root]');
+    if(poll&&(!root||poll.root!==root)){clearInterval(poll.timer);poll.controller?.abort();poll=null;}
+    if(!root||root.dataset.analyticsReady)return;
+    root.dataset.analyticsReady='1';
+    const data=JSON.parse(root.querySelector('#mice-analytics-data').textContent);
+    render(root,data);
+    root.querySelector('[data-print-report]')?.addEventListener('click',()=>window.print());
+    if(root.dataset.tab!=='live')return;
+    const screen=root.querySelector('[data-live-screen]'),status=root.querySelector('[data-live-status]');
+    const fullscreen=root.querySelector('[data-live-fullscreen]');
+    fullscreen.addEventListener('click',async()=>{
+      try{
+        if(document.fullscreenElement)await document.exitFullscreen();
+        else if(screen.requestFullscreen)await screen.requestFullscreen();
+        else throw Error('fullscreen');
+      }catch(e){status.textContent='Полноэкранный режим недоступен';}
+    });
+    screen.addEventListener('fullscreenchange',()=>{
+      const active=document.fullscreenElement===screen;
+      fullscreen.setAttribute('aria-label',active?'Выйти из полноэкранного режима':'Полноэкранный режим');
+      fullscreen.title=fullscreen.getAttribute('aria-label');
+      fullscreen.setAttribute('aria-pressed',String(active));
+    });
+    const state={root,timer:null,controller:null};poll=state;
+    async function refresh(){
+      if(!root.isConnected||document.hidden||state.controller)return;
+      state.controller=new AbortController();
+      const timeout=setTimeout(()=>state.controller?.abort(),12000);
+      try{
+        const res=await fetch(root.dataset.url+'?live_data=1',{credentials:'same-origin',cache:'no-store',signal:state.controller.signal});
+        if(!res.ok||!res.headers.get('content-type')?.includes('application/json'))throw Error('snapshot');
+        const next=await res.json();
+        if(root.isConnected){render(root,next);status.textContent='● LIVE';status.classList.remove('stale');}
+      }catch(e){if(root.isConnected){status.textContent='● Нет обновления';status.classList.add('stale');}}
+      finally{clearTimeout(timeout);state.controller=null;}
+    }
+    state.timer=setInterval(refresh,5000);
+  }
   document.addEventListener('DOMContentLoaded',initialize);document.addEventListener('htmx:afterSettle',initialize);
 })();

@@ -6,10 +6,10 @@
     <a href="?{{ date_query }}&amp;tab=investigations"{% if dashboard_tab == 'investigations' %} aria-current="page"{% endif %}>Расследования</a>
     <a href="?{{ date_query }}&amp;tab=reports"{% if dashboard_tab == 'reports' %} aria-current="page"{% endif %}>Отчёты</a>
   </nav>
-  {{ dashboard_data|json_script:"mice-analytics-data" }}
+  <div id="mice-analytics-data" hidden>{{ dashboard_json }}</div>
   {% if dashboard_tab == 'live' %}
   <section class="analytics-live" data-live-screen>
-    <header class="analytics-live-head"><div><h2>MICE — мониторинг безопасности</h2><p>Оперативное наблюдение за почтовым трафиком · сегодня</p></div><div class="analytics-live-actions"><span class="analytics-live-status" data-live-status role="status">● LIVE</span><button type="button" data-live-fullscreen title="Полноэкранный режим" aria-label="Полноэкранный режим"><svg class="toolbar-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button></div></header>
+    <header class="analytics-live-head"><div><h2>MICE — мониторинг безопасности</h2><p>Оперативное наблюдение за почтовым трафиком · сегодня (UTC)</p></div><div class="analytics-live-actions"><span class="analytics-live-status" data-live-status role="status">● LIVE</span><button type="button" data-live-fullscreen title="Полноэкранный режим" aria-label="Полноэкранный режим"><svg class="toolbar-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button></div></header>
     <div data-chart="live-kpis" class="analytics-kpis"></div>
     <div class="analytics-chart"><h3>Прохождение почтового трафика</h3><div data-chart="flow"></div><p class="analytics-note">Уникальные письма за сегодня. Направление — первая доставка; исходы — текущий статус и сохранённый риск.</p></div>
     <div class="analytics-chart"><header><h3>Интенсивность почтового трафика</h3><span>Последние 60 минут</span></header><div data-chart="live-timeline"></div></div>

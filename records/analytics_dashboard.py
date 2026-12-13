@@ -1,7 +1,9 @@
 """Read-only analytics and live monitoring. Never enqueue analysis or change data."""
 import csv
+import json
 from datetime import timedelta, timezone as utc_zone
 from django.db import connection
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import Count, OuterRef, Q, Subquery
 from django.db.models.functions import TruncDay, TruncHour, TruncMinute, TruncWeek, TruncMonth, ExtractIsoWeekDay, ExtractHour
 from django.http import HttpResponse, JsonResponse
@@ -15,6 +17,13 @@ from records.workspace import HIGH_RISK, MEDIUM_RISK, OPEN_STATUSES, STATUS_LABE
 DIRECTIONS = ("INBOUND", "OUTBOUND", "INTERNAL", "UNKNOWN")
 TABS = ("summary", "live", "violations", "investigations", "reports")
 UTC = utc_zone.utc
+
+
+def utc_stamp(value):
+    """Legacy timestamps store UTC without tzinfo; JSON must be unambiguous."""
+    if timezone.is_naive(value):
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(UTC).isoformat()
 
 def cohort(start, end):
     return Message.objects.filter(created_at__gte=start, created_at__lt=end).annotate(
@@ -52,7 +61,7 @@ def time_series(rows, bucket, incident=False):
                              low=Count("pk", filter=Q(risk__lt=MEDIUM_RISK)))
     else:
         base = base.annotate(count=Count("pk"))
-    return [{**row, "t": row["t"].isoformat()} for row in base.order_by("t")]
+    return [{**row, "t": utc_stamp(row["t"])} for row in base.order_by("t")]
 
 def saved_breakdown(start, end):
     # Current saved policy matches, distinct incident IDs. Historical hits excluded.
@@ -85,7 +94,8 @@ def saved_breakdown(start, end):
     return policies, [{"id": k, "name": names.get(k, k), "messages": m, "count": c} for k, m, c in raw]
 
 def snapshot(now):
-    today = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
+    # The application's frozen legacy schema stores naive UTC timestamps.
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     recent = now - timedelta(minutes=60)
     messages = cohort(today, now)
     flow = flow_counts(messages)
@@ -93,19 +103,20 @@ def snapshot(now):
     incidents = Incident.objects.filter(created_at__gte=recent, created_at__lt=now)
     incident_series = time_series(incidents, TruncMinute)
     events = []
-    for row in Message.objects.filter(created_at__gte=recent, created_at__lt=now).order_by("-created_at", "-pk").values("created_at", "status")[:10]:
-        events.append({"time": row["created_at"].isoformat(), "kind": "MAIL", "label": "Письмо принято",
+    for row in Message.objects.filter(created_at__gte=recent, created_at__lt=now).order_by("-created_at", "-pk").values("pk", "created_at", "status")[:10]:
+        events.append({"id": "mail:" + row["pk"], "time": utc_stamp(row["created_at"]), "kind": "MAIL", "label": "Письмо принято",
                        "detail": "Текущий статус: " + {"ANALYZED": "обработано", "PENDING": "в обработке", "PARTIAL": "неполный анализ", "FAILED": "ошибка"}.get(row["status"], "неизвестно")})
-    for row in incidents.order_by("-created_at", "-pk").values("created_at", "risk")[:10]:
+    for row in incidents.order_by("-created_at", "-pk").values("pk", "created_at", "risk")[:10]:
         band = "HIGH" if row["risk"] >= HIGH_RISK else "MEDIUM" if row["risk"] >= MEDIUM_RISK else "LOW"
-        events.append({"time": row["created_at"].isoformat(), "kind": band, "label": "Инцидент создан",
+        events.append({"id": "incident:" + row["pk"], "time": utc_stamp(row["created_at"]), "kind": band, "label": "Инцидент создан",
                        "detail": "Текущий сохранённый риск " + str(row["risk"]) + "/100"})
     from pipeline.models import WorkItem
     for row in WorkItem.objects.filter(status="RUNNING", started_at__gte=recent,
-                                      queue__in=("ocr", "analysis", "extraction", "ingestion")).order_by("-started_at", "-pk").values("started_at", "queue")[:8]:
-        events.append({"time": row["started_at"].isoformat(), "kind": "PROCESS",
+                                      started_at__lt=now,
+                                      queue__in=("ocr", "analysis", "extraction", "ingestion")).order_by("-started_at", "-pk").values("pk", "started_at", "queue")[:8]:
+        events.append({"id": "job:" + str(row["pk"]) + ":" + utc_stamp(row["started_at"]), "time": utc_stamp(row["started_at"]), "kind": "PROCESS",
                        "label": "Задание выполняется", "detail": row["queue"].upper()})
-    return {"updated": now.isoformat(), "start": today.isoformat(), "flow": flow,
+    return {"updated": utc_stamp(now), "start": utc_stamp(today), "flow": flow,
             "directions": direction_rows(messages), "traffic": series, "incidents": incident_series,
             "events": sorted(events, key=lambda e: e["time"], reverse=True)[:12]}
 
@@ -137,7 +148,7 @@ def statistics(start, end, originals=False):
                 WHERE i.created_at >= %s AND i.created_at < %s AND m.sender LIKE '%%@%%'
                 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 15""", [start, end])
             domains = [{"name": n, "count": c} for n, c in cursor.fetchall() if n]
-    return {"start": start.isoformat(), "end": end.isoformat(), "bucket": bucket_name, "flow": flow,
+    return {"start": utc_stamp(start), "end": utc_stamp(end), "bucket": bucket_name, "flow": flow,
             "directions": directions, "incident_directions": directions_risk, "bands": band_counts(incidents),
             "total": incidents.count(), "rate": round(100 * flow["with_incident"] / flow["total"], 2) if flow["total"] else 0,
             "timeline": time_series(incidents, bucket, True), "created": time_series(incidents, bucket),
@@ -200,6 +211,7 @@ def dashboard(request):
         return export_summary(data)
     response = render(request, "records/overview.html", {
         "analytics": True, "dashboard_tab": tab, "dashboard_data": data,
+        "dashboard_json": json.dumps(data, cls=DjangoJSONEncoder),
         "analytics_total": data.get("total", 0), "date_query": dates.urlencode(),
         "dashboard_url": reverse("analytics-page"),
     })
