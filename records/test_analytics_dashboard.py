@@ -2,6 +2,7 @@ from datetime import timedelta
 import os
 from pathlib import Path
 from unittest import skipUnless
+from unittest.mock import patch
 
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.db import connection
@@ -171,6 +172,77 @@ class AnalyticsDashboardTests(TestCase):
 
 @skipUnless(os.environ.get("MICE_DASHBOARD_BROWSER_TEST") == "1", "targeted browser opt-in")
 class AnalyticsDashboardBrowserTests(StaticLiveServerTestCase):
+    def test_visual_polish_contract(self):
+        from playwright.sync_api import sync_playwright, expect
+
+        User.objects.create_superuser("pr111-browser", "pr111-browser-password", originals=True)
+        data = snapshot(timezone.now())
+        with patch("records.analytics_dashboard.snapshot", side_effect=lambda now: data), sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("MICE_CHROMIUM_PATH"))
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(self.live_server_url)
+            page.locator('[name="username"]').fill("pr111-browser")
+            page.locator('[name="password"]').fill("pr111-browser-password")
+            page.get_by_role("button", name="Войти", exact=True).click()
+            page.wait_for_url("**/overview/")
+            for count in (0, 1, 10, 100, 500, 10000, 100000):
+                # Deliberate rendering fixtures only; never simulate production events.
+                data["flow"].update(total=count, analyzed=count, no_incident=count)
+                data["directions"][0]["count"] = count
+                page.goto(self.live_server_url + "/analytics/?tab=live")
+                host = page.locator('[data-chart="flow"]')
+                expect(host.locator("svg")).to_be_visible()
+                expect(page.locator('[data-analytics-root]')).to_have_attribute("data-analytics-ready", "1")
+                channels = host.locator('svg > path:not(.analytics-flow-pulse)')
+                assert channels.count() == 9
+                widths = channels.evaluate_all("nodes=>nodes.map(n=>Number(n.getAttribute('stroke-width')))")
+                assert max(widths) <= 36
+                pulses = host.locator(".analytics-flow-pulse")
+                assert pulses.count() == (2 if count else 0)
+                for pulse in pulses.all():
+                    duration = float(pulse.evaluate("el=>getComputedStyle(el).animationDuration").removesuffix("s"))
+                    assert 2.5 <= duration <= 6
+                    dash = pulse.get_attribute("stroke-dasharray").split()
+                    particles = round(100 / (float(dash[0]) + float(dash[1])))
+                    assert 2 <= particles <= 8
+                    assert pulse.get_attribute("pathLength") == "100"
+                    frames = pulse.evaluate("el=>el.getAnimations()[0].effect.getKeyframes().map(f=>f.strokeDashoffset)")
+                    assert frames == ["0px", "-100px"], frames
+                    assert pulse.evaluate("el=>el.getAnimations()[0].effect.getTiming().easing") == "linear"
+                assert channels.first.get_attribute("d").startswith("M230 ")
+                assert channels.nth(4).get_attribute("d").startswith("M493 182")
+                assert "DLP-анализ" not in host.inner_text()
+                assert host.locator("svg text").filter(has_text="MICE").count() == 0
+                for theme in ("light", "dark", "light"):
+                    page.evaluate("theme=>document.documentElement.dataset.theme=theme", theme)
+                    expect(host.locator(".analytics-brand-" + theme)).to_be_visible()
+                    other = "dark" if theme == "light" else "light"
+                    expect(host.locator(".analytics-brand-" + other)).not_to_be_visible()
+                    href = host.locator(".analytics-brand-" + theme).get_attribute("href")
+                    response = page.request.get(self.live_server_url + href)
+                    assert response.status == 200 and response.headers["content-type"].startswith("image/")
+                if count:
+                    first = pulses.first
+                    before = first.evaluate("el=>getComputedStyle(el).strokeDashoffset")
+                    page.wait_for_timeout(120)
+                    assert first.evaluate("el=>getComputedStyle(el).strokeDashoffset") != before
+            page.emulate_media(reduced_motion="reduce")
+            expect(page.locator(".analytics-flow-pulse").first).not_to_be_visible()
+            page.emulate_media(reduced_motion="no-preference")
+            expect(page.locator(".analytics-flow-pulse").first).to_be_visible()
+            page.route("**/*live_data=1", lambda route: route.abort())
+            expect(page.locator("[data-live-screen]")).to_have_class("analytics-live analytics-stale", timeout=7000)
+            assert page.locator(".analytics-flow-pulse").first.evaluate("el=>getComputedStyle(el).animationPlayState") == "paused"
+            page.unroute("**/*live_data=1")
+            expect(page.locator("[data-live-screen]")).to_have_class("analytics-live", timeout=7000)
+            assert page.locator(".analytics-flow-pulse").first.evaluate("el=>getComputedStyle(el).animationPlayState") == "running"
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert not errors, errors
+            browser.close()
+
     def test_analyst_dashboard_acceptance(self):
         from playwright.sync_api import sync_playwright, expect
 
@@ -207,6 +279,20 @@ class AnalyticsDashboardBrowserTests(StaticLiveServerTestCase):
                     expect(page.locator(f'[data-analytics-root][data-tab="{tab}"]')).to_be_visible()
                     expect(page.locator(f'[data-analytics-root][data-tab="{tab}"]')).to_have_attribute("data-analytics-ready", "1")
                     expect(page.locator(".analytics-chart svg").first).to_be_visible()
+                    page.wait_for_timeout(250)
+                    for plot in page.locator(".analytics-horizontal-plot").all():
+                        geometry = plot.evaluate("el=>({height:el.getBoundingClientRect().height,css:getComputedStyle(el).height,parent:el.parentElement.outerHTML})")
+                        assert geometry["height"] == 30, geometry
+                        assert plot.locator("line").count() >= 2
+                        for bar in plot.locator("rect").all():
+                            assert bar.get_attribute("rx") == "0"
+                            assert bar.get_attribute("height") == "24"
+                    for chart in page.locator(".analytics-horizontal-bars").all():
+                        assert chart.locator(".analytics-horizontal-ticks span").count() >= 2
+                        assert chart.locator(".analytics-horizontal-value").count() > 0
+                    for policy in page.locator('[data-chart="policies"] a.analytics-horizontal-row').all():
+                        assert "policy_exact=1" in policy.get_attribute("href")
+                        assert "status=" in policy.get_attribute("href")
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (tab, theme)
                     page.screenshot(path=str(output / f"{tab}-{theme}.png"), full_page=True)
                 live = page.locator("[data-live-screen]")
