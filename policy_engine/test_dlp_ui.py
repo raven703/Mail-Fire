@@ -94,3 +94,56 @@ class AnalystPolicyGroupingTests(SimpleTestCase):
                          [["first", "second"], ["shared"], ["other"]])
         self.assertEqual(groups[1]["policies"], [a, b])
         self.assertEqual(groups[2]["policies"], [])
+
+    def test_all_evidence_is_rendered_once_with_shared_policy_headings(self):
+        from copy import deepcopy
+        findings = [
+            {"category": "first", "rule_id": "r1", "source": "custom-regex", "risk": 60,
+             "excerpt": "evidence-alpha", "document_id": "message", "start": 0, "end": 14},
+            {"category": "first", "rule_id": "r1", "source": "custom-regex", "risk": 60,
+             "excerpt": "evidence-beta", "document_id": "attachment", "start": 20, "end": 33},
+            {"category": "first", "rule_id": "r2", "source": "custom-ml", "risk": 70,
+             "excerpt": "evidence-gamma", "confidence": .8, "threshold": .7},
+            {"category": "second", "rule_id": "r3", "source": "custom-keywords", "risk": 40,
+             "excerpt": "evidence-delta"},
+            {"category": "unconfirmed", "source": "builtin", "risk": 20,
+             "excerpt": "evidence-epsilon"},
+        ]
+        original = deepcopy(findings)
+        policy = {"policy_id": "p1", "name": "Saved policy"}
+        context = {"findings": findings, "dlp": True, "compact_detectors": True,
+                   "show_message_policy": True,
+                   "category_policies": {"first": [policy], "second": [policy]},
+                   "detector_analysis": {"findings": findings}}
+        for technical in (False, True):
+            with self.subTest(technical=technical):
+                html = render_to_string("records/_evidence.html", {**context, "technical_evidence": technical})
+                self.assertEqual(html.count('class="evidence-match"'), len(findings))
+                for finding in findings:
+                    self.assertEqual(html.count(finding["excerpt"]), 1)
+                if not technical:
+                    self.assertEqual(html.count("Saved policy"), 1)
+                    self.assertIn("Связь с действующей политикой не подтверждена", html)
+                    self.assertLess(html.index("Saved policy"), html.index("Категория"))
+                    self.assertLess(html.index("Правила"), html.index("Доказательства"))
+        self.assertEqual(findings, original)
+
+    def test_historical_and_active_incident_evidence_preserved(self):
+        finding = {"category": "old", "rule_id": "deleted", "source": "custom-regex",
+                   "historical_rule": {"title": "Saved deleted rule"},
+                   "historical_category": "Saved category", "risk": 55, "excerpt": "retained-evidence"}
+        for active in (True, False):
+            hit = {"policy_id": "old-policy", "name": "Saved policy", "risk": 55,
+                   "active": active, "findings": [finding]}
+            for compact in (True, False):
+                with self.subTest(active=active, compact=compact):
+                    html = render_to_string("records/_incident_policy_evidence.html", {
+                        "hit": hit, "compact_detectors": compact,
+                        "perms": {"identity": {"view_originals": True}}})
+                    self.assertEqual(html.count("retained-evidence"), 1)
+                    self.assertIn("Saved deleted rule", html)
+                    self.assertIn("Saved category", html)
+                    self.assertIn("55", html)
+            html = render_to_string("records/_incident_policy_evidence.html", {
+                "hit": hit, "compact_detectors": True, "perms": {"identity": {"view_originals": False}}})
+            self.assertNotIn("retained-evidence", html)

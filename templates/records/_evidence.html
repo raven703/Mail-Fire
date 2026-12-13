@@ -4,7 +4,7 @@
 <div class="evidence-list analyst-policy-list">
 {% for group in policy_groups %}
 <section class="analyst-policy-section analyst-policy-card">
-  {% include 'records/_analyst_policy_heading.html' with policies=group.policies only %}
+  {% include 'records/_analyst_policy_heading.html' with policies=group.policies hit=None %}
   {% for category in group.categories %}<section class="analyst-finding-section">{% include 'records/_evidence_category_body.html' %}</section>{% endfor %}
 </section>
 {% empty %}<p class="empty">Обнаруженные признаки отсутствуют или анализ ещё не завершён.</p>{% endfor %}

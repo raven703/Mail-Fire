@@ -1,7 +1,7 @@
 {% load dlp_ui %}
 {% if compact_detectors and not technical_evidence %}
 <section class="analyst-policy-section analyst-policy-card">
-  {% include 'records/_analyst_policy_heading.html' with hit=hit only %}
+  {% include 'records/_analyst_policy_heading.html' with hit=hit policies=None %}
   {% if perms.identity.view_originals %}
     {% if hit.reason %}<p>{{ hit.reason }}</p>{% endif %}
     {% if hit.findings %}{% include "records/_evidence.html" with findings=hit.findings risk_findings=hit.risk_findings dlp=True incident_evidence=True previous_evidence=False compact_detectors=True detector_analysis=incident_analysis %}{% else %}<p class="muted">Доказательства не сохранены.</p>{% endif %}

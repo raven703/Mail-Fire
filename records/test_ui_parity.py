@@ -12,6 +12,67 @@ from records.ui_filters import filter_dates, pagination_query
 
 
 class NativeUIParityTests(SimpleTestCase):
+    def test_record_headers_preserve_tabs_dialogs_and_navigation(self):
+        class Structure(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.stack = []
+                self.ids = []
+                self.tabs = []
+                self.dialog_in_header = False
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if attrs.get("id"):
+                    self.ids.append(attrs["id"])
+                if attrs.get("role") == "tab":
+                    self.tabs.append(attrs)
+                if tag == "dialog" and any("record-sticky-header" in classes for _, classes in self.stack):
+                    self.dialog_in_header = True
+                if tag not in {"input", "link", "meta", "br", "hr", "img", "path", "circle"}:
+                    self.stack.append((tag, attrs.get("class", "")))
+
+            def handle_endtag(self, tag):
+                for index in range(len(self.stack) - 1, -1, -1):
+                    if self.stack[index][0] == tag:
+                        self.stack = self.stack[:index]
+                        break
+
+        message = SimpleNamespace(pk="m", subject="Long subject " * 20, recipients=[], headers={},
+                                  content=SimpleNamespace(text="", analysis={}), content_id=None)
+        incident = SimpleNamespace(pk="i", message_id="m", message=message, risk=0, policy_hits=[], status="NEW")
+        context = {"message": message, "incident": incident, "initial_tab": "message-conversation",
+                   "conversation_count": 1, "overview": {}, "processing": {},
+                   "perms": {"identity": {"view_originals": True, "administer": True, "investigate": True}}}
+        for name in ("message", "incident"):
+            with self.subTest(page=name):
+                html = render_to_string(f"records/{name}.html", context)
+                parser = Structure()
+                parser.feed(html)
+                self.assertEqual(len(parser.ids), len(set(parser.ids)))
+                self.assertFalse(parser.dialog_in_header)
+                self.assertIn("record-sticky-header", html)
+                self.assertIn("data-workspace-back", html)
+                for tab in parser.tabs:
+                    self.assertIn(tab["aria-controls"], parser.ids)
+                    self.assertEqual(tab["aria-controls"], tab["data-tab"])
+                if name == "message":
+                    self.assertIn('data-initial-tab="message-conversation"', html)
+                    self.assertIn('id="message-conversation"', html)
+
+    def test_sticky_header_uses_theme_tokens_and_bounded_measured_offset(self):
+        css = (settings.BASE_DIR / "static/mice/analyst_cards.css").read_text()
+        sticky = css.split("/* Only the two record cards:")[1]
+        for token in ("var(--card)", "var(--border)", "var(--bg)", "record-header-static",
+                      "scroll-margin-top", "max-width: 650px", "max-height: 580px"):
+            self.assertIn(token, sticky)
+        self.assertNotRegex(sticky, r"#[0-9a-fA-F]{3,8}\b")
+        script = (settings.BASE_DIR / "static/mice/workspace-controls.js").read_text()
+        for token in ("ResizeObserver", "--record-top-offset", "--record-scroll-offset",
+                      "window.innerHeight - offset", "recordHeaderObserver?.disconnect()",
+                      "htmx:afterSettle", "group.dataset.initialTab"):
+            self.assertIn(token, script)
+
     def test_message_list_shows_first_three_recipients_and_total_count(self):
         for count in (0, 1, 3, 4, 105):
             addresses = [f"recipient{index}@example.test" for index in range(count)]

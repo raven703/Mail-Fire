@@ -63,13 +63,40 @@ class PR58HTTPTests(TestCase):
         header = html.split('class="detail-heading"')[1].split('</header>')[0]
         self.assertIn('detail-toolbar', header)
         self.assertIn('data-workspace-back', header)
+        # Help text legitimately repeats action names; count actual controls,
+        # not prose in the hidden help dialog.
+        from html.parser import HTMLParser
+
+        class ActionControls(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.controls = []
+                self.current = None
+
+            def handle_starttag(self, tag, attrs):
+                if tag in ('a', 'button'):
+                    self.current = []
+
+            def handle_data(self, data):
+                if self.current is not None:
+                    self.current.append(data)
+
+            def handle_endtag(self, tag):
+                if tag in ('a', 'button') and self.current is not None:
+                    self.controls.append(''.join(self.current).strip())
+                    self.current = None
+
+        controls = ActionControls()
+        controls.feed(html)
         for label in ('Взять в работу', 'Назначить аналитика', 'Изменить решение'):
             self.assertIn(label, header)
-            self.assertEqual(html.count(label), 1)
+            self.assertEqual(controls.controls.count(label), 1)
         self.assertNotContains(response, 'incident-actions-panel')
         self.assertEqual(self.client.post(f'/incidents/{self.row.pk}/', {'action': 'claim'}).status_code, 302)
         response = self.client.get(f'/incidents/{self.row.pk}/')
-        self.assertNotContains(response, 'Взять в работу')
+        controls = ActionControls()
+        controls.feed(response.content.decode())
+        self.assertNotIn('Взять в работу', controls.controls)
         observer = User.objects.create_user('layout-observer', role='observer')
         login(self.client, observer)
         response = self.client.get(f'/incidents/{self.row.pk}/')

@@ -1,6 +1,31 @@
 /* Accessible progressive tabs: every section remains visible without JavaScript. */
 (() => {
+  let recordHeaderObserver;
+  function initializeRecordHeaders() {
+    recordHeaderObserver?.disconnect();
+    const header = document.querySelector('.record-sticky-header');
+    if (!header) return;
+    const detail = header.closest('.detail');
+    const topbar = document.querySelector('.native-topbar');
+    const update = () => {
+      const topbarPosition = topbar && getComputedStyle(topbar).position;
+      const offset = topbar && ['sticky', 'fixed'].includes(topbarPosition) ? topbar.getBoundingClientRect().height : 0;
+      const height = header.getBoundingClientRect().height;
+      header.classList.toggle('record-header-static', height > (window.innerHeight - offset) / 2);
+      detail.style.setProperty('--record-top-offset', `${offset}px`);
+      const pinned = getComputedStyle(header).position === 'sticky';
+      detail.style.setProperty('--record-scroll-offset', `${offset + (pinned ? height : 0) + 12}px`);
+    };
+    update();
+    if (typeof ResizeObserver !== 'undefined') {
+      recordHeaderObserver = new ResizeObserver(update);
+      recordHeaderObserver.observe(header);
+      if (topbar) recordHeaderObserver.observe(topbar);
+    }
+  }
+  window.addEventListener('resize', initializeRecordHeaders);
   function initialize() {
+    initializeRecordHeaders();
     document.querySelectorAll('#trainer-import form').forEach(form => {
       const all = form.querySelector('[data-import-select-all]');
       if (!all || all.dataset.ready) return;

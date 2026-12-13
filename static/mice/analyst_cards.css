@@ -121,7 +121,7 @@
 /* Only the two record cards: keep identity, actions and message tabs in view. */
 .record-sticky-header {
   position: sticky;
-  top: var(--toolbar-height);
+  top: var(--record-top-offset, var(--toolbar-height));
   z-index: 8;
   background: var(--card);
   border-bottom: 1px solid var(--border);
@@ -135,6 +135,11 @@
 .record-sticky-message .message-meta-line { padding-block: 6px; }
 .record-sticky-message > .tabs { margin-bottom: 0; border-bottom: 0; padding-block: 4px 0; }
 .record-sticky-message + * { margin-top: var(--ui-space-3); }
+.record-sticky-header.record-header-static { position: static; }
+.detail:has(> .record-sticky-header) :is([id], a, button, input, select, textarea, summary),
+.detail:has(.record-sticky-message) :is([id], a, button, input, select, textarea, summary) {
+  scroll-margin-top: var(--record-scroll-offset, var(--toolbar-height));
+}
 /* A tall toolbar must never occupy the whole screen on compact displays. */
 @media (max-width: 650px), (max-height: 580px) {
   .record-sticky-header { position: static; }

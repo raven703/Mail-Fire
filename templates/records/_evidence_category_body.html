@@ -10,17 +10,11 @@
 <small class="analyst-field-label">Правила</small>
 {% include "records/_category_detector_rows.html" with analysis=detector_analysis category_id=category.category category_groups=category.groups incident_evidence=incident_evidence %}
 </div>
-{% with first_group=category.groups|first %}
-{% with first_match=first_group.matches|first %}
-{% if first_match.excerpt_parts %}<div class="analyst-evidence-preview"><strong>{% if first_match.excerpt_has_exact %}Обнаруженный фрагмент{% else %}Фрагмент, оценённый детектором{% endif %}</strong><blockquote>{% for part in first_match.excerpt_parts %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</blockquote></div>{% endif %}
-{% if first_match.combination_display.mode %}<p class="analyst-quiet">Объединение: {{ first_match.combination_display.mode }}</p>{% endif %}
-{% if first_match.combination_display.reason or first_match.reason %}<p class="analyst-quiet">Причина: {% detection_reason first_match %}</p>{% endif %}
-{% endwith %}{% endwith %}
+<details class="dlp-category-rules"><summary>Доказательства · Правила и совпадения ({{ category.groups|length }})</summary>
 {% else %}
 <details class="dlp-category-rules" {% if incident_evidence and not compact_detectors %}open{% endif %}><summary>{% if compact_detectors %}Обнаруженные фрагменты{% else %}Правила и совпадения{% endif %} ({{ category.groups|length }})</summary>
 {% endif %}
 {% else %}<h2>{{ category.name }}</h2><p>Методы: {{ category.method_labels|join:', ' }}</p>{% endif %}
-{% if not compact_detectors or technical_evidence or not dlp %}
 {% for group in category.groups %}{% with finding=group.finding %}
 <article class="evidence-card">
   <header><div>{% if dlp %}<small class="analyst-field-label">Правило</small>{% endif %}<h3>{% if dlp %}{% config_link "rule" finding.rule_id finding.historical_rule.title|default:finding.method_title|default:"Обнаруженный признак" %}{% else %}{{ finding.historical_category|default:finding.category|default:'Обнаруженный признак' }}{% endif %}</h3>
@@ -66,4 +60,4 @@
     <div><dt>Версия</dt><dd>{{ finding.version|default:'—' }}</dd></div>
   </dl></details>{% endif %}
 </article>
-{% endwith %}{% endfor %}{% if dlp %}</details>{% endif %}{% endif %}
+{% endwith %}{% endfor %}{% if dlp %}</details>{% endif %}
