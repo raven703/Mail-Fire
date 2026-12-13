@@ -80,14 +80,19 @@ def resolve_period(request):
 
 
 
-def date_sort(params):
+def column_sort(params, field='date'):
     """Keep repeated filter values, reset pagination, default newest first."""
-    active = params.get("sort", "date") in ("", "date")
+    active = (params.get("sort") or "date") == field
     ascending = active and params.get("order") == "asc"
     query = params.copy()
     query.pop("page", None)
-    query["sort"] = "date"
+    query.pop("thread_page", None)
+    query["sort"] = field
     query["order"] = "desc" if ascending or not active else "asc"
     return {"query": query.urlencode(),
             "aria": ("ascending" if ascending else "descending") if active else "none",
             "next": query["order"]}
+
+
+def date_sort(params):
+    return column_sort(params, "date")

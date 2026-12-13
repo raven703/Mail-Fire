@@ -11,7 +11,7 @@ from django.views.decorators.http import require_GET
 
 from records.processing_status import describe, latest_jobs
 from records.models import Attachment, Content, ImportRecord, Incident, MailEvent, Message, ReadReceipt
-from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period, date_sort
+from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period, date_sort, column_sort
 from records.workspace import HIGH_RISK, MEDIUM_RISK, access, severity
 
 
@@ -22,7 +22,7 @@ def messages(request):
         return error
     resolve_period(request)
     rows = filter_dates(Message.objects.defer("headers", "error"), list_period(request.GET))
-    risks = Incident.objects.filter(message_id=OuterRef("pk")).values("risk")
+    risks = Incident.objects.filter(message_id=OuterRef("pk")).order_by("-risk", "pk").values("risk")
     rows = rows.annotate(incident_risk=Subquery(risks[:1]), is_read=Exists(
         ReadReceipt.objects.filter(user=request.user, message_id=OuterRef("pk"))))
     events = MailEvent.objects.all()
@@ -87,7 +87,7 @@ def messages(request):
         from records.thread_presentation import thread_list
         return render(request, "records/messages.html", {
             **thread_list(request, rows), "thread_view": True, "query": query, "status": status,
-            "date_sort": date_sort(request.GET), "messages_url": messages_url, "threads_url": threads_url,
+            "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"), "messages_url": messages_url, "threads_url": threads_url,
             "sources": MailEvent.objects.values_list("source", flat=True).distinct().order_by("source"),
         })
     page = Paginator(rows, 50).get_page(request.GET.get("page"))
@@ -107,7 +107,7 @@ def messages(request):
         row.delivery = deliveries.get(row.pk)
         row.severity = severity(row.incident_risk) if row.incident_risk is not None else ""
     return render(request, "records/messages.html", {
-        "page": page, "query": query, "status": status, "date_sort": date_sort(request.GET),
+        "page": page, "query": query, "status": status, "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"),
         "request_token": uuid4().hex,
         "messages_url": messages_url, "threads_url": threads_url,
         "pagination_query": pagination_query(request.GET),

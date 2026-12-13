@@ -52,7 +52,8 @@
       }
       table.prepend(group);
       table.classList.add('ui-table-resizable');
-      apply(table, savedWidths(user, name));
+      const storageName = name + '.aligned-20261213';
+      apply(table, savedWidths(user, storageName));
 
       headings.forEach((th, index) => {
         th.classList.add('table-resizable-heading');
@@ -82,7 +83,7 @@
           const finish = e => {
             if (e.pointerId !== event.pointerId) return;
             cleanup();
-            persist(table, user, name);
+            persist(table, user, storageName);
           };
           const cancel = e => {
             if (e.pointerId !== event.pointerId) return;

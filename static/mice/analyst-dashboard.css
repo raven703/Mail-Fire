@@ -1,0 +1,18 @@
+
+.ui-filter-grid .analyst-filter-top,.ui-filter-grid .analyst-filter-compact{grid-column:1/-1;display:grid;gap:12px;align-items:end}
+.analyst-filter-top{grid-template-columns:repeat(2,minmax(0,1fr))}
+.analyst-filter-compact{grid-template-columns:repeat(3,minmax(130px,190px))}
+.analyst-category-picker{position:relative;min-width:0;font-size:.86rem}
+.analyst-category-dropdown{position:relative;margin:4px 0 0;padding:0;border:0}
+.analyst-category-dropdown summary{list-style:none;display:flex;justify-content:space-between;align-items:center;border:1px solid var(--border);border-radius:8px;min-height:34px;padding:6px 12px;background:var(--card);cursor:pointer}
+.analyst-category-dropdown summary::-webkit-details-marker{display:none}
+.analyst-category-popup{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:9;background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px;box-shadow:0 6px 20px #0002}
+.analyst-category-options{max-height:260px;overflow:auto;margin:8px 0}
+.analyst-category-options label{display:flex;align-items:center;gap:8px;padding:5px 2px;color:var(--text);cursor:pointer}
+.analyst-category-options label[hidden]{display:none}
+.analyst-category-options input[type=checkbox]{width:17px;height:17px;flex-shrink:0}
+.ui-data-table .analyst-risk-column{width:105px;min-width:100px}
+.ui-data-table .analyst-status-column{width:155px;min-width:130px}
+.ui-data-table--incidents :is(th:last-child,th:nth-last-child(2)){width:auto}
+.ui-data-table--incidents .incident-category-column{width:18%}
+@media(max-width:850px){.analyst-filter-top{grid-template-columns:1fr}.analyst-filter-compact{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}}

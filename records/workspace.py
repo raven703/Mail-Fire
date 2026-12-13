@@ -16,7 +16,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 from identity.models import User
 from policy_engine.service import EvidenceUnavailable, request_evaluation
 from records.models import Attachment, Audit, Category, Comment, Incident, MailEvent, Message, Policy, ReadReceipt
-from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period, date_sort
+from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period, date_sort, column_sort
 
 OPEN_STATUSES = ("NEW", "ASSIGNED", "REVIEW", "REOPENED")
 HIGH_RISK = 70
@@ -187,7 +187,7 @@ def incidents(request):
     return render(request, "records/incidents.html", {
         "page": page, "statuses": STATUS_LABELS.items(), "query": query, "my_work": my_work,
         "related_message_id": related_message_id,
-        "date_sort": date_sort(request.GET), "claim_notice": request.session.pop("incident_claim_notice", None),
+        "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"), "claim_notice": request.session.pop("incident_claim_notice", None),
         "claim_query": request.GET.urlencode(),
         "selected_status": status, "selected_assignee": assignee, "pagination_query": pagination_query(request.GET),
         "categories": Category.objects.filter(active=True).exclude(mode="label").exclude(
