@@ -7,6 +7,95 @@ from pipeline.grouped_detection import analyze, priority_result, filter_ocr_text
 
 
 class GroupedDetectionTests(SimpleTestCase):
+    def test_dual_exact_candidates_project_original_offsets(self):
+        from types import SimpleNamespace
+        from app.semantic_text import prepare
+        model = SimpleNamespace(id='dual-model', name='2HEAD', engine='rubert-multitask',
+                                category_id='dual-test', metrics={'threshold': .001},
+                                artifact=b'example', active=True)
+        import hashlib
+        sha = hashlib.sha256(model.artifact).hexdigest()
+        group = {'title': 'Mixed', 'role': 'neural', 'mode': 'all',
+                 'rules': ['e', 'm'], 'scope': 'document'}
+        text = 'https://example.org/tracking\nHeader\n\nA complete marker assertion.\n\nFooter'
+        for kind, exact in (('keywords', {'phrases': ['marker'], 'match_type': 'word'}),
+                            ('regex', {'pattern': 'marker'})):
+            config = self.config(group)
+            bucket = config['groups'][0]
+            bucket['category']['id'] = 'dual-test'
+            bucket['rules'] = [r for r in bucket['rules'] if r['id'] in ('e', 'm')]
+            bucket['rules'][0]['config'] = {'model_sha256': sha, 'min_confidence': .7, 'dual_threshold': True}
+            bucket['rules'][1].update(kind=kind, config=exact)
+            def infer(artifact, prepared, category, lower, upper, *, exact_spans):
+                self.assertEqual(prepared, prepare(text))
+                self.assertEqual(len(exact_spans), 1)
+                span = exact_spans[0]
+                self.assertEqual(prepared[span['start']:span['end']], 'marker')
+                return {'category': category, 'confidence': .8, 'threshold': upper,
+                        'dual_threshold': {'primary_score': .02, 'model_threshold': lower,
+                                           'rule_threshold': upper, 'checks': [], 'bio_spans': [],
+                                           'decision': 'context_confirmed'}}
+            with patch('pipeline.grouped_detection.ml_models', return_value={sha: model}), \
+                 patch('pipeline.grouped_detection.enabled', return_value=True), \
+                 patch('pipeline.grouped_detection.regex_spans',
+                       return_value=[(text.index('marker'), text.index('marker') + 6)]), \
+                 patch('app.ml_engines.infer_binary_dual', side_effect=infer) as predict:
+                result = analyze([('body', '', text)], config)
+            self.assertTrue(result['findings'], kind)
+            predict.assert_called_once()
+            hit = next(h for h in result['findings'] if h['rule_id'] == 'm')
+            self.assertEqual(hit['dual_threshold']['primary_score'], .02)
+            self.assertEqual(hit['model_input_text'], prepare(text))
+            with patch('pipeline.grouped_detection.ml_models', return_value={sha: model}), \
+                 patch('pipeline.grouped_detection.enabled', return_value=True), \
+                 patch('pipeline.grouped_detection.regex_spans',
+                       return_value=[(text.index('marker'), text.index('marker') + 6)]), \
+                 patch('app.ml_engines.infer_binary_dual', side_effect=RuntimeError('inference failed')):
+                result = analyze([('body', '', text)], config)
+            self.assertFalse(result['findings'])
+            self.assertTrue(any(rule.get('error') == 'RuntimeError' for step in result['trace']
+                                for window in step['windows'] for rule in window.get('rules', [])))
+
+    @patch('pipeline.grouped_detection.ml_models', return_value={})
+    @patch('pipeline.grouped_detection.local_prediction')
+    def test_dual_context_groups_and_incomplete_diagnostics(self, predict, _):
+        from django.template.loader import render_to_string
+        from policy_engine.trial_presentation import trace_sections
+        trace = {'primary_score': .02, 'model_threshold': .001,
+                 'rule_threshold': .7, 'decision': 'context_confirmed',
+                 'bio_spans': [], 'checks': [{'start': 0, 'end': 6, 'score': .8, 'source': 'local_context'}]}
+        for mode in ('any', 'all', 'priority'):
+            group = {'title': 'Dual', 'role': 'neural', 'mode': mode, 'rules': ['h', 'm'],
+                     'scope': 'document', 'leader': 'm', 'supporter': 'h', 'lower': .1,
+                     'upper': .2, 'support_threshold': .5, 'strong_action': 'incident', 'llm': False}
+            config = self.config(group)
+            config['groups'][0]['category']['id'] = 'dual-test'
+            config['groups'][0]['rules'][1]['config'] = {'dual_threshold': True, 'min_confidence': .7}
+            predict.side_effect = lambda rule, *args: ({'confidence': .8, 'threshold': .7,
+                'dual_threshold': trace} if rule.kind == 'ml' else {'confidence': .9, 'threshold': .7})
+            result = analyze([('body', '', 'A complete contextual assertion')], config)
+            self.assertTrue(result['findings'], mode)
+            html = render_to_string('policy_engine/_diagnostic_cards.html',
+                                    {'sections': trace_sections(result['trace'])})
+            self.assertIn('Подтверждено локальным контекстом', html)
+            self.assertIn('Первичная оценка', html)
+            predict.side_effect = lambda rule, *args: ({'coverage': 'incomplete',
+                'dual_threshold': {**trace, 'decision': 'incomplete'}} if rule.kind == 'ml'
+                else {'confidence': .1, 'threshold': .7})
+            result = analyze([('body', '', 'A complete contextual assertion')], config)
+            self.assertFalse(result['findings'], mode)
+            self.assertTrue(any(step['coverage'] == 'incomplete' for step in result['trace']))
+            dual_windows = [window for step in result['trace'] for window in step['windows']
+                            if any(rule.get('dual_threshold') for rule in window.get('rules', []))]
+            self.assertTrue(dual_windows)
+            self.assertTrue(all(window['state'] != 'negative' for window in dual_windows))
+            if mode == 'priority':
+                predict.side_effect = lambda rule, *args: ({'confidence': .6, 'threshold': .7,
+                    'dual_threshold': {**trace, 'decision': 'unconfirmed'}} if rule.kind == 'ml'
+                    else {'confidence': .1, 'threshold': .7})
+                result = analyze([('body', '', 'A complete contextual assertion')], config)
+                self.assertFalse(result['findings'])
+
     def test_missing_score_is_incomplete_not_successful_negative(self):
         from pipeline.grouped_detection import review_needed
         for state, expected in (("incomplete", True), ("negative", False), ("review", True)):

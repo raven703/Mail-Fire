@@ -22,11 +22,13 @@ def infer_models(active, text, *, rules=(), subject=""):
     if not text.strip():
         return predictions, errors
 
-    def raw(model, sha, options=None, subject=""):
-        # Thresholds never change raw scores. Keep every computation input in
+    def raw(model, sha, options=None, subject="", dual=None, exact_spans=()):
+        # Dual mode changes the secondary pass, not the primary raw score.
+        # Keep every computation input in
         # the request-local cache key, including subject and context options.
         key = (sha, model.engine, model.category_id, text, subject,
-               json.dumps(options, sort_keys=True, separators=(',', ':')))
+               json.dumps(options, sort_keys=True, separators=(',', ':')), dual,
+               tuple((row['start'], row['end']) for row in exact_spans))
         if key not in cache:
             try:
                 compatible(model.metrics.get('text_preparation_version'))
@@ -36,6 +38,14 @@ def infer_models(active, text, *, rules=(), subject=""):
                     from pipeline.trial_progress import observed_call
                     cache[key] = observed_call(getattr(model, 'name', model.id), model.engine,
                                               infer, model.artifact, text)
+                elif dual is not None:
+                    from app.ml_engines import infer_binary_dual
+                    if model.engine != 'rubert-multitask' or options is not None:
+                        raise ValueError('Dual thresholds require an exact multi-task model without external windows')
+                    from pipeline.trial_progress import observed_call
+                    cache[key] = [observed_call(getattr(model, 'name', model.id), model.engine,
+                        infer_binary_dual, model.artifact, text, model.category_id,
+                        float(model.metrics['threshold']), dual, exact_spans=exact_spans)]
                 else:
                     from pipeline.trial_progress import observed_call
                     cache[key] = [observed_call(getattr(model, 'name', model.id), model.engine,
@@ -64,12 +74,17 @@ def infer_models(active, text, *, rules=(), subject=""):
                 if rule['kind'] != 'ml' or config.get('model_sha256') != sha:
                     continue
                 try:
+                    if config.get('dual_threshold') and (model.engine != 'rubert-multitask' or
+                            config.get('model_thresholds') or 'min_confidence' not in config):
+                        raise ValueError('Invalid dual threshold configuration')
                     if model.engine == 'tfidf':
                         if 'context' in config:
                             raise ValueError('TF-IDF does not support BERT fragmentation')
                         outputs = raw(model, sha, subject=subject)
                     else:
-                        outputs = raw(model, sha, config.get('context'), subject)
+                        outputs = raw(model, sha, config.get('context'), subject,
+                                      float(config['min_confidence']) if config.get('dual_threshold') else None,
+                                      config.get('_context_spans', ()))
                     resolved = []
                     for prediction in outputs:
                         # Neural test/legacy predictions may omit the cutoff;
@@ -77,7 +92,7 @@ def infer_models(active, text, *, rules=(), subject=""):
                         base = {**prediction, 'threshold': prediction.get('threshold', model.metrics.get('threshold'))}
                         cutoff, source = effective_threshold(config, base)
                         resolved.append({**prediction, 'threshold': cutoff, 'threshold_source': source,
-                                         'matched': prediction['confidence'] >= cutoff,
+                                         'matched': None if prediction.get('coverage') == 'incomplete' else prediction['confidence'] >= cutoff,
                                          'uncertain': abs(prediction['confidence'] - cutoff) < .1})
                     outputs = resolved
                     predictions.extend({**p, 'rule_id': rule['id'], 'model_sha256': sha,

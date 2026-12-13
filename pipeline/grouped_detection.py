@@ -82,6 +82,8 @@ def local_prediction(rule, text, category, models, settings):
         return None
     if rule.kind == "ml" and enabled("ml"):
         config = dict(rule.config)
+        if config.get('dual_threshold'):
+            config['_context_spans'] = settings.get('_context_spans', ())
         sha = config.get("model_sha256")
         if not sha:
             from app.ml_thresholds import effective_threshold
@@ -101,7 +103,13 @@ def local_prediction(rule, text, category, models, settings):
         if model and model.category_id in (None, category.id):
             if model.engine in {"rubert", "setfit"} and "context" not in config and settings.get("_group_scope") != "document":
                 config["context"] = {"text_mode": "windows", "context_size": 512, "overlap": .25}
-            predictions, _ = infer_models([model], text, rules=[{**vars(rule), "config": config}], subject=settings.get("_subject", ""))
+            if config.get('dual_threshold'):
+                # Only the bound rule is consumed here; avoid an unused global
+                # prediction and a second model load if the cache cannot retain it.
+                model = SimpleNamespace(**{**vars(model), 'active': False})
+            predictions, errors = infer_models([model], text, rules=[{**vars(rule), "config": config}], subject=settings.get("_subject", ""))
+            if config.get('dual_threshold') and errors:
+                return {'coverage': 'incomplete', 'error': errors[0]['error']}
             return next((p for p in predictions if p.get("category") == category.id
                          and p.get("rule_id") == rule.id), None)
     if rule.kind == "horizon" and enabled("horizon"):
@@ -368,9 +376,23 @@ def analyze(parts, config, references=()):
                                         model_input = text if multitask else fragment
                                         key = (rule.id, 0, len(original), True) if multitask else (rule.id, start, end, whole)
                                         if key not in predictions:
+                                            context_spans = []
+                                            if multitask and rule.config.get('dual_threshold'):
+                                                # Project exact findings onto prepared text; do not invent offsets.
+                                                ranges = sorted((h['start'], h['end']) for hits in exact.values() for h in hits)
+                                                from bisect import bisect_left, bisect_right
+                                                points = [(i, point[0], point[1]) for i, point in enumerate(model_input.offsets)
+                                                          if point is not None]
+                                                starts = [p[1] for p in points]
+                                                ends = [p[2] for p in points]
+                                                for a, b in ranges[:100]:
+                                                    left, right = bisect_right(ends, a), bisect_left(starts, b)
+                                                    if left < right:
+                                                        context_spans.append({'start': points[left][0], 'end': points[right - 1][0] + 1})
                                             tick = monotonic()
                                             predictions[key] = observed_call(rule.title, rule.kind, local_prediction, rule, model_input, category, models,
-                                                {**settings, "_group_scope": group.get("scope"), "_subject": subject if whole else ""})
+                                                {**settings, "_group_scope": group.get("scope"), "_subject": subject if whole else "",
+                                                 "_context_spans": context_spans})
                                             prediction_times[key] = round((monotonic() - tick) * 1000, 2)
                                         prediction = predictions[key]
                                         model = models.get(rule.config.get("model_sha256")) if rule.kind == "ml" else None
@@ -381,6 +403,12 @@ def analyze(parts, config, references=()):
                                                 (prediction or {}).get("model_sha256") or rule.config.get("model_sha256", ""),
                                             "model_id": (prediction or {}).get("model_id") or getattr(model, "id", ""),
                                             "engine": getattr(model, "engine", rule.kind)}
+                                        if prediction is not None and prediction.get('dual_threshold'):
+                                            details[rule.id]['dual_threshold'] = prediction['dual_threshold']
+                                        if prediction is not None and prediction.get('coverage') == 'incomplete':
+                                            details[rule.id]['error'] = prediction.get('error', 'dual_context_incomplete')
+                                            step['coverage'] = 'incomplete'
+                                            continue
                                         if prediction is not None:
                                             scores[rule.id] = prediction["confidence"]
                                             thresholds[rule.id] = prediction.get("threshold", rule.config.get("threshold", .5))
@@ -408,13 +436,21 @@ def analyze(parts, config, references=()):
                                                 "text_preparation": text.stats,
                                                 **span_evidence,
                                                 **{k: prediction[k] for k in ("model_id", "model_sha256", "horizon_score",
-                                                                             "fragments", "threshold_source", "experimental") if k in prediction},
+                                                                             "fragments", "threshold_source", "experimental", "dual_threshold", "confirmed_context") if k in prediction},
                                                 **({"ml_engine": prediction.get("engine")} if rule.kind == "ml" else {})}]
                                 direct = [rule.id for rule in members if rule.kind == "llm" and flags.get("llm", True)]
                                 matched = {key for key, value in scores.items() if value >= thresholds[key]}
                                 if context_only:
                                     state = "diagnostic" if matched else "negative"
                                 elif group["mode"] == "priority":
+                                    # A priority group may impose stricter thresholds, never bypass
+                                    # the explicit dual-mode confirmation threshold.
+                                    group = dict(group)
+                                    if rules[group["leader"]].config.get("dual_threshold") and group["leader"] in thresholds:
+                                        group["lower"] = max(group["lower"], thresholds[group["leader"]])
+                                        group["upper"] = max(group["upper"], group["lower"])
+                                    if rules[group["supporter"]].config.get("dual_threshold") and group["supporter"] in thresholds:
+                                        group["support_threshold"] = max(group["support_threshold"], thresholds[group["supporter"]])
                                     state = priority_result(group, scores)
                                     matched = {key for key, threshold in ((group["leader"], group["lower"]),
                                                (group["supporter"], group["support_threshold"])) if scores.get(key, -1) >= threshold}

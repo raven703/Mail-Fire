@@ -98,6 +98,10 @@ class Recorder:
                 matched = result.get('matched')
                 if event['score'] is not None and event['threshold'] is not None:
                     matched = event['score'] >= event['threshold']
+                if result.get('coverage') == 'incomplete':
+                    matched = None
+                if result.get('dual_threshold'):
+                    event['dual_threshold'] = result['dual_threshold']
                 event['result'] = 'Сработал' if matched else 'Не сработал' if matched is False else 'Неопределённый результат'
             elif isinstance(result, list):
                 matched = any(item.get('matched', True) for item in result)

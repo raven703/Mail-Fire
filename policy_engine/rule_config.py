@@ -72,6 +72,13 @@ def _validate_config(kind, config):
             if not isinstance(config['model_sha256'], str) or not re.fullmatch('[0-9a-f]{64}', config['model_sha256']):
                 raise ValueError('Invalid model SHA-256')
             result['model_sha256'] = config['model_sha256']
+        dual = config.get('dual_threshold', False)
+        if type(dual) is not bool:
+            raise ValueError('dual_threshold должен быть логическим')
+        if dual:
+            if not result.get('model_sha256') or 'min_confidence' not in result or 'context' in config:
+                raise ValueError('Два порога требуют конкретной 2HEAD, ручного верхнего порога и штатных окон модели')
+            result['dual_threshold'] = True
         if 'context' in config:
             from app.ml_context import validate
             if not config.get('model_sha256'):

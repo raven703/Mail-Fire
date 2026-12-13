@@ -28,6 +28,8 @@ class StructuredRuleForm(forms.ModelForm):
     model_thresholds = forms.BooleanField(required=False, initial=True,
         label='Наследовать порог обученной модели',
         help_text='Выключите только для явного переопределения. Используется один порог: модели либо правила.')
+    dual_threshold = forms.BooleanField(required=False, label='Двухпороговое обнаружение (2HEAD)',
+        help_text='Нижний порог модели, верхний порог правила; до трёх дополнительных проверок контекста.')
     configure_context = forms.BooleanField(required=False,
         label='Настроить разбиение текста (иначе — один вход с обрезкой до лимита модели)',
         widget=forms.CheckboxInput(attrs={'title':
@@ -83,6 +85,9 @@ class StructuredRuleForm(forms.ModelForm):
         self.initial['model_thresholds'] = uses_model_threshold(config)
         if self.instance.pk and not config.get('model_thresholds'):
             self.initial['min_confidence'] = config.get('min_confidence', .7)
+        self.initial['dual_threshold'] = config.get('dual_threshold', False)
+        self.fields['model_sha256'].widget.attrs['data-model-engines'] = json.dumps(
+            {sha: model.engine for sha, model in self._models.items()})
         self.initial['configure_context'] = 'context' in config
         self.ml_threshold_summary = []
         self.fields['model_sha256'].widget.attrs['data-active-thresholds'] = '; '.join(
@@ -157,6 +162,13 @@ class StructuredRuleForm(forms.ModelForm):
                 config['model_sha256'] = sha
                 if selected.metrics.get('smoke_only'):
                     raise forms.ValidationError('Smoke-модели запрещены в правилах')
+            if values.get('dual_threshold'):
+                if not sha or self._models[sha].engine != 'rubert-multitask':
+                    raise forms.ValidationError('Двухпороговый режим доступен только для конкретной модели 2HEAD')
+                lower = self.model_threshold(self._models[sha])
+                if values.get('model_thresholds') or type(lower) not in (int, float) or not 0 <= lower < config.get('min_confidence', 0) <= 1:
+                    raise forms.ValidationError('Верхний порог должен быть больше порога модели; отключите наследование')
+                config['dual_threshold'] = True
             if values.get('configure_context'):
                 if sha and self._models[sha].engine == 'rubert-multitask':
                     raise forms.ValidationError('Multi-task использует окна из метаданных модели; дополнительная фрагментация запрещена')
@@ -190,7 +202,7 @@ class StructuredRuleForm(forms.ModelForm):
                 if kind == 'ml':
                     # Explicitly clearing a selected model/context must not leave
                     # obsolete keys behind through the legacy preservation merge.
-                    for key in ('model_sha256', 'context', 'min_confidence', 'model_thresholds', 'allow_experimental'):
+                    for key in ('model_sha256', 'context', 'min_confidence', 'model_thresholds', 'allow_experimental', 'dual_threshold'):
                         if key not in validated:
                             updated.pop(key, None)
                 self.instance.config = updated

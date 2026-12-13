@@ -9,6 +9,7 @@
 {% include 'ui/field.html' with field=rule.model_sha256 %}
 <p class="muted">В группе с Multi-task оценки детекторов сравниваются на уровне документа: модель сама обрабатывает перекрывающиеся токеновые окна. BIO-фрагменты не являются обязательным условием срабатывания.</p>
 <div data-ml-auto-thresholds>{% include 'ui/field.html' with field=rule.model_thresholds %}<p class="muted">Наследование доступно и для конкретной модели. Сохранённые индивидуальные пороги остаются переопределениями до явного переключения.</p></div>
+<div data-ml-dual>{% include 'ui/field.html' with field=rule.dual_threshold %}</div>
 <label data-ml-threshold>{{ rule.min_confidence.label }}{{ rule.min_confidence }}{{ rule.min_confidence.errors }}</label>
 <p data-ml-effective-threshold aria-live="polite">{% for item in rule.ml_threshold_summary %}{{ item.name }}: {{ item.threshold|default_if_none:'неизвестен' }} · Источник: {{ item.source }}{% if not forloop.last %}; {% endif %}{% empty %}Фактический порог определяется выбранной моделью; при переопределении — значением правила.{% endfor %}</p>
 <div data-ml-context>
