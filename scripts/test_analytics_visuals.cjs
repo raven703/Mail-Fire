@@ -65,7 +65,7 @@ assert.ok(state.width>1&&state.width<36);
 const interrupted=state.width;
 retargetFlow(state,100);
 assert.equal(state.width,interrupted);
-advanceFlow(state,0,true);
+advanceFlow(state,FLOW_TWEEN_MS);
 assert.equal(state.width,flowMetrics(100).width);
 assert.equal(state.speed,1/flowMetrics(100).duration);
 console.log('Continuous flow interpolation: OK');

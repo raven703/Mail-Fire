@@ -126,13 +126,13 @@
     state.targetWidth=m.width;state.targetSpeed=speed;state.targetOpacity=opacity;
     state.particles=m.particles;state.elapsed=0;
   }
-  function advanceFlow(state,ms,reduced=false){
-    state.elapsed=reduced?FLOW_TWEEN_MS:Math.min(FLOW_TWEEN_MS,state.elapsed+ms);
+  function advanceFlow(state,ms){
+    state.elapsed=Math.min(FLOW_TWEEN_MS,state.elapsed+ms);
     const t=state.elapsed/FLOW_TWEEN_MS,ease=t*t*(3-2*t);
     state.width=state.fromWidth+(state.targetWidth-state.fromWidth)*ease;
     state.speed=state.fromSpeed+(state.targetSpeed-state.fromSpeed)*ease;
     state.opacity=state.fromOpacity+(state.targetOpacity-state.fromOpacity)*ease;
-    if(!reduced&&state.particles)state.phase=(state.phase+state.speed*ms/1000)%1;
+    if(state.particles)state.phase=(state.phase+state.speed*ms/1000)%1;
   }
   function flowRows(data){
     const f=data.flow;
@@ -171,7 +171,7 @@
       if(href)append(svg,'image',{href,x:401,y:133,width:98,height:98,preserveAspectRatio:'xMidYMid meet',class:'analytics-brand-'+theme,'aria-hidden':'true'});
     }
     append(svg,'title',{},'MICE');
-    const media=window.matchMedia('(prefers-reduced-motion: reduce)');
+    // Live traffic is an explicitly opened animated monitor, independent of OS motion preferences.
     let frame=null,last=null,stale=false,disposed=false;
     function draw(channel){
       const {state,path,points,particles}=channel;
@@ -179,7 +179,7 @@
       if(channel.lastWidth!==width){path.setAttribute('stroke-width',width);channel.lastWidth=width;}
       if(channel.lastOpacity!==opacity){path.style.setProperty('--flow-strength',opacity);channel.lastOpacity=opacity;}
       particles.forEach((dot,i)=>{
-        const visible=i<state.particles&&!media.matches;
+        const visible=i<state.particles;
         const visibility=visible?'visible':'hidden';
         if(dot.getAttribute('visibility')!==visibility)dot.setAttribute('visibility',visibility);
         if(!visible)return;
@@ -196,7 +196,7 @@
     }
     function tick(now){
       frame=null;
-      if(disposed||!host.isConnected||document.hidden||media.matches||stale){last=null;return;}
+      if(disposed||!host.isConnected||document.hidden||stale){last=null;return;}
       // Clamp after a suspended/busy frame: do not teleport particles.
       const dt=last===null?0:Math.min(50,Math.max(0,now-last));
       last=now;
@@ -211,10 +211,7 @@
     }
     function sync(){
       if(disposed)return;
-      if(media.matches){
-        cancel();
-        for(const channel of channels.values()){advanceFlow(channel.state,0,true);draw(channel);}
-      }else if(document.hidden||stale||!host.isConnected){
+      if(document.hidden||stale||!host.isConnected){
         cancel();
         for(const channel of channels.values())draw(channel);
       }else{
@@ -235,11 +232,9 @@
     function setStale(value){stale=value;sync();}
     function destroy(){
       disposed=true;cancel();
-      media.removeEventListener('change',sync);
       document.removeEventListener('visibilitychange',sync);
       flowControllers.delete(host);
     }
-    media.addEventListener('change',sync);
     document.addEventListener('visibilitychange',sync);
     sync();
     return {update,setStale,destroy};
