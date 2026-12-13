@@ -45,7 +45,7 @@ def latest_jobs(messages):
     return latest
 
 
-def describe(message, job=None):
+def describe(message, job=None, cycle=None):
     state = message.status
     reason = ""
     if state == "PENDING" and job:
@@ -69,10 +69,16 @@ def describe(message, job=None):
         reason = "Часть проверок не выполнена; см. технические данные и вложения"
     elif state == "FAILED":
         reason = "Анализ не завершён"
-    return {"state": state, "label": LABELS.get(state, state), "reason": reason,
+    # ANALYZED is the parser/core status, not proof of end-to-end DLP.
+    # Preserve previous_evidence for a new core run only, not current detector work.
+    previous = bool(message.content_id and state in {"PENDING", "PROCESSING", "RETRYING", "FAILED"})
+    label = LABELS.get(state, state)
+    if cycle and state in {"ANALYZED", "PARTIAL"}:
+        state, label, reason = cycle["state"], cycle["label"], cycle["reason"]
+    return {"state": state, "label": label, "reason": reason, "cycle": cycle or {},
             "attempts": job.attempts if job else None, "deferrals": job.deferrals if job else None,
             "next_retry": job.available_at if state == "RETRYING" and job else None,
-            "previous_evidence": bool(message.content_id and state in {"PENDING", "PROCESSING", "RETRYING", "FAILED"})}
+            "previous_evidence": previous}
 
 
 ATTACHMENT_STATES = {

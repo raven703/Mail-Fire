@@ -1,0 +1,75 @@
+from datetime import timedelta
+
+from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
+
+from pipeline.models import WorkItem
+from policy_engine.models import AnalysisRevision, Evaluation
+from records.dlp_completeness import classify_cycle, cycle_states
+from records.models import Blob, Content, Message
+from records.processing_status import describe
+
+
+class CycleStateTests(SimpleTestCase):
+    def test_group_job_and_policy_states_do_not_mean_clean(self):
+        meta = {"analysis__grouped_detection_pending": True}
+        for status, expected in (("PENDING", "PENDING"), ("RUNNING", "PROCESSING"), ("DEAD", "PARTIAL"),
+                                 ("CANCELLED", "PARTIAL"), ("DONE", "PARTIAL")):
+            with self.subTest(status=status):
+                stage = {"kind": "neural.grouped", "status": status}
+                self.assertEqual(classify_cycle("ANALYZED", meta, [stage], None, None)["state"], expected)
+        self.assertEqual(classify_cycle("ANALYZED", {}, [], None, None)["state"], "UNKNOWN")
+        self.assertEqual(classify_cycle("ANALYZED", {}, [], {"status":"DEAD"}, None)["policy_state"], "error")
+
+    def test_saved_assessment_must_be_complete(self):
+        policy = {"pk": "p", "status": "DONE"}
+        for incomplete, state in ((True, "PARTIAL"), (False, "ANALYZED"), (None, "UNKNOWN")):
+            result = classify_cycle("ANALYZED", {}, [], policy,
+                                    {"job_id":"p", "decisions_present":True, "incomplete":incomplete})
+            self.assertEqual(result["state"], state)
+
+    def test_current_detector_work_not_previous_evidence(self):
+        from types import SimpleNamespace
+        cycle = classify_cycle("ANALYZED", {}, [{"kind":"neural.grouped","status":"RUNNING"}], None, None)
+        result = describe(SimpleNamespace(status="ANALYZED", content_id="current"), cycle=cycle)
+        self.assertEqual(result["state"], "PROCESSING")
+        self.assertFalse(result["previous_evidence"])
+
+
+class CycleDatabaseTests(TestCase):
+    def setUp(self):
+        blob = Blob.objects.create(sha="a"*64, size=1, data=b"x")
+        self.old = Content.objects.create(normalized_sha="b"*64, text="old", analysis={"analysis_generation":"old"})
+        self.current = Content.objects.create(normalized_sha="c"*64, text="current",
+            analysis={"analysis_generation":"new", "configuration_sha256":"cfg"})
+        self.mail = Message.objects.create(original_sha_ref=blob, content=self.current, format="eml", status="ANALYZED")
+
+    def job(self, kind, status, key, **payload):
+        return WorkItem.objects.create(kind=kind, status=status, queue="analysis", deduplication_key=key,
+                                       payload={"message_id":self.mail.pk, **payload})
+
+    def state(self):
+        return cycle_states([self.mail])[self.mail.pk]
+
+    def test_old_generation_does_not_block_current_and_current_sibling_does(self):
+        self.job("neural.grouped", "RUNNING", "old", content_id=self.old.pk)
+        self.assertEqual(self.state()["state"], "UNKNOWN")
+        sibling = Content.objects.create(normalized_sha="d"*64, text="current",
+            analysis={"analysis_generation":"new", "configuration_sha256":"cfg"})
+        self.job("neural.grouped", "RUNNING", "new", content_id=sibling.pk)
+        self.assertEqual(self.state()["state"], "PROCESSING")
+
+    def test_policy_zero_matches_is_not_missing_decision_and_later_failure_blocks_it(self):
+        revision = AnalysisRevision.objects.create(message=self.mail, fingerprint="e"*64,
+            detector_version="1", message_status="ANALYZED", results={"content_id":self.current.pk})
+        policy = self.job("policy.evaluate", "DONE", "p", analysis_id=str(revision.pk))
+        policy.output = {"evaluation_complete":True}
+        policy.save(update_fields=["output"])
+        Evaluation.objects.create(job=policy, analysis=revision, policy_revisions=[], policy_snapshot=[],
+                                  decisions=[], settings_snapshot={"incident_assessment":{"incomplete":False}})
+        self.assertEqual(self.state()["state"], "ANALYZED")
+        failure = self.job("policy.evaluate", "DEAD", "p2", analysis_id=str(revision.pk))
+        failure.created_at = timezone.now()+timedelta(seconds=1)
+        failure.save(update_fields=["created_at"])
+        self.assertEqual(self.state()["policy_state"], "error")
+        self.assertEqual(self.state()["state"], "PARTIAL")

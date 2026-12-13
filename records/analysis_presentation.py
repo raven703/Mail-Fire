@@ -23,7 +23,7 @@ def evidence_identity(finding):
     return result
 
 
-def detector_summary(analysis):
+def detector_summary(analysis, cycle=None):
     analysis = analysis or {}
     categories, labels = configuration_labels(analysis)
     for finding in analysis.get("findings", []):
@@ -100,12 +100,20 @@ def detector_summary(analysis):
         target = row(category, identifier, label.get("title") or (finding.get("historical_rule") or {}).get("title"), label.get("kind") or finding.get("ml_engine") or finding.get("source"))
         scores(target, finding.get("confidence"), finding.get("threshold"))
         record(target, "Сработал", finding.get("filename") or finding.get("document_id"))
+    from app.rule_groups import grouped
+    cycle = cycle or {}
+    flags = analysis.get("configuration_snapshot", {}).get("settings", {}).get("detectors", {})
     for bucket in analysis.get("configuration_snapshot", {}).get("groups", []):
         for rule in bucket.get("rules", []):
             category, identifier = bucket["category"]["id"], rule.get("id")
             if not any(key[:2] == (category, identifier) for key in rows):
-                record(row(category, identifier, rule.get("title"), rule.get("kind")),
-                       "Результат не сохранён / участие не подтверждено")
+                status = "Результат не сохранён / участие не подтверждено"
+                if flags.get(rule.get("kind")) is False:
+                    status = "Отключён"
+                elif grouped(bucket):
+                    status = {"waiting": "Ожидает проверки", "running": "Проверяется",
+                              "error": "Ошибка / отмена проверки"}.get(cycle.get("group_state"), status)
+                record(row(category, identifier, rule.get("title"), rule.get("kind")), status)
     for issue in analysis.get("engine_errors", []):
         record(row(None, issue.get("engine"), None, issue.get("engine")), "Ошибка")
     for check in analysis.get("skipped_checks", []):

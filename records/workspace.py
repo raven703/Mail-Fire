@@ -299,7 +299,9 @@ def incident_detail(request, incident_id):
     from records.incident_presentation import incident_overview
     from records.processing_status import attachment_reason, describe, latest_jobs
     can_view_originals = request.user.has_perm("identity.view_originals")
-    processing = describe(row.message, latest_jobs([row.message]).get(row.message_id))
+    from records.dlp_completeness import cycle_states
+    processing = describe(row.message, latest_jobs([row.message]).get(row.message_id),
+                          cycle_states([row.message]).get(row.message_id))
     incident_attachments = []
     evaluation = None
     if can_view_originals:
@@ -438,7 +440,8 @@ def message_detail(request, message_id):
             return redirect("message-detail", message_id=row.pk)
     Audit.objects.create(actor=request.user.pk, action="view_message", target=row.pk)
     from records.processing_status import attachment_reason, describe, latest_jobs
-    processing = describe(row, latest_jobs([row]).get(row.pk))
+    from records.dlp_completeness import cycle_states
+    processing = describe(row, latest_jobs([row]).get(row.pk), cycle_states([row]).get(row.pk))
     attachments = list(Attachment.objects.filter(message=row).select_related("blob_sha_ref").only(
         "id", "name", "mime", "status", "details", "blob_sha_ref__size",
     ).order_by("created_at", "pk")) if request.user.has_perm("identity.view_originals") else []

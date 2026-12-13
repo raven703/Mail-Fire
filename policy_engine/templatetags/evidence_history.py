@@ -80,13 +80,21 @@ def historical_findings(context, findings):
 
 
 def current_policy_evaluation(message):
-    evaluation = (Evaluation.objects.filter(analysis__message=message)
+    evaluation = (Evaluation.objects.filter(analysis__message=message, analysis__results__content_id=message.content_id,
+                                            job__status="DONE")
                   .select_related("analysis", "job").order_by("-job__created_at", "-created_at").first())
     if evaluation is None or evaluation.analysis.results.get("content_id") != message.content_id:
         return None
     from pipeline.models import WorkItem
+    revisions = AnalysisRevision.objects.filter(message=message, results__content_id=message.content_id)
+    from django.db.models import CharField
+    from django.db.models.fields.json import KeyTextTransform
+    from django.db.models.functions import Cast
     if WorkItem.objects.filter(kind="policy.evaluate", payload__message_id=message.pk,
-                               created_at__gt=evaluation.job.created_at).exclude(status__in=["DONE", "CANCELLED"]).exists():
+                               created_at__gt=evaluation.job.created_at).annotate(
+        revision_key=KeyTextTransform("analysis_id", "payload")
+    ).filter(revision_key__in=revisions.annotate(key=Cast("pk", CharField())).values("key"),
+             status__in=["PENDING", "RUNNING", "DEAD", "CANCELLED"]).exists():
         return None
     return evaluation
 
@@ -97,13 +105,20 @@ def risk_diagnostics(context):
     request = context.get("request")
     if message is None or request is None or not request.user.has_perm("identity.view_originals"):
         return None
+    cycle = (context.get("processing") or {}).get("cycle") or {}
+    state = cycle.get("policy_state")
     evaluation = current_policy_evaluation(message)
     if evaluation is None:
-        return {"pending": True}
+        return {"pending": state in ("waiting", "running") or not state,
+                "policy_state": state or "unknown"}
+    if state in ("waiting", "running", "error", "unknown"):
+        return {"pending": state in ("waiting", "running"), "policy_state": state}
     incident = Incident.objects.filter(message=message).first()
     rows = historical_findings(context, evaluation.risk_findings)
     return {"evaluation": evaluation, "findings": [risk_finding_row(row) for row in rows],
-            "incident": incident, "legacy": not evaluation.decisions, "pending": False}
+            "incident": incident, "legacy": not evaluation.decisions and not (
+                evaluation.policy_snapshot == [] and evaluation.job.output.get("evaluation_complete") is True),
+            "policy_state": state or "saved", "pending": False}
 
 
 def group_findings(findings, document_names=None):

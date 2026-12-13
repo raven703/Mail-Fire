@@ -558,7 +558,7 @@ def persist(job, result, *, terminal=False):
     analysis.pop("grouped_detection_pending", None)
     analysis["grouped_detection"] = {"trace": result["trace"], "needs_review": review_needed(result),
                                      "pending_llm": bool(result["disputes"])}
-    errors = [e for e in analysis.get("engine_errors", []) if e["engine"] != "grouped"]
+    errors = [e for e in analysis.get("engine_errors", []) if e.get("engine") != "grouped"]
     partial = any(step["coverage"] == "incomplete" for step in result["trace"]) or review_needed(result)
     if partial:
         errors.append({"engine": "grouped", "error": "incomplete_detection"})

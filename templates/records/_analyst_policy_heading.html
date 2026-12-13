@@ -4,7 +4,7 @@
     <svg class="analyst-policy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3 4 6v6c0 4.5 3.2 7.5 8 9 4.8-1.5 8-4.5 8-9V6l-8-3Z"/></svg>
     <div><small class="analyst-field-label">Политика{% if policies|length > 1 %} (несколько){% endif %}</small>
     {% if hit %}<h3>{% config_link "policy" hit.policy_id hit.name|default:"Историческая политика" %}</h3>
-    {% else %}{% for policy in policies %}<h3>{% config_link "policy" policy.policy_id policy.name %}</h3>{% empty %}<h3>Связь с действующей политикой не подтверждена</h3>{% endfor %}{% endif %}</div>
+    {% else %}{% for policy in policies %}<h3>{% config_link "policy" policy.policy_id policy.name %}</h3>{% empty %}<h3>{% if overview.current_decisions %}Находки не приняты действующими политиками{% elif overview.policy_state == 'error' %}Ошибка оценки политик{% elif overview.policy_state == 'waiting' or overview.policy_state == 'running' %}Оценка политик не завершена{% else %}Связь с действующей политикой не подтверждена{% endif %}</h3>{% endfor %}{% endif %}</div>
   </div>
   {% if hit and hit.risk != None %}<strong class="badge {{ hit.risk|dlp_risk_band }}">{{ hit.risk }}/100</strong>{% endif %}
 </div>

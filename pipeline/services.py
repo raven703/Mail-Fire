@@ -72,6 +72,16 @@ def sync_terminal_analysis(job):
         from pipeline.semantic_detection import persist
         persist(job, [], [{"engine": "semantic", "error": "worker_terminal_failure"}], "PARTIAL")
         return
+    if job.kind in ("ml.infer", "neural.infer"):
+        from pipeline.evidence import same_generation
+        from records.models import Content, Message
+        source = Content.objects.filter(pk=job.payload.get("content_id")).first()
+        message = Message.objects.select_for_update().filter(pk=job.payload.get("message_id")).first()
+        if source and message and same_generation(message, source) and message.status in ("ANALYZED", "PARTIAL"):
+            message.status = "PARTIAL"
+            message.error = "Optional inference failed or cancelled"
+            message.save(update_fields=["status", "error"])
+        return
     message = analysis_message(job)
     if message is not None and message.status == "PENDING":
         # Prior evidence may remain after a failed reanalysis. It is not proof

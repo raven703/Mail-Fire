@@ -4,7 +4,7 @@
       {% if processing.reason %}<p>{{ processing.reason }}</p>{% endif %}
       {% if processing.attempts != None %}<p>Попытки: {{ processing.attempts }} · Отложено: {{ processing.deferrals }}{% if processing.next_retry %} · Следующая попытка: {{ processing.next_retry|date:'d.m.Y H:i:s' }}{% endif %}</p>{% endif %}
       {% if processing.previous_evidence %}<p>Ниже могут отображаться результаты предыдущего анализа. Текущий анализ не завершён.</p>{% endif %}
-      {% if processing.state == 'FAILED' or processing.state == 'PARTIAL' %}<p>Письмо нельзя считать проверенным полностью. Доступен полный переанализ.</p>{% endif %}
+      {% if processing.state == 'FAILED' or processing.state == 'PARTIAL' or processing.state == 'UNKNOWN' %}<p>Письмо нельзя считать проверенным полностью. Проверьте задания и подробности анализа; при необходимости повторите проверку.</p>{% endif %}
     </div>
     {% endif %}
     {% if message.content.analysis.grouped_detection.needs_review %}<p role="status">Спорные обнаружения требуют проверки.</p>{% endif %}

@@ -1,5 +1,5 @@
 {% load dlp_ui %}
-{% saved_detector_summary analysis as detectors %}
+{% saved_detector_summary analysis detector_cycle as detectors %}
 <div class="evidence-category analyst-detector-card">
   <p class="muted">Один детектор — одна строка в категории. Статусы суммируются по сохранённым проверкам документов и окон, а не заменяют итог категории. Отсутствие результата не означает отрицательный результат.</p>
   {% regroup detectors|dictsort:'category' by category as detector_categories %}
@@ -7,8 +7,8 @@
   <h3>{{ category.grouper }}</h3>
   {% for detector in category.list %}
   <div class="analyst-detector-row">
-    <div><strong>{{ detector.title }}</strong><small>{{ detector.category }} · {{ detector.method }}</small>{% if detector.coverage %}<small>{{ detector.coverage }}</small>{% endif %}</div>
-    <div class="analyst-detector-result">{% for status, count in detector.statuses.items %}<span class="badge {% if status == 'Сработал' %}HIGH{% elif status == 'Не сработал' %}UNKNOWN{% else %}WARNING{% endif %}">{{ status }}{% if count > 1 %}: {{ count }}{% endif %}</span>{% endfor %}</div>
+    <div><strong>{{ detector.title }}</strong><small>{{ detector.category }} · {{ detector.method }}</small>{% if detector.max_score != None %}<small>Оценка: {{ detector.max_score|floatformat:6 }} · порог: {{ detector.threshold|default_if_none:'—' }}</small>{% endif %}{% if detector.coverage %}<small>{{ detector.coverage }}</small>{% endif %}</div>
+    <div class="analyst-detector-result">{% for status, count in detector.statuses.items %}<span class="badge {% if status == 'Сработал' %}HIGH{% elif status == 'Не сработал' %}dlp-positive{% elif status == 'Проверяется' %}PROCESSING{% elif status == 'Ошибка' or status == 'Ошибка / отмена проверки' %}ERROR{% elif status == 'Отключён' or status == 'Пропущен' %}UNKNOWN{% else %}WARNING{% endif %}">{{ status }}{% if count > 1 %}: {{ count }}{% endif %}</span>{% endfor %}</div>
   </div>
   {% endfor %}
   {% empty %}<p class="muted">Сведения об участвовавших детекторах не сохранены.</p>{% endfor %}
