@@ -1,0 +1,69 @@
+{% load evidence_history dlp_ui %}
+{% if dlp %}
+<header class="dlp-category-head"><div><small class="analyst-field-label">Категория</small><h2>{% config_link "category" category.category category.name %}</h2>{% if not compact_detectors %}<small>Методы: {{ category.method_labels|join:', ' }}</small>{% endif %}</div>
+{% if compact_detectors %}<div class="analyst-category-risks">{% for risk in category.risk_rows %}<span class="badge {{ risk.band }}">Риск {{ risk.applied }}/100</span>{% endfor %}</div>{% else %}<span class="badge {% if previous_evidence or incident_evidence %}UNKNOWN{% else %}dlp-positive{% endif %}">{% if incident_evidence %}Сохранённые доказательства{% elif previous_evidence %}Предыдущие находки{% else %}Есть находки{% endif %}</span>{% endif %}</header>
+{% if category.risk_rows and not compact_detectors %}<ul class="dlp-category-risks">
+{% for risk in category.risk_rows %}<li>{% if compact_detectors %}<span class="badge {{ risk.band }}">Риск {{ risk.applied }}/100</span>{% else %}Риск категории: {{ risk.category_risk|default_if_none:'не сохранён' }} · <span class="badge {{ risk.band }}">Применённый риск {{ risk.applied }}/100</span> · {{ risk.source }} · Исходный риск: {{ risk.original|default_if_none:'не сохранён' }}{% endif %}</li>{% endfor %}
+</ul>{% endif %}
+{% if compact_detectors and not technical_evidence %}
+<div class="analyst-category-body">
+<small class="analyst-field-label">Правила</small>
+{% include "records/_category_detector_rows.html" with analysis=detector_analysis category_id=category.category category_groups=category.groups incident_evidence=incident_evidence %}
+</div>
+{% with first_group=category.groups|first %}
+{% with first_match=first_group.matches|first %}
+{% if first_match.excerpt_parts %}<div class="analyst-evidence-preview"><strong>{% if first_match.excerpt_has_exact %}Обнаруженный фрагмент{% else %}Фрагмент, оценённый детектором{% endif %}</strong><blockquote>{% for part in first_match.excerpt_parts %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</blockquote></div>{% endif %}
+{% if first_match.combination_display.mode %}<p class="analyst-quiet">Объединение: {{ first_match.combination_display.mode }}</p>{% endif %}
+{% if first_match.combination_display.reason or first_match.reason %}<p class="analyst-quiet">Причина: {% detection_reason first_match %}</p>{% endif %}
+{% endwith %}{% endwith %}
+{% else %}
+<details class="dlp-category-rules" {% if incident_evidence and not compact_detectors %}open{% endif %}><summary>{% if compact_detectors %}Обнаруженные фрагменты{% else %}Правила и совпадения{% endif %} ({{ category.groups|length }})</summary>
+{% endif %}
+{% else %}<h2>{{ category.name }}</h2><p>Методы: {{ category.method_labels|join:', ' }}</p>{% endif %}
+{% if not compact_detectors or technical_evidence or not dlp %}
+{% for group in category.groups %}{% with finding=group.finding %}
+<article class="evidence-card">
+  <header><div>{% if dlp %}<small class="analyst-field-label">Правило</small>{% endif %}<h3>{% if dlp %}{% config_link "rule" finding.rule_id finding.historical_rule.title|default:finding.method_title|default:"Обнаруженный признак" %}{% else %}{{ finding.historical_category|default:finding.category|default:'Обнаруженный признак' }}{% endif %}</h3>
+    <small>{% if dlp %}{{ finding.method_title }}{% else %}{{ finding.historical_rule.title|default:finding.method_title }}{% endif %} · Совпадений: {{ group.matches|length }}</small></div>
+    <span class="badge {% if group.risk >= 70 %}HIGH{% elif group.risk >= 40 %}MEDIUM{% else %}LOW{% endif %}">{% if incident_evidence %}Сохранённый риск{% elif dlp %}Исходный риск{% else %}Риск{% endif %} {{ group.risk }}</span>
+  </header>
+  {% if finding.rule_deleted %}<span class="badge">Правило удалено</span>{% endif %}
+  <div class="evidence-matches">
+    {% for match in group.matches %}
+    <div class="evidence-match">
+      <div class="evidence-match-heading"><strong>{{ match.document_label }}</strong><small>№{{ forloop.counter }} · Риск {{ match.risk|default:0 }}{% if match.confidence != None %} · Оценка {{ match.display_confidence }}{% endif %}</small></div>
+      {% if match.excerpt_parts %}<p class="evidence-excerpt-label">{% if match.excerpt_has_exact %}Совпавший текст выделен{% else %}Фрагмент, использованный детектором{% endif %}</p><blockquote>{% for part in match.excerpt_parts %}{% if part.marked %}<mark class="evidence-highlight">{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</blockquote>{% endif %}
+      {% if match.reason %}<p>{% detection_reason match %}</p>{% endif %}
+      {% if match.combination_display %}{% if incident_evidence %}<details><summary>{{ match.combination_display.mode }} — подробности комбинации</summary>{% include 'records/_detector_decision.html' with decision=match.combination_display only %}</details>{% else %}{% include 'records/_detector_decision.html' with decision=match.combination_display only %}{% endif %}{% endif %}
+      {% if dlp and match.confidence != None and match.threshold != None %}{% include 'records/_dlp_score.html' with score=match.confidence threshold=match.threshold score_text=match.display_confidence threshold_text=match.display_threshold only %}{% endif %}
+      {% if technical_evidence or not dlp %}
+      {% if match.model_sha256 %}<p>{{ match.method_title }}{% if match.threshold != None %} · Порог {{ match.display_threshold }}{% endif %}{% if match.threshold_source == 'model' %} · Источник порога: модель{% elif match.threshold_source == 'rule' %} · Источник порога: индивидуальное правило{% endif %}</p><details><summary>Версия ML-модели</summary><p>Модель: {{ match.model_id }} · SHA-256: {{ match.model_sha256 }}</p></details>{% endif %}
+      {% if match.threat_spans %}<details><summary>BIO-фрагменты модели (гипотеза)</summary>{% if match.span_coordinate_source == 'prepared_text' %}<p>Координаты подготовленного текста. В оригинале подсвечиваются только однозначно сопоставленные фрагменты.</p>{% endif %}{% for span in match.threat_spans %}<p>{{ span.start }}–{{ span.end }}: <mark>{{ span.text }}</mark></p>{% endfor %}</details>{% endif %}
+      {% if match.model_input_text %}<details><summary>Фактический текст модели (полностью)</summary><pre>{{ match.model_input_text }}</pre></details>{% endif %}
+      {% if match.fragments %}<details><summary>Фрагменты, оценённые моделью ML</summary><p class="muted">Оценка относится к фрагменту целиком, а не к отдельным словам.</p>{% for fragment in match.fragments %}<p>{{ fragment.start }}–{{ fragment.end }} · {{ fragment.tokens }} токенов · Оценка {{ fragment.score }}</p><blockquote>{{ fragment.excerpt }}</blockquote>{% endfor %}</details>{% endif %}
+      {% if match.source == 'semantic-reference' %}<p>Эталон: {{ match.reference_name }} · Косинусное сходство: {{ match.similarity_percent }}% · Порог: {{ match.semantic_threshold }}</p><details><summary>Совпадающий фрагмент эталона</summary><pre>{{ match.reference_excerpt }}</pre></details>{% endif %}
+      {% if match.source == 'custom-horizon' %}<p>Оценка Horizon: {{ match.horizon_score }} · Порог: {{ match.horizon_threshold }} · {{ match.source_label }} {{ match.filename }}</p><p class="muted">Смысловая оценка фрагмента, не точное совпадение слов.</p><details><summary>Проверенные гипотезы и версия модели</summary><ul>{% for hypothesis in match.horizon_hypotheses %}<li>{{ hypothesis.text }} · Оценка {{ hypothesis.score }} ({{ hypothesis.polarity }})</li>{% endfor %}</ul><p>Модель: {{ match.model_version }} · SHA-256 весов: {{ match.model_weights_sha256 }} · Конфигурация: {{ match.horizon_config_version }}</p><p>{{ match.horizon_combine }} / {{ match.horizon_aggregation }} · Фрагментов: {{ match.horizon_windows }}</p></details>{% endif %}
+      {% include "records/_builtin_context_matches.html" with finding=match only %}
+      <details><summary>Подробности совпадения</summary><dl class="facts">
+        <div><dt>Документ и координаты</dt><dd>{{ match.document_id|default:"message" }} · {{ match.start }}–{{ match.end }}</dd></div>
+        {% if match.normalization %}<div><dt>Преобразования</dt><dd>{{ match.normalization|join:", " }}</dd></div><div><dt>Исходный фрагмент</dt><dd>{{ match.original_excerpt }}</dd></div><div><dt>Нормализованный фрагмент</dt><dd>{{ match.normalized_excerpt }}</dd></div>{% endif %}
+        {% if match.match_score != None %}<div><dt>Баллы правила (не риск)</dt><dd>{{ match.match_score }}</dd></div>{% endif %}
+        {% if match.supporting_rules %}<div><dt>Дополнительные правила</dt><dd>{{ match.supporting_rules }}</dd></div>{% endif %}{% if match.combination %}<div><dt>Исходные оценки и параметры</dt><dd>{{ match.combination }}</dd></div>{% endif %}
+      </dl></details>
+      {% else %}
+      {% include "records/_builtin_context_matches.html" with finding=match only %}
+      {% if match.threat_spans %}<p>Выделенные моделью фрагменты (гипотеза): {% for span in match.threat_spans|slice:':5' %}<mark>{{ span.text }}</mark>{% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% if technical_evidence or not dlp %}<details><summary>Сведения о детекторе</summary><dl class="facts">
+    <div><dt>Правило</dt><dd>{{ finding.historical_rule.title|default:finding.rule_id|default:'—' }}</dd></div>
+    <div><dt>ID правила</dt><dd>{{ finding.rule_id|default:'—' }}</dd></div>
+    <div><dt>Тип обнаружения</dt><dd>{{ finding.historical_rule.kind|default:finding.source|default:'—' }}</dd></div>
+    <div><dt>Параметры на момент анализа</dt><dd>{{ finding.historical_rule.config|default:'Снимок параметров недоступен для этого анализа' }}</dd></div>
+    <div><dt>Версия правила</dt><dd>{{ finding.historical_rule.version|default:finding.rule_version|default:"—" }}</dd></div>
+    <div><dt>Версия</dt><dd>{{ finding.version|default:'—' }}</dd></div>
+  </dl></details>{% endif %}
+</article>
+{% endwith %}{% endfor %}{% if dlp %}</details>{% endif %}{% endif %}

@@ -276,3 +276,21 @@ def message_policy_categories(overview, findings):
 def saved_category_policies(mapping, category_id):
     from app.evidence import ALIASES
     return (mapping or {}).get(ALIASES.get(category_id, category_id), [])
+
+
+@register.simple_tag
+def analyst_policy_groups(categories, category_policies):
+    """Group already-presented categories by identical saved policy sets.
+
+    A category linked to multiple policies remains a single evidence block;
+    never duplicate findings or invent a policy association.
+    """
+    groups = {}
+    for category in categories:
+        policies = saved_category_policies(category_policies, category["category"])
+        key = tuple(sorted({(str(row.get("policy_id") or ""), str(row.get("name") or ""))
+                            for row in policies}))
+        if key not in groups:
+            groups[key] = {"policies": policies, "categories": []}
+        groups[key]["categories"].append(category)
+    return list(groups.values())

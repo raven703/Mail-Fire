@@ -116,3 +116,52 @@
   padding-top:var(--ui-space-3);
   margin-top:var(--ui-space-4);
 }
+
+
+/* Only the two record cards: keep identity, actions and message tabs in view. */
+.record-sticky-header {
+  position: sticky;
+  top: var(--toolbar-height);
+  z-index: 8;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  padding-block: 10px 12px;
+}
+.detail > header.record-sticky-header { padding-bottom: 12px; }
+.record-sticky-header .detail-heading h1 { margin: 0 0 8px; overflow-wrap: anywhere; }
+.record-heading-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0 0 6px; font-size: .9rem; }
+.record-heading-meta strong { font-weight: 650; }
+.record-sticky-message > header { margin: 0 0 6px; }
+.record-sticky-message .message-meta-line { padding-block: 6px; }
+.record-sticky-message > .tabs { margin-bottom: 0; border-bottom: 0; padding-block: 4px 0; }
+.record-sticky-message + * { margin-top: var(--ui-space-3); }
+/* A tall toolbar must never occupy the whole screen on compact displays. */
+@media (max-width: 650px), (max-height: 580px) {
+  .record-sticky-header { position: static; }
+}
+
+/* Shared DLP hierarchy, independent of stored evaluation and evidence. */
+.analyst-panel .analyst-policy-list { gap: var(--ui-space-4); }
+.analyst-panel .analyst-policy-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0;
+  margin: 0 0 var(--ui-space-3);
+  background: var(--card);
+}
+.analyst-policy-list > .analyst-policy-card { margin: 0; }
+.analyst-panel .analyst-policy-card > .analyst-policy-heading {
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  border-radius: 7px 7px 0 0;
+  padding: var(--ui-space-3) var(--ui-space-4);
+}
+.analyst-policy-title { display: flex; align-items: flex-start; gap: var(--ui-space-2); min-width: 0; }
+.analyst-policy-icon { width: 22px; height: 22px; flex: 0 0 22px; color: var(--muted); margin-top: 2px; }
+.analyst-panel .analyst-policy-heading h3 { font-size: 1.28rem; font-weight: 700; overflow-wrap: anywhere; }
+.analyst-panel .analyst-policy-card > .evidence-list { gap: 0; }
+.analyst-panel .analyst-policy-card .analyst-finding-section { padding: var(--ui-space-3) var(--ui-space-4); margin: 0; }
+.analyst-panel .analyst-policy-card .analyst-finding-section:first-child,
+.analyst-panel .analyst-policy-heading + .analyst-finding-section { border-top: 0; }
+.analyst-panel .analyst-policy-card .dlp-category-head h2 { font-size: 1.08rem; font-weight: 650; }
+.analyst-panel .analyst-policy-card > p { padding: var(--ui-space-3) var(--ui-space-4); }

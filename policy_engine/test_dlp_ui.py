@@ -81,3 +81,16 @@ class DlpUiTests(SimpleTestCase):
         self.assertNotIn("sensitive-fragment", html)
         self.assertNotIn("Историческое совпадение", html)
         self.assertIn(reverse("incident-detail", args=["i"]), html)
+
+
+class AnalystPolicyGroupingTests(SimpleTestCase):
+    def test_identical_policy_sets_share_heading_without_duplicate_categories(self):
+        from policy_engine.templatetags.dlp_ui import analyst_policy_groups
+        a = {"policy_id": "p1", "name": "Policy one"}
+        b = {"policy_id": "p2", "name": "Policy two"}
+        categories = [{"category": key} for key in ("first", "second", "shared", "other")]
+        groups = analyst_policy_groups(categories, {"first": [a], "second": [a], "shared": [a, b]})
+        self.assertEqual([[c["category"] for c in g["categories"]] for g in groups],
+                         [["first", "second"], ["shared"], ["other"]])
+        self.assertEqual(groups[1]["policies"], [a, b])
+        self.assertEqual(groups[2]["policies"], [])
