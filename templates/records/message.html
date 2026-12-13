@@ -5,23 +5,7 @@
   <link rel="stylesheet" href="{% versioned_static 'mice/analyst_cards.css' %}">
   <link rel="stylesheet" href="{% versioned_static 'mice/diagnostic_cards.css' %}">
   <section class="detail">
-    <header><div class="detail-heading"><h1>{% if perms.identity.view_originals %}{{ message.subject|default:'Без темы' }}{% else %}Письмо {{ message.pk }}{% endif %}</h1><p class="muted">Копия получена · {{ message.created_at|date:'d.m.Y H:i' }}</p>{% url 'messages-page' as back_fallback %}{% include 'ui/detail_toolbar.html' with actions_template='records/_message_toolbar_actions.html' %}</div></header>
-    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-    <div class="message-meta-line">
-      {% include "records/_mail_direction.html" with direction=message_delivery.direction only %}
-      {% if perms.identity.view_originals %}<span>Отправитель <b>{{ message.sender|default:'—' }}</b></span><span>Получателей <b>{{ message.recipients|length }}</b></span><span>Вложений <b>{{ attachments|length }}</b></span>{% endif %}
-      <span>{% if incidents %}<a class="config-link" href="{% if incidents|length == 1 %}{% url 'incident-detail' incidents.0.pk %}{% else %}{% url 'incidents-page' %}?message_id={{ message.pk|urlencode }}&amp;status={% endif %}" title="Перейти к связанным инцидентам">Инцидентов <b>{{ incidents|length }}</b><svg class="config-link-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h6v6M19 5l-9 9M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg></a>{% else %}Инцидентов <b>0</b>{% endif %}</span><span class="badge {{ processing.state }}">{{ processing.label }}</span>
-    </div>
-    {% if processing.reason or processing.previous_evidence or processing.state == "PROCESSING" %}
-    <div class="warning" role="status">
-      {% if processing.reason %}<p>{{ processing.reason }}</p>{% endif %}
-      {% if processing.attempts != None %}<p>Попытки: {{ processing.attempts }} · Отложено: {{ processing.deferrals }}{% if processing.next_retry %} · Следующая попытка: {{ processing.next_retry|date:'d.m.Y H:i:s' }}{% endif %}</p>{% endif %}
-      {% if processing.previous_evidence %}<p>Ниже могут отображаться результаты предыдущего анализа. Текущий анализ не завершён.</p>{% endif %}
-      {% if processing.state == 'FAILED' or processing.state == 'PARTIAL' %}<p>Письмо нельзя считать проверенным полностью. Доступен полный переанализ.</p>{% endif %}
-    </div>
-    {% endif %}
-    {% if message.content.analysis.grouped_detection.needs_review %}<p role="status">Спорные обнаружения требуют проверки.</p>{% endif %}
-    {% include 'records/_message_tabs.html' %}
+    {% include 'records/_message_tabs.html' with sticky_card=True %}
 
   </section>
   {% if perms.identity.administer %}

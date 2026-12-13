@@ -11,6 +11,26 @@ from records.analysis_presentation import detector_summary, evaluation_analysis
 
 
 class AnalystNavigationTests(SimpleTestCase):
+    def test_shared_policy_headings_keep_request_for_configuration_links(self):
+        user = Mock()
+        user.has_perm.return_value = True
+        hit = {"policy_id": "p", "name": "Saved policy", "findings": [], "risk": 50}
+        with patch("records.models.Policy.objects.filter") as policies, \
+             patch("records.models.Category.objects.filter") as categories, \
+             patch("records.models.CategoryRule.objects.select_related") as rules:
+            policies.return_value.values_list.return_value = ["p"]
+            categories.return_value.values_list.return_value = []
+            rules.return_value.filter.return_value = []
+            context = {"request": SimpleNamespace(user=user), "hit": hit,
+                       "compact_detectors": True, "perms": {"identity": {"view_originals": True}}}
+            html = Template("{% include 'records/_incident_policy_evidence.html' %}").render(Context(context))
+            self.assertIn('?edit=p', html)
+            self.assertIn('hx-boost="false"', html)
+            context.update(findings=[{"category": "c", "excerpt": "evidence"}], dlp=True,
+                           show_message_policy=True, category_policies={"c": [hit]})
+            html = Template("{% include 'records/_evidence.html' %}").render(Context(context))
+            self.assertIn('?edit=p', html)
+
     def test_priority_and_partial_statuses(self):
         for state, expected in (("diagnostic", "Диагностический сигнал"),
                                 ("disputed", "Спорный результат"),
