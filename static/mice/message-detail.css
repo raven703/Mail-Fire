@@ -171,3 +171,4 @@ a.config-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .mail-direction-internal{color:#237a53}
 :root[data-theme=dark] .mail-direction-internal{color:#83d6ac}
 .ui-data-table .mail-direction svg{width:20px;height:20px}
+#message-conversation .policy-row[aria-current="true"]{outline:2px solid var(--accent);outline-offset:-2px}

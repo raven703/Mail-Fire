@@ -8,6 +8,8 @@ import unicodedata
 PREFIX = re.compile(r"^\s*(?:re|fw|fwd|aw|wg|ответ|пересылка|пер)\s*:\s*", re.I)
 MSGID = re.compile(r"<([^<>\s]+@[^<>\s]+)>")
 WINDOW = timedelta(days=14)
+MAX_HEADER = 65536
+MAX_IDS = 100
 
 
 def header(headers, name):
@@ -17,7 +19,7 @@ def header(headers, name):
     for key, value in headers.items():
         if str(key).casefold() == name:
             values.extend(value if isinstance(value, (list, tuple)) else [value])
-    return " ".join(v for v in values if isinstance(v, str))
+    return " ".join(v[:MAX_HEADER] for v in values[:MAX_IDS] if isinstance(v, str))[:MAX_HEADER]
 
 
 def normalize_subject(subject):
@@ -29,7 +31,7 @@ def normalize_subject(subject):
 
 def message_ids(value):
     return frozenset(local + "@" + domain.casefold()
-                     for token in MSGID.findall(value)
+                     for token in MSGID.findall(value[:MAX_HEADER])[:MAX_IDS]
                      for local, domain in [token.rsplit("@", 1)])
 
 
@@ -80,8 +82,15 @@ def group_messages(messages):
         a, b = sorted((root(left), root(right)))
         parent[b] = a
 
+    owners = {}
     for row in rows:
-        for token in sorted(row.own_ids | row.parent_ids):
+        for token in row.own_ids:
+            owners.setdefault(token, set()).add(row.key)
+    # Conflicting Message-IDs are not evidence of a conversation. In particular,
+    # never merge unrelated imports just because their software reused an ID.
+    conflicts = {token for token, keys in owners.items() if len(keys) > 1}
+    for row in rows:
+        for token in sorted((row.own_ids | row.parent_ids) - conflicts):
             if token in tokens:
                 other = tokens[token]
                 join(row.key, other)
@@ -98,7 +107,7 @@ def group_messages(messages):
         signature = (row.subject, row.participants)
         previous = candidates.setdefault(signature, [])
         previous[:] = [old for old in previous if row.sent - old.sent <= WINDOW]
-        if row.reply and not row.parent_ids and row.key not in explicit:
+        if row.reply and not row.parent_ids and not row.own_ids.intersection(conflicts) and row.key not in explicit:
             possible = {root(old.key) for old in previous if old.sent < row.sent}
             if len(possible) == 1:
                 join(row.key, possible.pop())

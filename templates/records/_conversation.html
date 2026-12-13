@@ -1,0 +1,14 @@
+<p class="muted">Цепочки служат только для навигации и не изменяют анализ или риск писем.</p>
+{% if not conversation_indexed %}<p role="status">Письмо ещё не включено в индекс переписки. Индекс обновляется в фоне.</p>{% endif %}
+{% for entry in conversation_page %}
+<article class="policy-row"{% if entry.pk == message.pk %} aria-current="true"{% endif %}>
+  <div class="policy-info">
+    <h3>{% include 'records/_mail_direction.html' with direction=entry.delivery.direction only %} <a href="{% url 'message-detail' entry.pk %}?tab=conversation">{{ entry.message.subject|default:'Без темы' }}</a>{% if entry.pk == message.pk %} · Текущее письмо{% endif %}</h3>
+    <p>Отправлено: {% if entry.sent_at %}{{ entry.sent_at|date:'d.m.Y H:i:s' }} UTC{% else %}Не указано или не распознано{% endif %} · Получено: {{ entry.message.created_at|date:'d.m.Y H:i:s' }}</p>
+    <p>От: {{ entry.message.sender|default:'—' }} · Кому: {{ entry.message.recipients|join:', ' }}</p>
+    <p>Вложения: {% for attachment in entry.attachments %}<a href="{% url 'attachment-detail' attachment.pk %}">{{ attachment.name }}</a>{% if not forloop.last %}, {% endif %}{% empty %}нет{% endfor %}</p>
+    {% for incident in entry.incidents %}<p><a href="{% url 'incident-detail' incident.pk %}">Инцидент {{ incident.display_number }}</a> · Текущий риск {{ incident.risk }}/100</p><p>Находки: {% for finding in incident.findings %}{{ finding.category }}{% if not forloop.last %}, {% endif %}{% empty %}нет{% endfor %}</p>{% empty %}<p>Инцидентов нет</p>{% endfor %}
+  </div>
+</article>
+{% endfor %}
+{% if conversation_page.has_other_pages %}<nav aria-label="Страницы переписки">{% if conversation_page.has_previous %}<a href="?{{ conversation_query }}&amp;conversation_page={{ conversation_page.previous_page_number }}">Назад</a>{% endif %} <span>{{ conversation_page.number }} / {{ conversation_page.paginator.num_pages }}</span> {% if conversation_page.has_next %}<a href="?{{ conversation_query }}&amp;conversation_page={{ conversation_page.next_page_number }}">Далее</a>{% endif %}</nav>{% endif %}

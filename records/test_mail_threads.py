@@ -37,3 +37,13 @@ class ThreadMatchingTests(TestCase):
 
     def test_subject(self):
         self.assertEqual(normalize_subject("RE: Fwd: Ответ:  Договор "), "договор")
+
+    def test_conflicting_message_ids_never_join(self):
+        rows = [self.mail("a", own=("reused@x",)),
+                self.mail("b", own=("reused@x",), people=("other@x", "else@y")),
+                self.mail("c", parents=("reused@x",), reply=True)]
+        self.assertEqual(len(group_messages(rows)), 3)
+
+    def test_id_local_part_is_case_sensitive(self):
+        rows = [self.mail("a", own=("Case@x",)), self.mail("b", parents=("case@x",))]
+        self.assertEqual(len(group_messages(rows)), 2)

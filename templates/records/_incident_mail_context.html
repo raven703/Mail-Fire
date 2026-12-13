@@ -3,7 +3,7 @@
   <dl class="incident-mail-facts">
     <div><dt>Аналитик</dt><dd>{{ incident.assignee_ref.username|default:'Не назначен' }}</dd></div>
     {% if perms.identity.view_originals %}
-    <div><dt>Отправитель</dt><dd>{{ reader_headers.from|default:'—' }}</dd></div>
+    <div><dt>Отправитель</dt><dd>{% include 'records/_mail_direction.html' with direction=message_delivery.direction only %} {{ reader_headers.from|default:'—' }}</dd></div>
     <div><dt>Получатели</dt><dd>{% include 'records/_recipients.html' with recipients=incident.message.recipients %}</dd></div>
     <div><dt>Получено</dt><dd>{{ incident.message.created_at|date:'d.m.Y H:i:s' }}</dd></div>
     <div><dt>Отправлено</dt><dd>{{ reader_headers.sent|default:'Не указано или не распознано' }}</dd></div>

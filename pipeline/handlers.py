@@ -45,6 +45,12 @@ def cleanup_retention(job):
     cleanup(job)
 
 
+def index_mail_threads(job):
+    from records.thread_index import maintain
+
+    maintain(job)
+
+
 def cleanup_technical_retention(job):
     from records.technical_retention import cleanup
 
@@ -184,6 +190,7 @@ handlers = {
     "training.model": ("training", train_model),
     "training.neural": ("neural_training", train_model),
     "maintenance.retention": ("maintenance", cleanup_retention),
+    "maintenance.mail_threads": ("maintenance", index_mail_threads),
     TECHNICAL_RETENTION_KIND: ("maintenance", cleanup_technical_retention),
     "ingestion.bundle": ("ingestion", expand_bundle),
     "detection.detect": ("detection", detect_message),
