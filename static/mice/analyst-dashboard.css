@@ -59,9 +59,11 @@
 .analytics-live-status{color:var(--live-low-ink);font-weight:650;white-space:nowrap}.analytics-live-status.stale{color:var(--live-medium-ink)}
 .analytics-live .analytics-chart,.analytics-live .analytics-kpi{background:var(--card)}
 .analytics-live footer{color:var(--muted);font-size:.85rem}
-.analytics-flow-pulse{fill:none;animation:analytics-flow 6s linear infinite;opacity:.95}
-@keyframes analytics-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-100}}
-.analytics-stale .analytics-flow-pulse{animation-play-state:paused;opacity:.25}
+.analytics-live{--flow-line-min:.18;--flow-line-max:.54;--flow-dot-outline:#fff}
+:root[data-theme=dark] .analytics-live{--flow-line-min:.14;--flow-line-max:.39;--flow-dot-outline:#0b1422}
+.analytics-flow-line{opacity:calc(var(--flow-line-min) + (var(--flow-line-max) - var(--flow-line-min))*var(--flow-strength,0))}
+.analytics-flow-particle{pointer-events:none;opacity:1;stroke:var(--flow-dot-outline);stroke-width:1.35px;vector-effect:non-scaling-stroke}
+.analytics-stale .analytics-flow-particle{opacity:.25}
 .analytics-event{display:grid;grid-template-columns:85px 65px minmax(0,1fr);gap:10px;align-items:center;border-bottom:1px solid var(--border);padding:9px 0}
 .analytics-event:last-child{border-bottom:0}.analytics-event small{display:block;color:var(--muted)}
 .analytics-live [data-chart=flow]{max-width:1150px;margin:auto}
@@ -70,7 +72,7 @@
 @keyframes analytics-event{from{background:rgba(96,165,250,.18);transform:translateY(-3px)}to{background:transparent;transform:none}}
 @media(min-width:1450px){.analytics-live:fullscreen{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px;align-content:start}.analytics-live:fullscreen :is(.analytics-live-head,.analytics-kpis,footer){grid-column:1/-1}.analytics-live:fullscreen .analytics-chart:first-of-type{grid-column:1/-1}}
 @media(max-width:900px){.analytics-grid{grid-template-columns:1fr}.analytics-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(prefers-reduced-motion:reduce){.analytics-flow-pulse{display:none}.analytics-event.new-event{animation:none}}
+@media(prefers-reduced-motion:reduce){.analytics-flow-particle{display:none}.analytics-event.new-event{animation:none}}
 @media print{body:has(.mice-analytics) :is(.topbar,#workspace-navigation,.analytics-tabs,.detail-toolbar,.ui-page-header){display:none!important}body:has(.mice-analytics) .layout{display:block}.analytics-chart,.analytics-kpi{break-inside:avoid}.mice-analytics{color:#111;print-color-adjust:exact}}
 
 /* Native horizontal bars: aligned rows, square corners and a shared axis. */
