@@ -7,7 +7,7 @@
     <div><h2>Результаты анализа сообщения</h2>
       <p><span class="badge {{ processing.state }}">{{ processing.label }}</span>
       {% if processing.previous_evidence %}<span class="badge UNKNOWN">Предыдущие результаты</span>{% endif %}</p>
-      {% if overview.current_decisions and overview.active_policies %}<strong>Есть действующие срабатывания политик</strong>
+      {% if overview.current_decisions and overview.active_policies %}<strong>Есть действующие срабатывания политик</strong>{% if processing.state != 'ANALYZED' %}<p class="muted">Проверка не завершена полностью; сохранённые результаты могут быть дополнены.</p>{% endif %}
       {% elif overview.incident_count %}<strong>Есть сохранённые инциденты</strong>
       {% elif overview.current_decisions and processing.state == 'ANALYZED' %}<strong>Ни одна политика не сработала</strong>
       {% else %}<strong>Связанных инцидентов нет</strong>{% if processing.state != 'ANALYZED' %}<p class="muted">Отсутствие инцидента не подтверждает отсутствие нарушения.</p>{% endif %}{% endif %}

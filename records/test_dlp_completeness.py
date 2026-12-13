@@ -73,3 +73,32 @@ class CycleDatabaseTests(TestCase):
         failure.save(update_fields=["created_at"])
         self.assertEqual(self.state()["policy_state"], "error")
         self.assertEqual(self.state()["state"], "PARTIAL")
+
+    def test_missing_content_never_means_complete(self):
+        self.mail.content = None
+        self.mail.save(update_fields=["content"])
+        self.assertEqual(self.state()["state"], "UNKNOWN")
+
+    def test_terminal_optional_inference_does_not_change_old_generation(self):
+        from pipeline.services import sync_terminal_analysis
+        old_job = self.job("neural.infer", "DEAD", "old-infer", content_id=self.old.pk)
+        sync_terminal_analysis(old_job)
+        self.mail.refresh_from_db()
+        self.assertEqual(self.mail.status, "ANALYZED")
+        current_job = self.job("neural.infer", "DEAD", "current-infer", content_id=self.current.pk)
+        # Production caller holds a transaction; TestCase also does.
+        sync_terminal_analysis(current_job)
+        self.mail.refresh_from_db()
+        self.assertEqual(self.mail.status, "PARTIAL")
+
+    def test_missing_group_rule_uses_live_job_state_only_when_known(self):
+        from records.analysis_presentation import detector_summary
+        analysis = {"configuration_snapshot":{"groups":[
+            {"category":{"id":"c", "mode":"custom", "combination":{"groups":[{"id":"g"}]}},
+             "rules":[{"id":"r","kind":"ml","title":"2HEAD"}]}]}}
+        for group_state, label in (("waiting","Ожидает проверки"), ("running","Проверяется"),
+                                   ("error","Ошибка / отмена проверки"),
+                                   ("unknown","Результат не сохранён / участие не подтверждено")):
+            row = detector_summary(analysis, {"group_state":group_state})[0]
+            self.assertEqual(list(row["statuses"]), [label])
+            self.assertIsNone(row["max_score"])

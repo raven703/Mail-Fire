@@ -80,6 +80,8 @@ def historical_findings(context, findings):
 
 
 def current_policy_evaluation(message):
+    if not message.content_id:
+        return None
     evaluation = (Evaluation.objects.filter(analysis__message=message, analysis__results__content_id=message.content_id,
                                             job__status="DONE")
                   .select_related("analysis", "job").order_by("-job__created_at", "-created_at").first())

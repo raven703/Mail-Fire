@@ -108,20 +108,20 @@ def cycle_states(messages):
     active current-run work is never hidden by a more recent sibling.
     Policy jobs are linked by the saved revision's exact content, not by subject.
     """
-    messages = [m for m in messages if m.content_id and m.status in ("ANALYZED", "PARTIAL")]
+    messages = [m for m in messages if m.status in ("ANALYZED", "PARTIAL")]
     if not messages:
         return {}
     ids = [m.pk for m in messages]
-    jobs = list(WorkItem.objects.filter(kind__in=DETECTOR_KINDS + ("policy.evaluate",),
-                                      payload__message_id__in=ids)
+    jobs = list(WorkItem.objects.filter(kind__in=DETECTOR_KINDS + ("policy.evaluate",))
                 .exclude(payload__has_key="trial")
                 .annotate(mail_key=KeyTextTransform("message_id", "payload"),
                           source_key=KeyTextTransform("content_id", "payload"),
                           revision_key=KeyTextTransform("analysis_id", "payload"))
+                .filter(mail_key__in=ids)
                 .filter(Q(output__superseded__isnull=True) | Q(output__superseded=False))
                 .values("pk", "kind", "status", "mail_key", "source_key", "revision_key", "created_at")
                 .order_by("-created_at", "-pk"))
-    content_ids = {m.content_id for m in messages} | {j["source_key"] for j in jobs if j["source_key"]}
+    content_ids = {m.content_id for m in messages if m.content_id} | {j["source_key"] for j in jobs if j["source_key"]}
     meta = _content_meta(content_ids)
     revisions = {str(r["pk"]): r for r in AnalysisRevision.objects.filter(message_id__in=ids)
                  .annotate(content_key=KeyTextTransform("content_id", "results"))

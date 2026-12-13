@@ -75,6 +75,9 @@ def describe(message, job=None, cycle=None):
     label = LABELS.get(state, state)
     if cycle and state in {"ANALYZED", "PARTIAL"}:
         state, label, reason = cycle["state"], cycle["label"], cycle["reason"]
+        # The core job's attempt counters are not those of downstream stages.
+        if state != "ANALYZED":
+            job = None
     return {"state": state, "label": label, "reason": reason, "cycle": cycle or {},
             "attempts": job.attempts if job else None, "deferrals": job.deferrals if job else None,
             "next_retry": job.available_at if state == "RETRYING" and job else None,
