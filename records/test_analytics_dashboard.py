@@ -172,6 +172,122 @@ class AnalyticsDashboardTests(TestCase):
 
 @skipUnless(os.environ.get("MICE_DASHBOARD_BROWSER_TEST") == "1", "targeted browser opt-in")
 class AnalyticsDashboardBrowserTests(StaticLiveServerTestCase):
+    def test_continuous_flow_lifecycle(self):
+        from playwright.sync_api import sync_playwright, expect
+
+        User.objects.create_superuser("pr112-browser", "pr112-browser-password", originals=True)
+        data = snapshot(timezone.now())
+        data["flow"].update(total=10, analyzed=10, no_incident=10)
+        data["directions"][0]["count"] = 10
+        with patch("records.analytics_dashboard.snapshot", side_effect=lambda now: data), sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("MICE_CHROMIUM_PATH"))
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.add_init_script("""(() => {
+              const request=window.requestAnimationFrame.bind(window),cancel=window.cancelAnimationFrame.bind(window);
+              const pending=new Set();window.flowFrames={pending,calls:0,max:0};
+              window.requestAnimationFrame=callback=>{
+                const tracked=callback.name==='tick';
+                const id=request(time=>{pending.delete(id);if(tracked)window.flowFrames.calls++;callback(time);});
+                if(tracked){pending.add(id);window.flowFrames.max=Math.max(window.flowFrames.max,pending.size);}return id;
+              };
+              window.cancelAnimationFrame=id=>{pending.delete(id);cancel(id);};
+            })();""")
+            page.goto(self.live_server_url)
+            page.locator('[name="username"]').fill("pr112-browser")
+            page.locator('[name="password"]').fill("pr112-browser-password")
+            page.get_by_role("button", name="Войти", exact=True).click()
+            page.wait_for_url("**/overview/")
+            page.locator('#workspace-navigation a[href^="/analytics/"]').click()
+            page.locator(".analytics-tabs").get_by_role("link", name="Мониторинг Live", exact=True).click()
+            host = page.locator('[data-chart="flow"]')
+            expect(host.locator("svg")).to_be_visible()
+            page.evaluate("""() => {
+              window.flowSVG=document.querySelector('[data-chart=flow] svg');
+              window.flowDots=[...flowSVG.querySelectorAll('[data-flow-particle]')];
+              window.firstDot=flowDots[0];
+            }""")
+            for key in ("INBOUND", "out-clean"):
+                dot = host.locator(f'[data-flow-channel="{key}"] circle').first
+                before = float(dot.get_attribute("cx"))
+                page.wait_for_timeout(200)
+                assert float(dot.get_attribute("cx")) > before, key
+            data["flow"].update(total=10000, analyzed=10000, no_incident=10000)
+            data["directions"][0]["count"] = 10000
+            with page.expect_response(lambda response: "live_data=1" in response.url):
+                pass
+            line = host.locator('[data-flow-channel="INBOUND"] [data-flow-line]')
+            page.wait_for_timeout(250)
+            intermediate = float(line.get_attribute("stroke-width"))
+            assert 13 < intermediate < 36, intermediate
+            page.wait_for_timeout(550)
+            assert float(line.get_attribute("stroke-width")) == 36
+            assert page.evaluate("document.querySelector('[data-chart=flow] svg')===flowSVG && flowDots.every((dot,i)=>dot===flowSVG.querySelectorAll('[data-flow-particle]')[i])")
+            with page.expect_response(lambda response: "live_data=1" in response.url):
+                pass
+            before = page.evaluate("firstDot.getAttribute('cx')")
+            page.wait_for_timeout(200)
+            assert page.evaluate("firstDot.getAttribute('cx')") != before
+            assert page.evaluate("firstDot===document.querySelector('[data-flow-particle]')")
+            for theme in ("dark", "light"):
+                page.evaluate("theme=>document.documentElement.dataset.theme=theme", theme)
+                expect(host.locator(".analytics-brand-"+theme)).to_be_visible()
+                assert line.evaluate("el=>Number(getComputedStyle(el).opacity)") > .35
+                assert host.locator("circle").first.evaluate("el=>getComputedStyle(el).fill !== getComputedStyle(el).stroke")
+                output = Path(__file__).resolve().parents[1] / ".pytest_cache" / "pr112-browser"
+                output.mkdir(exist_ok=True)
+                page.screenshot(path=str(output / (theme+".png")), full_page=True)
+            page.get_by_role("button", name="Полноэкранный режим", exact=True).click()
+            page.wait_for_function("document.fullscreenElement !== null")
+            assert page.evaluate("flowSVG===document.querySelector('[data-chart=flow] svg')")
+            page.get_by_role("button", name="Выйти из полноэкранного режима", exact=True).click()
+            page.wait_for_function("document.fullscreenElement === null")
+            page.emulate_media(reduced_motion="reduce")
+            page.wait_for_timeout(100)
+            calls = page.evaluate("flowFrames.calls")
+            page.wait_for_timeout(200)
+            assert page.evaluate("flowFrames.calls") == calls
+            page.emulate_media(reduced_motion="no-preference")
+            page.wait_for_timeout(100)
+            assert page.evaluate("flowFrames.calls") > calls
+            # Exercise visibility handling without relying on headless tab activation.
+            page.evaluate("Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'))")
+            calls = page.evaluate("flowFrames.calls")
+            page.wait_for_timeout(200)
+            assert page.evaluate("flowFrames.calls") == calls
+            page.evaluate("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
+            data["flow"].update(total=0, analyzed=0, no_incident=0)
+            data["directions"][0]["count"] = 0
+            with page.expect_response(lambda response: "live_data=1" in response.url):
+                pass
+            page.wait_for_timeout(850)
+            assert page.evaluate("flowFrames.pending.size") == 0
+            assert host.locator('[data-flow-particle][visibility="visible"]').count() == 0
+            assert float(line.get_attribute("stroke-width")) == 1
+            data["flow"].update(total=1, analyzed=1, no_incident=1)
+            data["directions"][0]["count"] = 1
+            with page.expect_response(lambda response: "live_data=1" in response.url):
+                pass
+            page.wait_for_timeout(850)
+            assert page.evaluate("flowFrames.pending.size") == 1
+            assert host.locator('[data-flow-particle][visibility="visible"]').count() == 4
+            for _ in range(3):
+                page.locator(".analytics-tabs").get_by_role("link", name="Общая статистика", exact=True).click()
+                expect(page.locator('[data-analytics-root]')).to_have_attribute("data-tab", "summary")
+                page.wait_for_timeout(300)
+                assert page.evaluate("flowFrames.pending.size") == 0
+                calls = page.evaluate("flowFrames.calls")
+                page.wait_for_timeout(150)
+                assert page.evaluate("flowFrames.calls") == calls
+                page.locator(".analytics-tabs").get_by_role("link", name="Мониторинг Live", exact=True).click()
+                expect(page.locator('[data-flow-line]').first).to_be_visible()
+                page.wait_for_timeout(300)
+                assert page.evaluate("flowFrames.pending.size") == 1
+            assert page.evaluate("flowFrames.max") == 1
+            assert not errors, errors
+            browser.close()
+
     def test_visual_polish_contract(self):
         from playwright.sync_api import sync_playwright, expect
 
@@ -195,22 +311,15 @@ class AnalyticsDashboardBrowserTests(StaticLiveServerTestCase):
                 host = page.locator('[data-chart="flow"]')
                 expect(host.locator("svg")).to_be_visible()
                 expect(page.locator('[data-analytics-root]')).to_have_attribute("data-analytics-ready", "1")
-                channels = host.locator('svg > path:not(.analytics-flow-pulse)')
+                channels = host.locator('[data-flow-line]')
                 assert channels.count() == 9
                 widths = channels.evaluate_all("nodes=>nodes.map(n=>Number(n.getAttribute('stroke-width')))")
                 assert max(widths) <= 36
-                pulses = host.locator(".analytics-flow-pulse")
-                assert pulses.count() == (2 if count else 0)
-                for pulse in pulses.all():
-                    duration = float(pulse.evaluate("el=>getComputedStyle(el).animationDuration").removesuffix("s"))
-                    assert 2.5 <= duration <= 6
-                    dash = pulse.get_attribute("stroke-dasharray").split()
-                    particles = round(100 / (float(dash[0]) + float(dash[1])))
-                    assert 2 <= particles <= 8
-                    assert pulse.get_attribute("pathLength") == "100"
-                    frames = pulse.evaluate("el=>el.getAnimations()[0].effect.getKeyframes().map(f=>f.strokeDashoffset)")
-                    assert frames == ["0px", "-100px"], frames
-                    assert pulse.evaluate("el=>el.getAnimations()[0].effect.getTiming().easing") == "linear"
+                pulses = host.locator('[data-flow-particle][visibility="visible"]')
+                import math
+                expected = 0 if not count else 2 + math.floor(6 * min(1, math.log10(1+count)/math.log10(10001)))
+                assert pulses.count() == expected * 2
+                assert host.locator('[data-flow-particle]').count() == 72
                 assert channels.first.get_attribute("d").startswith("M230 ")
                 assert channels.nth(4).get_attribute("d").startswith("M493 182")
                 assert "DLP-анализ" not in host.inner_text()
@@ -225,19 +334,24 @@ class AnalyticsDashboardBrowserTests(StaticLiveServerTestCase):
                     assert response.status == 200 and response.headers["content-type"].startswith("image/")
                 if count:
                     first = pulses.first
-                    before = first.evaluate("el=>getComputedStyle(el).strokeDashoffset")
-                    page.wait_for_timeout(120)
-                    assert first.evaluate("el=>getComputedStyle(el).strokeDashoffset") != before
+                    before = first.get_attribute("cx")
+                    page.wait_for_timeout(200)
+                    assert first.get_attribute("cx") != before
             page.emulate_media(reduced_motion="reduce")
-            expect(page.locator(".analytics-flow-pulse").first).not_to_be_visible()
+            expect(page.locator('[data-flow-particle]').first).not_to_be_visible()
             page.emulate_media(reduced_motion="no-preference")
-            expect(page.locator(".analytics-flow-pulse").first).to_be_visible()
+            expect(page.locator('[data-flow-particle]').first).to_be_visible()
             page.route("**/*live_data=1", lambda route: route.abort())
             expect(page.locator("[data-live-screen]")).to_have_class("analytics-live analytics-stale", timeout=7000)
-            assert page.locator(".analytics-flow-pulse").first.evaluate("el=>getComputedStyle(el).animationPlayState") == "paused"
+            particle = page.locator('[data-flow-particle]').first
+            before = particle.get_attribute("cx")
+            page.wait_for_timeout(200)
+            assert particle.get_attribute("cx") == before
             page.unroute("**/*live_data=1")
             expect(page.locator("[data-live-screen]")).to_have_class("analytics-live", timeout=7000)
-            assert page.locator(".analytics-flow-pulse").first.evaluate("el=>getComputedStyle(el).animationPlayState") == "running"
+            before = particle.get_attribute("cx")
+            page.wait_for_timeout(200)
+            assert particle.get_attribute("cx") != before
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             assert not errors, errors
@@ -299,7 +413,7 @@ class AnalyticsDashboardBrowserTests(StaticLiveServerTestCase):
                 expect(live.locator(".analytics-kpi")).to_have_count(4)
                 assert "PRIVATE SUBJECT" not in live.inner_text()
                 assert "secret@example.invalid" not in live.inner_text()
-                assert live.locator(".analytics-flow-pulse").count() > 0
+                assert live.locator('[data-flow-particle][visibility="visible"]').count() > 0
                 before = len(polls)
                 page.wait_for_timeout(5300)
                 assert len(polls) > before
