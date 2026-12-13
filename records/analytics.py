@@ -88,6 +88,9 @@ def overview(request, analytics=False):
     forbidden = access(request)
     if forbidden is not None:
         return forbidden
+    if analytics:
+        from records.analytics_dashboard import dashboard
+        return dashboard(request)
     now = timezone.now()
     dates = resolve_period(request)
     start, end = period_bounds(dates, now)
