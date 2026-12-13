@@ -79,6 +79,57 @@ class CycleDatabaseTests(TestCase):
         self.mail.save(update_fields=["content"])
         self.assertEqual(self.state()["state"], "UNKNOWN")
 
+    def test_parallel_policy_work_cannot_be_hidden_by_newer_done_job(self):
+        revision = AnalysisRevision.objects.create(message=self.mail, fingerprint="f"*64,
+            detector_version="1", message_status="ANALYZED", results={"content_id":self.current.pk})
+        self.job("policy.evaluate", "RUNNING", "parallel", analysis_id=str(revision.pk))
+        self.job("policy.evaluate", "DONE", "later", analysis_id=str(revision.pk))
+        self.assertEqual(self.state()["state"], "PROCESSING")
+
+    def test_pending_checks_exclude_old_generations_trials_and_superseded_work(self):
+        from records.dlp_completeness import pending_current_checks
+        self.job("neural.grouped", "RUNNING", "previous", content_id=self.old.pk)
+        self.job("neural.grouped", "RUNNING", "trial", content_id=self.current.pk, trial={})
+        superseded = self.job("neural.grouped", "RUNNING", "superseded", content_id=self.current.pk)
+        superseded.output = {"superseded": True}
+        superseded.save(update_fields=["output"])
+        self.assertFalse(pending_current_checks(self.mail))
+        sibling = Content.objects.create(normalized_sha="d"*64, text="current",
+            analysis={"analysis_generation":"new", "configuration_sha256":"cfg"})
+        self.job("neural.grouped", "PENDING", "sibling", content_id=sibling.pk)
+        self.assertTrue(pending_current_checks(self.mail))
+
+    def test_page_status_uses_fixed_scalar_queries(self):
+        from django.test.utils import CaptureQueriesContext
+        from django.db import connection
+        self.job("neural.grouped", "RUNNING", "page", content_id=self.current.pk)
+        with CaptureQueriesContext(connection) as queries:
+            cycle_states([self.mail])
+        # Empty revision sets skip the evaluation query.
+        self.assertEqual(len(queries), 3)
+        for query in queries:
+            sql = query["sql"]
+            self.assertNotIn('"text"', sql)
+            self.assertNotIn('"subject"', sql)
+            self.assertNotIn('"payload",', sql)
+            self.assertNotIn('"artifact"', sql)
+
+    def test_policy_completeness_uses_only_current_generation(self):
+        from records.models import MailEvent
+        from pipeline.services import claim
+        from policy_engine.service import request_evaluation, evaluate
+        MailEvent.objects.create(message=self.mail, source="test", source_key="generation-policy")
+        self.current.analysis["findings"] = []
+        self.current.save(update_fields=["analysis"])
+        self.job("neural.grouped", "RUNNING", "old-policy-dependency", content_id=self.old.pk)
+        policy = request_evaluation(self.mail.pk, "current-generation")
+        evaluate(claim(policy.pk, "test"))
+        self.assertFalse(Evaluation.objects.get(job=policy).settings_snapshot["incident_assessment"]["incomplete"])
+        self.job("neural.grouped", "RUNNING", "current-policy-dependency", content_id=self.current.pk)
+        policy = request_evaluation(self.mail.pk, "parallel-current")
+        evaluate(claim(policy.pk, "test"))
+        self.assertTrue(Evaluation.objects.get(job=policy).settings_snapshot["incident_assessment"]["incomplete"])
+
     def test_terminal_optional_inference_does_not_change_old_generation(self):
         from pipeline.services import sync_terminal_analysis
         old_job = self.job("neural.infer", "DEAD", "old-infer", content_id=self.old.pk)

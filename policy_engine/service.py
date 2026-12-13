@@ -235,11 +235,8 @@ def evaluate(job):
     previous = Evaluation.objects.filter(analysis__message=message).order_by(
         "-job__created_at", "-created_at").first()
     trace = saved_analysis.get("grouped_detection", {}).get("trace", [])
-    from pipeline.models import WorkItem
-    pending = WorkItem.objects.filter(
-        kind__in=("ml.infer", "neural.infer", "semantic.detect", "analysis.grouped", "neural.grouped", "llm.grouped"),
-        status__in=("PENDING", "RUNNING"), payload__message_id=message.pk,
-    ).exists()
+    from records.dlp_completeness import pending_current_checks
+    pending = pending_current_checks(message)
     incomplete = (analysis.message_status != "ANALYZED" or pending or
                   any(step.get("coverage") == "incomplete" for step in trace) or
                   bool(saved_analysis.get("grouped_detection", {}).get("needs_review")) or

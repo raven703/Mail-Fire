@@ -42,6 +42,17 @@ def _same_run(current, source):
                 and current["analysis__configuration_sha256"] == source["analysis__configuration_sha256"])
 
 
+def pending_current_checks(message):
+    """Ignore trials, superseded work and unfinished previous generations."""
+    jobs = list(WorkItem.objects.filter(
+        kind__in=DETECTOR_KINDS, status__in=ACTIVE, payload__message_id=message.pk,
+    ).exclude(payload__has_key="trial").filter(
+        Q(output__superseded__isnull=True) | Q(output__superseded=False)
+    ).annotate(source_key=KeyTextTransform("content_id", "payload")).values("source_key"))
+    meta = _content_meta({message.content_id} | {j["source_key"] for j in jobs if j["source_key"]})
+    return any(_same_run(meta.get(message.content_id), meta.get(j["source_key"])) for j in jobs)
+
+
 def _work_state(jobs):
     if any(j["status"] == "RUNNING" for j in jobs):
         return "running"
@@ -153,7 +164,9 @@ def cycle_states(messages):
         if j["kind"] == "policy.evaluate":
             revision = revisions.get(j["revision_key"])
             if revision and revision["message_id"] == m.pk:
-                policies.setdefault(m.pk, j)
+                previous = policies.get(m.pk)
+                if previous is None or (j["status"] in ACTIVE and previous["status"] not in ACTIVE):
+                    policies[m.pk] = j
         elif _same_run(meta.get(m.content_id), meta.get(j["source_key"])):
             key = (m.pk, j["kind"])
             if key not in seen or j["status"] in ACTIVE:

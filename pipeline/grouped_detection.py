@@ -530,7 +530,7 @@ def trial_result(job, result):
 
 def review_needed(result):
     return any((step["coverage"] == "incomplete") or
-               any(window["state"] in {"review", "disputed"} for window in step["windows"])
+               any(window["state"] in {"review", "disputed", "incomplete"} for window in step["windows"])
                for step in result["trace"])
 
 
