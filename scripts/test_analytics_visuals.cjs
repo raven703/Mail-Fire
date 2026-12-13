@@ -7,7 +7,7 @@ const source=fs.readFileSync(require('node:path').join(__dirname,'../static/mice
 const sandbox={document:{addEventListener(){}},Math,Number,Array};
 const marker='  let poll=null;';
 assert.ok(source.includes(marker));
-vm.runInNewContext(source.replace(marker,'  globalThis.visualMath={flowMetrics,barScale};\n'+marker),sandbox);
+vm.runInNewContext(source.replace(marker,'  globalThis.visualMath={flowMetrics,barScale,newFlowState,retargetFlow,advanceFlow,FLOW_TWEEN_MS};\n'+marker),sandbox);
 const {flowMetrics,barScale}=sandbox.visualMath;
 assert.equal(flowMetrics(0).particles,0);
 assert.equal(flowMetrics(0).width,1);
@@ -40,3 +40,32 @@ for(const n of [0,1,7,28,101,10000,100000]){
   assert.ok(ticks.every(Number.isInteger));
 }
 console.log('Analytics visual math: OK');
+
+const {newFlowState,retargetFlow,advanceFlow,FLOW_TWEEN_MS}=sandbox.visualMath;
+const state=newFlowState(10),initial=state.width;
+advanceFlow(state,100);
+const phase=state.phase;
+retargetFlow(state,10000);
+assert.equal(state.width,initial);
+assert.equal(state.phase,phase);
+advanceFlow(state,FLOW_TWEEN_MS/2);
+assert.ok(state.width>initial&&state.width<36);
+const movingPhase=state.phase;
+retargetFlow(state,10000);
+assert.equal(state.elapsed,FLOW_TWEEN_MS/2);
+assert.equal(state.phase,movingPhase);
+advanceFlow(state,FLOW_TWEEN_MS/2);
+assert.equal(state.width,36);
+assert.equal(state.particles,8);
+retargetFlow(state,0);
+assert.equal(state.particles,0);
+assert.equal(state.width,36);
+advanceFlow(state,FLOW_TWEEN_MS/2);
+assert.ok(state.width>1&&state.width<36);
+const interrupted=state.width;
+retargetFlow(state,100);
+assert.equal(state.width,interrupted);
+advanceFlow(state,0,true);
+assert.equal(state.width,flowMetrics(100).width);
+assert.equal(state.speed,1/flowMetrics(100).duration);
+console.log('Continuous flow interpolation: OK');
