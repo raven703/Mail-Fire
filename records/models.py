@@ -193,6 +193,14 @@ class Address(models.Model):
         db_table = "addresses"
 
 
+class MailThread(models.Model):
+    """Analyst navigation only; never an input to message analysis."""
+
+    id = models.CharField(max_length=36, primary_key=True, default=record_id)
+    method = models.CharField(max_length=16, default="single")
+    created_at = models.DateTimeField(default=timezone.now)
+
+
 class Message(models.Model):
     original_sha_ref = models.OneToOneField(
         "Blob", on_delete=models.PROTECT, to_field="sha", db_column="original_sha", related_name="+"
@@ -213,6 +221,27 @@ class Message(models.Model):
 
     class Meta:
         db_table = "messages"
+
+
+class MailThreadEntry(models.Model):
+    message = models.OneToOneField(Message, primary_key=True, on_delete=models.CASCADE, related_name="thread_entry")
+    thread = models.ForeignKey(MailThread, on_delete=models.CASCADE, related_name="entries")
+    fingerprint = models.CharField(max_length=64)
+    signature = models.CharField(max_length=64, db_index=True)
+    subject = models.TextField(default="")
+    participants = models.JSONField(default=list)
+    own_ids = models.JSONField(default=list)
+    parent_ids = models.JSONField(default=list)
+    sent_at = models.DateTimeField(null=True, db_index=True)
+    reply = models.BooleanField(default=False)
+
+
+class MailThreadToken(models.Model):
+    entry = models.ForeignKey(MailThreadEntry, on_delete=models.CASCADE, related_name="tokens")
+    digest = models.CharField(max_length=64, db_index=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["entry", "digest"], name="mail_thread_entry_token")]
 
 
 class Reference(models.Model):

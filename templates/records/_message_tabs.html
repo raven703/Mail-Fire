@@ -1,10 +1,11 @@
 {% load evidence_history %}
-<div data-tabs>
+<div data-tabs data-initial-tab="{{ initial_tab }}">
   <div role="tablist" aria-label="Разделы письма" class="tabs">
     <button type="button" role="tab" id="tab-content" data-tab="message-content" aria-controls="message-content">Содержимое</button>
     <button type="button" role="tab" id="tab-attachments" data-tab="message-attachments" aria-controls="message-attachments">Вложения</button>
     <button type="button" role="tab" id="tab-evidence" data-tab="message-evidence" aria-controls="message-evidence">Результаты DLP</button>
     <button type="button" role="tab" id="tab-recipients" data-tab="message-recipients" aria-controls="message-recipients">Адресаты</button>
+    {% if perms.identity.view_originals %}<button type="button" role="tab" id="tab-conversation" data-tab="message-conversation" aria-controls="message-conversation">Переписка ({{ conversation_count }})</button>{% endif %}
     <button type="button" role="tab" id="tab-history" data-tab="message-history" aria-controls="message-history">История</button>
     <button type="button" role="tab" id="tab-technical" data-tab="message-technical" aria-controls="message-technical">Технические данные</button>
   </div>
@@ -51,6 +52,9 @@
   <section role="tabpanel" id="message-recipients" aria-labelledby="tab-recipients">
     {% if perms.identity.view_originals %}{% include 'records/_recipients.html' with recipients=message.recipients %}{% else %}<p class="muted">Требуется доступ к оригиналам.</p>{% endif %}
   </section>
+  {% if perms.identity.view_originals %}<section role="tabpanel" id="message-conversation" aria-labelledby="tab-conversation">
+    {% include 'records/_conversation.html' %}
+  </section>{% endif %}
   <section role="tabpanel" id="message-history" aria-labelledby="tab-history">
     <h2>Почтовые события</h2>
     <div class="table"><div class="ui-table-scroll" role="region" aria-label="Таблица данных" tabindex="0"><table class="ui-data-table"><thead><tr><th>Время события</th><th>Источник</th><th>Направление</th></tr></thead><tbody>{% for event in events %}<tr><td>{{ event.created_at|date:'d.m.Y H:i' }}</td><td>{{ event.source }}</td><td>{{ event.direction }}</td></tr>{% empty %}<tr><td colspan="3">Нет событий доставки</td></tr>{% endfor %}</tbody></table></div></div>

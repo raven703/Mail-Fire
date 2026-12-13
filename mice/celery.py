@@ -81,6 +81,11 @@ app.conf.update(
             "args": [TECHNICAL_RETENTION_SCHEDULE],
             "options": {"queue": "maintenance", "routing_key": "maintenance"},
         },
+        "mail-thread-index": {
+            "task": "pipeline.periodic", "schedule": 30.0,
+            "args": ["9f644100-0000-4000-8000-000000000005"],
+            "options": {"queue": "maintenance", "routing_key": "maintenance"},
+        },
         "resource-samples": {
             "task": "pipeline.periodic",
             "schedule": 30.0,

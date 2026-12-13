@@ -75,6 +75,21 @@ def messages(request):
     column = F(sort)
     order = column.asc(nulls_last=True) if request.GET.get("order") == "asc" else column.desc(nulls_last=True)
     rows = rows.order_by(order, "pk")
+    params = request.GET.copy()
+    params["view"] = "messages"
+    messages_url = "?" + params.urlencode()
+    params["view"] = "threads"
+    threads_url = "?" + params.urlencode()
+    if request.GET.get("view") == "threads":
+        error = access(request, originals=True)
+        if error is not None:
+            return error
+        from records.thread_presentation import thread_list
+        return render(request, "records/messages.html", {
+            **thread_list(request, rows), "thread_view": True, "query": query, "status": status,
+            "date_sort": date_sort(request.GET), "messages_url": messages_url, "threads_url": threads_url,
+            "sources": MailEvent.objects.values_list("source", flat=True).distinct().order_by("source"),
+        })
     page = Paginator(rows, 50).get_page(request.GET.get("page"))
     identifiers = [row.pk for row in page]
     counts = {}
@@ -94,6 +109,7 @@ def messages(request):
     return render(request, "records/messages.html", {
         "page": page, "query": query, "status": status, "date_sort": date_sort(request.GET),
         "request_token": uuid4().hex,
+        "messages_url": messages_url, "threads_url": threads_url,
         "pagination_query": pagination_query(request.GET),
         "sources": MailEvent.objects.values_list("source", flat=True).distinct().order_by("source"),
     })

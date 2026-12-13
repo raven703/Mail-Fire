@@ -344,6 +344,7 @@ def incident_detail(request, incident_id):
         "policy_evaluation_current": bool(evaluation and evaluation.decisions),
         "processing": processing,
         "reader_headers": message_reader_headers(row.message) if can_view_originals else {},
+        "message_delivery": MailEvent.objects.filter(message_id=row.message_id).order_by("created_at", "pk").first(),
         "incident_attachments": incident_attachments,
         "incident": row, "form": form, "editing": editing, "can_edit": can_edit,
         "claim_error": claim_error,
@@ -441,9 +442,12 @@ def message_detail(request, message_id):
     ).order_by("created_at", "pk")) if request.user.has_perm("identity.view_originals") else []
     for attachment in attachments:
         attachment.processing_reason = attachment_reason(attachment)
+    from records.thread_presentation import conversation_context
     return render(request, "records/message.html", {
+        **conversation_context(request, row),
         "processing": processing,
         "message": row, "events": MailEvent.objects.filter(message=row).order_by("created_at"),
+        "message_delivery": MailEvent.objects.filter(message=row).order_by("created_at", "pk").first(),
         "reader_headers": message_reader_headers(row) if request.user.has_perm("identity.view_originals") else {},
         "history": Audit.objects.filter(target=row.pk).order_by("-created_at")[:100],
         "incidents": Incident.objects.filter(message=row).select_related("policy").only(
