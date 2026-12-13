@@ -1,0 +1,11 @@
+<div class="analyst-category-picker" data-analyst-categories>
+  <span class="muted">Категории данных</span>
+  <details class="analyst-category-dropdown">
+    <summary><span data-category-summary>{% if selected_categories %}Выбрано: {{ selected_categories|length }}{% else %}Все категории{% endif %}</span><span aria-hidden="true">⌄</span></summary>
+    <div class="analyst-category-popup">
+      <input type="search" data-category-search placeholder="Поиск категории…" aria-label="Поиск категории">
+      <div class="analyst-category-options">{% for category in categories %}<label data-category-option><input type="checkbox" name="category" value="{{ category.pk }}"{% if category.pk in selected_categories %} checked{% endif %}><span>{{ category.name }}</span></label>{% endfor %}<p data-category-empty hidden>Категории не найдены</p></div>
+      <button type="button" data-category-clear>Очистить</button>
+    </div>
+  </details>
+</div>

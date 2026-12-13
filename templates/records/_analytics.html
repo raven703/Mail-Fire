@@ -1,22 +1,37 @@
-<div class="cards kpis">
-  <a class="kpi" href="{% url 'incidents-page' %}?{{ date_query }}&amp;status="><span>Инциденты</span><strong>{{ analytics_total }}</strong><small>Открыть список →</small></a>
-  <a class="kpi" href="{% url 'incidents-page' %}?{{ date_query }}&amp;status=open"><span>Требуют проверки</span><strong>{{ analytics_review }}</strong><small>Открыть список →</small></a>
-  <a class="kpi" href="{% url 'messages-page' %}?{{ date_query }}&amp;status=ANALYZED"><span>Проанализировано писем</span><strong>{{ analytics_analyzed }}</strong><small>Открыть список →</small></a>
-  <a class="kpi" href="{% url 'operations' %}?tab=jobs&amp;status=active"><span>Задания в работе</span><strong>{{ analytics_jobs }}</strong><small>Открыть список →</small></a>
-</div>
-{% include 'records/_incident_timeline.html' %}
-<div class="dashboard-grid">
-  <div class="cards severity-cards">{% for band in risk_bands %}<a class="kpi {{ band.key|upper }}" href="{% url 'incidents-page' %}?{{ date_query }}&amp;severity={{ band.key }}&amp;status="><span class="badge {{ band.key|upper }}">{{ band.label }}</span><strong>{{ band.count }}</strong></a>{% endfor %}</div>
-  <section class="category-card">
-    <header><div><h2>Инциденты по категориям</h2><p class="muted">За выбранный период · по DLP-политикам</p></div><a href="{% url 'incidents-page' %}?{{ date_query }}&amp;status=">Все →</a></header>
-    <div class="category-list">{% for row in policies %}<a class="category-row" href="{% url 'incidents-page' %}?{{ date_query }}&amp;policy={{ row.name|urlencode }}&amp;status="><span>{{ row.name }}</span><b>{{ row.count }}</b><div class="bar-track"><span style="width:{% widthratio row.count policy_max 100 %}%"></span></div></a>{% empty %}<p class="empty">За выбранный период инцидентов нет</p>{% endfor %}</div>
+<div class="mice-analytics" data-analytics-root data-tab="{{ dashboard_tab }}" data-url="{{ dashboard_url }}" data-date-query="{{ date_query }}">
+  <nav class="tabs analytics-tabs" aria-label="Аналитика">
+    <a href="?{{ date_query }}&amp;tab=summary"{% if dashboard_tab == 'summary' %} aria-current="page"{% endif %}>Общая статистика</a>
+    <a href="?{{ date_query }}&amp;tab=live"{% if dashboard_tab == 'live' %} aria-current="page"{% endif %}>Мониторинг Live</a>
+    <a href="?{{ date_query }}&amp;tab=violations"{% if dashboard_tab == 'violations' %} aria-current="page"{% endif %}>Нарушения</a>
+    <a href="?{{ date_query }}&amp;tab=investigations"{% if dashboard_tab == 'investigations' %} aria-current="page"{% endif %}>Расследования</a>
+    <a href="?{{ date_query }}&amp;tab=reports"{% if dashboard_tab == 'reports' %} aria-current="page"{% endif %}>Отчёты</a>
+  </nav>
+  <div id="mice-analytics-data" hidden>{{ dashboard_json }}</div>
+  {% if dashboard_tab == 'live' %}
+  <section class="analytics-live" data-live-screen>
+    <header class="analytics-live-head"><div><h2>MICE — мониторинг безопасности</h2><p>Оперативное наблюдение за почтовым трафиком · сегодня (UTC)</p></div><div class="analytics-live-actions"><span class="analytics-live-status" data-live-status role="status">● LIVE</span><button type="button" data-live-fullscreen title="Полноэкранный режим" aria-label="Полноэкранный режим"><svg class="toolbar-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button></div></header>
+    <div data-chart="live-kpis" class="analytics-kpis"></div>
+    <div class="analytics-chart"><h3>Прохождение почтового трафика</h3><div data-chart="flow"></div><p class="analytics-note">Уникальные письма за сегодня. Направление — первая доставка; исходы — текущий статус и сохранённый риск.</p></div>
+    <div class="analytics-chart"><header><h3>Интенсивность почтового трафика</h3><span>Последние 60 минут</span></header><div data-chart="live-timeline"></div></div>
+    <div class="analytics-chart"><h3>Лента событий</h3><div data-chart="events"></div></div>
+    <footer><span data-live-time></span> · Обновление каждые 5 секунд · Без содержимого писем</footer>
   </section>
+  {% elif dashboard_tab == 'summary' %}
+  <div data-chart="kpis" class="analytics-kpis"></div>
+  <section class="analytics-chart"><h2>Динамика инцидентов</h2><div data-chart="timeline"></div></section>
+  <div class="analytics-grid"><section class="analytics-chart"><h2>Почтовый трафик</h2><div data-chart="directions"></div></section><section class="analytics-chart"><h2>Срабатывания политик</h2><div data-chart="policies"></div></section>
+  <section class="analytics-chart"><h2>Распределение рисков</h2><div data-chart="bands"></div></section><section class="analytics-chart"><h2>Активность по времени (UTC)</h2><div data-chart="heat"></div></section>
+  <section class="analytics-chart"><h2>Динамика расследований</h2><div data-chart="investigations"></div></section><section class="analytics-chart"><h2>Инциденты по направлениям</h2><div data-chart="incident-directions"></div></section></div>
+  <section class="analytics-chart"><h2>Наиболее частые категории обнаружения в инцидентах</h2><div data-chart="categories"></div></section>
+  {% elif dashboard_tab == 'violations' %}
+  <div class="analytics-grid"><section class="analytics-chart"><h2>Срабатывания политик</h2><div data-chart="policies"></div></section><section class="analytics-chart"><h2>Инциденты по направлениям</h2><div data-chart="incident-directions"></div></section><section class="analytics-chart"><h2>Распределение рисков</h2><div data-chart="bands"></div></section><section class="analytics-chart"><h2>Активность по времени (UTC)</h2><div data-chart="heat"></div></section>{% if perms.identity.view_originals %}<section class="analytics-chart"><h2>Домены отправителей</h2><div data-chart="domains"></div></section>{% endif %}</div>
+  <section class="analytics-chart"><h2>Категории в действующих основаниях инцидентов</h2><div data-chart="categories"></div></section>
+  {% elif dashboard_tab == 'investigations' %}
+  <div class="analytics-kpis" data-chart="investigation-kpis"></div><section class="analytics-chart"><h2>Динамика расследований</h2><div data-chart="investigations"></div><p class="analytics-note">Закрытия — переходы в CLOSED по журналу аудита, включая закрытие ранее созданных инцидентов.</p></section>
+  <div class="analytics-grid"><section class="analytics-chart"><h2>Текущие статусы инцидентов периода</h2><div data-chart="statuses"></div></section><section class="analytics-chart"><h2>Открытые инциденты по аналитикам</h2><div data-chart="analysts"></div></section></div>
+  {% else %}
+  <section class="analytics-chart"><header><h2>Отчёт о почтовой безопасности</h2><div class="detail-toolbar"><a class="action-button" href="?{{ date_query }}&amp;tab=reports&amp;export=summary" hx-boost="false">Скачать CSV</a><a class="action-button" href="?{{ date_query }}&amp;export=timeline" hx-boost="false">Динамика CSV</a><button type="button" data-print-report>Печать / PDF</button></div></header><div data-chart="period"></div><div data-chart="kpis" class="analytics-kpis"></div><div data-chart="timeline"></div><div data-chart="policies"></div><div data-chart="categories"></div><p class="analytics-note">CSV совместим с Excel. PDF — через печать браузера.</p></section>
+  {% endif %}
+  {% if dashboard_tab != 'live' %}<p class="analytics-note">Письма учитываются по времени получения, инциденты — по времени создания. Риски и статусы отражают текущее сохранённое состояние; категории и политики — действующие сохранённые основания (для старых записей без истории — сохранённые находки). Суммы по политикам могут превышать число инцидентов.</p>{% endif %}
+  <noscript><p>Для интерактивных SVG-графиков требуется JavaScript. <a href="?{{ date_query }}&amp;export=summary" hx-boost="false">Скачать статистику CSV</a>.</p></noscript>
 </div>
-<section>
-  <header><div><h2>Приоритетные инциденты</h2><p class="muted">По риску и дате</p></div><a class="action-button" href="{% url 'incidents-page' %}?{{ date_query }}&amp;status=">Все инциденты</a></header>
-  <div class="table-scroll"><div class="ui-table-scroll" role="region" aria-label="Таблица данных" tabindex="0"><table class="ui-data-table"><thead><tr><th>Инцидент / время</th><th>Критичность</th><th>Риск</th><th>Политика</th><th>Статус</th></tr></thead><tbody>
-    {% for incident in priority_incidents %}<tr><td><a href="{% url 'incident-detail' incident.pk %}">{{ incident.display_number }}</a><span class="table-secondary">{{ incident.created_at|date:'d.m.Y H:i' }}</span></td><td><span class="badge {{ incident.severity }}">{{ incident.severity }}</span></td><td>{{ incident.risk }}</td><td>{{ incident.policy_label }}</td><td><span class="badge {{ incident.status }}">{{ incident.status }}</span></td></tr>{% empty %}<tr><td colspan="5">За выбранный период инцидентов нет</td></tr>{% endfor %}
-  </tbody></table></div></div>
-</section>
-<div class="security-overview">{% include 'records/_processing_health.html' %}</div>
-<a class="action-button" href="?{{ date_query }}&amp;export=timeline" hx-boost="false">Экспорт динамики в CSV</a>

@@ -1,0 +1,219 @@
+"""Read-only analytics and live monitoring. Never enqueue analysis or change data."""
+import csv
+import json
+from datetime import timedelta, timezone as utc_zone
+from django.db import connection
+from django.core.serializers.json import DjangoJSONEncoder
+from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models.functions import TruncDay, TruncHour, TruncMinute, TruncWeek, TruncMonth, ExtractIsoWeekDay, ExtractHour
+from django.http import HttpResponse, JsonResponse
+from django.shortcuts import render
+from django.urls import reverse
+from django.utils import timezone
+from records.models import Audit, Category, Incident, MailEvent, Message
+from records.ui_filters import period_bounds, resolve_period
+from records.workspace import HIGH_RISK, MEDIUM_RISK, OPEN_STATUSES, STATUS_LABELS
+
+DIRECTIONS = ("INBOUND", "OUTBOUND", "INTERNAL", "UNKNOWN")
+TABS = ("summary", "live", "violations", "investigations", "reports")
+UTC = utc_zone.utc
+
+
+def utc_stamp(value):
+    """Legacy timestamps store UTC without tzinfo; JSON must be unambiguous."""
+    if timezone.is_naive(value):
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(UTC).isoformat()
+
+def cohort(start, end):
+    return Message.objects.filter(created_at__gte=start, created_at__lt=end).annotate(
+        direction=Subquery(MailEvent.objects.filter(message_id=OuterRef("pk")).order_by("created_at", "pk").values("direction")[:1]),
+        risk=Subquery(Incident.objects.filter(message_id=OuterRef("pk")).order_by("-risk", "pk").values("risk")[:1]),
+    )
+
+def direction_rows(messages):
+    counts = dict(messages.values("direction").annotate(n=Count("pk")).values_list("direction", "n"))
+    return [{"key": k, "count": counts.get(k, 0) if k != "UNKNOWN" else
+             sum(v for d, v in counts.items() if d not in DIRECTIONS[:3])} for k in DIRECTIONS]
+
+def flow_counts(messages):
+    return messages.aggregate(
+        total=Count("pk"), analyzed=Count("pk", filter=Q(status="ANALYZED")),
+        pending=Count("pk", filter=Q(status="PENDING")),
+        incomplete=Count("pk", filter=Q(status__in=("PARTIAL", "FAILED"))),
+        no_incident=Count("pk", filter=Q(status="ANALYZED", risk__isnull=True)),
+        high=Count("pk", filter=Q(status="ANALYZED", risk__gte=HIGH_RISK)),
+        medium=Count("pk", filter=Q(status="ANALYZED", risk__gte=MEDIUM_RISK, risk__lt=HIGH_RISK)),
+        low=Count("pk", filter=Q(status="ANALYZED", risk__lt=MEDIUM_RISK)),
+        with_incident=Count("pk", filter=Q(risk__isnull=False)),
+    )
+
+def band_counts(rows):
+    return rows.aggregate(high=Count("pk", filter=Q(risk__gte=HIGH_RISK)),
+                          medium=Count("pk", filter=Q(risk__gte=MEDIUM_RISK, risk__lt=HIGH_RISK)),
+                          low=Count("pk", filter=Q(risk__lt=MEDIUM_RISK)))
+
+def time_series(rows, bucket, incident=False):
+    base = rows.annotate(t=bucket("created_at", tzinfo=UTC)).values("t")
+    if incident:
+        base = base.annotate(high=Count("pk", filter=Q(risk__gte=HIGH_RISK)),
+                             medium=Count("pk", filter=Q(risk__gte=MEDIUM_RISK, risk__lt=HIGH_RISK)),
+                             low=Count("pk", filter=Q(risk__lt=MEDIUM_RISK)))
+    else:
+        base = base.annotate(count=Count("pk"))
+    return [{**row, "t": utc_stamp(row["t"])} for row in base.order_by("t")]
+
+def saved_breakdown(start, end):
+    # Current saved policy matches, distinct incident IDs. Historical hits excluded.
+    # No raw message text is returned.
+    with connection.cursor() as cursor:
+        cursor.execute("""SELECT hit->>'name', count(DISTINCT i.id)
+            FROM incidents i CROSS JOIN LATERAL jsonb_array_elements(
+              CASE jsonb_typeof(i.policy_hits) WHEN 'array' THEN i.policy_hits ELSE '[]'::jsonb END
+            ) hit WHERE i.created_at >= %s AND i.created_at < %s
+              AND hit->>'active' = 'true' AND hit->>'name' IS NOT NULL
+            GROUP BY 1 ORDER BY 2 DESC, 1""", [start, end])
+        policies = [{"name": n, "count": c} for n, c in cursor.fetchall()]
+        cursor.execute("""WITH category_hits AS (
+            SELECT i.id, i.message_id, f->>'category' AS category
+            FROM incidents i CROSS JOIN LATERAL jsonb_array_elements(
+              CASE jsonb_typeof(i.policy_hits) WHEN 'array' THEN i.policy_hits ELSE '[]'::jsonb END
+            ) hit CROSS JOIN LATERAL jsonb_array_elements(
+              CASE jsonb_typeof(hit->'findings') WHEN 'array' THEN hit->'findings' ELSE '[]'::jsonb END
+            ) f WHERE i.created_at >= %s AND i.created_at < %s AND hit->>'active' = 'true'
+            UNION ALL
+            SELECT i.id, i.message_id, f->>'category'
+            FROM incidents i CROSS JOIN LATERAL jsonb_array_elements(
+              CASE jsonb_typeof(i.findings) WHEN 'array' THEN i.findings ELSE '[]'::jsonb END
+            ) f WHERE i.created_at >= %s AND i.created_at < %s AND i.policy_hits = '[]'::jsonb
+            ) SELECT category, count(DISTINCT message_id), count(DISTINCT id)
+            FROM category_hits WHERE category IS NOT NULL GROUP BY 1 ORDER BY 3 DESC, 1""",
+            [start, end, start, end])
+        raw = cursor.fetchall()
+    names = dict(Category.objects.filter(pk__in=[r[0] for r in raw]).values_list("pk", "name"))
+    return policies, [{"id": k, "name": names.get(k, k), "messages": m, "count": c} for k, m, c in raw]
+
+def snapshot(now):
+    # The application's frozen legacy schema stores naive UTC timestamps.
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    recent = now - timedelta(minutes=60)
+    messages = cohort(today, now)
+    flow = flow_counts(messages)
+    series = time_series(Message.objects.filter(created_at__gte=recent, created_at__lt=now), TruncMinute)
+    incidents = Incident.objects.filter(created_at__gte=recent, created_at__lt=now)
+    incident_series = time_series(incidents, TruncMinute)
+    events = []
+    for row in Message.objects.filter(created_at__gte=recent, created_at__lt=now).order_by("-created_at", "-pk").values("pk", "created_at", "status")[:10]:
+        events.append({"id": "mail:" + row["pk"], "time": utc_stamp(row["created_at"]), "kind": "MAIL", "label": "Письмо принято",
+                       "detail": "Текущий статус: " + {"ANALYZED": "обработано", "PENDING": "в обработке", "PARTIAL": "неполный анализ", "FAILED": "ошибка"}.get(row["status"], "неизвестно")})
+    for row in incidents.order_by("-created_at", "-pk").values("pk", "created_at", "risk")[:10]:
+        band = "HIGH" if row["risk"] >= HIGH_RISK else "MEDIUM" if row["risk"] >= MEDIUM_RISK else "LOW"
+        events.append({"id": "incident:" + row["pk"], "time": utc_stamp(row["created_at"]), "kind": band, "label": "Инцидент создан",
+                       "detail": "Текущий сохранённый риск " + str(row["risk"]) + "/100"})
+    from pipeline.models import WorkItem
+    for row in WorkItem.objects.filter(status="RUNNING", started_at__gte=recent,
+                                      started_at__lt=now,
+                                      queue__in=("ocr", "analysis", "extraction", "ingestion")).order_by("-started_at", "-pk").values("pk", "started_at", "queue")[:8]:
+        events.append({"id": "job:" + str(row["pk"]) + ":" + utc_stamp(row["started_at"]), "time": utc_stamp(row["started_at"]), "kind": "PROCESS",
+                       "label": "Задание выполняется", "detail": row["queue"].upper()})
+    return {"updated": utc_stamp(now), "start": utc_stamp(today), "flow": flow,
+            "directions": direction_rows(messages), "traffic": series, "incidents": incident_series,
+            "events": sorted(events, key=lambda e: e["time"], reverse=True)[:12]}
+
+def statistics(start, end, originals=False):
+    messages = cohort(start, end)
+    incidents = Incident.objects.filter(created_at__gte=start, created_at__lt=end)
+    days = (end - start).total_seconds() / 86400
+    bucket = TruncHour if days <= 2 else TruncDay if days <= 120 else TruncWeek if days <= 730 else TruncMonth
+    bucket_name = {TruncHour:"hour", TruncDay:"day", TruncWeek:"week", TruncMonth:"month"}[bucket]
+    flow = flow_counts(messages)
+    policies, categories = saved_breakdown(start, end)
+    directions = direction_rows(messages)
+    incident_directions = list(incidents.values("event__direction").annotate(count=Count("pk")))
+    directions_risk = [{"key": k, "count": sum(r["count"] for r in incident_directions
+                       if (r["event__direction"] == k if k != "UNKNOWN" else r["event__direction"] not in DIRECTIONS[:3]))} for k in DIRECTIONS]
+    heat = list(incidents.annotate(day=ExtractIsoWeekDay("created_at", tzinfo=UTC), hour=ExtractHour("created_at", tzinfo=UTC))
+                .values("day", "hour").annotate(count=Count("pk")).order_by("day", "hour"))
+    decisions = Audit.objects.filter(action="incident_decision", created_at__gte=start, created_at__lt=end)
+    closed = decisions.filter(details__status="CLOSED").exclude(details__before__status="CLOSED")
+    statuses = [{"key": r["status"], "name": STATUS_LABELS.get(r["status"], r["status"]), "count": r["count"]}
+                for r in incidents.values("status").annotate(count=Count("pk")).order_by("-count", "status")]
+    analysts = [{"name": r["assignee_ref__username"] or "Не назначен", "count": r["count"]}
+                for r in incidents.filter(status__in=OPEN_STATUSES).values("assignee_ref__username").annotate(count=Count("pk")).order_by("-count")[:30]]
+    domains = []
+    if originals:
+        with connection.cursor() as cursor:
+            cursor.execute("""SELECT lower(split_part(m.sender, '@', 2)), count(DISTINCT i.id)
+                FROM incidents i JOIN messages m ON m.id=i.message_id
+                WHERE i.created_at >= %s AND i.created_at < %s AND m.sender LIKE '%%@%%'
+                GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 15""", [start, end])
+            domains = [{"name": n, "count": c} for n, c in cursor.fetchall() if n]
+    return {"start": utc_stamp(start), "end": utc_stamp(end), "bucket": bucket_name, "flow": flow,
+            "directions": directions, "incident_directions": directions_risk, "bands": band_counts(incidents),
+            "total": incidents.count(), "rate": round(100 * flow["with_incident"] / flow["total"], 2) if flow["total"] else 0,
+            "timeline": time_series(incidents, bucket, True), "created": time_series(incidents, bucket),
+            "closed": time_series(closed, bucket), "heat": heat, "policies": policies, "categories": categories,
+            "statuses": statuses, "analysts": analysts, "domains": domains, "open": incidents.filter(status__in=OPEN_STATUSES).count(),
+            "false_positive": incidents.filter(status="FALSE_POSITIVE").count(), "closed_count": closed.count()}
+
+def csv_response(filename):
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = 'attachment; filename="' + filename + '"'
+    response["Cache-Control"] = "no-store"
+    response.write("\ufeff")
+    return response
+
+def export_summary(data):
+    response = csv_response("mice-security-report.csv")
+    writer = csv.writer(response)
+    def safe(value):
+        return "'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")) else value
+    def write(*values):
+        writer.writerow([safe(v) for v in values])
+    write("Период", data["start"], data["end"])
+    write("Показатель", "Количество")
+    for key, value in data["flow"].items(): write(key, value)
+    write("Инциденты", data["total"])
+    write("Доля писем с инцидентами, %", data["rate"])
+    for key, value in data["bands"].items(): write(key.upper(), value)
+    write("Политика", "Инциденты")
+    for row in data["policies"]: write(row["name"], row["count"])
+    write("Категория", "Письма", "Инцидентов")
+    for row in data["categories"]: write(row["name"], row["messages"], row["count"])
+    write("Статус расследования", "Количество")
+    for row in data["statuses"]: write(row["name"], row["count"])
+    return response
+
+def dashboard(request):
+    from records.workspace import access
+    forbidden = access(request)
+    if forbidden is not None:
+        return forbidden
+    now = timezone.now()
+    if request.GET.get("live_data") == "1":
+        response = JsonResponse(snapshot(now))
+        response["Cache-Control"] = "no-store"
+        return response
+    dates = resolve_period(request)
+    start, end = period_bounds(dates, now)
+    tab = request.GET.get("tab", "summary")
+    if tab not in TABS: tab = "summary"
+    export = request.GET.get("export")
+    if export == "timeline":
+        from records.analytics import incident_timeline, export_timeline
+        response = export_timeline(incident_timeline(
+            Incident.objects.filter(created_at__gte=start, created_at__lt=end), end-start <= timedelta(days=2)))
+        response["Cache-Control"] = "no-store"
+        return response
+    originals = request.user.has_perm("identity.view_originals")
+    data = snapshot(now) if tab == "live" and not export else statistics(start, end, originals)
+    if export == "summary":
+        return export_summary(data)
+    response = render(request, "records/overview.html", {
+        "analytics": True, "dashboard_tab": tab, "dashboard_data": data,
+        "dashboard_json": json.dumps(data, cls=DjangoJSONEncoder),
+        "analytics_total": data.get("total", 0), "date_query": dates.urlencode(),
+        "dashboard_url": reverse("analytics-page"),
+    })
+    response["Cache-Control"] = "no-store"
+    return response
