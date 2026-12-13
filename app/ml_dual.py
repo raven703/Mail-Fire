@@ -6,7 +6,7 @@ MAX_CHECKS = 3
 MAX_CONTEXT_CHARS = 1600
 # Explicit field labels, not arbitrary boilerplate removal. Keep full text too.
 FIELD = re.compile(r"(?im)(?:^|(?<=\s))(?:сообщение|message|резюме поиска|search summary)\s*:\s*")
-BOUNDARY = re.compile(r"\n+|(?<=[.!?…])\s+(?=[А-ЯA-ZЁ])")
+BOUNDARY = re.compile(r"\n\s*\n|(?<=[.!?…])\s+(?=[А-ЯA-ZЁ])|\n+(?=[А-ЯA-ZЁ])")
 WORDS = re.compile(r"\w+", re.UNICODE)
 
 
@@ -24,6 +24,17 @@ def candidates(text, spans, exact_spans=()):
         a, b = span.get("start"), span.get("end")
         if type(a) is not int or type(b) is not int or not 0 <= a < b <= len(text):
             continue
+        # A single newline can be a mail soft wrap inside an assertion or
+        # condition. Prefer the whole paragraph before sentence neighbours.
+        paragraph_start = 0
+        paragraph_end = len(text)
+        for boundary in re.finditer(r"\n\s*\n", text):
+            if boundary.end() <= a:
+                paragraph_start = boundary.end()
+            elif boundary.start() >= b:
+                paragraph_end = boundary.start()
+                break
+        rows.append((paragraph_start, paragraph_end, "local_context", paragraph_end - paragraph_start))
         indices = [i for i, (x, y) in enumerate(blocks) if x < b and y > a]
         if not indices:
             continue
@@ -55,8 +66,6 @@ def candidates(text, spans, exact_spans=()):
         if not part or len(part) > MAX_CONTEXT_CHARS or len(WORDS.findall(part)) < 3:
             continue
         if part == text or part in seen:
-            continue
-        if any(a >= row["start"] and b <= row["end"] for row in result):
             continue
         seen.add(part)
         result.append({"start": a, "end": b, "source": source})

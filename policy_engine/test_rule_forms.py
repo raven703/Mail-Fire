@@ -7,6 +7,33 @@ from records.models import CategoryRule
 
 
 class StructuredRuleTests(SimpleTestCase):
+    def test_dual_mode_roundtrip_disable_and_threshold_validation(self):
+        from types import SimpleNamespace
+        model = SimpleNamespace(name='2HEAD', engine='rubert-multitask',
+            artifact_sha256='a' * 64, category_id=None, active=True,
+            metrics={'threshold': .001})
+        data = {'title': 'Rule', 'kind': 'ml', 'risk': 70, 'priority': 100,
+                'model_sha256': 'a' * 64, 'min_confidence': .7, 'dual_threshold': 'on'}
+        with patch('policy_engine.rule_forms.Reference.objects') as refs, \
+             patch('policy_engine.rule_forms.MLModel.objects') as models, \
+             patch.object(CategoryRule, 'validate_unique'):
+            refs.order_by.return_value.values_list.return_value = []
+            models.defer.return_value.order_by.return_value = [model]
+            form = StructuredRuleForm(data)
+            self.assertTrue(form.is_valid(), form.errors)
+            instance = form.save(commit=False)
+            self.assertTrue(instance.config['dual_threshold'])
+            self.assertTrue(StructuredRuleForm(instance=instance).initial['dual_threshold'])
+            form = StructuredRuleForm({k: v for k, v in data.items() if k != 'dual_threshold'}, instance=instance)
+            self.assertTrue(form.is_valid(), form.errors)
+            self.assertNotIn('dual_threshold', form.save(commit=False).config)
+            for overrides in ({'min_confidence': .001}, {'min_confidence': 0},
+                              {'model_thresholds': 'on'}, {'model_sha256': ''}):
+                form = StructuredRuleForm({**data, **overrides})
+                self.assertFalse(form.is_valid())
+            model.engine = 'rubert'
+            self.assertFalse(StructuredRuleForm(data).is_valid())
+
     def test_ml_threshold_does_not_invalidate_hidden_llm_control(self):
         from django.template.loader import render_to_string
         from html.parser import HTMLParser

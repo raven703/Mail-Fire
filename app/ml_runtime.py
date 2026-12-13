@@ -13,7 +13,7 @@ def infer_models(active, text, *, rules=(), subject=""):
     import json
 
     from app.ml import infer
-    from app.ml_engines import infer_binary, infer_binary_dual
+    from app.ml_engines import infer_binary
     from app.ml_thresholds import effective_threshold
 
     predictions, errors, cache = [], [], {}
@@ -39,6 +39,7 @@ def infer_models(active, text, *, rules=(), subject=""):
                     cache[key] = observed_call(getattr(model, 'name', model.id), model.engine,
                                               infer, model.artifact, text)
                 elif dual is not None:
+                    from app.ml_engines import infer_binary_dual
                     if model.engine != 'rubert-multitask' or options is not None:
                         raise ValueError('Dual thresholds require an exact multi-task model without external windows')
                     from pipeline.trial_progress import observed_call

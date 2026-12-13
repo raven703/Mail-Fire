@@ -10,6 +10,15 @@ from pipeline.trial_progress import Recorder, execution_view, observed_call, tri
 
 
 class TrialExecutionTests(SimpleTestCase):
+    def test_dual_error_remains_unknown_with_saved_trace(self):
+        recorder = Recorder(self.job(created_at=timezone.now()))
+        trace = {'decision': 'incomplete', 'primary_score': .02, 'checks': [{'error': 'RuntimeError'}]}
+        with patch.object(recorder, 'save'):
+            recorder.call('2HEAD', 'ml', lambda: {'confidence': .02, 'threshold': .7,
+                          'matched': None, 'coverage': 'incomplete', 'dual_threshold': trace})
+        self.assertEqual(recorder.events[0]['result'], 'Неопределённый результат')
+        self.assertEqual(recorder.events[0]['dual_threshold'], trace)
+
     def job(self, **overrides):
         return SimpleNamespace(status='RUNNING', deadline=timezone.now() + timedelta(minutes=1), started_at=timezone.now(),
                                payload={'trial': {'owner': 'admin'}}, output={}, error='', **overrides)

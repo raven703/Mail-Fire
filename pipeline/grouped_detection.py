@@ -107,7 +107,9 @@ def local_prediction(rule, text, category, models, settings):
                 # Only the bound rule is consumed here; avoid an unused global
                 # prediction and a second model load if the cache cannot retain it.
                 model = SimpleNamespace(**{**vars(model), 'active': False})
-            predictions, _ = infer_models([model], text, rules=[{**vars(rule), "config": config}], subject=settings.get("_subject", ""))
+            predictions, errors = infer_models([model], text, rules=[{**vars(rule), "config": config}], subject=settings.get("_subject", ""))
+            if config.get('dual_threshold') and errors:
+                return {'coverage': 'incomplete', 'error': errors[0]['error']}
             return next((p for p in predictions if p.get("category") == category.id
                          and p.get("rule_id") == rule.id), None)
     if rule.kind == "horizon" and enabled("horizon"):
@@ -403,10 +405,10 @@ def analyze(parts, config, references=()):
                                             "engine": getattr(model, "engine", rule.kind)}
                                         if prediction is not None and prediction.get('dual_threshold'):
                                             details[rule.id]['dual_threshold'] = prediction['dual_threshold']
-                                            if prediction.get('coverage') == 'incomplete':
-                                                details[rule.id]['error'] = 'dual_context_incomplete'
-                                                step['coverage'] = 'incomplete'
-                                                continue
+                                        if prediction is not None and prediction.get('coverage') == 'incomplete':
+                                            details[rule.id]['error'] = prediction.get('error', 'dual_context_incomplete')
+                                            step['coverage'] = 'incomplete'
+                                            continue
                                         if prediction is not None:
                                             scores[rule.id] = prediction["confidence"]
                                             thresholds[rule.id] = prediction.get("threshold", rule.config.get("threshold", .5))
