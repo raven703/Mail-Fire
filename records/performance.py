@@ -2,7 +2,6 @@
 import os
 import re
 import time
-from uuid import uuid4
 
 from django import forms
 from django.conf import settings
@@ -13,6 +12,7 @@ from django.views.decorators.http import require_http_methods, require_GET
 
 from records.models import Audit, Setting
 from records.operations import admin_access
+from records import performance_files
 
 
 KEYS = ("MICE_UNIFIED_ANALYSIS_ENABLED", "MICE_ANALYSIS_CONCURRENCY",
@@ -103,14 +103,11 @@ def declared():
     }
 
 
-def setting_value(key):
-    row = Setting.objects.filter(pk=key).first()
-    return row.value if row and isinstance(row.value, dict) else {}
-
-
-def host_available():
-    stamp = setting_value("performance_host").get("at")
-    return type(stamp) in (int, float) and 0 <= time.time() - stamp <= 180
+def read_exchange(name):
+    try:
+        return performance_files.read(name) or {}
+    except (OSError, ValueError):
+        return {}
 
 
 def env_text(values):
@@ -124,36 +121,39 @@ def performance(request):
         return error
     effective = declared()
     saved = Setting.objects.filter(pk="performance_deployment").first()
-    initial = {**effective, **(saved.value if saved and isinstance(saved.value, dict) else {})}
-    host = setting_value("performance_host") if host_available() else {}
-    form = PerformanceForm(request.POST if request.method == "POST" else None, initial=initial, host=host)
+    # Existing installations may have saved values in DB. Import only as a
+    # form initial value; a deliberate Save publishes the new file.
+    previous = saved.value if saved and isinstance(saved.value, dict) else {}
+    stored = read_exchange("performance.json").get("values", {})
+    initial = {**effective, **{k: previous[k] for k in KEYS if k in previous},
+               **{k: stored[k] for k in KEYS if k in stored}}
+    status = read_exchange("status.json")
+    host = status.get("host", {})
+    # A previous manual run is a snapshot, not an always-current host limit.
+    fresh_host = host if 0 <= time.time() - host.get("at", 0) <= 180 else {}
+    form = PerformanceForm(request.POST if request.method == "POST" else None, initial=initial, host=fresh_host)
     if request.method == "POST" and form.is_valid():
-        with transaction.atomic():
-            task, _ = Setting.objects.select_for_update().get_or_create(pk="performance_apply", defaults={"value": {}})
-            action = request.POST.get("action", "save")
-            if task.value.get("state") in {"queued", "applying"}:
-                form.add_error(None, "Дождитесь завершения применения настроек.")
-            elif action not in {"save", "stage", "apply"}:
-                form.add_error(None, "Неизвестное действие.")
-            elif action == "apply" and not host_available():
-                form.add_error(None, "Автоматическое применение на хосте не подключено.")
-            else:
-                Setting.objects.update_or_create(pk="performance_deployment", defaults={"value": form.cleaned_data})
-                Audit.objects.create(actor=request.user.pk, action="performance_deployment_update",
-                                     target="performance_deployment", details=form.cleaned_data)
-                if action in {"stage", "apply"}:
-                    task.value = {"id": uuid4().hex, "state": "queued", "mode": action, "values": form.cleaned_data}
-                    task.save(update_fields=["value"])
-                    Audit.objects.create(actor=request.user.pk, action="performance_apply_requested",
+        if request.POST.get("action", "save") != "save":
+            form.add_error(None, "Сохраните настройки и запустите ./apply-performance.sh на хосте.")
+        else:
+            try:
+                with transaction.atomic():
+                    Setting.objects.update_or_create(pk="performance_deployment",
+                        defaults={"value": form.cleaned_data})
+                    Audit.objects.create(actor=request.user.pk, action="performance_deployment_update",
                                          target="performance_deployment", details=form.cleaned_data)
+                    performance_files.write("performance.json", {
+                        "version": 1, "values": form.cleaned_data, "saved_at": time.time()})
+            except (OSError, ValueError):
+                form.add_error(None, "Не удалось записать файл настроек. Проверьте доступность хранилища Web.")
+            else:
                 return redirect("performance-page")
     if request.method == "GET" and request.GET.get("download") == "env":
-        checked = PerformanceForm(initial, host=host)
+        checked = PerformanceForm(initial, host=fresh_host)
         if checked.is_valid():
             response = HttpResponse(env_text(checked.cleaned_data), content_type="text/plain; charset=utf-8")
             response["Content-Disposition"] = 'attachment; filename="mice-performance.env"'
             return response
-    application = setting_value("performance_apply")
     actual = host.get("actual", {})
     actual_mismatch = any(
         name in actual and (actual[name].get("memory_mib") != initial[memory]
@@ -162,13 +162,12 @@ def performance(request):
                                   ("analysis", "MICE_ANALYSIS_MEMORY", "MICE_ANALYSIS_CPUS")))
     pending = actual_mismatch or any(initial[key] != effective[key] for key in KEYS)
     return render(request, "records/performance.html", {
-        "host_available": host_available(), "host": host, "application": application,
+        "host": host, "status": status, "published": bool(stored),
+        "status_current": status.get("values") == initial,
         "parser_budget": initial["MICE_PARSER_CONCURRENCY"] * initial["MICE_SANDBOX_ADDRESS_LIMIT_MIB"] + RESERVE_MIB,
         "resource_warning": bool(host.get("memory_mib") and sum(initial[k] for k in MEMORY_KEYS) > host["memory_mib"] * .7),
-        "applying": application.get("state") in {"queued", "applying"},
         "form": form, "declared_env": env_text(effective), "desired_env": env_text(initial),
         "pending": pending,
-        "staged_current": application.get("state") == "staged" and application.get("values") == initial,
     }, status=400 if form.is_bound else 200)
 
 @require_GET
