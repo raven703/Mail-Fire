@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Optional host-only one-shot applier; no Docker socket in any container."""
+"""Explicit host-only apply command; no timers, queues or direct DB access."""
 import fcntl
 import json
 import os
 import re
-import shlex
 import shutil
 import stat
 import subprocess
@@ -30,8 +29,10 @@ COMPOSE = ROOT / "compose.yaml"
 
 
 def run(*args, capture=False, input=None, timeout=None):
+    # Shell-exported settings must not override the installation .env.
+    env = {k: v for k, v in os.environ.items() if k not in KEYS}
     return subprocess.run([str(x) for x in args], check=True, text=True, input=input,
-                          stdout=subprocess.PIPE if capture else None, timeout=timeout).stdout
+                          env=env, stdout=subprocess.PIPE if capture else None, timeout=timeout).stdout
 
 
 def base(env=ENV, compose=COMPOSE):
@@ -43,22 +44,40 @@ def base(env=ENV, compose=COMPOSE):
     return args
 
 
-def db(sql):
-    return run(*base(), "exec", "-T", "db", "sh", "-c",
-               'exec psql -X -Atq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
-               input=sql + "\n", capture=True, timeout=30).strip()
+def web_python(code, *, input=None):
+    return run(*base(), "exec", "-T", "web", "python", "-c", code,
+               input=input, capture=True, timeout=30)
 
 
-def literal(value):
-    # All callers use fixed keys and validated typed values, never SQL from UI.
-    return "'" + json.dumps(value, ensure_ascii=True).replace("'", "''") + "'::jsonb"
+def saved_values():
+    raw = web_python("import json; from records.performance_files import read; "
+                     "print(json.dumps(read('performance.json')))")
+    data = json.loads(raw)
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("values"), dict):
+        raise ValueError("Сначала сохраните настройки производительности в Web.")
+    return data["values"]
 
 
-def status(task, state, **extra):
-    value = {"id": task["id"], "state": state, "mode": task.get("mode", "apply"),
-             "values": task["values"], **extra}
-    db("UPDATE settings SET value=" + literal(value) +
-       " WHERE key='performance_apply' AND value->>'id'='" + task["id"] + "';")
+def publish_status(values, state, host, count=0):
+    # Status is advisory; the settings file remains the source of requested values.
+    try:
+        web_python("import json,sys; from records.performance_files import write; "
+                   "write('status.json', json.load(sys.stdin))",
+                   input=json.dumps({"values": values, "state": state, "host": host,
+                                     "count": count, "at": time.time()}))
+    except Exception:
+        print("Не удалось обновить снимок ресурсов в Web.", file=sys.stderr)
+
+
+def jobs_running():
+    # Normal application query, not a host-side SQL connection.
+    output = web_python("import os; os.environ.setdefault('DJANGO_SETTINGS_MODULE','mice.settings'); "
+                        "import django; django.setup(); from pipeline.models import WorkItem; "
+                        "print('busy' if WorkItem.objects.filter(status='RUNNING').exists() else 'idle')")
+    result = output.strip().splitlines()[-1]
+    if result not in {"busy", "idle"}:
+        raise ValueError("Не удалось проверить активные задания")
+    return result == "busy"
 
 
 def validate(values, host=None):
@@ -138,11 +157,13 @@ def candidate(backup, values):
     text = "".join(line for line in lines if not (pattern.match(line) and pattern.match(line)[1] in values))
     if text and not text.endswith("\n"):
         text += "\n"
-    env.write_text(text + "".join(k + "='" + v + "'\n" for k, v in values.items()))
+    env.write_text(text + "".join(k + "=" + v + "\n" for k, v in values.items()))
     env.chmod(0o600)
     cfg = COMPOSE
-    # Older offline installations store literal environments in Compose JSON.
-    # Only parameterize allowlisted settings; never reserialize a YAML source file.
+    # Offline installations contain resolved Compose JSON. Keep the eight
+    # allowlisted settings synchronized as literal values: older Compose on
+    # Astra may resolve --env-file from the project directory instead of the
+    # candidate. Never rewrite source YAML or unrelated portable fields.
     try:
         document = json.loads(COMPOSE.read_text())
     except ValueError:
@@ -156,11 +177,11 @@ def candidate(backup, values):
             if name == "web":
                 for key in RESOURCE_KEYS:
                     if key not in environment:
-                        environment[key] = "${" + key + "}"
+                        environment[key] = values[key]
                         changed = True
             if name in RESOURCE_SERVICES:
                 for field, key in zip(("mem_limit", "cpus"), RESOURCE_SERVICES[name]):
-                    desired = "${" + key + "}"
+                    desired = values[key]
                     if service.get(field) != desired:
                         service[field] = desired
                         changed = True
@@ -168,12 +189,12 @@ def candidate(backup, values):
                 limits = service.get("deploy", {}).get("resources", {}).get("limits", {})
                 for field, key in zip(("memory", "cpus"), RESOURCE_SERVICES[name]):
                     if field in limits:
-                        desired = "${" + key + "}"
+                        desired = values[key]
                         if limits[field] != desired:
                             limits[field] = desired
                             changed = True
             for key in values.keys() & environment.keys():
-                desired = "${" + key + "}"
+                desired = values[key]
                 if environment[key] != desired:
                     environment[key] = desired
                     changed = True
@@ -182,6 +203,17 @@ def candidate(backup, values):
             cfg.write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n")
             cfg.chmod(stat.S_IMODE(COMPOSE.stat().st_mode))
     return env, cfg
+
+
+def same_value(key, actual, desired):
+    try:
+        if key in MEMORY_KEYS:
+            return limit_bytes(actual) == limit_bytes(desired)
+        if key in CPU_KEYS:
+            return float(actual) == float(desired)
+        return str(actual).lower() == str(desired).lower()
+    except (ValueError, TypeError):
+        return False
 
 
 def changed_services(old, new, values):
@@ -198,9 +230,11 @@ def changed_services(old, new, values):
             added = name == "web" and key in RESOURCE_KEYS and key in new_env
             if key not in old_env and not added:
                 continue
-            if str(new_env.get(key)).lower() != values[key]:
-                raise ValueError("Compose overrides requested value: " + name + "/" + key)
-            if str(old_env.get(key)).lower() != values[key] and name != "migrate":
+            if not same_value(key, new_env.get(key), values[key]):
+                raise ValueError("Compose overrides requested value: " + name + "/" + key
+                                 + " (expected " + values[key] + ", got "
+                                 + str(new_env.get(key)) + "). Check custom override or update source Compose.")
+            if not same_value(key, old_env.get(key), values[key]) and name != "migrate":
                 names.add(name)
             old_env.pop(key, None)
             new_env.pop(key)
@@ -241,7 +275,7 @@ def inspect_service(name):
 
 def start(name):
     run(*base(), "--profile", "*", "up", "-d", "--no-deps", "--no-build",
-        "--pull", "never", "--force-recreate", name)
+        "--force-recreate", name)
     deadline = time.monotonic() + 300
     while time.monotonic() < deadline:
         states = [row["State"] for row in inspect_service(name)]
@@ -266,7 +300,7 @@ def replace_file(source, dest):
             os.unlink(filename)
 
 
-def apply(task, values, *, stage_only=False):
+def apply(values):
     active = running()
     if not {"db", "rabbitmq", "web", "parser"} <= active or "migrate" in active:
         raise ValueError("Expected running MICE installation")
@@ -293,34 +327,19 @@ def apply(task, values, *, stage_only=False):
             if row["Image"] != identity:
                 raise ValueError("Running image differs from local tag: " + name)
             env = dict(item.split("=", 1) for item in row["Config"]["Env"] if "=" in item)
-            if (any(env.get(k, "").lower() != v for k, v in relevant.items())
+            if (any(not same_value(k, env.get(k), v) for k, v in relevant.items())
                     or not actual_matches(name, row, values)):
                 affected.add(name)
     # Keep parser available until all callers have finished; start it first.
     stop_order = sorted(affected, key=lambda n: (n == "parser", n not in {"web", "smtp", "directory-import"}, n))
     start_order = sorted(affected, key=lambda n: (n != "parser", n in {"web", "smtp", "directory-import"}, n))
-    if stage_only:
-        # Only write validated configuration, never stop/start a service.
-        # JSON compatibility may require changing the portable Compose fields.
-        if any(path.read_bytes() != (backup / path.name).read_bytes() for path in (ENV, COMPOSE)):
-            raise ValueError("Installation configuration changed concurrently")
-        try:
-            replace_file(candidate_env, ENV)
-            if candidate_cfg != COMPOSE:
-                replace_file(candidate_cfg, COMPOSE)
-            if config(base()) != new:
-                raise ValueError("Published configuration differs from validated configuration")
-        except Exception:
-            for path in (ENV, COMPOSE):
-                replace_file(backup / path.name, path)
-            raise
-        command = shlex.join(str(arg) for arg in (
-            *base(), "--profile", "*", "up", "-d", "--no-deps", "--no-build",
-            "--pull", "never", "--force-recreate", *start_order)) if start_order else ""
-        print("Настройки записаны. Контейнеры не перезапускались.")
-        if command:
-            print("После завершения текущих заданий: " + command)
-        return {"count": len(affected), "command": command}
+    # Offline Compose versions lack --pull. Require explicit never policy
+    # and already verified local images before any service is stopped.
+    for name in affected:
+        if new["services"][name].get("pull_policy") != "never":
+            raise ValueError("Offline pull_policy must be never: " + name)
+    if not affected and ENV.read_bytes() == candidate_env.read_bytes() and candidate_cfg == COMPOSE:
+        return 0
     marker = STATE / "performance-in-progress"
     (backup / "services.json").write_text(json.dumps(start_order))
     marker.write_text(str(backup) + "\n")
@@ -348,7 +367,7 @@ def apply(task, values, *, stage_only=False):
             rows = inspect_service(name)
             for row in rows:
                 env = dict(item.split("=", 1) for item in row["Config"]["Env"] if "=" in item)
-                if (any(env.get(k, "").lower() != values[k] for k in KEYS
+                if (any(not same_value(k, env.get(k), values[k]) for k in KEYS
                        if k in new["services"][name].get("environment", {}))
                         or not actual_matches(name, row, values)):
                     raise ValueError("Runtime settings differ: " + name)
@@ -371,58 +390,33 @@ def apply(task, values, *, stage_only=False):
 
 
 def once():
-    if (STATE / "in-progress").exists():
-        return
+    if (STATE / "in-progress").exists() or (STATE / "performance-in-progress").exists():
+        raise ValueError("Обнаружена незавершённая операция обновления; проверьте резервные копии.")
+    desired = saved_values()
     host = host_resources()
-    db("INSERT INTO settings (key,value) VALUES ('performance_host'," +
-       literal(host) + ") ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value;")
-    raw = db("SELECT value FROM settings WHERE key='performance_apply';")
-    if not raw:
-        return
-    task = json.loads(raw)
-    if task.get("state") not in {"queued", "applying"}:
-        return
-    if not re.fullmatch(r"[0-9a-f]{32}", task.get("id", "")):
-        raise ValueError("Invalid request id")
-    mode = task.get("mode", "apply")
     try:
-        if mode not in {"stage", "apply"}:
-            raise ValueError("Invalid request mode")
-        values = validate(task["values"], host)
-    except ValueError as exc:
-        status(task, "failed", error=str(exc))
-        raise
-    if (STATE / "performance-in-progress").exists() or task["state"] == "applying":
-        status(task, "failed")
-        print("Interrupted performance application. Inspect .mice-update/performance-in-progress.", file=sys.stderr)
-        return
-    # Never deliberately restart a worker while a persisted job is running.
-    if mode == "apply" and db("SELECT EXISTS(SELECT 1 FROM mice_work_items WHERE status='RUNNING');") == "t":
-        return
-    claimed = db("UPDATE settings SET value=" +
-                 literal({**task, "state": "applying"}) +
-                 " WHERE key='performance_apply' AND value->>'state'='queued' AND value->>'id'='" +
-                 task["id"] + "' RETURNING value->>'id';")
-    if claimed != task["id"]:
-        return
-    try:
-        result = apply(task, values, stage_only=mode == "stage")
+        values = validate(desired, host)
+        if jobs_running():
+            raise ValueError("Есть активные задания. Дождитесь завершения и повторите команду.")
+        count = apply(values)
     except Exception:
-        status(task, "failed")
+        publish_status(desired, "failed", host)
         raise
     else:
-        if mode == "stage":
-            status(task, "staged", **result)
-        else:
-            status(task, "done", count=result)
-            # Refresh real cgroup limits after successful automatic application.
-            try:
-                db("UPDATE settings SET value=" + literal(host_resources()) + " WHERE key='performance_host';")
-            except Exception:
-                print("Resource telemetry refresh failed", file=sys.stderr)
+        try:
+            host = host_resources()
+        except Exception:
+            host = {}
+        publish_status(desired, "done", host, count)
+        print("Настройки применены. Пересоздано сервисов:", count)
 
 
 def main():
+    # Old timer installations may still invoke this path. Do not silently
+    # apply settings from a timer; only the explicit wrapper enables changes.
+    if sys.argv[1:] != ["--apply"]:
+        print("Для применения настроек запустите ./apply-performance.sh")
+        return
     os.umask(0o077)
     os.chdir(str(ROOT))
     if not ENV.is_file() or not COMPOSE.is_file() or any(p.is_symlink() for p in (STATE, ENV, COMPOSE)):
@@ -434,18 +428,22 @@ def main():
         try:
             fcntl.flock(update_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return
+            raise ValueError("Другая операция обновления уже выполняется")
         build_state = ROOT / ".ml-performance"
         if build_state.is_dir():
             with (build_state / "deploy.lock").open("a") as deploy_lock:
                 try:
                     fcntl.flock(deploy_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    return
+                    raise ValueError("Другая операция развёртывания уже выполняется")
                 once()
         else:
             once()
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print("Ошибка применения:", exc, file=sys.stderr)
+        sys.exit(1)
