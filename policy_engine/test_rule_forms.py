@@ -10,7 +10,7 @@ class StructuredRuleTests(SimpleTestCase):
     def test_dual_mode_roundtrip_disable_and_threshold_validation(self):
         from types import SimpleNamespace
         model = SimpleNamespace(name='2HEAD', engine='rubert-multitask',
-            artifact_sha256='a' * 64, category_id=None, active=True,
+            artifact_sha256='a' * 64, category_id='cat', active=True,
             metrics={'threshold': .001})
         data = {'title': 'Rule', 'kind': 'ml', 'risk': 70, 'priority': 100,
                 'model_sha256': 'a' * 64, 'min_confidence': .7, 'dual_threshold': 'on'}
@@ -19,7 +19,7 @@ class StructuredRuleTests(SimpleTestCase):
              patch.object(CategoryRule, 'validate_unique'):
             refs.order_by.return_value.values_list.return_value = []
             models.defer.return_value.order_by.return_value = [model]
-            form = StructuredRuleForm(data)
+            form = StructuredRuleForm(data, instance=CategoryRule(category_id='cat', kind='ml'))
             self.assertTrue(form.is_valid(), form.errors)
             instance = form.save(commit=False)
             self.assertTrue(instance.config['dual_threshold'])
@@ -29,10 +29,10 @@ class StructuredRuleTests(SimpleTestCase):
             self.assertNotIn('dual_threshold', form.save(commit=False).config)
             for overrides in ({'min_confidence': .001}, {'min_confidence': 0},
                               {'model_thresholds': 'on'}, {'model_sha256': ''}):
-                form = StructuredRuleForm({**data, **overrides})
+                form = StructuredRuleForm({**data, **overrides}, instance=CategoryRule(category_id='cat', kind='ml'))
                 self.assertFalse(form.is_valid())
             model.engine = 'rubert'
-            self.assertFalse(StructuredRuleForm(data).is_valid())
+            self.assertFalse(StructuredRuleForm(data, instance=CategoryRule(category_id='cat', kind='ml')).is_valid())
 
     def test_ml_threshold_does_not_invalidate_hidden_llm_control(self):
         from django.template.loader import render_to_string
@@ -96,13 +96,13 @@ class StructuredRuleTests(SimpleTestCase):
     def test_new_rule_offers_models_before_switching_kind_to_ml(self):
         from types import SimpleNamespace
         model = SimpleNamespace(name='Imported RuBERT', engine='rubert',
-                                artifact_sha256='a' * 64, category_id=None, active=True,
+                                artifact_sha256='a' * 64, category_id='cat', active=True,
                                 metrics={'artifact_sha256': 'a' * 64})
         with patch('policy_engine.rule_forms.Reference.objects') as refs, \
              patch('policy_engine.rule_forms.MLModel.objects') as models:
             refs.order_by.return_value.values_list.return_value = []
             models.defer.return_value.order_by.return_value = [model]
-            form = StructuredRuleForm()
+            form = StructuredRuleForm(category_id='cat')
         self.assertIn('a' * 64, dict(form.fields['model_sha256'].choices))
 
     def test_category_method_respects_deployment_gate(self):

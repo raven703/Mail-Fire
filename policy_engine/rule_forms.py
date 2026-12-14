@@ -2,6 +2,7 @@
 from django import forms
 
 from policy_engine.rule_config import INDEPENDENT_KINDS, validate_config
+from policy_engine.ml_compatibility import incompatibility
 from records.models import CategoryRule, MLModel, Reference
 
 
@@ -57,8 +58,11 @@ class StructuredRuleForm(forms.ModelForm):
         widgets = {"kind": forms.Select(choices=[("keywords", "Ключевые слова"), ("regex", "Безопасный Regex"),
                                                   ("reference", "Эталонные документы"), ("ml", "ML-модель"), ('horizon', 'Horizon Zero-shot'), ('llm', 'Внешняя LLM')])}
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, category_id=None, **kwargs):
         super().__init__(*args, **kwargs)
+        # Formsets construct new/empty rules without a category FK. The view
+        # supplies the trusted category ID, never a hidden or posted value.
+        self.category_id = category_id or self.instance.category_id
         self.fields['inherit_risk'].label = 'Использовать базовый риск категории'
         self.fields['inherit_risk'].widget.attrs['data-inherit-risk'] = ''
         if self.is_bound and self.data.get(self.add_prefix('risk')) in (None, ''):
@@ -66,18 +70,36 @@ class StructuredRuleForm(forms.ModelForm):
         self.fields["reference_ids"].choices = list(Reference.objects.order_by("name").values_list("pk", "name"))
         config = self.instance.config or {}
         self.initial['independent_detection'] = config.get('independent_detection') is True
-        import hashlib
         self._models = {}
+        self._compatible_models = {}
+        self.saved_model_sha = config.get('model_sha256', '') if self.instance.kind == 'ml' else ''
+        self.model_binding_warning = ''
         choices = [('', 'Автоматически — активные модели категории')]
         thresholds = {}
-        # New rows can switch to ML client-side without another server render.
+        # Read metadata only; inactive/experimental but compatible models remain
+        # selectable explicitly, just as before. Smoke models never qualify.
         model_rows = MLModel.objects.defer('artifact').order_by('name', 'pk')
         for model in model_rows:
             sha = model.artifact_sha256
+            if not sha:
+                continue
             self._models[sha] = model
-            choices.append((sha, f'Конкретная обученная модель: {model.name} / {model.engine} / {sha[:12]}'))
-            thresholds[sha] = self.model_threshold(model)
+        for sha, model in self._models.items():
+            reason = incompatibility(model, self.category_id)
+            if not reason:
+                self._compatible_models[sha] = model
+                choices.append((sha, f'Конкретная обученная модель: {model.name} / {model.engine} / {sha[:12]}'))
+                thresholds[sha] = self.model_threshold(model)
+        if self.saved_model_sha and self.saved_model_sha not in self._compatible_models:
+            model = self._models.get(self.saved_model_sha)
+            self.model_binding_warning = incompatibility(model, self.category_id)
+            name = model.name if model else 'Модель отсутствует'
+            choices.append((self.saved_model_sha, f'Несовместимая сохранённая модель: {name} / {self.saved_model_sha[:12]}'))
+            if model:
+                thresholds[self.saved_model_sha] = self.model_threshold(model)
         self.fields['model_sha256'].choices = choices
+        self.no_compatible_models = not self._compatible_models
+        self.no_active_compatible_models = not any(model.active for model in self._compatible_models.values())
         import json
         self.fields['model_sha256'].widget.attrs['data-model-thresholds'] = json.dumps(thresholds)
         self.initial['model_sha256'] = config.get('model_sha256', '')
@@ -91,14 +113,12 @@ class StructuredRuleForm(forms.ModelForm):
         self.initial['configure_context'] = 'context' in config
         self.ml_threshold_summary = []
         self.fields['model_sha256'].widget.attrs['data-active-thresholds'] = '; '.join(
-            f'{model.name}: {self.model_threshold(model)}' for model in self._models.values()
-            if getattr(model, 'active', False) and model.category_id in (None, self.instance.category_id))
+            f'{model.name}: {self.model_threshold(model)}' for model in self._compatible_models.values()
+            if getattr(model, 'active', False))
         selected_sha = self.data.get(self.add_prefix('model_sha256'), '') if self.is_bound else config.get('model_sha256', '')
         inherit = bool(self.data.get(self.add_prefix('model_thresholds'))) if self.is_bound else uses_model_threshold(config)
-        for sha, model in self._models.items():
+        for sha, model in self._compatible_models.items():
             if sha != selected_sha and (selected_sha or not getattr(model, 'active', False)):
-                continue
-            if model.category_id not in (None, self.instance.category_id):
                 continue
             self.ml_threshold_summary.append({'name': model.name, 'threshold': self.model_threshold(model) if inherit else (
                 self.data.get(self.add_prefix('min_confidence')) if self.is_bound else config.get('min_confidence', .7)),
@@ -125,7 +145,11 @@ class StructuredRuleForm(forms.ModelForm):
 
     def model_threshold(self, model):
         if model.engine == 'tfidf':
-            return dict(zip(model.metrics.get('labels', []), model.metrics.get('thresholds', []))).get(self.instance.category_id)
+            labels, thresholds = model.metrics.get('labels'), model.metrics.get('thresholds')
+            if not isinstance(labels, list) or not isinstance(thresholds, list):
+                return None
+            return next((threshold for label, threshold in zip(labels, thresholds)
+                         if label == self.category_id), None)
         return model.metrics.get('threshold')
 
     def clean(self):
@@ -148,6 +172,18 @@ class StructuredRuleForm(forms.ModelForm):
             config.update(reference_ids=values.get("reference_ids", []), min_similarity=values.get("min_similarity") if values.get("min_similarity") is not None else .8)
         elif kind == "ml":
             sha = values.get('model_sha256')
+            if sha:
+                problem = incompatibility(self._models.get(sha), self.category_id)
+                if problem:
+                    # An existing bad binding must be visible and removable.
+                    # Disabling it is safe even if its model was deleted;
+                    # retain its exact historical configuration until rebound.
+                    if sha == self.saved_model_sha and not values.get('enabled'):
+                        if not 0 <= values.get("risk", -1) <= 100 or not 0 <= values.get("priority", -1) <= 10000:
+                            raise forms.ValidationError("Риск: 0–100; приоритет: 0–10000")
+                        return values
+                    self.add_error('model_sha256', problem + ' Выберите совместимую модель или отключите существующее правило.')
+                    return values
             if values.get('model_thresholds'):
                 config['model_thresholds'] = True
             else:
@@ -156,12 +192,7 @@ class StructuredRuleForm(forms.ModelForm):
                     raise forms.ValidationError('Включите наследование порога модели или явно укажите индивидуальный порог.')
                 config['min_confidence'] = threshold
             if sha:
-                selected = self._models[sha]
-                if self.instance.category_id and selected.category_id not in (None, self.instance.category_id):
-                    raise forms.ValidationError('Модель обучена для другой категории')
                 config['model_sha256'] = sha
-                if selected.metrics.get('smoke_only'):
-                    raise forms.ValidationError('Smoke-модели запрещены в правилах')
             if values.get('dual_threshold'):
                 if not sha or self._models[sha].engine != 'rubert-multitask':
                     raise forms.ValidationError('Двухпороговый режим доступен только для конкретной модели 2HEAD')
