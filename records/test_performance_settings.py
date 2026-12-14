@@ -40,6 +40,21 @@ class PerformanceFormTests(SimpleTestCase):
         self.assertIn("MICE_PARSER_MEMORY=3072m", env_text(values.cleaned_data))
         self.assertIn("MICE_PARSER_CPUS=2.5", env_text(values.cleaned_data))
 
+    def test_five_slots_and_invalid_cpu(self):
+        for memory in (2048, 4096):
+            values = {**VALUES, "MICE_ANALYSIS_CONCURRENCY": "5", "MICE_PARSER_CONCURRENCY": "5",
+                      "MICE_SANDBOX_ADDRESS_LIMIT_MIB": str(memory),
+                      "MICE_PARSER_MEMORY": str(5 * memory + 1024)}
+            self.assertTrue(PerformanceForm(values).is_valid())
+            self.assertFalse(PerformanceForm({**values, "MICE_PARSER_MEMORY": str(5 * memory + 1023)}).is_valid())
+        for cpu in ("0", "0.249", "64.01", "nan", "inf", "1.001"):
+            self.assertFalse(PerformanceForm({**VALUES, "MICE_PARSER_CPUS": cpu}).is_valid())
+
+    def test_old_saved_settings_receive_resource_defaults(self):
+        from records.performance import declared, env_text
+        old = {key: declared()[key] for key in tuple(VALUES)[:4]}
+        self.assertIn("MICE_PARSER_MEMORY=", env_text({**declared(), **old}))
+
 
 class PerformancePageTests(TestCase):
     def test_stage_without_host_timer_queues_write_only(self):

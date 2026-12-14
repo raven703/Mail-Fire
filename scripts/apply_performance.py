@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -99,7 +100,8 @@ def host_resources():
             nano = cfg.get("NanoCpus", 0)
             quota, period = cfg.get("CpuQuota", 0), cfg.get("CpuPeriod", 0)
             actual[name] = {"memory_mib": cfg["Memory"] // MIB if cfg["Memory"] else "без лимита",
-                            "cpus": nano / 10**9 if nano else quota / period if quota > 0 and period > 0 else "без лимита"}
+                            "cpus": nano / 10**9 if nano else quota / period if quota > 0 and period > 0 else "без лимита",
+                            "pids_limit": cfg.get("PidsLimit") or "без лимита"}
     return {"at": time.time(), "memory_mib": memory, "cpus": cpus, "actual": actual}
 
 
@@ -148,7 +150,9 @@ def candidate(backup, values):
     if isinstance(document, dict):
         changed = False
         for name, service in document["services"].items():
-            environment = service.get("environment", {})
+            environment = service.setdefault("environment", {}) if name == "web" else service.get("environment", {})
+            if not isinstance(environment, dict):
+                raise ValueError("Unsupported Compose JSON environment")
             if name == "web":
                 for key in RESOURCE_KEYS:
                     if key not in environment:
@@ -168,8 +172,6 @@ def candidate(backup, values):
                         if limits[field] != desired:
                             limits[field] = desired
                             changed = True
-            if not isinstance(environment, dict):
-                raise ValueError("Unsupported Compose JSON environment")
             for key in values.keys() & environment.keys():
                 desired = "${" + key + "}"
                 if environment[key] != desired:
@@ -198,7 +200,7 @@ def changed_services(old, new, values):
                 continue
             if str(new_env.get(key)).lower() != values[key]:
                 raise ValueError("Compose overrides requested value: " + name + "/" + key)
-            if str(old_env.get(key)).lower() != values[key]:
+            if str(old_env.get(key)).lower() != values[key] and name != "migrate":
                 names.add(name)
             old_env.pop(key, None)
             new_env.pop(key)
@@ -312,8 +314,9 @@ def apply(task, values, *, stage_only=False):
             for path in (ENV, COMPOSE):
                 replace_file(backup / path.name, path)
             raise
-        command = ("docker compose up -d --no-deps --no-build --force-recreate "
-                   + " ".join(start_order)) if start_order else ""
+        command = shlex.join(str(arg) for arg in (
+            *base(), "--profile", "*", "up", "-d", "--no-deps", "--no-build",
+            "--pull", "never", "--force-recreate", *start_order)) if start_order else ""
         print("Настройки записаны. Контейнеры не перезапускались.")
         if command:
             print("После завершения текущих заданий: " + command)

@@ -6,7 +6,7 @@
     {% csrf_token %}
     {% include 'records/_settings_fields.html' with form=form %}
     {% if host.memory_mib %}<p class="muted">Docker-хост: {{ host.memory_mib }} МиБ ОЗУ · {{ host.cpus }} CPU. {% if resource_warning %}<strong>Parser и analysis вместе занимают более 70% расчётного бюджета хоста; учитывайте neural, OCR, БД и остальные сервисы.</strong>{% endif %}</p>{% else %}<p class="muted">Ресурсы Docker-хоста неизвестны. Проверка на хосте обязательна перед записью .env.</p>{% endif %}
-    {% if host.actual %}<dl class="settings-facts">{% for name, row in host.actual.items %}<div><dt>{{ name }} · действующие лимиты</dt><dd>{{ row.memory_mib }} МиБ · {{ row.cpus }} CPU</dd></div>{% endfor %}</dl>{% endif %}
+    {% if host.actual %}<dl class="settings-facts">{% for name, row in host.actual.items %}<div><dt>{{ name }} · действующие лимиты</dt><dd>{{ row.memory_mib }} МиБ · {{ row.cpus }} CPU · pids_limit: {{ row.pids_limit|default:'неизвестно' }}</dd></div>{% endfor %}</dl>{% endif %}
     <p class="muted">Расчётный бюджет сохранённой конфигурации parser: {{ parser_budget }} МиБ (включая 1024 МиБ для служебных процессов). Виртуальная память не равна RSS.</p>
     <div class="actions settings-actions">
       <button type="submit" name="action" value="save"{% if applying %} disabled{% endif %}>Сохранить конфигурацию</button>
