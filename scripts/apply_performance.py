@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -22,6 +23,54 @@ MIB = 1024**2
 RESOURCE_SERVICES = {"parser": ("MICE_PARSER_MEMORY", "MICE_PARSER_CPUS"),
                      "analysis": ("MICE_ANALYSIS_MEMORY", "MICE_ANALYSIS_CPUS")}
 PROTECTED = {"db", "rabbitmq", "converter", "migrate", "frontend"}
+# Numerical settings are consumed only by the parser, analysis worker
+# command, and the admin UI. Keep the routing switch conservative: old
+# installations pass it to many Django processes and queue producers.
+NUMERIC_CONSUMERS = {
+    "web": set(KEYS[1:]),
+    "parser": {"MICE_PARSER_CONCURRENCY", "MICE_SANDBOX_ADDRESS_LIMIT_MIB"},
+    "analysis": {"MICE_ANALYSIS_CONCURRENCY"},
+}
+LEGACY_SHARED = {
+    "publisher", "smtp", "directory-import", "beat", "ingestion", "extraction",
+    "ocr", "detection", "ml", "llm", "policy", "notifications", "training",
+    "semantic", "neural-training", "neural", "maintenance", "migrate",
+}
+CANCELLED = False
+
+
+def uses_setting(name, key):
+    if name in PROTECTED:
+        return False
+    if key == KEYS[0]:
+        return True
+    if name in NUMERIC_CONSUMERS or name in LEGACY_SHARED:
+        return key in NUMERIC_CONSUMERS.get(name, set())
+    # Unknown custom services remain conservative rather than guessing.
+    return True
+
+
+def request_cancel(signum, frame):
+    global CANCELLED
+    CANCELLED = True
+    print("Получен сигнал остановки. Завершение текущей операции и восстановление сервисов...",
+          file=sys.stderr, flush=True)
+
+
+def check_cancel():
+    if CANCELLED:
+        raise InterruptedError("Применение прервано администратором")
+
+
+def stop_timeout(name):
+    if name in {"publisher", "beat"}:
+        return 30
+    if name in {"web", "smtp", "directory-import"}:
+        return 120
+    if name in {"training", "neural-training"}:
+        return 7500
+    # Workers can finish a job that raced the initial idle check.
+    return 750
 ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT / ".mice-update"
 ENV = ROOT / ".env"
@@ -44,7 +93,8 @@ def run(*args, capture=False, input=None, timeout=None):
                 if len(tokens) == 1 and re.fullmatch(r"[A-Za-z0-9.]+", tokens[0]):
                     env[match[1]] = tokens[0]
     return subprocess.run(argv, check=True, text=True, input=input,
-                          env=env, stdout=subprocess.PIPE if capture else None, timeout=timeout).stdout
+                          env=env, stdout=subprocess.PIPE if capture else None, timeout=timeout,
+                          start_new_session=True).stdout
 
 
 def base(env=None, compose=None, override=None):
@@ -81,11 +131,13 @@ def publish_status(values, state, host, count=0):
         print("Не удалось обновить снимок ресурсов в Web.", file=sys.stderr)
 
 
-def jobs_running():
+def jobs_running(unified=True):
     # Normal application query, not a host-side SQL connection.
     output = web_python("import os; os.environ.setdefault('DJANGO_SETTINGS_MODULE','mice.settings'); "
                         "import django; django.setup(); from pipeline.models import WorkItem; "
-                        "print('busy' if WorkItem.objects.filter(status='RUNNING').exists() else 'idle')")
+                        "print('busy' if (WorkItem.objects.filter(status='RUNNING').exists()"
+                        + (" or WorkItem.objects.filter(kind='analysis.analyze', status='PENDING').exists()"
+                           if not unified else "") + ") else 'idle')")
     result = output.strip().splitlines()[-1]
     if result not in {"busy", "idle"}:
         raise ValueError("Не удалось проверить активные задания")
@@ -308,8 +360,11 @@ def changed_services(old, new, values):
                 raise ValueError("Compose overrides requested value: " + name + "/" + key
                                  + " (expected " + values[key] + ", got "
                                  + str(new_env.get(key)) + "). Check custom override or update source Compose.")
-            if not same_value(key, old_env.get(key), values[key]) and name != "migrate":
-                names.add(name)
+            if not same_value(key, old_env.get(key), values[key]):
+                if name in PROTECTED and name != "migrate":
+                    raise ValueError("Unexpected performance setting change on protected service: " + name)
+                if uses_setting(name, key):
+                    names.add(name)
             old_env.pop(key, None)
             new_env.pop(key)
         if name in RESOURCE_SERVICES:
@@ -349,7 +404,7 @@ def inspect_service(name):
 
 def start(name):
     run(*base(), "--profile", "*", "up", "-d", "--no-deps", "--no-build",
-        "--force-recreate", name)
+        "--force-recreate", name, timeout=300)
     deadline = time.monotonic() + 300
     while time.monotonic() < deadline:
         states = [row["State"] for row in inspect_service(name)]
@@ -392,7 +447,7 @@ def apply(values):
     affected = changed_services(old, new, values) & active
     for name in sorted(active - PROTECTED):
         desired = new["services"][name].get("environment", {})
-        relevant = {key: values[key] for key in KEYS if key in desired}
+        relevant = {key: values[key] for key in KEYS if key in desired and uses_setting(name, key)}
         if not relevant and name not in RESOURCE_SERVICES:
             continue
         rows = inspect_service(name)
@@ -412,6 +467,8 @@ def apply(values):
     # Keep parser available until all callers have finished; start it first.
     stop_order = sorted(affected, key=lambda n: (n == "parser", n not in {"web", "smtp", "directory-import"}, n))
     start_order = sorted(affected, key=lambda n: (n != "parser", n in {"web", "smtp", "directory-import"}, n))
+    print("Будут пересозданы: " + (", ".join(start_order) or "нет сервисов"), flush=True)
+    check_cancel()
     # Offline Compose versions lack --pull. Require explicit never policy
     # and already verified local images before any service is stopped.
     for name in affected:
@@ -426,13 +483,16 @@ def apply(values):
     installed = False
     try:
         for name in stop_order:
+            check_cancel()
             touched.append(name)
-            # Celery warm shutdown; avoid cutting off training if a job raced
-            # with the idle check. Normal idle shutdown takes seconds.
-            run(*base(), "--profile", "*", "stop", "-t",
-                "7500" if name in {"training", "neural-training"} else "750", name)
+            seconds = stop_timeout(name)
+            print("Остановка " + name + " (тайм-аут " + str(seconds) + " с)", flush=True)
+            run(*base(), "--profile", "*", "stop", "-t", str(seconds), name,
+                timeout=seconds + 60)
+            check_cancel()
         if any(path.read_bytes() != (backup / path.name).read_bytes() for path in paths) or (override.exists() != (override in paths)):
             raise ValueError("Installation configuration changed concurrently")
+        check_cancel()
         installed = True
         replace_file(candidate_env, ENV)
         if candidate_cfg != COMPOSE:
@@ -442,29 +502,39 @@ def apply(values):
         if config(base()) != new:
             raise ValueError("Published configuration differs from validated configuration")
         for name in start_order:
+            check_cancel()
             start(name)
+        check_cancel()
         # Verify the actual runtime values, not just Compose declarations.
         for name in start_order:
             rows = inspect_service(name)
             for row in rows:
                 env = dict(item.split("=", 1) for item in row["Config"]["Env"] if "=" in item)
                 if (any(not same_value(k, env.get(k), values[k]) for k in KEYS
-                       if k in new["services"][name].get("environment", {}))
+                       if k in new["services"][name].get("environment", {}) and uses_setting(name, k))
                         or not actual_matches(name, row, values)):
                     raise ValueError("Runtime settings differ: " + name)
+        check_cancel()
         marker.unlink()
         return len(affected)
-    except Exception:
+    except (Exception, KeyboardInterrupt):
         # Roll back only our own host configuration; application data untouched.
         try:
             if installed:
                 for path in paths:
                     replace_file(backup / path.name, path)
+            failures = []
             for name in start_order:
                 if name in touched:
-                    start(name)
+                    try:
+                        start(name)
+                    except (Exception, KeyboardInterrupt) as rollback:
+                        failures.append(name)
+                        print("Не удалось восстановить сервис: " + name, file=sys.stderr)
+            if failures:
+                raise RuntimeError("Services not restored: " + ", ".join(failures))
             marker.unlink()
-        except Exception as rollback:
+        except (Exception, KeyboardInterrupt) as rollback:
             print("Rollback incomplete; restore settings from", backup, file=sys.stderr)
             print(type(rollback).__name__, file=sys.stderr)
         raise
@@ -477,8 +547,8 @@ def once():
     host = host_resources()
     try:
         values = validate(desired, host)
-        if jobs_running():
-            raise ValueError("Есть активные задания. Дождитесь завершения и повторите команду.")
+        if jobs_running(desired[KEYS[0]]):
+            raise ValueError("Есть активные задания или ожидающие задания единого анализа. Дождитесь завершения и повторите команду.")
         count = apply(values)
     except Exception:
         publish_status(desired, "failed", host)
@@ -498,6 +568,10 @@ def main():
     if sys.argv[1:] != ["--apply"]:
         print("Для применения настроек запустите ./apply-performance.sh")
         return
+    global CANCELLED
+    CANCELLED = False
+    signal.signal(signal.SIGINT, request_cancel)
+    signal.signal(signal.SIGTERM, request_cancel)
     os.umask(0o077)
     os.chdir(str(ROOT))
     if not ENV.is_file() or not COMPOSE.is_file() or any(p.is_symlink() for p in (STATE, ENV, COMPOSE)):

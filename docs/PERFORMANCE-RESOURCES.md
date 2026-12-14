@@ -57,3 +57,25 @@ For the host-side command, update both apply-performance.sh and
 scripts/apply_performance.py through the normal offline update package.
 Older packages remain readable. Only runtime image needs rebuilding for this
 change; parser already supports the resource limits introduced in PR 120.
+
+## Targeted recreation
+
+For numeric tuning, the actual consumers are web (configuration display),
+parser (sandbox concurrency/address-space and resource limits), and analysis
+(worker concurrency and resource limits). The source Compose no longer
+passes unused numerical variables to other services. Older resolved
+portable JSON may retain duplicated variables; the host synchronizes them
+but ignores their runtime differences in known non-consumers. Custom
+unknown services are treated conservatively. Changing the unified-analysis
+routing switch is different and can require a wider set of services.
+
+The script prints the exact restart list before stopping anything. Publisher
+and beat use 30-second stop timeouts, web/intake use 120 seconds, and actual
+workers retain their longer graceful shutdown timeouts. SIGINT/SIGTERM
+requests cancellation at a safe command boundary and attempts rollback of
+the files and touched services. Do not send SIGKILL: an interrupted operation
+that cannot roll back retains its marker and private backup for inspection.
+Publisher finishes its current publish on SIGTERM and exits before claiming
+another intent. No change to work-item durability or sandbox limits.
+Disabling unified analysis is refused while pending `analysis.analyze` jobs
+remain: drain them before switching, so the parser does not reject old work.
