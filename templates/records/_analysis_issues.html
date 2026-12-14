@@ -1,0 +1,15 @@
+{% load dlp_ui %}
+{% saved_analysis_issues analysis processing as issues %}
+{% if issues %}
+<section class="diagnostic-card" aria-label="Причины неполного анализа">
+  <header class="diagnostic-heading"><span><strong>Причины неполного анализа и ручной проверки</strong><small>По сохранённым результатам этого запуска</small></span></header>
+  <div class="diagnostic-content">
+    {% for issue in issues %}
+      <div class="diagnostic-rule">
+        <p><strong>{{ issue.rule|default:issue.kind }}</strong>{% if issue.category %} · {{ issue.category }}{% endif %}{% if issue.document %} · {{ issue.document }}{% endif %}</p>
+        <p><span class="badge {% if issue.kind == 'Ошибка' or issue.kind == 'Ошибка проверки' %}ERROR{% else %}WARNING{% endif %}">{{ issue.kind }}</span> {{ issue.reason }}{% if issue.error %} · {{ issue.error }}{% endif %}</p>
+      </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}

@@ -46,7 +46,9 @@ def trace_sections(trace, category_names=None):
             window["error"] = state in {"error", "unavailable"} or any(
                 rule.get("error") for rule in window.get("rules", [])) or window.get("llm", {}).get("status") in {"error", "unavailable"}
             window["incomplete"] = state == "incomplete"
-            window["review"] = state in {"review", "disputed"} and not window["error"]
+            window["review"] = state in {"review", "disputed"} and not window["error"] and (
+                bool(window.get("llm", {}).get("status") == "skipped") or bool(window.get("rules")) and
+                all(r.get("score") is not None or r.get("match_count") is not None for r in window["rules"]))
             section["positive"] += int(window["positive"])
             section["review"] += int(window["review"])
             rules = [{**rule, "reason_label": reason_label(rule["reason_code"]) if rule.get("reason_code") else ""}

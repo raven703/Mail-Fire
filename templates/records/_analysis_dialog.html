@@ -7,6 +7,7 @@
     <div class="editor-dialog-body">
       {% if incident_mode %}
         <p class="muted">Сохранённые основания инцидента и доступная диагностика. Сведения из других анализов не используются для восстановления отсутствующих оценок.</p>
+        {% include 'records/_analysis_issues.html' with analysis=incident_analysis processing=None only %}
         {% if grouped_trace %}{% include 'policy_engine/_diagnostic_cards.html' with sections=grouped_trace %}{% else %}<p class="muted">Маршрут анализа недоступен.</p>{% endif %}
         <details class="dlp-disclosure"><summary>Все детекторы сохранённого анализа</summary>{% include 'records/_incident_detector_summary.html' %}</details>
         {% include 'records/_dlp_additional_checks.html' with analysis=incident_analysis only %}
@@ -25,6 +26,7 @@
         {% for hit in overview.active %}{% include 'records/_incident_policy_evidence.html' with expand=False technical_evidence=True %}{% endfor %}
       {% else %}
         {% if processing.previous_evidence %}<p class="muted">Показаны сохранённые результаты предыдущего анализа.</p>{% endif %}
+        {% if processing.previous_evidence %}{% include 'records/_analysis_issues.html' with analysis=message.content.analysis processing=None only %}{% else %}{% include 'records/_analysis_issues.html' with analysis=message.content.analysis processing=processing only %}{% endif %}
         <details class="dlp-disclosure"><summary>Все детекторы сохранённого анализа</summary>{% include 'records/_analysis_detector_summary.html' with analysis=message.content.analysis detector_cycle=processing.cycle %}</details>
         {% saved_trace_sections message.content.analysis as message_sections %}
         {% if message_sections %}{% include 'policy_engine/_diagnostic_cards.html' with sections=message_sections %}{% else %}<p class="muted">Сохранённый маршрут групп недоступен.</p>{% endif %}
