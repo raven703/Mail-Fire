@@ -264,7 +264,7 @@
     case 'kpis':kpis(host,[{label:'Получено писем',value:f.total,href:link(root,'/messages/')},{label:'Проанализировано',value:f.analyzed,href:link(root,'/messages/',{status:'ANALYZED'})},{label:'Инцидентов',value:data.total,href:link(root,'/incidents/',{status:''})},{label:'Доля писем с инцидентами',value:data.rate,suffix:'%',href:link(root,'/messages/',{incidents:'yes'})}]);break;
     case 'live-kpis':{const a=data.activity;kpis(host,[
       {label:'Писем сегодня',value:f.total,color:flowInk.INBOUND,icon:'mail'},
-      {label:'Приём · писем/мин',value:a.received,color:flowInk.INBOUND,icon:'receive',detail:'SMTP: '+number(a.smtp_receipts)+' доставок/мин'},
+      {label:'Приём · писем/мин',value:a.received,color:flowInk.INBOUND,icon:'receive',detail:'SMTP: '+number(a.smtp_receipts)+' доставок/мин · 552: '+number(a.smtp_rejected ?? 0)+' отказов/мин'},
       {label:'Анализ · писем/мин',value:a.completed,color:flowInk.LOW,icon:'activity',detail:'Сохранённые оценки, включая неполные'},
       {label:'В очереди',value:a.queue.queued,color:flowInk.MEDIUM,icon:'queue'},
       {label:'Анализируются',value:a.queue.running,color:flowInk.INTERNAL,icon:'cpu'},

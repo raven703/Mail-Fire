@@ -10,6 +10,8 @@
     <div><dt>Опубликованный SMTP-порт</dt><dd><strong>{{ published_port }}</strong><small>Docker: {{ published_host }}</small></dd></div>
     <div><dt>STARTTLS</dt><dd>{% if online and collector.listening %}{% if collector.starttls %}<span class="badge OK">Обязателен</span>{% else %}<span class="badge UNKNOWN">Выключен</span>{% endif %}{% else %}Нет данных{% endif %}</dd></div>
     <div><dt>Принято писем (SMTP-события в БД)</dt><dd><strong>{{ accepted }}</strong></dd></div>
+    <div><dt>Отклонено по размеру (SMTP 552)</dt><dd><strong>{{ rejected_size }}</strong><small>За срок хранения истории · <a href="{% url 'imports-page' %}?status=REJECTED&amp;source=smtp">История отказов</a></small></dd></div>
+    <div><dt>Последний отказ по размеру</dt><dd>{{ last_rejected|date:"d.m.Y H:i:s"|default:"—" }}</dd></div>
     <div><dt>Последнее принятое письмо</dt><dd>{{ last_accepted|date:"d.m.Y H:i:s"|default:"—" }}{% if last_accepted %} UTC{% endif %}</dd></div>
   </dl>
 </section>

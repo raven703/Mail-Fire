@@ -163,7 +163,7 @@ class Handler(BaseHTTPRequestHandler):
                 "detection_evidence",
                 "regex",
                 "dataset_import",
-                "upload_members",
+                "upload_members", "upload_members_partial",
                 "mail",
                 "extract",
                 "extract_native",

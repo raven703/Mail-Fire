@@ -181,9 +181,12 @@ def live_activity(now, recent):
     minute_ago = now - timedelta(seconds=60)
     directions = {row["key"]: row["count"] for row in direction_rows(cohort(minute_ago, now))}
     smtp = MailEvent.objects.filter(source="smtp", created_at__gte=minute_ago, created_at__lt=now).count()
+    from pipeline.rejections import smtp_rejections
+    rejected = smtp_rejections().filter(created_at__gte=minute_ago, created_at__lt=now).count()
     outcomes, completed = live_completed(now, recent, minute_ago)
     return {
         "window_seconds": 60, "received": sum(directions.values()), "smtp_receipts": smtp,
+        "smtp_rejected": rejected,
         "directions": directions, "completed": sum(outcomes.values()), "outcomes": outcomes,
         "queue": live_queue(), "completion_series": completed,
     }

@@ -122,5 +122,16 @@ def imports(request):
     error = access(request, write=True)
     if error is not None:
         return error
+    from pipeline.rejections import SMTP_PREFIX
     rows = ImportRecord.objects.select_related("message").order_by("-created_at", "-pk")
-    return render(request, "records/imports.html", {"page": Paginator(rows, 50).get_page(request.GET.get("page"))})
+    status = request.GET.get("status", "")
+    source = request.GET.get("source", "")
+    if status in {"SAVED", "REJECTED"}:
+        rows = rows.filter(status=status)
+    if source == "smtp":
+        rows = rows.filter(source_key__startswith=SMTP_PREFIX) if status == "REJECTED" else rows.filter(
+            Q(source_key__startswith="smtp:") | Q(source_key__startswith=SMTP_PREFIX))
+    query = request.GET.copy()
+    query.pop("page", None)
+    return render(request, "records/imports.html", {"page": Paginator(rows, 50).get_page(request.GET.get("page")),
+        "status_filter": status, "source_filter": source, "import_query": query.urlencode()})
