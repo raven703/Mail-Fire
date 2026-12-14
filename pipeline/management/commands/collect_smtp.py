@@ -36,7 +36,7 @@ class Command(BaseCommand):
         parser.add_argument("--port", type=int, default=2525)
 
     def handle(self, *args, **options):
-        from aiosmtpd.controller import Controller
+        from pipeline.smtp_protocol import IntakeController
 
         stop = threading.Event()
         previous = {sig: signal.signal(sig, lambda *_: stop.set()) for sig in (signal.SIGINT, signal.SIGTERM)}
@@ -59,7 +59,7 @@ class Command(BaseCommand):
                     if active != wanted:
                         stop_listener()
                         context = tls_context() if config["starttls"] else None
-                        controller = Controller(
+                        controller = IntakeController(
                             Collector(), hostname=options["host"], port=options["port"],
                             data_size_limit=config["max_bytes"], decode_data=False,
                             tls_context=context, require_starttls=config["starttls"],

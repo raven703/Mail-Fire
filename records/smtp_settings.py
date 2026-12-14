@@ -72,10 +72,14 @@ def page(request):
     stamp = state.get("at")
     online = isinstance(stamp, (int, float)) and 0 <= time.time() - stamp <= STATUS_TTL
     events = MailEvent.objects.filter(source="smtp")
+    from pipeline.rejections import smtp_rejections
+    rejected = smtp_rejections()
     response = render(request, "records/smtp_settings.html", {
         "form": form, "invalid": invalid, "configured": initial, "online": online,
         "collector": state if online else {}, "accepted": events.count(),
         "last_accepted": events.order_by("-created_at").values_list("created_at", flat=True).first(),
+        "rejected_size": rejected.count(),
+        "last_rejected": rejected.order_by("-created_at").values_list("created_at", flat=True).first(),
         "published_host": settings.MICE_SMTP_PUBLISHED_HOST,
         "published_port": settings.MICE_SMTP_PUBLISHED_PORT,
         "limit_mib": settings.MICE_MAX_MESSAGE_BYTES / MIB,

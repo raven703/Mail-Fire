@@ -73,6 +73,17 @@ def expire_logs(current, values, now, dry_run):
         if not dry_run:
             deleted, _ = rows.filter(pk__in=identifiers).delete()
         totals["audit_days"] = {"candidates": len(identifiers), "deleted": deleted}
+    if "intake_rejections" not in totals:
+        from pipeline.rejections import SMTP_PREFIX, UPLOAD_PREFIX, ZIP_PREFIX, STATUS
+        rows = ImportRecord.objects.filter(status=STATUS, message__isnull=True,
+            created_at__lt=now - timedelta(days=values["audit_days"])).filter(
+            Q(source_key__startswith=SMTP_PREFIX) | Q(source_key__startswith=UPLOAD_PREFIX) |
+            Q(source_key__startswith=ZIP_PREFIX))
+        identifiers = list(rows.order_by("created_at", "pk").values_list("pk", flat=True)[:1000])
+        deleted = 0
+        if not dry_run:
+            deleted, _ = rows.filter(pk__in=identifiers).delete()
+        totals["intake_rejections"] = {"candidates": len(identifiers), "deleted": deleted}
     current.output = {**output, "expired_logs": totals}
     current.save(update_fields=["output"])
     return totals

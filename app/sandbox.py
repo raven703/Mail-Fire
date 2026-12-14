@@ -262,6 +262,12 @@ def _main(protocol):
 
             payload = json.loads(data)
             output = {"rows": parse_dataset(payload["text"].encode(), payload["name"], payload["category_map"])}
+        elif request["operation"] == "upload_members_partial":
+            from app.uploads import inspect_archive
+
+            output = inspect_archive(data, request["name"])
+            output["members"] = [[name, base64.b64encode(value).decode()]
+                                 for name, value in output["members"]]
         elif request["operation"] == "upload_members":
             from app.uploads import upload_members
 
