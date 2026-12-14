@@ -103,6 +103,7 @@ def analyze(job):
     analysis = {"findings": findings, "engine_errors": errors, 'analysis_generation':str(job.pk),
                 "skipped_checks": sorted(skipped | set(status_skipped)),
                 "normalization": evidence.get("normalization", {}),
+                "rule_checks": evidence.get("rule_checks", []),
                 "configuration_snapshot": config, "configuration_sha256": config_sha,
                 "semantic_body_length": len(parsed["text"]),
                 "body_representations": parsed.get("body_representations", []),

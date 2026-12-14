@@ -74,7 +74,7 @@ def _make_finding(category, rule, text, source, *, confidence=None):
     return found
 
 
-def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=None, regex_search=None):
+def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=None, regex_search=None, check_errors=None):
     config = rule.config or {}
     if rule.kind == "keywords":
         from app.text_match import search
@@ -105,7 +105,9 @@ def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=N
             from app.sandbox import local_call
             try:
                 spans = local_call("regex", text.encode(), config["pattern"])
-            except (RuntimeError, ValueError, subprocess.TimeoutExpired):
+            except (RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+                if check_errors is not None:
+                    check_errors.append(type(exc).__name__)
                 return []
         else:
             spans = regex_search(text, config["pattern"])
@@ -176,7 +178,8 @@ def llm_finding(category, rule, prediction):
     return hit
 
 
-def annotate_builtin_context(groups, text, native, *, prepared=None, compiled=None, normalized=None):
+def annotate_builtin_context(groups, text, native, *, prepared=None, compiled=None, normalized=None,
+                             checks=None, document_id=""):
     """Supplement native text findings; never create or upgrade a native hit.
 
     The supplemental match belongs to the same MIME document. Its configured
@@ -189,8 +192,7 @@ def annotate_builtin_context(groups, text, native, *, prepared=None, compiled=No
     for hit in native:
         key = ALIASES.get(hit["category"], hit["category"])
         by_category.setdefault(key, []).append(hit)
-    if not by_category:
-        return
+    from app.check_diagnostics import rule_record
     from app.text_match import PreparedDocument
     variant_prepared = None
     for bucket in groups:
@@ -198,13 +200,18 @@ def annotate_builtin_context(groups, text, native, *, prepared=None, compiled=No
         if category.mode != "builtin" or category.id not in CONTEXT_CATEGORIES:
             continue
         base = by_category.get(category.id, [])
-        if not base or not getattr(category, "active", True):
+        if not getattr(category, "active", True):
             continue
         for rule in bucket["rules"]:
             if (not getattr(rule, "enabled", True) or getattr(rule, "deleted_at", None)
                     or rule.kind not in CONTEXT_KINDS or (rule.config or {}).get(CONTEXT_MARKER) is not True):
                 continue
-            matches = _hits(rule, category, text, (), {}, prepared=prepared, compiled=compiled)
+            if not base:
+                if checks is not None:
+                    checks.append(rule_record(category, rule, document_id, "skipped", "no_native_match"))
+                continue
+            errors = []
+            matches = _hits(rule, category, text, (), {}, prepared=prepared, compiled=compiled, check_errors=errors)
             if normalized and rule.kind in CONTEXT_KINDS:
                 from app.evidence import map_finding, normalization_safe_regex
                 from app.text_match import excluded
@@ -212,10 +219,17 @@ def annotate_builtin_context(groups, text, native, *, prepared=None, compiled=No
                     variant, spans, transforms = normalized
                     if variant_prepared is None:
                         variant_prepared = PreparedDocument(variant)
-                    for item in _hits(rule, category, variant, (), {}, prepared=variant_prepared, compiled=compiled):
+                    for item in _hits(rule, category, variant, (), {}, prepared=variant_prepared, compiled=compiled, check_errors=errors):
                         mapped = map_finding(item, text, spans, transforms)
                         if not excluded(text, mapped["start"], mapped["end"], rule.config.get("exclude_phrases", [])):
                             matches.append(mapped)
+            if checks is not None:
+                record = rule_record(category, rule, document_id,
+                    "error" if errors else "diagnostic" if matches else "not_matched",
+                    "exact_error" if errors else "", len(matches))
+                if errors:
+                    record["error"] = ", ".join(dict.fromkeys(errors))
+                checks.append(record)
             # Attach only matches that overlap the native occurrence. Context
             # elsewhere in the same document must not label unrelated numbers.
             for hit in base:
