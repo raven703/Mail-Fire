@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 from django.template.loader import render_to_string
 
 from policy_engine.ml_compatibility import incompatibility
@@ -95,6 +95,76 @@ class MLCompatibilityTests(SimpleTestCase):
              patch("policy_engine.rule_forms.MLModel.objects") as models:
             refs.order_by.return_value.values_list.return_value = []
             models.defer.return_value.order_by.return_value = self.models
-            form = category_rules(None, Category(pk="threat")).empty_form
+            with patch("policy_engine.category_pages.CategoryRuleSet.initial_form_count", return_value=0):
+                form = category_rules(None, Category(pk="threat")).empty_form
         self.assertEqual(form.category_id, "threat")
         self.assertEqual(set(dict(form.fields["model_sha256"].choices)), {"", "a"*64, "d"*64})
+
+
+class MLCompatibilityEditorTests(TestCase):
+    def setUp(self):
+        from identity.models import User
+        from records.models import Category, MLModel
+        actor = User.objects.create_superuser("compat-admin", "compat-test-password")
+        self.client.force_login(actor)
+        session = self.client.session
+        session["mice_access_version"] = actor.access_version
+        session.save()
+        self.category = Category.objects.create(pk="compat-target", name="Compatibility target", mode="custom")
+        other = Category.objects.create(pk="compat-other", name="Other", mode="custom")
+        self.good = MLModel.objects.create(name="Compatible 2HEAD", engine="rubert-multitask",
+            category=self.category, artifact=b"synthetic-compatible", metrics={"threshold": .001})
+        self.bad = MLModel.objects.create(name="Foreign model", engine="rubert", category=other,
+            artifact=b"synthetic-foreign", metrics={"threshold": .2})
+        self.rule = CategoryRule.objects.create(category=self.category, title="Legacy ML", kind="ml",
+            config={"model_sha256": self.bad.artifact_sha256, "min_confidence": .8})
+
+    def data(self, model, **extra):
+        return {"entity": "rule", "title": "ML", "kind": "ml", "risk": 70, "priority": 10,
+                "enabled": "on", "model_thresholds": "on", "model_sha256": model.artifact_sha256,
+                "category_id": self.bad.category_id, **extra}
+
+    def test_standalone_forgery_disable_and_replace(self):
+        from django.urls import reverse
+        url = reverse("category-rule", kwargs={"category_id": self.category.pk, "rule_id": self.rule.pk})
+        response = self.client.post(url, self.data(self.bad))
+        self.assertEqual(response.status_code, 400)
+        self.assertContains(response, "Сохранённая привязка несовместима", status_code=400)
+        original = self.rule.config.copy()
+        response = self.client.post(url, self.data(self.bad, enabled=""))
+        self.assertEqual(response.status_code, 302)
+        self.rule.refresh_from_db()
+        self.assertFalse(self.rule.enabled)
+        self.assertEqual(self.rule.config, original)
+        response = self.client.post(url, self.data(self.good, model_thresholds="",
+                                                  min_confidence=.7, dual_threshold="on"))
+        self.assertEqual(response.status_code, 302)
+        self.rule.refresh_from_db()
+        self.assertTrue(self.rule.enabled)
+        self.assertEqual(self.rule.config["model_sha256"], self.good.artifact_sha256)
+        self.assertTrue(self.rule.config["dual_threshold"])
+
+    def test_category_new_formset_row_rejects_forged_category(self):
+        import json
+        from django.urls import reverse
+        self.rule.delete()
+        url = reverse("category-detail", kwargs={"category_id": self.category.pk})
+        data = {"name": self.category.name, "group_name": "Test", "active": "on",
+                "rules-TOTAL_FORMS": "1", "rules-INITIAL_FORMS": "0",
+                "groups": json.dumps([
+                    {"title": "Context", "role": "context", "mode": "any", "rules": []},
+                    {"title": "Models", "role": "neural", "mode": "any", "rules": ["draft:rules-0"]}])}
+        data.update({"rules-0-" + k: v for k, v in self.data(self.bad).items()})
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("model_sha256", response.context["rules_form"].forms[0].errors)
+        self.assertFalse(CategoryRule.objects.filter(category=self.category).exists())
+        data["rules-0-model_sha256"] = self.good.artifact_sha256
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 302, response.context and {
+            "form": response.context["form"].errors,
+            "rules": response.context["rules_form"].errors,
+            "groups": response.context.get("group_error")})
+        rule = CategoryRule.objects.get(category=self.category)
+        self.assertEqual(rule.config["model_sha256"], self.good.artifact_sha256)
+        self.assertTrue(rule.config["model_thresholds"])

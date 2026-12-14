@@ -231,6 +231,8 @@ class StructuredRuleForm(forms.ModelForm):
                     **{key: value for key, value in validated.items() if value != previous.get(key)},
                 }
                 if kind == 'ml':
+                    if validated.get('model_thresholds'):
+                        updated['model_thresholds'] = True
                     # Explicitly clearing a selected model/context must not leave
                     # obsolete keys behind through the legacy preservation merge.
                     for key in ('model_sha256', 'context', 'min_confidence', 'model_thresholds', 'allow_experimental', 'dual_threshold'):
