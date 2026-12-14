@@ -215,7 +215,7 @@ def test_real_compose_candidate(tmp_path, monkeypatch, memory, portable):
     required = re.findall(r"\$\{([A-Z_0-9]+):\?", source)
     env = tmp_path / ".env"
     env.write_text("".join(key + "=test-only\n" for key in required)
-                   + "MICE_ANALYSIS_CONCURRENCY=1\nMICE_PARSER_CONCURRENCY=1\n")
+                   + "MICE_UNIFIED_ANALYSIS_ENABLED=true\nMICE_ANALYSIS_CONCURRENCY=1\nMICE_PARSER_CONCURRENCY=1\n")
     compose = tmp_path / "compose.yaml"
     compose.write_text(source)
     monkeypatch.setattr(p, "ROOT", tmp_path)
@@ -223,6 +223,15 @@ def test_real_compose_candidate(tmp_path, monkeypatch, memory, portable):
     monkeypatch.setattr(p, "COMPOSE", compose)
     old = p.config(p.base())
     if portable:
+        # Simulate the old resolved portable Compose with duplicated keys,
+        # not just an export of the new source.
+        for name in p.LEGACY_SHARED:
+            if name in old["services"]:
+                old["services"][name].setdefault("environment", {}).update({
+                    "MICE_ANALYSIS_CONCURRENCY": "1",
+                    "MICE_PARSER_CONCURRENCY": "1",
+                    "MICE_SANDBOX_ADDRESS_LIMIT_MIB": "1024",
+                })
         compose.write_text(json.dumps(old))
     override = tmp_path / "compose.override.yaml"
     override.write_text('# user override\nservices:\n  web:\n    environment:\n      USER_SETTING: "keep"\n')
@@ -232,7 +241,7 @@ def test_real_compose_candidate(tmp_path, monkeypatch, memory, portable):
                                  "MICE_PARSER_MEMORY": 5 * memory + 1024}, HOST)
     candidate_env, candidate_cfg = p.candidate(tmp_path, values)
     new = p.config(p.base(candidate_env, candidate_cfg))
-    assert {"web", "parser", "analysis"} <= p.changed_services(old, new, values)
+    assert p.changed_services(old, new, values) == {"web", "parser", "analysis"}
     assert new["services"]["web"]["environment"]["USER_SETTING"] == "keep"
     assert new["services"]["parser"]["environment"]["MICE_PARSER_CONCURRENCY"] == "5"
     assert new["services"]["analysis"]["environment"]["MICE_ANALYSIS_CONCURRENCY"] == "5"
@@ -298,3 +307,106 @@ def test_performance_file_survives_new_web_process(tmp_path, monkeypatch):
     result = subprocess.check_output([sys.executable, "-c", code], text=True)
     assert json.loads(result)["values"] == VALUES
     assert (directory / "performance.json").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("key, expected", [
+    ("MICE_ANALYSIS_CONCURRENCY", {"analysis", "web"}),
+    ("MICE_PARSER_CONCURRENCY", {"parser", "web"}),
+    ("MICE_SANDBOX_ADDRESS_LIMIT_MIB", {"parser", "web"}),
+    ("MICE_PARSER_CPUS", {"parser", "web"}),
+    ("MICE_ANALYSIS_CPUS", {"analysis", "web"}),
+])
+def test_legacy_shared_variables_do_not_recreate_unrelated_services(key, expected):
+    desired = p.validate(VALUES, HOST)
+    old = config_fixture(desired)
+    for name in p.LEGACY_SHARED:
+        old["services"][name] = {"environment": {k: desired[k] for k in p.KEYS[:4]}}
+    new = json.loads(json.dumps(old))
+    for spec in old["services"].values():
+        if key in spec.get("environment", {}):
+            spec["environment"][key] = "2"
+    if key in p.CPU_KEYS:
+        name = "parser" if key == "MICE_PARSER_CPUS" else "analysis"
+        old["services"][name]["cpus"] = 2
+    # Parser's sandbox variable exists in real Compose.
+    if key == "MICE_SANDBOX_ADDRESS_LIMIT_MIB":
+        old["services"]["parser"]["environment"][key] = "1024"
+        new["services"]["parser"]["environment"][key] = desired[key]
+    assert p.changed_services(old, new, desired) == expected
+
+
+def test_routing_switch_is_not_treated_as_numeric_tuning():
+    desired = p.validate(VALUES, HOST)
+    new = config_fixture(desired)
+    for name in ("ingestion", "smtp", "publisher", "beat", "migrate", "neural"):
+        new["services"][name] = {"environment": {p.KEYS[0]: "true"}}
+    old = json.loads(json.dumps(new))
+    for spec in old["services"].values():
+        if p.KEYS[0] in spec.get("environment", {}):
+            spec["environment"][p.KEYS[0]] = "false"
+    assert p.changed_services(old, new, desired) == {
+        "web", "ingestion", "smtp", "publisher", "beat", "neural"}
+
+
+def test_stale_unused_runtime_environment_does_not_trigger_restart(tmp_path, monkeypatch):
+    for key, value in (("ROOT", tmp_path), ("STATE", tmp_path),
+                       ("ENV", tmp_path / ".env"), ("COMPOSE", tmp_path / "compose.yaml")):
+        monkeypatch.setattr(p, key, value)
+    values = p.validate(VALUES, HOST)
+    p.ENV.write_text("".join(k + "=" + v + "\n" for k, v in values.items()))
+    doc = config_fixture(values)
+    doc["services"]["neural"] = {"environment": {
+        "MICE_ANALYSIS_CONCURRENCY": "5", "MICE_UNIFIED_ANALYSIS_ENABLED": "true"},
+        "image": "mice-neural:123456789abc", "pull_policy": "never"}
+    p.COMPOSE.write_text(json.dumps(doc))
+    def rows(name):
+        spec = doc["services"][name]
+        env = dict(spec["environment"])
+        if name == "neural":
+            env["MICE_ANALYSIS_CONCURRENCY"] = "1"
+        return [{"Image": "sha256:test", "Config": {"Env": [k+"="+v for k,v in env.items()]},
+                 "HostConfig": {"Memory": spec.get("mem_limit", 0), "NanoCpus": int(spec.get("cpus", 0)*10**9)}}]
+    with patch.object(p, "running", return_value=set(doc["services"])), \
+         patch.object(p, "config", return_value=doc), \
+         patch.object(p, "inspect_service", side_effect=rows), \
+         patch.object(p, "run", return_value="sha256:test") as run, \
+         patch.object(p, "start") as start:
+        assert p.apply(values) == 0
+    start.assert_not_called()
+    assert not any("stop" in call.args for call in run.call_args_list)
+
+
+def test_interrupt_after_stop_restores_original_services(tmp_path, monkeypatch):
+    for key, value in (("ROOT", tmp_path), ("STATE", tmp_path),
+                       ("ENV", tmp_path / ".env"), ("COMPOSE", tmp_path / "compose.yaml"),
+                       ("CANCELLED", False)):
+        monkeypatch.setattr(p, key, value)
+    values = p.validate(VALUES, HOST)
+    p.ENV.write_text("SECRET=keep\n")
+    old, new = config_fixture(values), config_fixture(values)
+    old["services"]["parser"]["mem_limit"] = 3 * p.MIB * 1024
+    p.COMPOSE.write_text(json.dumps(old))
+    original = p.ENV.read_bytes(), p.COMPOSE.read_bytes()
+    def rows(name):
+        spec = old["services"][name]
+        return [{"Image": "sha256:test", "Config": {"Env": [k+"="+v for k,v in spec["environment"].items()]},
+                 "HostConfig": {"Memory": spec.get("mem_limit", 0), "NanoCpus": int(spec.get("cpus", 0)*10**9)}}]
+    def run(*args, **kwargs):
+        if "stop" in args:
+            p.request_cancel(None, None)
+        return "sha256:test"
+    with patch.object(p, "running", return_value=set(old["services"])), \
+         patch.object(p, "config", side_effect=[old, new]), \
+         patch.object(p, "inspect_service", side_effect=rows), \
+         patch.object(p, "run", side_effect=run), patch.object(p, "start") as start:
+        with pytest.raises(InterruptedError):
+            p.apply(values)
+    start.assert_called_once_with("parser")
+    assert (p.ENV.read_bytes(), p.COMPOSE.read_bytes()) == original
+    assert not (tmp_path / "performance-in-progress").exists()
+
+
+def test_control_plane_has_shorter_shutdown_timeout():
+    assert p.stop_timeout("publisher") == p.stop_timeout("beat") == 30
+    assert p.stop_timeout("web") < p.stop_timeout("analysis")
+    assert p.stop_timeout("training") == 7500

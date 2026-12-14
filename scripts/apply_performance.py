@@ -358,8 +358,11 @@ def changed_services(old, new, values):
                 raise ValueError("Compose overrides requested value: " + name + "/" + key
                                  + " (expected " + values[key] + ", got "
                                  + str(new_env.get(key)) + "). Check custom override or update source Compose.")
-            if not same_value(key, old_env.get(key), values[key]) and uses_setting(name, key):
-                names.add(name)
+            if not same_value(key, old_env.get(key), values[key]):
+                if name in PROTECTED and name != "migrate":
+                    raise ValueError("Unexpected performance setting change on protected service: " + name)
+                if uses_setting(name, key):
+                    names.add(name)
             old_env.pop(key, None)
             new_env.pop(key)
         if name in RESOURCE_SERVICES:
