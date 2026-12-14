@@ -131,11 +131,13 @@ def publish_status(values, state, host, count=0):
         print("Не удалось обновить снимок ресурсов в Web.", file=sys.stderr)
 
 
-def jobs_running():
+def jobs_running(unified=True):
     # Normal application query, not a host-side SQL connection.
     output = web_python("import os; os.environ.setdefault('DJANGO_SETTINGS_MODULE','mice.settings'); "
                         "import django; django.setup(); from pipeline.models import WorkItem; "
-                        "print('busy' if WorkItem.objects.filter(status='RUNNING').exists() else 'idle')")
+                        "print('busy' if (WorkItem.objects.filter(status='RUNNING').exists()"
+                        + (" or WorkItem.objects.filter(kind='analysis.analyze', status='PENDING').exists()"
+                           if not unified else "") + ") else 'idle')")
     result = output.strip().splitlines()[-1]
     if result not in {"busy", "idle"}:
         raise ValueError("Не удалось проверить активные задания")
@@ -521,9 +523,16 @@ def apply(values):
             if installed:
                 for path in paths:
                     replace_file(backup / path.name, path)
+            failures = []
             for name in start_order:
                 if name in touched:
-                    start(name)
+                    try:
+                        start(name)
+                    except (Exception, KeyboardInterrupt) as rollback:
+                        failures.append(name)
+                        print("Не удалось восстановить сервис: " + name, file=sys.stderr)
+            if failures:
+                raise RuntimeError("Services not restored: " + ", ".join(failures))
             marker.unlink()
         except (Exception, KeyboardInterrupt) as rollback:
             print("Rollback incomplete; restore settings from", backup, file=sys.stderr)
@@ -538,8 +547,8 @@ def once():
     host = host_resources()
     try:
         values = validate(desired, host)
-        if jobs_running():
-            raise ValueError("Есть активные задания. Дождитесь завершения и повторите команду.")
+        if jobs_running(desired[KEYS[0]]):
+            raise ValueError("Есть активные задания или ожидающие задания единого анализа. Дождитесь завершения и повторите команду.")
         count = apply(values)
     except Exception:
         publish_status(desired, "failed", host)

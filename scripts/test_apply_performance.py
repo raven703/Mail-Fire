@@ -174,7 +174,8 @@ def test_old_timer_is_inert(monkeypatch):
     once.assert_not_called()
 
 
-def test_explicit_command_refuses_active_jobs():
+def test_explicit_command_refuses_active_jobs(tmp_path, monkeypatch):
+    monkeypatch.setattr(p, "STATE", tmp_path)
     with patch.object(p, "saved_values", return_value=VALUES), \
          patch.object(p, "host_resources", return_value=HOST), \
          patch.object(p, "jobs_running", return_value=True), \
@@ -208,8 +209,11 @@ def test_env_preserves_comments_secrets_and_duplicate_assignments(tmp_path, monk
 
 @pytest.mark.parametrize("memory", [2048, 4096])
 @pytest.mark.parametrize("portable", [False, True])
-def test_real_compose_candidate(tmp_path, monkeypatch, memory, portable):
-    source = (Path(__file__).resolve().parents[1] / "compose.yaml").read_text()
+@pytest.mark.parametrize("legacy", [False, True])
+def test_real_compose_candidate(tmp_path, monkeypatch, memory, portable, legacy):
+    import subprocess
+    source = subprocess.check_output(
+        ["git", "show", ("origin/main" if legacy else "HEAD") + ":compose.yaml"], text=True)
     import re
     # Synthetic values only; never read the installation .env or contact Docker.
     required = re.findall(r"\$\{([A-Z_0-9]+):\?", source)
@@ -315,6 +319,8 @@ def test_performance_file_survives_new_web_process(tmp_path, monkeypatch):
     ("MICE_SANDBOX_ADDRESS_LIMIT_MIB", {"parser", "web"}),
     ("MICE_PARSER_CPUS", {"parser", "web"}),
     ("MICE_ANALYSIS_CPUS", {"analysis", "web"}),
+    ("MICE_PARSER_MEMORY", {"parser", "web"}),
+    ("MICE_ANALYSIS_MEMORY", {"analysis", "web"}),
 ])
 def test_legacy_shared_variables_do_not_recreate_unrelated_services(key, expected):
     desired = p.validate(VALUES, HOST)
@@ -328,6 +334,9 @@ def test_legacy_shared_variables_do_not_recreate_unrelated_services(key, expecte
     if key in p.CPU_KEYS:
         name = "parser" if key == "MICE_PARSER_CPUS" else "analysis"
         old["services"][name]["cpus"] = 2
+    if key in p.MEMORY_KEYS:
+        name = "parser" if key == "MICE_PARSER_MEMORY" else "analysis"
+        old["services"][name]["mem_limit"] = 3 * 1024**3
     # Parser's sandbox variable exists in real Compose.
     if key == "MICE_SANDBOX_ADDRESS_LIMIT_MIB":
         old["services"]["parser"]["environment"][key] = "1024"
@@ -376,7 +385,9 @@ def test_stale_unused_runtime_environment_does_not_trigger_restart(tmp_path, mon
     assert not any("stop" in call.args for call in run.call_args_list)
 
 
-def test_interrupt_after_stop_restores_original_services(tmp_path, monkeypatch):
+@pytest.mark.parametrize("sig", [p.signal.SIGINT, p.signal.SIGTERM])
+@pytest.mark.parametrize("stage", ["stop", "publish", "start"])
+def test_interrupt_after_stop_restores_original_services(tmp_path, monkeypatch, sig, stage):
     for key, value in (("ROOT", tmp_path), ("STATE", tmp_path),
                        ("ENV", tmp_path / ".env"), ("COMPOSE", tmp_path / "compose.yaml"),
                        ("CANCELLED", False)):
@@ -387,21 +398,33 @@ def test_interrupt_after_stop_restores_original_services(tmp_path, monkeypatch):
     old["services"]["parser"]["mem_limit"] = 3 * p.MIB * 1024
     p.COMPOSE.write_text(json.dumps(old))
     original = p.ENV.read_bytes(), p.COMPOSE.read_bytes()
+    original_handler = p.signal.signal(sig, p.request_cancel)
     def rows(name):
         spec = old["services"][name]
         return [{"Image": "sha256:test", "Config": {"Env": [k+"="+v for k,v in spec["environment"].items()]},
                  "HostConfig": {"Memory": spec.get("mem_limit", 0), "NanoCpus": int(spec.get("cpus", 0)*10**9)}}]
     def run(*args, **kwargs):
-        if "stop" in args:
-            p.request_cancel(None, None)
+        if "stop" in args and stage == "stop":
+            p.os.kill(p.os.getpid(), sig)
         return "sha256:test"
-    with patch.object(p, "running", return_value=set(old["services"])), \
-         patch.object(p, "config", side_effect=[old, new]), \
-         patch.object(p, "inspect_service", side_effect=rows), \
-         patch.object(p, "run", side_effect=run), patch.object(p, "start") as start:
-        with pytest.raises(InterruptedError):
-            p.apply(values)
-    start.assert_called_once_with("parser")
+    def config(*args):
+        if len(configs) == 1 and stage == "publish":
+            p.os.kill(p.os.getpid(), sig)
+        return configs.pop(0)
+    configs = [old, new, new]
+    def started(name):
+        if stage == "start" and not p.CANCELLED:
+            p.os.kill(p.os.getpid(), sig)
+    try:
+        with patch.object(p, "running", return_value=set(old["services"])), \
+             patch.object(p, "config", side_effect=config), \
+             patch.object(p, "inspect_service", side_effect=rows), \
+             patch.object(p, "run", side_effect=run), patch.object(p, "start", side_effect=started) as start:
+            with pytest.raises(InterruptedError):
+                p.apply(values)
+        assert start.call_count == (2 if stage == "start" else 1)
+    finally:
+        p.signal.signal(sig, original_handler)
     assert (p.ENV.read_bytes(), p.COMPOSE.read_bytes()) == original
     assert not (tmp_path / "performance-in-progress").exists()
 
@@ -410,3 +433,40 @@ def test_control_plane_has_shorter_shutdown_timeout():
     assert p.stop_timeout("publisher") == p.stop_timeout("beat") == 30
     assert p.stop_timeout("web") < p.stop_timeout("analysis")
     assert p.stop_timeout("training") == 7500
+
+
+def test_disabling_unified_checks_pending_analysis():
+    with patch.object(p, "web_python", return_value="busy") as web:
+        assert p.jobs_running(False)
+    assert "kind='analysis.analyze', status='PENDING'" in web.call_args.args[0]
+    with patch.object(p, "web_python", return_value="idle") as web:
+        assert not p.jobs_running(True)
+    assert "status='PENDING'" not in web.call_args.args[0]
+
+
+def test_rollback_attempts_all_touched_services(tmp_path, monkeypatch):
+    for key, value in (("ROOT", tmp_path), ("STATE", tmp_path),
+                       ("ENV", tmp_path / ".env"), ("COMPOSE", tmp_path / "compose.yaml")):
+        monkeypatch.setattr(p, key, value)
+    values = p.validate(VALUES, HOST)
+    new = config_fixture(values)
+    old = json.loads(json.dumps(new))
+    old["services"]["parser"]["mem_limit"] = 3 * 1024**3
+    old["services"]["analysis"]["mem_limit"] = 1024**3
+    p.ENV.write_text("SECRET=keep\n")
+    p.COMPOSE.write_text(json.dumps(old))
+    original = p.ENV.read_bytes(), p.COMPOSE.read_bytes()
+    def rows(name):
+        spec = old["services"][name]
+        return [{"Image": "sha256:test", "Config": {"Env": [k+"="+v for k,v in spec["environment"].items()]},
+                 "HostConfig": {"Memory": spec.get("mem_limit", 0), "NanoCpus": int(spec.get("cpus", 0)*10**9)}}]
+    with patch.object(p, "running", return_value=set(old["services"])), \
+         patch.object(p, "config", side_effect=[old, new, new]), \
+         patch.object(p, "inspect_service", side_effect=rows), \
+         patch.object(p, "run", return_value="sha256:test"), \
+         patch.object(p, "start", side_effect=[RuntimeError("apply failure"), RuntimeError("rollback parser failure"), None]) as start:
+        with pytest.raises(RuntimeError, match="apply failure"):
+            p.apply(values)
+    assert [call.args[0] for call in start.call_args_list] == ["parser", "parser", "analysis"]
+    assert (p.ENV.read_bytes(), p.COMPOSE.read_bytes()) == original
+    assert (tmp_path / "performance-in-progress").exists()

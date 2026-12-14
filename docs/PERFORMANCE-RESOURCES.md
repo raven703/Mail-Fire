@@ -77,3 +77,5 @@ the files and touched services. Do not send SIGKILL: an interrupted operation
 that cannot roll back retains its marker and private backup for inspection.
 Publisher finishes its current publish on SIGTERM and exits before claiming
 another intent. No change to work-item durability or sandbox limits.
+Disabling unified analysis is refused while pending `analysis.analyze` jobs
+remain: drain them before switching, so the parser does not reject old work.
