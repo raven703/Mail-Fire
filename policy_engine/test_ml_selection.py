@@ -100,13 +100,13 @@ class MLSelectionTests(SimpleTestCase):
     def test_explicit_form_defaults_to_model_threshold_ignoring_gate(self):
         model = self.model(active=False)
         sha = hashlib.sha256(model.artifact).hexdigest()
-        form = self.form({'model_sha256': sha, 'model_thresholds': 'on'}, model=model)
+        form = self.form({'model_sha256': sha, 'model_thresholds': 'on'}, CategoryRule(category_id='cat', kind='ml'), model)
         with patch.object(CategoryRule, 'validate_unique'):
             self.assertTrue(form.is_valid(), form.errors)
         self.assertTrue(form.instance.config['model_thresholds'])
         self.assertNotIn('min_confidence', form.instance.config)
         model.eligible = False
-        form = self.form({'model_sha256': sha, 'model_thresholds': 'on'}, model=model)
+        form = self.form({'model_sha256': sha, 'model_thresholds': 'on'}, CategoryRule(category_id='cat', kind='ml'), model)
         with patch.object(CategoryRule, 'validate_unique'):
             self.assertTrue(form.is_valid(), form.errors)
 

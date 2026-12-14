@@ -78,7 +78,8 @@ CategoryRules = modelformset_factory(
 
 def category_rules(data, category=None, *, prefix="rules"):
     rows = CategoryRule.objects.filter(category=category) if category and category.pk else CategoryRule.objects.none()
-    return CategoryRules(data, queryset=rows.order_by("priority", "pk"), prefix=prefix)
+    return CategoryRules(data, queryset=rows.order_by("priority", "pk"), prefix=prefix,
+                         form_kwargs={"category_id": category.pk if category else None})
 
 
 @transaction.atomic

@@ -7,6 +7,9 @@
 <div data-rule-kind="reference"><fieldset><legend>Эталонные документы</legend>{{ rule.reference_ids }}{{ rule.reference_ids.errors }}</fieldset><label>{{ rule.min_similarity.label }}{{ rule.min_similarity }}{{ rule.min_similarity.errors }}</label></div>
 <div data-rule-kind="ml">
 {% include 'ui/field.html' with field=rule.model_sha256 %}
+{% if rule.model_binding_warning %}<p class="warning" role="status"><strong>Сохранённая привязка несовместима.</strong> {{ rule.model_binding_warning }} Выберите совместимую модель или отключите правило. При сохранении выключенного правила с прежней несовместимой моделью её настройки сохраняются без изменений.</p>{% endif %}
+{% if rule.no_compatible_models %}<p class="muted">{% if not rule.category_id %}Сначала сохраните категорию, затем выберите конкретную обученную модель.{% else %}Для этой категории нет совместимых обученных моделей.{% endif %}</p>{% elif rule.no_active_compatible_models %}<p class="muted">Нет совместимых активных моделей для автоматического режима. Можно явно выбрать совместимую неактивную модель.</p>{% endif %}
+<p class="muted">В списке только модели, обученные для этой категории. Для TF-IDF проверяется список обученных категорий.</p>
 <p class="muted">В группе с Multi-task оценки детекторов сравниваются на уровне документа: модель сама обрабатывает перекрывающиеся токеновые окна. BIO-фрагменты не являются обязательным условием срабатывания.</p>
 <div data-ml-auto-thresholds>{% include 'ui/field.html' with field=rule.model_thresholds %}<p class="muted">Наследование доступно и для конкретной модели. Сохранённые индивидуальные пороги остаются переопределениями до явного переключения.</p></div>
 <div data-ml-dual>{% include 'ui/field.html' with field=rule.dual_threshold %}</div>
