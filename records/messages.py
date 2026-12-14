@@ -6,7 +6,9 @@ from django.contrib.postgres.search import SearchQuery, SearchVector
 from django.core.paginator import Paginator
 from django.db.models import CharField, Count, Exists, F, OuterRef, Q, Subquery
 from django.db.models.functions import Cast
+from django.http import JsonResponse
 from django.shortcuts import render
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
 from records.processing_status import describe, latest_jobs
@@ -16,6 +18,49 @@ from records.ui_filters import filter_dates, list_period, pagination_query, reso
 from records.workspace import HIGH_RISK, MEDIUM_RISK, access, severity
 
 
+def with_incident_risk(rows):
+    risks = Incident.objects.filter(message_id=OuterRef("pk")).order_by("-risk", "pk").values("risk")
+    return rows.annotate(incident_risk=Subquery(risks[:1]))
+
+
+def populate_status(rows):
+    """Same bounded batch presentation for initial page and live status."""
+    identifiers = [row.pk for row in rows]
+    counts = {}
+    for model, key in ((Attachment, "attachment_count"), (Incident, "incident_count")):
+        for item in model.objects.filter(message_id__in=identifiers).values("message_id").annotate(total=Count("pk")):
+            counts.setdefault(item["message_id"], {})[key] = item["total"]
+    jobs, cycles = latest_jobs(rows), cycle_states(rows)
+    for row in rows:
+        row.processing = describe(row, jobs.get(row.pk), cycles.get(row.pk))
+        row.attachment_count = counts.get(row.pk, {}).get("attachment_count", 0)
+        row.incident_count = counts.get(row.pk, {}).get("incident_count", 0)
+        row.severity = severity(row.incident_risk) if row.incident_risk is not None else ""
+
+
+@never_cache
+@require_GET
+def message_statuses(request):
+    error = access(request)
+    if error is not None:
+        return error
+    identifiers = request.GET.getlist("id")
+    if len(identifiers) > 50 or any(not key or len(key) > 36 for key in identifiers):
+        return JsonResponse({"error": "invalid_ids"}, status=400)
+    if not identifiers:
+        return JsonResponse({"rows": {}})
+    # No subject, content, recipients, headers, raw errors or job payload.
+    rows = list(with_incident_risk(Message.objects.only("id", "status", "content_id"))
+                .filter(pk__in=set(identifiers)))
+    populate_status(rows)
+    return JsonResponse({"rows": {row.pk: {
+        "state": row.processing["state"], "label": row.processing["label"],
+        "reason": row.processing["reason"] if row.processing["state"] != "PARTIAL" else "",
+        "severity": row.severity, "risk": row.incident_risk,
+        "attachments": row.attachment_count, "incidents": row.incident_count,
+    } for row in rows}})
+
+
 @require_GET
 def messages(request):
     error = access(request)
@@ -23,8 +68,7 @@ def messages(request):
         return error
     resolve_period(request)
     rows = filter_dates(Message.objects.defer("headers", "error"), list_period(request.GET))
-    risks = Incident.objects.filter(message_id=OuterRef("pk")).order_by("-risk", "pk").values("risk")
-    rows = rows.annotate(incident_risk=Subquery(risks[:1]), is_read=Exists(
+    rows = with_incident_risk(rows).annotate(is_read=Exists(
         ReadReceipt.objects.filter(user=request.user, message_id=OuterRef("pk"))))
     events = MailEvent.objects.all()
     direction, source = request.GET.get("direction", ""), request.GET.get("source", "")
@@ -93,21 +137,12 @@ def messages(request):
         })
     page = Paginator(rows, 50).get_page(request.GET.get("page"))
     identifiers = [row.pk for row in page]
-    counts = {}
     deliveries = {}
     for event in MailEvent.objects.filter(message_id__in=identifiers).order_by("created_at", "pk"):
         deliveries.setdefault(event.message_id, event)
-    for model, key in ((Attachment, "attachment_count"), (Incident, "incident_count")):
-        for row in model.objects.filter(message_id__in=identifiers).values("message_id").annotate(total=Count("pk")):
-            counts.setdefault(row["message_id"], {})[key] = row["total"]
-    jobs = latest_jobs(page)
-    cycles = cycle_states(page)
+    populate_status(page)
     for row in page:
-        row.processing = describe(row, jobs.get(row.pk), cycles.get(row.pk))
-        row.attachment_count = counts.get(row.pk, {}).get("attachment_count", 0)
-        row.incident_count = counts.get(row.pk, {}).get("incident_count", 0)
         row.delivery = deliveries.get(row.pk)
-        row.severity = severity(row.incident_risk) if row.incident_risk is not None else ""
     return render(request, "records/messages.html", {
         "page": page, "query": query, "status": status, "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"),
         "request_token": uuid4().hex,

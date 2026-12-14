@@ -1,4 +1,4 @@
-    <header><div class="detail-heading"><h1>{% if perms.identity.view_originals %}{{ message.subject|default:'Без темы' }}{% else %}Письмо {{ message.pk }}{% endif %}</h1><p class="muted">Копия получена · {{ message.created_at|date:'d.m.Y H:i' }}</p>{% url 'messages-page' as back_fallback %}{% include 'ui/detail_toolbar.html' with actions_template='records/_message_toolbar_actions.html' %}</div></header>
+    <header><div class="detail-heading"><h1>{% if perms.identity.view_originals %}{{ message.subject|default:'Без темы' }}{% else %}Письмо {{ message.pk }}{% endif %}</h1><p class="muted">Копия получена · {{ message.created_at|date:'d.m.Y H:i' }}</p></div></header>
     <div class="message-meta-line">
       {% include "records/_mail_direction.html" with direction=message_delivery.direction only %}
       {% if perms.identity.view_originals %}<span>Отправитель <b>{{ message.sender|default:'—' }}</b></span><span>Получателей <b>{{ message.recipients|length }}</b></span><span>Вложений <b>{{ attachments|length }}</b></span>{% endif %}

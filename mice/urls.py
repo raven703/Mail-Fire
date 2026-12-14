@@ -18,7 +18,7 @@ from records.catalogs import catalog as identity_catalog
 from records.datasets import datasets
 from records.detectors import detectors
 from records.llm_configuration import configuration as llm_page
-from records.messages import imports, messages
+from records.messages import imports, message_statuses, messages
 from records.model_management import models as models_page
 from records.ocr_settings import page as ocr_page
 from records.smtp_settings import page as smtp_page
@@ -44,6 +44,7 @@ urlpatterns = [
     path("overview/", overview, name="overview-page"),
     path("analytics/", overview, {"analytics": True}, name="analytics-page"),
     path("messages/", messages, name="messages-page"),
+    path("api/messages/statuses/", message_statuses, name="message-statuses"),
     path("imports/", imports, name="imports-page"),
     path("retention/", retention, name="retention-page"),
     path("messages/<str:message_id>/hold/", legal_hold, name="message-hold"),

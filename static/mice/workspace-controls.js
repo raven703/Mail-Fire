@@ -5,16 +5,17 @@
     recordHeaderObserver?.disconnect();
     const header = document.querySelector('.record-sticky-header');
     if (!header) return;
-    const detail = header.closest('.detail');
+    const detail = header.closest('.detail') || header.closest('section');
+    if (!detail) return;
     const topbar = document.querySelector('.native-topbar');
     const update = () => {
       const topbarPosition = topbar && getComputedStyle(topbar).position;
       const offset = topbar && ['sticky', 'fixed'].includes(topbarPosition) ? topbar.getBoundingClientRect().height : 0;
       const height = header.getBoundingClientRect().height;
       header.classList.toggle('record-header-static', height > (window.innerHeight - offset) / 2);
-      detail.style.setProperty('--record-top-offset', `${offset}px`);
+      detail.style.setProperty('--record-top-offset', `${offset + 6}px`);
       const pinned = getComputedStyle(header).position === 'sticky';
-      detail.style.setProperty('--record-scroll-offset', `${offset + (pinned ? height : 0) + 12}px`);
+      detail.style.setProperty('--record-scroll-offset', `${offset + (pinned ? height + 6 : 0) + 12}px`);
     };
     update();
     if (typeof ResizeObserver !== 'undefined') {
