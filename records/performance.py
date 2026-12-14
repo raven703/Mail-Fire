@@ -129,7 +129,9 @@ def performance(request):
                **{k: stored[k] for k in KEYS if k in stored}}
     status = read_exchange("status.json")
     host = status.get("host", {})
-    form = PerformanceForm(request.POST if request.method == "POST" else None, initial=initial, host=host)
+    # A previous manual run is a snapshot, not an always-current host limit.
+    fresh_host = host if 0 <= time.time() - host.get("at", 0) <= 180 else {}
+    form = PerformanceForm(request.POST if request.method == "POST" else None, initial=initial, host=fresh_host)
     if request.method == "POST" and form.is_valid():
         if request.POST.get("action", "save") != "save":
             form.add_error(None, "Сохраните настройки и запустите ./apply-performance.sh на хосте.")
@@ -147,7 +149,7 @@ def performance(request):
             else:
                 return redirect("performance-page")
     if request.method == "GET" and request.GET.get("download") == "env":
-        checked = PerformanceForm(initial, host=host)
+        checked = PerformanceForm(initial, host=fresh_host)
         if checked.is_valid():
             response = HttpResponse(env_text(checked.cleaned_data), content_type="text/plain; charset=utf-8")
             response["Content-Disposition"] = 'attachment; filename="mice-performance.env"'

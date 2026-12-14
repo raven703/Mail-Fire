@@ -1,3 +1,7 @@
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from identity.models import User
@@ -57,45 +61,64 @@ class PerformanceFormTests(SimpleTestCase):
 
 
 class PerformancePageTests(TestCase):
-    def test_stage_without_host_timer_queues_write_only(self):
-        user = User.objects.create_superuser("performance-stage", "test-password-long")
-        self.client.force_login(user)
-        session = self.client.session
-        session["mice_access_version"] = user.access_version
-        session.save()
-        self.assertEqual(self.client.post("/settings/performance/", {**VALUES, "action": "stage"}).status_code, 302)
-        task = Setting.objects.get(pk="performance_apply").value
-        self.assertEqual(task["mode"], "stage")
-        self.assertEqual(task["state"], "queued")
-        self.assertEqual(task["values"]["MICE_PARSER_MEMORY"], 3072)
-        self.assertContains(self.client.get("/settings/performance/"), "Контейнеры не будут перезапущены")
-
-    def test_apply_requires_host_and_queues_validated_values(self):
-        import time
-        user = User.objects.create_superuser("performance-applier", "test-password-long")
-        self.client.force_login(user)
-        session = self.client.session
-        session["mice_access_version"] = user.access_version
-        session.save()
-        self.assertEqual(self.client.post("/settings/performance/", {**VALUES, "action": "apply"}).status_code, 400)
-        Setting.objects.create(pk="performance_host", value={"at": time.time()})
-        self.assertEqual(self.client.post("/settings/performance/", {**VALUES, "action": "apply"}).status_code, 302)
-        task = Setting.objects.get(pk="performance_apply").value
-        self.assertEqual(task["state"], "queued")
-        self.assertTrue(task["values"]["MICE_UNIFIED_ANALYSIS_ENABLED"])
-        self.assertEqual(self.client.post("/settings/performance/", {**VALUES, "action": "save"}).status_code, 400)
-
-    @override_settings(MICE_UNIFIED_ANALYSIS_ENABLED=False)
-    def test_save_and_export_are_not_hot_application(self):
+    def setUp(self):
+        from records import performance_files
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name) / "exchange"
+        patcher = patch.object(performance_files, "DIRECTORY", self.directory)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         user = User.objects.create_superuser("performance-admin", "test-password-long")
         self.client.force_login(user)
         session = self.client.session
         session["mice_access_version"] = user.access_version
         session.save()
+
+    @override_settings(MICE_UNIFIED_ANALYSIS_ENABLED=False)
+    def test_save_file_and_export_without_queue(self):
+        from records import performance_files
         self.assertContains(self.client.get("/settings/performance/"), "Производительность")
         self.assertEqual(self.client.post("/settings/performance/", VALUES).status_code, 302)
+        saved = performance_files.read("performance.json")
+        self.assertEqual(saved["version"], 1)
+        self.assertEqual(saved["values"]["MICE_PARSER_MEMORY"], 3072)
+        self.assertTrue(saved["values"]["MICE_UNIFIED_ANALYSIS_ENABLED"])
+        self.assertEqual(set(saved["values"]), set(VALUES))
+        self.assertFalse(Setting.objects.filter(pk="performance_apply").exists())
+        self.assertEqual((self.directory / "performance.json").stat().st_mode & 0o777, 0o600)
         self.assertTrue(Setting.objects.get(pk="performance_deployment").value["MICE_UNIFIED_ANALYSIS_ENABLED"])
         response = self.client.get("/settings/performance/?download=env")
-        self.assertContains(response, "MICE_UNIFIED_ANALYSIS_ENABLED=true")
         self.assertContains(response, "MICE_ANALYSIS_CONCURRENCY=2")
+        self.assertContains(self.client.get("/settings/performance/"), "./apply-performance.sh")
         self.assertContains(self.client.get("/settings/performance/"), "Требуется применение администратором")
+
+    def test_invalid_and_legacy_actions_do_not_publish(self):
+        for action in ("stage", "apply"):
+            self.assertEqual(self.client.post("/settings/performance/", {**VALUES, "action": action}).status_code, 400)
+        self.assertEqual(self.client.post("/settings/performance/", {**VALUES, "MICE_PARSER_CONCURRENCY": "5"}).status_code, 400)
+        self.assertFalse(self.directory.exists())
+
+    def test_saved_legacy_settings_are_prefill_only_and_old_queue_does_not_block(self):
+        from records import performance_files
+        Setting.objects.create(pk="performance_deployment", value={"MICE_ANALYSIS_CONCURRENCY": 1})
+        Setting.objects.create(pk="performance_apply", value={"state": "queued"})
+        self.assertEqual(self.client.get("/settings/performance/").status_code, 200)
+        self.assertIsNone(performance_files.read("performance.json"))
+        self.assertEqual(self.client.post("/settings/performance/", VALUES).status_code, 302)
+        self.assertEqual(performance_files.read("performance.json")["values"]["MICE_ANALYSIS_CONCURRENCY"], 2)
+
+    def test_failed_file_write_does_not_save_database(self):
+        with patch("records.performance_files.write", side_effect=OSError("read-only")):
+            response = self.client.post("/settings/performance/", VALUES)
+        self.assertContains(response, "Не удалось записать файл настроек", status_code=400)
+        self.assertFalse(Setting.objects.filter(pk="performance_deployment").exists())
+
+    def test_status_snapshot_is_separate_from_request(self):
+        from records import performance_files
+        self.assertEqual(self.client.post("/settings/performance/", VALUES).status_code, 302)
+        values = performance_files.read("performance.json")["values"]
+        performance_files.write("status.json", {"values": values, "state": "failed",
+            "host": {"memory_mib": 30720, "cpus": 16}})
+        self.assertContains(self.client.get("/settings/performance/"), "Применение не завершено")
+        self.assertEqual(performance_files.read("performance.json")["values"], values)

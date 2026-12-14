@@ -364,7 +364,7 @@ class OfflineUpdateTests(unittest.TestCase):
             metadata = dict(manifest, version=2, application_version="2026.12.09.4",
                             release_version="2026.12.10.1", tools_revision="a" * 40,
                             tools={name: hashlib.sha256(value).hexdigest() for name, value in files.items()})
-            previous_files = {name: content for name, content in files.items() if name != "scripts/apply_performance.py"}
+            previous_files = {name: content for name, content in files.items() if name in self.updater["LEGACY_TOOL_FILES"]}
             previous_metadata = dict(metadata, tools={name: metadata["tools"][name] for name in previous_files})
             previous = root / "previous"
             previous.mkdir()
