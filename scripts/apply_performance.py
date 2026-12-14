@@ -412,6 +412,11 @@ def once():
             status(task, "staged", **result)
         else:
             status(task, "done", count=result)
+            # Refresh real cgroup limits after successful automatic application.
+            try:
+                db("UPDATE settings SET value=" + literal(host_resources()) + " WHERE key='performance_host';")
+            except Exception:
+                print("Resource telemetry refresh failed", file=sys.stderr)
 
 
 def main():

@@ -154,13 +154,21 @@ def performance(request):
             response["Content-Disposition"] = 'attachment; filename="mice-performance.env"'
             return response
     application = setting_value("performance_apply")
+    actual = host.get("actual", {})
+    actual_mismatch = any(
+        name in actual and (actual[name].get("memory_mib") != initial[memory]
+                            or actual[name].get("cpus") != initial[cpu])
+        for name, memory, cpu in (("parser", "MICE_PARSER_MEMORY", "MICE_PARSER_CPUS"),
+                                  ("analysis", "MICE_ANALYSIS_MEMORY", "MICE_ANALYSIS_CPUS")))
+    pending = actual_mismatch or any(initial[key] != effective[key] for key in KEYS)
     return render(request, "records/performance.html", {
         "host_available": host_available(), "host": host, "application": application,
         "parser_budget": initial["MICE_PARSER_CONCURRENCY"] * initial["MICE_SANDBOX_ADDRESS_LIMIT_MIB"] + RESERVE_MIB,
         "resource_warning": bool(host.get("memory_mib") and sum(initial[k] for k in MEMORY_KEYS) > host["memory_mib"] * .7),
         "applying": application.get("state") in {"queued", "applying"},
         "form": form, "declared_env": env_text(effective), "desired_env": env_text(initial),
-        "pending": any(initial[key] != effective[key] for key in KEYS),
+        "pending": pending,
+        "staged_current": application.get("state") == "staged" and application.get("values") == initial,
     }, status=400 if form.is_bound else 200)
 
 @require_GET

@@ -15,10 +15,10 @@
       <a class="action-button" href="{% url 'performance-page' %}">Обновить статус</a>
     </div>
     {% if application.state == 'queued' %}<p role="status">{% if application.mode == 'stage' %}Ожидание записи .env на хосте. Контейнеры не будут перезапущены.{% else %}Ожидание применения на хосте и завершения текущих заданий.{% endif %}</p>
-    {% elif application.state == 'staged' %}<p role="status">Параметры записаны в .env. Контейнеры не перезапускались. Для применения пересоздайте затронутые сервисы после завершения текущих заданий.</p>{% if application.command %}<pre>{{ application.command }}</pre>{% endif %}
+    {% elif staged_current %}<p role="status">Последняя операция: параметры записаны в .env без перезапуска.{% if pending %} Для применения пересоздайте затронутые сервисы после завершения текущих заданий.{% endif %}</p>{% if pending and application.command %}<pre>{{ application.command }}</pre>{% endif %}
     {% elif application.state == 'applying' %}<p role="status">Применение настроек. Сервисы могут быть временно недоступны.</p>
     {% elif application.state == 'done' %}<p role="status">Последнее применение завершено. Пересоздано сервисов: {{ application.count }}.</p>
-    {% elif application.state == 'failed' %}<p role="alert">Применение не завершено. Проверьте журнал задачи на хосте и резервную копию настроек.</p>{% endif %}
+    {% elif application.state == 'failed' %}<p role="alert">Применение не завершено. {% if application.error %}{{ application.error }}. {% endif %}Проверьте журнал задачи на хосте и резервную копию настроек.</p>{% endif %}
     {% if not host_available %}<p class="muted">Автоматическое применение не подключено или хост недоступен. Нажмите «Записать в .env без перезапуска», затем выполните на хосте <code>python3 scripts/apply_performance.py</code>. При наличии существующего таймера запись выполнится автоматически. Веб-контейнер не имеет доступа к Docker или .env.</p>{% endif %}
     <p class="muted">Применение сохраняет параметры и пересоздаёт только работающие прикладные сервисы, окружение которых изменилось. База данных и тома не пересоздаются.</p>
   </form>
@@ -26,11 +26,11 @@
 </section>
 <section class="ui-panel settings-panel">
   <header><div><h2>Параметры развёртывания</h2><p class="muted">Сохранённые значения и окружение веб-процесса.</p></div><a class="action-button" hx-boost="false" href="?download=env" download>Скачать параметры .env</a></header>
-  {% if pending %}<p role="status" class="settings-notice"><span class="badge WARNING">Требуется применение администратором</span> Сохранённая конфигурация отличается от окружения веб-процесса.</p>{% endif %}
+  {% if pending %}<p role="status" class="settings-notice"><span class="badge WARNING">Требуется применение администратором</span> Сохранённая конфигурация отличается от объявленных или измеренных параметров работающих сервисов.</p>{% endif %}
   <div class="settings-config-grid">
     <div><h3>Сохранённая конфигурация</h3><pre>{{ desired_env }}</pre></div>
     <div><h3>Объявленные параметры веб-процесса</h3><pre>{{ declared_env }}</pre></div>
   </div>
-  <p class="muted settings-note">Значения читаются при запуске. При ручном применении перенесите только эти параметры в существующий .env и пересоздайте затронутые сервисы. Параметры веб-процесса не подтверждают фактическое состояние удалённого parser.</p>
+  <p class="muted settings-note">Значения читаются при запуске. Для ручного применения без редактирования .env используйте запись на хосте и затем команду пересоздания. Простого docker compose restart недостаточно. Параметры веб-процесса не подтверждают фактическое состояние удалённого parser.</p>
 </section>
 {% endblock %}
