@@ -87,7 +87,7 @@ def detector_summary(analysis, cycle=None):
                     reason(target, "llm_unavailable")
                 if rule.get("error"):
                     status = "Ошибка" if explicit != "disabled" else "Отключён"
-                elif explicit in {"disabled", "skipped", "unavailable", "pending", "incomplete"} and score is None:
+                elif explicit in {"error", "disabled", "skipped", "unavailable", "pending", "incomplete"} and score is None:
                     status = CHECK_LABELS[explicit]
                 elif score is None and count is None:
                     status = "Оценка не получена"
@@ -125,7 +125,8 @@ def detector_summary(analysis, cycle=None):
         category, identifier = finding.get("category"), finding.get("rule_id")
         existing = [target for key, target in rows.items() if key[:2] == (category, identifier)]
         if existing:
-            record(existing[0], "Сработал", finding.get("filename") or finding.get("document_id"))
+            if (category, identifier, finding.get("document_id")) not in traced:
+                record(existing[0], "Сработал", finding.get("filename") or finding.get("document_id"))
             continue
         label = labels.get(identifier, {})
         target = row(category, identifier, label.get("title") or (finding.get("historical_rule") or {}).get("title"), label.get("kind") or finding.get("ml_engine") or finding.get("source"))

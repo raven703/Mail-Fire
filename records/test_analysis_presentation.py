@@ -44,10 +44,10 @@ class AnalysisPresentationTests(SimpleTestCase):
         rule = rows[0]
         self.assertEqual(rule["category"], "Историческая категория")
         self.assertEqual(rule["statuses"], {"Не сработал": 1, "Сработал": 1,
-                                           "Результат не сохранён / недоступен": 1})
+                                           "Оценка не получена": 1})
         self.assertTrue(rule["coverage"])
         self.assertEqual(len([r for r in rows if r["title"] == "Старое правило"]), 1)
-        self.assertIn("Результат не сохранён / участие не подтверждено", rows[1]["statuses"])
+        self.assertIn("Нет данных", rows[1]["statuses"])
         self.assertEqual(self.analysis, original)
 
     def test_predictions_do_not_duplicate_trace(self):
