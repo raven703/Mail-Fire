@@ -73,7 +73,8 @@ class UploadTests(SimpleTestCase):
         audit.assert_called_once_with(actor="analyst", action="message_upload", target="message-one")
         self.assertContains(response, "message-one", status_code=202)
 
-    def test_conflicting_delivery_does_not_report_success_or_audit(self):
+    @patch("pipeline.uploads.record_rejection")
+    def test_conflicting_delivery_does_not_report_success_or_audit(self, _):
         request = RequestFactory().post(
             "/messages/upload/",
             {"delivery_id": str(uuid4()), "message": SimpleUploadedFile("test.eml", b"mail")},
@@ -95,7 +96,8 @@ class UploadTests(SimpleTestCase):
         self.assertEqual(response.status_code, 403)
         accept.assert_not_called()
 
-    def test_batch_keeps_valid_items_and_reports_invalid_files(self):
+    @patch("pipeline.uploads.record_rejection")
+    def test_batch_keeps_valid_items_and_reports_invalid_files(self, _):
         token = uuid4()
         request = RequestFactory().post("/messages/upload/", {
             "delivery_id": str(token),
