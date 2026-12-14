@@ -119,32 +119,8 @@
 
 
 /* Only the two record cards: keep identity, actions and message tabs in view. */
-.record-sticky-header {
-  position: sticky;
-  top: var(--record-top-offset, var(--toolbar-height));
-  z-index: 8;
-  background: var(--card);
-  border-bottom: 1px solid var(--border);
-  padding-block: 10px 12px;
-}
-.detail > header.record-sticky-header { padding-bottom: 12px; }
-.record-sticky-header .detail-heading h1 { margin: 0 0 8px; overflow-wrap: anywhere; }
 .record-heading-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0 0 6px; font-size: .9rem; }
 .record-heading-meta strong { font-weight: 650; }
-.record-sticky-message > header { margin: 0 0 6px; }
-.record-sticky-message .message-meta-line { padding-block: 6px; }
-.record-sticky-message > .tabs { margin-bottom: 0; border-bottom: 0; padding-block: 4px 0; }
-.record-sticky-message + * { margin-top: var(--ui-space-3); }
-.record-sticky-header.record-header-static { position: static; }
-.detail:has(> .record-sticky-header) :is([id], a, button, input, select, textarea, summary),
-.detail:has(.record-sticky-message) :is([id], a, button, input, select, textarea, summary) {
-  scroll-margin-top: var(--record-scroll-offset, var(--toolbar-height));
-}
-/* A tall toolbar must never occupy the whole screen on compact displays. */
-@media (max-width: 650px), (max-height: 580px) {
-  .record-sticky-header { position: static; }
-}
-
 /* Shared DLP hierarchy, independent of stored evaluation and evidence. */
 .analyst-panel .analyst-policy-list { gap: var(--ui-space-4); }
 .analyst-panel .analyst-policy-card {

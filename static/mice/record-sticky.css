@@ -1,0 +1,27 @@
+/* Sticky islands are direct descendants of long list/card containers,
+   never of the horizontally scrolling table or of a short header. */
+.record-sticky-header {
+  position: sticky;
+  top: var(--record-top-offset, calc(var(--toolbar-height) + 6px));
+  z-index: 8;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius, 8px);
+  padding: 10px 12px;
+  margin: 0 0 var(--ui-space-3, 12px);
+  overflow: visible;
+}
+.record-sticky-filters { padding: 0; border: 0; }
+.record-sticky-filters > :is(.filters, .ui-filter-bar) { margin: 0; }
+.record-sticky-message > .tabs { margin: 6px 0 0; border-bottom: 0; padding-block: 4px 0; }
+.record-sticky-header.record-header-static { position: static; }
+.detail:has(.record-sticky-header) :is([id], a, button, input, select, textarea, summary),
+section:has(> .record-sticky-filters) :is(a, button, input, select, textarea, summary) {
+  scroll-margin-top: var(--record-scroll-offset, var(--toolbar-height));
+}
+@media (max-width: 650px), (max-height: 580px) {
+  .record-sticky-header { position: static; }
+}
+/* Hidden placeholders keep the row and its controls intact on live updates. */
+[data-message-status-url] [hidden] { display: none !important; }
+.message-live-note { font-size: .85rem; margin-block: 8px; }

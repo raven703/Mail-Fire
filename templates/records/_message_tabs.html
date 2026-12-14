@@ -1,6 +1,6 @@
 {% load evidence_history %}
 <div data-tabs data-initial-tab="{{ initial_tab }}">
-  {% if sticky_card %}<div class="record-sticky-header record-sticky-message">{% include "records/_message_card_header.html" %}{% endif %}
+  {% if sticky_card %}{% include "records/_message_card_header.html" %}<div class="record-sticky-header record-sticky-message">{% url 'messages-page' as back_fallback %}{% include 'ui/detail_toolbar.html' with actions_template='records/_message_toolbar_actions.html' %}{% endif %}
   <div role="tablist" aria-label="Разделы письма" class="tabs">
     <button type="button" role="tab" id="tab-content" data-tab="message-content" aria-controls="message-content">Содержимое</button>
     <button type="button" role="tab" id="tab-attachments" data-tab="message-attachments" aria-controls="message-attachments">Вложения</button>
