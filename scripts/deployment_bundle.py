@@ -533,6 +533,7 @@ def export(args, report):
             shutil.copy2(HERE / 'scripts' / filename, stage / 'scripts' / filename)
         if args.with_images:
             shutil.copy2(HERE / 'scripts' / 'apply_performance.py', stage / 'scripts' / 'apply_performance.py')
+            shutil.copy2(HERE / 'apply-performance.sh', stage / 'apply-performance.sh')
         for filename in ('install-deployment.sh', 'install.sh', 'transfer-install', 'update.sh') if args.with_images else ('install-deployment.sh',):
             shutil.copy2(HERE / filename, stage / filename)
         documentation = 'PRODUCTION-TRANSFER.md' if args.with_images else 'DEPLOYMENT-TRANSFER.md'

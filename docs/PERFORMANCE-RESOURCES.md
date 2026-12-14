@@ -21,28 +21,39 @@ Example for a Docker host with 30 GiB and at least 5 CPUs: start with 5/5,
 RSS, OOM, CPU and throughput on representative files; do not treat these
 as proven capacity recommendations.
 
-## Save without container restart
+## Apply in two steps
 
-1. Set values in the web performance page and choose «Записать в .env без
-   перезапуска». The web process stores a validated request in PostgreSQL.
-2. On the host run `python3 scripts/apply_performance.py`. If the existing
-   optional host timer is active, it will process the request automatically.
-3. The host checks real Docker host limits, validates the effective Compose
-   candidate, creates a private backup and writes only the allowlisted
-   variables. It does not restart containers. A portable JSON installation
-   is parameterized only for the allowlisted fields; source YAML is not rewritten.
-4. After active jobs finish, run the exact targeted `docker compose up -d
-   --no-deps --no-build --force-recreate ...` command shown by the script/UI.
-   A simple restart cannot change container environment/cgroup settings.
-5. Refresh the host snapshot by running the script again if no timer is active.
-   Check actual container limits and pipeline health.
+1. Save the settings in the Web performance page.
+2. On the host, in the installation directory, run `./apply-performance.sh`.
 
-The existing automatic apply action remains optional and waits for active jobs.
-No Docker socket or host .env mount in the web container. No new service,
-dependency, migration, or forced application of values on upgrade.
+Web saves a private `performance.json` atomically in the existing disk-backed
+web-only temporary volume (`/tmp/mice-performance` in the container). The
+host explicitly reads it through Docker Compose exec; there is no new bind
+mount, Docker socket in Web, host .env access from Web, timer, direct host
+database connection, or application queue. The previous database values are
+used only to prefill the form on upgrade (save again before first apply).
+The old direct Python invocation without --apply is inert.
 
-Deploy runtime/parser together and update Compose/host script. On older
-offline JSON exports the script handles the literal fields. Older YAML
-deployments must receive the updated source Compose before applying;
-the host rejects effective resource mismatches instead of rewriting YAML.
-An old queued four-key performance request must be saved again after upgrade.
+The host validates the eight allowlisted values and Docker resources, checks
+for active jobs using the existing application, creates private backups,
+updates .env, and recreates only affected running services with local images
+and pull_policy: never. On old resolved Compose JSON exports, only the
+allowlisted environment and memory/CPU fields are synchronized as literals
+to avoid old Compose interpolation bugs. Source YAML is not rewritten.
+Custom override conflicts are rejected; an explicitly marked override
+created by the temporary Astra v2 workaround is updated only if it contains
+exclusively known performance fields. No new override is created.
+Failures before restart do not modify the working configuration; health
+or runtime verification failures attempt rollback. Stop intake or use a
+maintenance window to avoid new jobs during application. No volumes are deleted.
+
+Status/actual resource snapshots are written back to the same web volume.
+No automatic apply on upgrade; save and execute the host command explicitly.
+The file is not a secret store and never contains passwords. The web
+application retains its normal database audit of the save operation.
+The existing web-tmp volume must be writable and retained across recreation.
+
+For the host-side command, update both apply-performance.sh and
+scripts/apply_performance.py through the normal offline update package.
+Older packages remain readable. Only runtime image needs rebuilding for this
+change; parser already supports the resource limits introduced in PR 120.

@@ -30,9 +30,10 @@ TOOL_FILES = {
     "update.sh", "install.sh", "install-deployment.sh", "transfer-install",
     "prepare-update.sh", "export.sh", "export-deployment.sh",
     "scripts/deployment_bundle.py", "scripts/deployment_database.py",
-    "scripts/apply_import_update.py", "scripts/apply_performance.py", "VERSION",
+    "scripts/apply_import_update.py", "scripts/apply_performance.py", "apply-performance.sh", "VERSION",
 }
-PREVIOUS_TOOL_FILES = TOOL_FILES - {"scripts/apply_performance.py"}
+PREVIOUS_TOOL_FILES = TOOL_FILES - {"apply-performance.sh"}
+LEGACY_TOOL_FILES = PREVIOUS_TOOL_FILES - {"scripts/apply_performance.py"}
 TOOL_LIMIT = 16 * 1024 * 1024
 RELEASE_VERSION = re.compile(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+")
 FULL_REV = re.compile(r"[0-9a-f]{40}")
@@ -45,7 +46,7 @@ RELEASE_FILES = {
     "install.sh", "install-deployment.sh", "transfer-install",
     "scripts/build_offline_images.py", "scripts/deployment_bundle.py",
     "scripts/deployment_database.py", "scripts/apply_import_update.py",
-    "scripts/recover_offline_seed.py", "scripts/apply_performance.py",
+    "scripts/recover_offline_seed.py", "scripts/apply_performance.py", "apply-performance.sh",
 }
 BUILD_PREFIX = "main-build-"
 
@@ -339,7 +340,7 @@ def unpack(package, directory):
             raise ValueError("Лишние файлы в пакете старого формата")
     elif manifest["version"] == 2:
         tools = manifest.get("tools")
-        if not isinstance(tools, dict) or set(tools) not in (TOOL_FILES, PREVIOUS_TOOL_FILES) or seen != FILES | set(tools):
+        if not isinstance(tools, dict) or set(tools) not in (TOOL_FILES, PREVIOUS_TOOL_FILES, LEGACY_TOOL_FILES) or seen != FILES | set(tools):
             raise ValueError("Неполный набор служебных скриптов")
         if not FULL_REV.fullmatch(manifest["tools_revision"]) or not all(
                 RELEASE_VERSION.fullmatch(manifest[k]) for k in ("application_version", "release_version")):

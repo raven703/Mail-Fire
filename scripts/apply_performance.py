@@ -31,14 +31,26 @@ COMPOSE = ROOT / "compose.yaml"
 def run(*args, capture=False, input=None, timeout=None):
     # Shell-exported settings must not override the installation .env.
     env = {k: v for k, v in os.environ.items() if k not in KEYS}
-    return subprocess.run([str(x) for x in args], check=True, text=True, input=input,
+    argv = [str(x) for x in args]
+    # Explicit, typed assignments make the source YAML candidate work even
+    # if an older Compose uses the project's original .env for interpolation.
+    if argv[:2] == ["docker", "compose"] and "--env-file" in argv:
+        path = Path(argv[argv.index("--env-file") + 1])
+        for line in path.read_text().splitlines():
+            match = re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$", line)
+            if match and match[1] in KEYS:
+                import shlex
+                tokens = shlex.split(match[2], comments=True)
+                if len(tokens) == 1 and re.fullmatch(r"[A-Za-z0-9.]+", tokens[0]):
+                    env[match[1]] = tokens[0]
+    return subprocess.run(argv, check=True, text=True, input=input,
                           env=env, stdout=subprocess.PIPE if capture else None, timeout=timeout).stdout
 
 
-def base(env=ENV, compose=COMPOSE):
+def base(env=None, compose=None, override=None):
     args = ["docker", "compose", "--ansi", "never", "--project-directory", ROOT,
-            "--env-file", env, "-f", compose]
-    override = ROOT / "compose.override.yaml"
+            "--env-file", env or ENV, "-f", compose or COMPOSE]
+    override = override or ROOT / "compose.override.yaml"
     if override.is_file():
         args.extend(("-f", override))
     return args
@@ -205,6 +217,54 @@ def candidate(backup, values):
     return env, cfg
 
 
+LEGACY_OVERRIDE = "# MICE generated performance override v2\n"
+
+
+def candidate_override(backup, values):
+    path = ROOT / "compose.override.yaml"
+    if not path.exists():
+        return path
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Unsafe Compose override")
+    raw = path.read_text()
+    if not raw.startswith(LEGACY_OVERRIDE):
+        return path  # Never rewrite user-owned override.
+    doc = json.loads(raw[len(LEGACY_OVERRIDE):])
+    if set(doc) != {"services"} or not isinstance(doc["services"], dict):
+        raise ValueError("Legacy performance override contains unrelated fields")
+    for name, spec in doc["services"].items():
+        if not isinstance(spec, dict) or set(spec) - {"environment", "mem_limit", "cpus", "deploy"}:
+            raise ValueError("Legacy performance override contains unrelated fields")
+        env = spec.get("environment", {})
+        if not isinstance(env, dict) or set(env) - set(KEYS):
+            raise ValueError("Legacy performance override contains unrelated environment")
+        if set(spec) & {"mem_limit", "cpus", "deploy"} and name not in RESOURCE_SERVICES:
+            raise ValueError("Legacy performance override contains unrelated limits")
+        for key in env:
+            env[key] = values[key]
+        if name in RESOURCE_SERVICES:
+            memory, cpu = RESOURCE_SERVICES[name]
+            if "mem_limit" in spec:
+                spec["mem_limit"] = values[memory]
+            if "cpus" in spec:
+                spec["cpus"] = float(values[cpu])
+            if "deploy" in spec:
+                deploy = spec["deploy"]
+                if set(deploy) != {"resources"} or set(deploy["resources"]) != {"limits"}:
+                    raise ValueError("Legacy performance override contains unrelated deploy fields")
+                limits = deploy["resources"]["limits"]
+                if set(limits) - {"memory", "cpus"}:
+                    raise ValueError("Legacy performance override contains unrelated limits")
+                if "memory" in limits:
+                    limits["memory"] = values[memory]
+                if "cpus" in limits:
+                    limits["cpus"] = float(values[cpu])
+    target = backup / "candidate.override.yaml"
+    target.write_text(LEGACY_OVERRIDE + json.dumps(doc, indent=2) + "\n")
+    target.chmod(0o600)
+    return target
+
+
 def same_value(key, actual, desired):
     try:
         if key in MEMORY_KEYS:
@@ -306,10 +366,15 @@ def apply(values):
         raise ValueError("Expected running MICE installation")
     old = config(base())
     backup = Path(tempfile.mkdtemp(prefix="performance-", dir=str(STATE)))
-    for path in (ENV, COMPOSE):
+    override = ROOT / "compose.override.yaml"
+    paths = (ENV, COMPOSE, override) if override.exists() else (ENV, COMPOSE)
+    if any(path.is_symlink() for path in paths):
+        raise ValueError("Unsafe configuration path")
+    for path in paths:
         shutil.copy2(str(path), str(backup / path.name))
     candidate_env, candidate_cfg = candidate(backup, values)
-    new = config(base(candidate_env, candidate_cfg))
+    new_override = candidate_override(backup, values)
+    new = config(base(candidate_env, candidate_cfg, new_override))
     affected = changed_services(old, new, values) & active
     for name in sorted(active - PROTECTED):
         desired = new["services"][name].get("environment", {})
@@ -338,7 +403,7 @@ def apply(values):
     for name in affected:
         if new["services"][name].get("pull_policy") != "never":
             raise ValueError("Offline pull_policy must be never: " + name)
-    if not affected and ENV.read_bytes() == candidate_env.read_bytes() and candidate_cfg == COMPOSE:
+    if not affected and ENV.read_bytes() == candidate_env.read_bytes() and candidate_cfg == COMPOSE and new_override == override:
         return 0
     marker = STATE / "performance-in-progress"
     (backup / "services.json").write_text(json.dumps(start_order))
@@ -352,12 +417,14 @@ def apply(values):
             # with the idle check. Normal idle shutdown takes seconds.
             run(*base(), "--profile", "*", "stop", "-t",
                 "7500" if name in {"training", "neural-training"} else "750", name)
-        if any(path.read_bytes() != (backup / path.name).read_bytes() for path in (ENV, COMPOSE)):
+        if any(path.read_bytes() != (backup / path.name).read_bytes() for path in paths) or (override.exists() != (override in paths)):
             raise ValueError("Installation configuration changed concurrently")
         installed = True
         replace_file(candidate_env, ENV)
         if candidate_cfg != COMPOSE:
             replace_file(candidate_cfg, COMPOSE)
+        if new_override != override:
+            replace_file(new_override, override)
         if config(base()) != new:
             raise ValueError("Published configuration differs from validated configuration")
         for name in start_order:
@@ -377,7 +444,7 @@ def apply(values):
         # Roll back only our own host configuration; application data untouched.
         try:
             if installed:
-                for path in (ENV, COMPOSE):
+                for path in paths:
                     replace_file(backup / path.name, path)
             for name in start_order:
                 if name in touched:
@@ -422,8 +489,7 @@ def main():
     if not ENV.is_file() or not COMPOSE.is_file() or any(p.is_symlink() for p in (STATE, ENV, COMPOSE)):
         raise ValueError("Expected regular files in MICE installation")
     STATE.mkdir(mode=0o700, exist_ok=True)
-    # Share existing update/deploy locks; the optional timer never competes
-    # with a release installation.
+    # Share existing update/deploy locks.
     with (STATE / "lock").open("a") as update_lock:
         try:
             fcntl.flock(update_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -444,6 +510,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+    except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         print("Ошибка применения:", exc, file=sys.stderr)
         sys.exit(1)
