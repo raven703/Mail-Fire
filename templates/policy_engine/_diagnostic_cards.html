@@ -4,7 +4,7 @@
     <span class="diagnostic-icon" aria-hidden="true">{% if section.role == 'context' %}⌕{% elif section.role == 'neural' %}◎{% elif section.role == 'arbitration' %}⚖{% else %}▤{% endif %}</span>
     <span><strong>{{ section.title }}</strong><small>{{ section.hint }}</small></span>
     {% include 'policy_engine/_diagnostic_marker.html' with item=section only %}
-    <span class="diagnostic-status">{% if section.incomplete or section.review %}<span class="badge MEDIUM">Требуется проверка</span>{% elif section.targeted %}<span class="badge MEDIUM">Выборочная проверка</span>{% elif section.role == 'arbitration' %}{% if section.arbitration %}{{ section.arbitration|length }} решений{% else %}Не потребовался{% endif %}{% elif section.role == 'context' %}{{ section.matches }} совпадений{% elif section.positive %}<span class="badge HIGH">Обнаружено</span>{% else %}Нет обнаружений{% endif %}</span>
+    <span class="diagnostic-status">{% if section.incomplete or section.review or section.error or section.positive %}{% elif section.targeted %}Выборочная проверка{% elif section.role == 'arbitration' %}{% if section.arbitration %}{{ section.arbitration|length }} решений{% else %}Не потребовался{% endif %}{% elif section.role == 'context' %}{{ section.matches }} совпадений{% else %}Нет обнаружений{% endif %}</span>
   </summary>
   <div class="diagnostic-content">
     {% if section.role == 'arbitration' %}
@@ -41,6 +41,7 @@
                 <div class="diagnostic-rule">
                   <strong>{% config_link 'rule' rule.id rule.title %}</strong>{% if rule.role %} · {{ rule.role }}{% endif %}
                   {% if rule.kind %}<small class="muted"> · {{ rule.kind }}</small>{% endif %}
+                  {% if rule.reason_label or rule.error %}<p class="muted">{{ rule.reason_label }}{% if rule.error and rule.error != rule.reason_code %} · {{ rule.error }}{% endif %}</p>{% endif %}
                   {% if rule.model %}<p>Модель: {{ rule.model }}{% if rule.engine %} ({{ rule.engine }}){% endif %}</p>{% endif %}
                   {% if rule.model_sha256 %}<small class="diagnostic-hash">SHA-256: {{ rule.model_sha256 }}</small>{% elif rule.model_id %}<small>ID модели: {{ rule.model_id }}</small>{% endif %}
                   {% if rule.match_count != None %}<p>Совпадений: {{ rule.match_count }}</p>{% for match in rule.matches %}<p class="muted">{{ match.start }}–{{ match.end }}</p><pre class="diagnostic-text">{{ match.excerpt }}</pre>{% endfor %}

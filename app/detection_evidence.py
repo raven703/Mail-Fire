@@ -25,7 +25,7 @@ def analyze(payload):
     documents = payload.get("documents", [{"id": "message", "text": text}])
     from app.text_match import CompiledRuleSet, PreparedDocument
     compiled = CompiledRuleSet()
-    findings = []
+    findings, checks = [], []
     groups = [
         {"category": SimpleNamespace(**bucket["category"]),
          "rules": [SimpleNamespace(**rule) for rule in bucket["rules"]]}
@@ -40,7 +40,21 @@ def analyze(payload):
         if enabled.get("pii", True):
             local.extend(pii(source_text, disabled=disabled))
         prepared = PreparedDocument(source_text)
-        annotate_builtin_context(groups, source_text, local, prepared=prepared, compiled=compiled, normalized=normalized)
+        start = len(checks)
+        annotate_builtin_context(groups, source_text, local, prepared=prepared, compiled=compiled, normalized=normalized,
+                                 checks=checks, document_id=document["id"])
+        # These buckets are outside the grouped worker in the mail pipeline.
+        # Record their actual route, not a fabricated negative match.
+        from app.check_diagnostics import rule_record
+        from app.rule_groups import grouped
+        recorded = {(row["category"], row["rule_id"]) for row in checks[start:]}
+        for raw, bucket in zip(config["groups"], groups):
+            if grouped(raw):
+                continue
+            category = bucket["category"]
+            for rule in bucket["rules"]:
+                if (category.id, rule.id) not in recorded:
+                    checks.append(rule_record(category, rule, document["id"], "skipped", "not_routed"))
         for hit in local:
             hit["document_id"] = document["id"]
             if hit.get("end", 0) > hit.get("start", 0):
@@ -73,6 +87,9 @@ def analyze(payload):
         "findings": unique_findings(f for f in findings if f["category"] not in disabled),
         "version": VERSION, "normalization": normalization,
         # User categories are evaluated by the grouped worker.
-        "engine_errors": [],
+        "rule_checks": checks,
+        "engine_errors": [{"engine": "builtin_context", "rule_id": row["rule_id"],
+                           "document_id": row["document_id"], "error": row["error"]}
+                          for row in checks if row["status"] == "error"],
         "skipped_checks": ["ml", "llm"],
     }

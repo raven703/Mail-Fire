@@ -1,6 +1,7 @@
 """Read-only diagnostic cards shared by trial and incident pages."""
 
 from collections import OrderedDict
+from app.check_diagnostics import reason_label
 
 LABELS = {
     "context": ("Подготовка контекста", "Ключевые слова и Regex не создают инцидент"),
@@ -44,12 +45,19 @@ def trace_sections(trace, category_names=None):
             window["diagnostic"] = state == "diagnostic"
             window["error"] = state in {"error", "unavailable"} or any(
                 rule.get("error") for rule in window.get("rules", [])) or window.get("llm", {}).get("status") in {"error", "unavailable"}
-            window["review"] = state in {"review", "disputed", "incomplete"}
+            window["incomplete"] = state == "incomplete"
+            window["review"] = state in {"review", "disputed"} and not window["error"] and (
+                bool(window.get("llm", {}).get("status") == "skipped") or bool(window.get("rules")) and
+                all(r.get("score") is not None or r.get("match_count") is not None for r in window["rules"]))
             section["positive"] += int(window["positive"])
-            section["review"] += int(state in {"review", "disputed", "incomplete"})
-            rules = window.get("rules", [])
+            section["review"] += int(window["review"])
+            rules = [{**rule, "reason_label": reason_label(rule["reason_code"]) if rule.get("reason_code") else ""}
+                     for rule in window.get("rules", [])]
+            window["rules"] = rules
             section["matches"] += sum(rule.get("match_count", 0) for rule in rules)
-            if rules and all(rule.get("score") is not None for rule in rules):
+            required = [rule for rule in rules if rule.get("check_status") not in {"skipped", "disabled"}]
+            if required and all((rule.get("score") is not None or rule.get("match_count") is not None)
+                                and not rule.get("error") for rule in required):
                 section["completed"] += 1
             if window.get("llm"):
                 arbitration.append({"document": step.get("document"), "category_title": step["category_title"],
@@ -59,7 +67,8 @@ def trace_sections(trace, category_names=None):
                                     "llm": window["llm"]})
             windows.append(window)
         step["positive"] = sum(bool(w["positive"]) for w in windows)
-        step["review"] = any(w.get("state") in {"review", "disputed", "incomplete"} for w in windows) or step.get("coverage") == "incomplete"
+        step["incomplete"] = step.get("coverage") == "incomplete"
+        step["review"] = any(w["review"] for w in windows)
         step["context_matches"] = sum(r.get("match_count") or 0 for w in windows for r in w.get("rules", [])) if role == "context" else 0
         step["windows"] = windows
         step["diagnostic"] = bool(step["context_matches"]) or any(w["diagnostic"] for w in windows)

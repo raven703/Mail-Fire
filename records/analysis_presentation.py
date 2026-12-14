@@ -3,6 +3,11 @@ from collections import OrderedDict
 
 from policy_engine.evidence_presentation import configuration_labels, method_label, prediction_display
 from policy_engine.trial_presentation import STATES
+from app.check_diagnostics import reason_label
+
+CHECK_LABELS = {"matched": "Сработал", "not_matched": "Не сработал", "diagnostic": "Диагностический сигнал",
+                "error": "Ошибка", "incomplete": "Неполная проверка", "disabled": "Отключён",
+                "skipped": "Пропущен", "unavailable": "Оценка не получена", "pending": "Ожидает проверки"}
 
 
 def evaluation_analysis(entry):
@@ -36,7 +41,7 @@ def detector_summary(analysis, cycle=None):
             "category_id": category, "rule_id": identifier, "kind": kind,
             "category": categories.get(category) or category or "Общие проверки",
             "title": title or identifier or method_label(kind), "method": method_label(kind),
-            "statuses": OrderedDict(), "documents": [], "scores": [], "thresholds": [],
+            "statuses": OrderedDict(), "documents": [], "scores": [], "thresholds": [], "reasons": [],
         })
 
     def record(target, status, document=""):
@@ -50,6 +55,19 @@ def detector_summary(analysis, cycle=None):
         if type(threshold) in (int, float) and threshold not in target["thresholds"]:
             target["thresholds"].append(threshold)
 
+    def reason(target, code, error=None):
+        if code or error:
+            label = reason_label(code) if code else "Ошибка проверки"
+            if error and error != code:
+                label += " (" + str(error) + ")"
+            if label not in target["reasons"]:
+                target["reasons"].append(label)
+
+    for check in analysis.get("rule_checks", []) + analysis.get("grouped_detection", {}).get("rule_checks", []):
+        target = row(check.get("category"), check.get("rule_id"), check.get("title"), check.get("kind"))
+        record(target, CHECK_LABELS.get(check.get("status"), "Нет данных"), check.get("document_id"))
+        reason(target, check.get("reason_code"), check.get("error"))
+
     traced = set()
     for step in analysis.get("grouped_detection", {}).get("trace", []):
         for window in step.get("windows", []):
@@ -62,6 +80,18 @@ def detector_summary(analysis, cycle=None):
                     ("Сработал" if score >= threshold else "Не сработал")
                     if type(score) in (float, int) and type(threshold) in (float, int)
                     else "Результат не сохранён / недоступен")
+                explicit = rule.get("check_status")
+                llm_status = (window.get("llm") or {}).get("status")
+                if explicit == "pending" and score is None and llm_status in {"unavailable", "error", "skipped"}:
+                    explicit = "unavailable"
+                    reason(target, "llm_unavailable")
+                if rule.get("error"):
+                    status = "Ошибка" if explicit != "disabled" else "Отключён"
+                elif explicit in {"error", "disabled", "skipped", "unavailable", "pending", "incomplete"} and score is None:
+                    status = CHECK_LABELS[explicit]
+                elif score is None and count is None:
+                    status = "Оценка не получена"
+                reason(target, rule.get("reason_code"), rule.get("error"))
                 if status == "Сработал" and step.get("role") == "context":
                     status = "Диагностический сигнал"
                 elif status == "Сработал" and step.get("mode") == "priority":
@@ -72,8 +102,9 @@ def detector_summary(analysis, cycle=None):
                               "llm_confirmed": "Сработал"}.get(window.get("state"), "Требуется проверка")
                 record(target, status, step.get("document"))
                 scores(target, score, threshold)
-                if step.get("coverage") in {"incomplete", "targeted"}:
-                    target["coverage"] = "Покрытие неполное или выборочное"
+                # Group coverage is not the status of each successful detector.
+                if status in {"Ошибка", "Оценка не получена", "Неполная проверка"}:
+                    target["coverage"] = "Неполная проверка детектора"
             if window.get("llm"):
                 llm = window["llm"]
                 record(row(step.get("category"), "arbitration", "Арбитраж LLM", "llm"),
@@ -94,7 +125,8 @@ def detector_summary(analysis, cycle=None):
         category, identifier = finding.get("category"), finding.get("rule_id")
         existing = [target for key, target in rows.items() if key[:2] == (category, identifier)]
         if existing:
-            record(existing[0], "Сработал", finding.get("filename") or finding.get("document_id"))
+            if (category, identifier, finding.get("document_id")) not in traced:
+                record(existing[0], "Сработал", finding.get("filename") or finding.get("document_id"))
             continue
         label = labels.get(identifier, {})
         target = row(category, identifier, label.get("title") or (finding.get("historical_rule") or {}).get("title"), label.get("kind") or finding.get("ml_engine") or finding.get("source"))
@@ -107,7 +139,7 @@ def detector_summary(analysis, cycle=None):
         for rule in bucket.get("rules", []):
             category, identifier = bucket["category"]["id"], rule.get("id")
             if not any(key[:2] == (category, identifier) for key in rows):
-                status = "Результат не сохранён / участие не подтверждено"
+                status = "Нет данных"
                 if flags.get(rule.get("kind")) is False:
                     status = "Отключён"
                 elif grouped(bucket):
@@ -128,9 +160,17 @@ def detector_summary(analysis, cycle=None):
                             "Спорный результат" if "Спорный результат" in statuses else
                             "Ошибка" if "Ошибка" in statuses else
                             "Диагностический сигнал" if "Диагностический сигнал" in statuses else
-                            "Не сработал" if set(statuses) == {"Не сработал"} and not target.get("coverage") else
-                            "Пропущен" if set(statuses) == {"Пропущен"} else "Требуется проверка")
-        target["partial_result"] = bool(target.get("coverage")) or any(s not in {"Сработал", "Не сработал"} for s in statuses)
+                            "Оценка не получена" if "Оценка не получена" in statuses else
+                            "Неполная проверка" if "Неполная проверка" in statuses else
+                            "Не сработал" if "Не сработал" in statuses and set(statuses) <= {"Не сработал", "Пропущен", "Отключён"} else
+                            "Нет данных" if set(statuses) <= {"Нет данных", "Результат не сохранён / недоступен"} else
+                            "Проверяется" if "Проверяется" in statuses else
+                            "Ожидает проверки" if "Ожидает проверки" in statuses else
+                            "Отключён" if set(statuses) == {"Отключён"} else
+                            "Пропущен" if set(statuses) <= {"Пропущен", "Отключён"} else "Требуется проверка")
+        target["partial_result"] = bool(target.get("coverage")) or any(s in {"Ошибка", "Оценка не получена",
+            "Неполная проверка", "Требуется проверка", "Спорный результат", "Нет данных",
+            "Результат не сохранён / недоступен", "Ошибка / отмена проверки"} for s in statuses)
         target["max_score"] = max(target.pop("scores"), default=None)
         target["threshold"] = target["thresholds"][0] if len(target["thresholds"]) == 1 else None
     return list(rows.values())
@@ -146,9 +186,9 @@ def category_detector_summary(analysis, category_id):
     for row in rows:
         statuses = row["statuses"]
         local = row["kind"] in {"keywords", "regex", "reference", "custom-keywords", "custom-regex", "custom-reference"}
-        if (not local and row["max_score"] is not None) or (row["kind"] in {"ml", "rubert", "rubert_multitask", "rubert-multitask", "setfit", "tfidf", "horizon", "llm", "semantic"} and "Результат не сохранён / участие не подтверждено" not in statuses) or "Сработал" in statuses or "Ошибка" in statuses or "Недоступен" in statuses:
+        if (not local and row["max_score"] is not None) or (row["kind"] in {"ml", "rubert", "rubert_multitask", "rubert-multitask", "setfit", "tfidf", "horizon", "llm", "semantic"} and "Нет данных" not in statuses) or "Сработал" in statuses or "Ошибка" in statuses or "Недоступен" in statuses:
             visible.append(row)
-        elif set(statuses) == {"Не сработал"}:
+        elif row["result"] == "Не сработал":
             quiet.append(row)
         else:
             unknown.append(row)

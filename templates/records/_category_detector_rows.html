@@ -6,7 +6,7 @@
     <div><strong>{% config_link "rule" detector.rule_id detector.title %}</strong><small>{{ detector.method }}</small></div>
     <div class="analyst-detector-result">
       {% if detector.max_score != None %}<span class="analyst-score" title="Максимальная сохранённая оценка / порог">{{ detector.max_score|floatformat:6 }} / {% if detector.threshold != None %}{{ detector.threshold|floatformat:6 }}{% else %}см. подробности{% endif %}</span>{% endif %}
-      <span class="badge {% if detector.result == 'Сработал' %}HIGH{% elif detector.result == 'Не сработал' %}dlp-positive{% else %}WARNING{% endif %}">{{ detector.result }}</span>{% if detector.partial_result and detector.result == "Сработал" %}<small>Есть неполные проверки</small>{% endif %}
+      <span class="badge {% if detector.result == 'Сработал' %}HIGH{% elif detector.result == 'Не сработал' %}dlp-positive{% elif detector.result == 'Нет данных' or detector.result == 'Отключён' or detector.result == 'Пропущен' %}UNKNOWN{% elif detector.result == 'Ошибка' %}ERROR{% else %}WARNING{% endif %}">{{ detector.result }}</span>{% if detector.partial_result and detector.result == "Сработал" %}<small>Есть неполные проверки</small>{% endif %}
     </div>
   </div>
 {% endfor %}

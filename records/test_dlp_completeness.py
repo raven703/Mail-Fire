@@ -149,7 +149,7 @@ class CycleDatabaseTests(TestCase):
              "rules":[{"id":"r","kind":"ml","title":"2HEAD"}]}]}}
         for group_state, label in (("waiting","Ожидает проверки"), ("running","Проверяется"),
                                    ("error","Ошибка / отмена проверки"),
-                                   ("unknown","Результат не сохранён / участие не подтверждено")):
+                                   ("unknown","Нет данных")):
             row = detector_summary(analysis, {"group_state":group_state})[0]
             self.assertEqual(list(row["statuses"]), [label])
             self.assertIsNone(row["max_score"])

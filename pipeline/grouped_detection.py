@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from django.db import transaction
 
 from app.categories import _hits, _make_finding
+from app.check_diagnostics import unavailable, rule_record
 from app.horizon import analyze_document, chunks, score_pairs
 from app.rule_groups import effective_groups, grouped
 from app.semantic_text import prepare
@@ -79,7 +80,9 @@ def local_prediction(rule, text, category, models, settings):
     from app.ml_runtime import infer_models
     flags = settings.get("detectors", {})
     if not flags.get(rule.kind, True):
-        return None
+        return unavailable("engine_disabled")
+    if rule.kind in {"ml", "horizon"} and not enabled(rule.kind):
+        return unavailable("deployment_disabled")
     if rule.kind == "ml" and enabled("ml"):
         config = dict(rule.config)
         if config.get('dual_threshold'):
@@ -90,7 +93,9 @@ def local_prediction(rule, text, category, models, settings):
             active_models = [model for model in models.values() if model.active
                              and not model.metrics.get('smoke_only')
                              and model.category_id in (None, category.id)]
-            predictions, _ = infer_models(active_models, text, subject=settings.get("_subject", ""))
+            if not active_models:
+                return unavailable("no_active_model")
+            predictions, errors = infer_models(active_models, text, subject=settings.get("_subject", ""))
             resolved = []
             for prediction in predictions:
                 if prediction["category"] == category.id:
@@ -98,8 +103,12 @@ def local_prediction(rule, text, category, models, settings):
                     resolved.append({**prediction, "threshold": threshold, "threshold_source": source})
             # A matching model cannot be hidden by another model's higher raw
             # score but higher individual threshold.
-            return max(resolved, key=lambda p: (p["confidence"] >= p["threshold"], p["confidence"]), default=None)
+            return max(resolved, key=lambda p: (p["confidence"] >= p["threshold"], p["confidence"]), default=unavailable("inference_error" if errors else "category_not_in_model", errors))
         model = models.get(sha)
+        if model is None:
+            return unavailable("model_not_found")
+        if model.category_id not in (None, category.id):
+            return unavailable("model_category_mismatch")
         if model and model.category_id in (None, category.id):
             if model.engine in {"rubert", "setfit"} and "context" not in config and settings.get("_group_scope") != "document":
                 config["context"] = {"text_mode": "windows", "context_size": 512, "overlap": .25}
@@ -109,15 +118,18 @@ def local_prediction(rule, text, category, models, settings):
                 model = SimpleNamespace(**{**vars(model), 'active': False})
             predictions, errors = infer_models([model], text, rules=[{**vars(rule), "config": config}], subject=settings.get("_subject", ""))
             if config.get('dual_threshold') and errors:
-                return {'coverage': 'incomplete', 'error': errors[0]['error']}
-            return next((p for p in predictions if p.get("category") == category.id
-                         and p.get("rule_id") == rule.id), None)
+                return unavailable("inference_error", errors)
+            selected = next((p for p in predictions if p.get("category") == category.id
+                             and p.get("rule_id") == rule.id), None)
+            return selected if selected is not None else unavailable(
+                "inference_error" if errors else "category_not_in_model", errors)
     if rule.kind == "horizon" and enabled("horizon"):
         predictions, errors = analyze_document(text, [rule], scorer=partial(
             score_pairs, device=settings.get("horizon_detection", {}).get("device", "cpu")))
-        if not errors:
-            return predictions.get(rule.id)
-    return None
+        if not errors and rule.id in predictions:
+            return predictions[rule.id]
+        return unavailable('inference_error' if errors else 'no_score', errors)
+    return unavailable('no_score')
 
 
 def filter_ocr_text(text, details, filename=""):
@@ -185,7 +197,7 @@ def analyze(parts, config, references=()):
     started = monotonic()
     buckets = [bucket for bucket in config["groups"] if grouped(bucket)]
     models = ml_models(buckets)
-    findings, trace, disputes = [], [], []
+    findings, trace, disputes, rule_checks = [], [], [], []
     settings = config["settings"]
     subject = prepare(next((text for identifier, _, text in parts if identifier == "subject"), ""))
     flags = settings.get("detectors", {})
@@ -204,6 +216,9 @@ def analyze(parts, config, references=()):
                     rules = {row["id"]: SimpleNamespace(**row) for row in bucket["rules"]}
                     groups = effective_groups(bucket["category"], bucket["rules"])
                     if identifier == "subject":
+                        excluded_ids = {key for group in groups if group.get("scope") == "document" for key in group["rules"]}
+                        rule_checks.extend(rule_record(category, rules[key], identifier, "skipped", "subject_outside_scope")
+                                           for key in sorted(excluded_ids) if key in rules)
                         groups = [group for group in groups if group.get("scope") != "document"]
                         if not groups:
                             continue
@@ -217,6 +232,9 @@ def analyze(parts, config, references=()):
                         filtered, ocr = filter_ocr_text(original, config.get("attachment_ocr", {}).get(identifier, {}), filename)
                         text = filtered
                         if not text.strip():
+                            rule_checks.extend(rule_record(category, rule, identifier,
+                                "incomplete" if ocr and ocr["reason"] != "ocr_empty" else "skipped",
+                                "ocr_unavailable" if ocr else "no_text") for rule in rules.values())
                             if ocr:
                                 trace.append({"category": category.id, "group": "Нейросетевое обнаружение", "role": "neural",
                                     "document_id": identifier, "document": filename or "Письмо",
@@ -225,12 +243,14 @@ def analyze(parts, config, references=()):
                                     "windows_total": 0, "windows_selected": 0})
                             continue
                     elif not text.strip():
+                        rule_checks.extend(rule_record(category, rule, identifier, "skipped", "no_text")
+                                           for rule in rules.values())
                         continue
                     prepared = PreparedDocument(text)
                     variant = normalized_variant(text, normalizer.get("sensitivity", "medium")) if (
                         normalizer.get("enabled") and flags.get("normalizer", True)) else None
                     variant_prepared = PreparedDocument(variant[0]) if variant else None
-                    exact, exact_times = {}, {}
+                    exact, exact_times, exact_errors = {}, {}, {}
                     for rule in rules.values():
                         if rule.kind not in EXACT or not flags.get(rule.kind, True):
                             continue
@@ -242,8 +262,8 @@ def analyze(parts, config, references=()):
                                     mapped = map_finding(hit, text, variant[1], variant[2])
                                     if not excluded(text, mapped["start"], mapped["end"], rule.config.get("exclude_phrases", [])):
                                         hits.append(mapped)
-                        except ParserError:
-                            # Missing evidence remains unavailable for AND and priority.
+                        except ParserError as exc:
+                            exact_errors[rule.id] = exc.reason
                             continue
                         exact[rule.id] = hits
                         exact_times[rule.id] = round((monotonic() - tick) * 1000, 2)
@@ -316,15 +336,17 @@ def analyze(parts, config, references=()):
                                          'engine', '') == 'rubert-multitask' for r in members)
                             if group.get("legacy_priority") and not context_only:
                                 # Historical priority ignored rules outside the selected pair.
+                                rule_checks.extend(rule_record(category, r, identifier, "skipped", "legacy_priority_unused")
+                                                   for r in members if r.id not in {group.get("leader"), group.get("supporter")})
                                 members = [r for r in members if r.id in {group.get("leader"), group.get("supporter")}]
                                 if not members:
                                     trace.append({"category": category.id, "group": group["title"], "role": group.get("role"),
-                                                  "document_id": identifier, "coverage": "incomplete", "windows": [{"state": "review"}]})
+                                                  "document_id": identifier, "coverage": "incomplete", "reason_code": "invalid_priority", "windows": [{"state": "review"}]})
                                     continue
                             if not context_only and not group.get("legacy_priority") and group["mode"] == "priority" and (
                                     len(members) != 2 or {r.id for r in members} != {group.get("leader"), group.get("supporter")}):
                                 trace.append({"category": category.id, "group": group["title"], "role": group.get("role"), "mode": group["mode"], "document_id": identifier,
-                                    "document": filename or "Письмо", "coverage": "incomplete", "windows": [{"state": "review"}]})
+                                    "document": filename or "Письмо", "coverage": "incomplete", "reason_code": "invalid_priority", "windows": [{"state": "review"}]})
                                 continue
                             budget = budgets[category.id]
                             exact_only = all(rule.kind in EXACT for rule in members)
@@ -337,6 +359,10 @@ def analyze(parts, config, references=()):
                                     "role": group.get("role") or ("exact" if exact_only else "neural"), "mode": group["mode"],
                                     "windows_total": len(spans) if exact_only or whole else total_windows,
                                     "windows_selected": len(spans) if exact_only or whole else min(len(spans), budget)}
+                            if not exact_only and not whole and len(text) > MAX_TEXT:
+                                step["reason_code"] = "document_limit"
+                            elif not exact_only and not whole and len(spans) > budget:
+                                step["reason_code"] = "window_limit"
                             if ocr:
                                 step["ocr"] = ocr
                             if semantic_group:
@@ -359,6 +385,9 @@ def analyze(parts, config, references=()):
                                 end = start + len(fragment)
                                 scores, evidence, thresholds, details = {}, {}, {}, {}
                                 for rule in members:
+                                    if not flags.get(rule.kind, True):
+                                        details[rule.id] = {'check_status': 'disabled', 'reason_code': 'engine_disabled'}
+                                        continue
                                     if rule.id in exact:
                                         hits = exact[rule.id] if exact_only or whole else [hit for hit in exact[rule.id]
                                             if rule.kind == "reference" or (hit["start"] < end and hit["end"] > start)]
@@ -371,6 +400,10 @@ def analyze(parts, config, references=()):
                                         details[rule.id] = {"duration_ms": exact_times[rule.id] if exact_only else None,
                                             "match_count": len(hits), "matches": [{"start": h["start"], "end": h["end"],
                                             "excerpt": h.get("excerpt", "")[:500]} for h in hits[:10]]}
+                                    elif rule.kind in EXACT:
+                                        details[rule.id] = {"check_status": "error", "reason_code": "exact_error",
+                                                            "error": exact_errors.get(rule.id, "no_score")}
+                                        step["coverage"] = "incomplete"
                                     elif rule.kind in {"ml", "horizon"}:
                                         multitask = rule.kind == 'ml' and getattr(models.get(rule.config.get('model_sha256')), 'engine', '') == 'rubert-multitask'
                                         model_input = text if multitask else fragment
@@ -406,7 +439,9 @@ def analyze(parts, config, references=()):
                                         if prediction is not None and prediction.get('dual_threshold'):
                                             details[rule.id]['dual_threshold'] = prediction['dual_threshold']
                                         if prediction is not None and prediction.get('coverage') == 'incomplete':
-                                            details[rule.id]['error'] = prediction.get('error', 'dual_context_incomplete')
+                                            details[rule.id].update(error=prediction.get('error', 'dual_context_incomplete'),
+                                                reason_code=prediction.get('reason_code', 'inference_error'),
+                                                check_status='disabled' if prediction.get('reason_code') == 'deployment_disabled' else 'error')
                                             step['coverage'] = 'incomplete'
                                             continue
                                         if prediction is not None:
@@ -439,6 +474,13 @@ def analyze(parts, config, references=()):
                                                                              "fragments", "threshold_source", "experimental", "dual_threshold", "confirmed_context") if k in prediction},
                                                 **({"ml_engine": prediction.get("engine")} if rule.kind == "ml" else {})}]
                                 direct = [rule.id for rule in members if rule.kind == "llm" and flags.get("llm", True)]
+                                for rule in members:
+                                    if rule.id in scores:
+                                        details.setdefault(rule.id, {})["check_status"] = "matched" if scores[rule.id] >= thresholds[rule.id] else "not_matched"
+                                    elif rule.id in direct:
+                                        details.setdefault(rule.id, {})["check_status"] = "pending"
+                                    elif "check_status" not in details.get(rule.id, {}):
+                                        details.setdefault(rule.id, {}).update(check_status="unavailable", reason_code="no_score")
                                 matched = {key for key, value in scores.items() if value >= thresholds[key]}
                                 if context_only:
                                     state = "diagnostic" if matched else "negative"
@@ -525,7 +567,7 @@ def analyze(parts, config, references=()):
             step["coverage"] = "incomplete"
             step["windows"][b]["state"] = "review"
     pending.extend(item for item in arbitration[:MAX_DISPUTES] if item["category"] not in decided)
-    return {"trace": trace, "findings": findings, "analysis_ms": round((monotonic() - started) * 1000, 2),
+    return {"trace": trace, "findings": findings, "rule_checks": rule_checks, "analysis_ms": round((monotonic() - started) * 1000, 2),
             "disputes": pending}
 
 
@@ -592,7 +634,11 @@ def persist(job, result, *, terminal=False):
         if not hit.get("detection_group") and not (hit.get("category") in checked and hit.get("source", "").startswith("custom-"))]
         + result["findings"])
     analysis.pop("grouped_detection_pending", None)
-    analysis["grouped_detection"] = {"trace": result["trace"], "needs_review": review_needed(result),
+    from app.check_diagnostics import manual_review_only
+    analysis["grouped_detection"] = {"trace": result["trace"], "rule_checks": result.get("rule_checks", []),
+                                     "review_only": (analysis.get("core_analysis_status") == "ANALYZED"
+                                                     and manual_review_only(result["trace"])),
+                                     "needs_review": review_needed(result),
                                      "pending_llm": bool(result["disputes"])}
     errors = [e for e in analysis.get("engine_errors", []) if e.get("engine") != "grouped"]
     partial = any(step["coverage"] == "incomplete" for step in result["trace"]) or review_needed(result)
@@ -671,8 +717,10 @@ def run(job):
             # Optional arbitration is skipped if no LLM is available/allowed.
             # An explicitly selected direct LLM detector remains a required check.
             optional = not dispute.get("direct")
+            step.setdefault("coverage_before_arbitration", step["coverage"])
             step["coverage"] = "incomplete"
-            step["windows"][b].update(state="review", llm={"status": "skipped" if optional else "unavailable"})
+            step["windows"][b].update(state="review", llm={"status": "skipped" if optional else "unavailable",
+                "reason_code": "llm_optional_skipped" if optional else "llm_unavailable"})
         persist(job, {**result, "disputes": []})
 
 
@@ -782,6 +830,11 @@ def adjudicate(job):
                     "coordinate_source": "prepared_text", "model_input_text": str(fragment[:options['max_chars']])}]
             for row, item in zip([r for key in group["rules"] for r in bucket["rules"] if r["id"] == key],
                                  observation["rules"]):
+                if row["id"] in dispute["direct"]:
+                    item.update(check_status=("matched" if scores[row["id"]] >= thresholds[row["id"]] else "not_matched")
+                                if row["id"] in scores else "error")
+                    if row["id"] not in scores:
+                        item.update(reason_code="llm_unavailable", error="llm_unavailable")
                 item.update(score=scores.get(row["id"]), threshold=(group["lower"] if row["id"] == group.get("leader") else
                     group["support_threshold"] if row["id"] == group.get("supporter") else thresholds.get(row["id"]))
                     if group["mode"] == "priority" else thresholds.get(row["id"]))

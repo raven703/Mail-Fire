@@ -9,6 +9,12 @@ register = template.Library()
 
 
 @register.simple_tag
+def saved_analysis_issues(analysis, processing=None):
+    from records.analysis_diagnostics import analysis_issues
+    return analysis_issues(analysis, processing)
+
+
+@register.simple_tag
 def saved_detector_summary(analysis, cycle=None):
     from records.analysis_presentation import detector_summary
     return detector_summary(analysis, cycle)

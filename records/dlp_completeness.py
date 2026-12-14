@@ -29,6 +29,7 @@ def _content_meta(ids):
         "pk", "analysis__analysis_generation", "analysis__configuration_sha256",
         "analysis__grouped_detection_pending", "analysis__grouped_detection__pending_llm",
         "analysis__grouped_detection__needs_review",
+        "analysis__grouped_detection__review_only", "analysis__engine_errors",
     )}
 
 
@@ -104,6 +105,11 @@ def classify_cycle(core_status, current, stages, policy, evaluation):
     if policy_state == "error":
         return result("PARTIAL", "Ошибка оценки политик", "Оценка политик завершилась ошибкой или отменена")
     if core_status == "PARTIAL" or current.get("analysis__grouped_detection__needs_review") is True:
+        if (current.get("analysis__grouped_detection__review_only") is True
+                and all(e.get("engine") == "grouped" and e.get("error") == "incomplete_detection"
+                        for e in current.get("analysis__engine_errors") or [])):
+            # Presentation only: keep PARTIAL for filters, risk retention and policy semantics.
+            return result("PARTIAL", "Требуется проверка", "Проверки выполнены; требуется решение аналитика")
         return result("PARTIAL", "Неполный анализ", "Часть проверок не завершена или требует проверки")
     if policy_state == "saved" and evaluation.get("incomplete") is False:
         return result("ANALYZED", "Обработано", "")
