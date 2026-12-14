@@ -41,8 +41,8 @@ services:
     - no-new-privileges:true
     pids_limit: 96
     init: true
-    mem_limit: 3g
-    cpus: 2
+    mem_limit: ${MICE_PARSER_MEMORY:-3g}
+    cpus: ${MICE_PARSER_CPUS:-2}
     restart: unless-stopped
     healthcheck: &id005
       test:
@@ -413,6 +413,10 @@ services:
       MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
       MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
       MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
+      MICE_PARSER_MEMORY: ${MICE_PARSER_MEMORY:-3g}
+      MICE_PARSER_CPUS: ${MICE_PARSER_CPUS:-2}
+      MICE_ANALYSIS_MEMORY: ${MICE_ANALYSIS_MEMORY:-1g}
+      MICE_ANALYSIS_CPUS: ${MICE_ANALYSIS_CPUS:-1}
       MICE_OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
       MICE_CLAMAV_HOST: ${MICE_CLAMAV_HOST:-}
       MICE_CLAMAV_PORT: ${MICE_CLAMAV_PORT:-3310}

@@ -39,7 +39,7 @@ def restrict(scan=False, unified=False, analysis=False):
     if analysis:
         # Main per-message process only; helpers keep their separate limits.
         limit_mib = int(os.environ.get("MICE_SANDBOX_ADDRESS_LIMIT_MIB", "1024"))
-        if not 512 <= limit_mib <= 2048:
+        if not 512 <= limit_mib <= 8192:
             raise ValueError("Invalid per-message address-space limit")
         address_limit = limit_mib * 1024**2
     resource.setrlimit(resource.RLIMIT_AS, (address_limit, address_limit))
