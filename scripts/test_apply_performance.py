@@ -62,8 +62,8 @@ def test_portable_json_synchronizes_only_allowlisted_resources(tmp_path, monkeyp
     monkeypatch.setattr(p, "COMPOSE", compose)
     _, cfg = p.candidate(tmp_path, p.validate(VALUES, HOST))
     new = json.loads(cfg.read_text())
-    assert new["services"]["parser"]["mem_limit"] == "21504m"
-    assert new["services"]["analysis"]["cpus"] == "5.0"
+    assert p.limit_bytes(new["services"]["parser"]["mem_limit"]) == 21504 * p.MIB
+    assert float(new["services"]["analysis"]["cpus"]) == 5.0
     assert new["services"]["analysis"]["environment"]["MICE_ANALYSIS_CONCURRENCY"] == "5"
     assert new["services"]["web"]["environment"]["MICE_ANALYSIS_CONCURRENCY"] == "5"
     assert new["services"]["parser"]["environment"]["MICE_PARSER_CONCURRENCY"] == "5"
@@ -191,3 +191,110 @@ def test_saved_file_only_not_database_queue():
     with patch.object(p, "web_python", return_value="null"):
         with pytest.raises(ValueError, match="Сначала сохраните"):
             p.saved_values()
+
+
+def test_env_preserves_comments_secrets_and_duplicate_assignments(tmp_path, monkeypatch):
+    monkeypatch.setattr(p, "ENV", tmp_path / ".env")
+    monkeypatch.setattr(p, "COMPOSE", tmp_path / "compose.yaml")
+    p.COMPOSE.write_text("services: {}\n")
+    original = ("# user settings\r\nSECRET='keep # secret'\r\n"
+                "export MICE_ANALYSIS_CONCURRENCY = '1'  # keep concurrency note\r\n"
+                'MICE_ANALYSIS_CONCURRENCY="1" # duplicate\r\nOTHER=value\r\n')
+    p.ENV.write_bytes(original.encode())
+    env, _ = p.candidate(tmp_path, p.validate(VALUES, HOST))
+    assert env.read_bytes().startswith(original.replace("'1'", "5").replace('"1"', "5").encode())
+    assert env.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("memory", [2048, 4096])
+@pytest.mark.parametrize("portable", [False, True])
+def test_real_compose_candidate(tmp_path, monkeypatch, memory, portable):
+    source = (Path(__file__).resolve().parents[1] / "compose.yaml").read_text()
+    import re
+    # Synthetic values only; never read the installation .env or contact Docker.
+    required = re.findall(r"\$\{([A-Z_0-9]+):\?", source)
+    env = tmp_path / ".env"
+    env.write_text("".join(key + "=test-only\n" for key in required)
+                   + "MICE_ANALYSIS_CONCURRENCY=1\nMICE_PARSER_CONCURRENCY=1\n")
+    compose = tmp_path / "compose.yaml"
+    compose.write_text(source)
+    monkeypatch.setattr(p, "ROOT", tmp_path)
+    monkeypatch.setattr(p, "ENV", env)
+    monkeypatch.setattr(p, "COMPOSE", compose)
+    old = p.config(p.base())
+    if portable:
+        compose.write_text(json.dumps(old))
+    override = tmp_path / "compose.override.yaml"
+    override.write_text('# user override\nservices:\n  web:\n    environment:\n      USER_SETTING: "keep"\n')
+    old = p.config(p.base())
+    original = compose.read_bytes(), override.read_bytes(), env.read_bytes()
+    values = p.validate(VALUES | {"MICE_SANDBOX_ADDRESS_LIMIT_MIB": memory,
+                                 "MICE_PARSER_MEMORY": 5 * memory + 1024}, HOST)
+    candidate_env, candidate_cfg = p.candidate(tmp_path, values)
+    new = p.config(p.base(candidate_env, candidate_cfg))
+    assert {"web", "parser", "analysis"} <= p.changed_services(old, new, values)
+    assert new["services"]["web"]["environment"]["USER_SETTING"] == "keep"
+    assert new["services"]["parser"]["environment"]["MICE_PARSER_CONCURRENCY"] == "5"
+    assert new["services"]["analysis"]["environment"]["MICE_ANALYSIS_CONCURRENCY"] == "5"
+    assert p.limit_bytes(new["services"]["parser"]["mem_limit"]) == (5 * memory + 1024) * p.MIB
+    assert (compose.read_bytes(), override.read_bytes(), env.read_bytes()) == original
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_apply_repeat_or_rollback(tmp_path, monkeypatch, fail):
+    for key, value in (("ROOT", tmp_path), ("STATE", tmp_path),
+                       ("ENV", tmp_path / ".env"), ("COMPOSE", tmp_path / "compose.yaml")):
+        monkeypatch.setattr(p, key, value)
+    values = p.validate(VALUES, HOST)
+    p.ENV.write_text("SECRET=keep\n" + "".join(k + "=" + v + "\n" for k, v in values.items()))
+    new = config_fixture(values)
+    old = json.loads(json.dumps(new))
+    if fail:
+        old["services"]["parser"]["mem_limit"] = 3 * 1024**3
+    p.COMPOSE.write_text(json.dumps(old))
+    original = p.ENV.read_bytes(), p.COMPOSE.read_bytes()
+
+    def rows(name):
+        spec = old["services"][name]
+        return [{"Image": "sha256:test", "Config": {"Env": [k + "=" + v for k, v in spec["environment"].items()]},
+                 "HostConfig": {"Memory": spec.get("mem_limit", 0), "NanoCpus": int(spec.get("cpus", 0) * 10**9)}}]
+
+    with patch.object(p, "running", return_value=set(old["services"])), \
+         patch.object(p, "config", side_effect=[old, new, new]), \
+         patch.object(p, "inspect_service", side_effect=rows), \
+         patch.object(p, "run", return_value="sha256:test") as run, \
+         patch.object(p, "start", side_effect=[RuntimeError("health failure"), None] if fail else None) as start:
+        if fail:
+            with pytest.raises(RuntimeError, match="health failure"):
+                p.apply(values)
+            assert start.call_count == 2  # Failed start, then restored parser.
+        else:
+            assert p.apply(values) == 0
+            start.assert_not_called()
+        if not fail:
+            assert not any("stop" in call.args for call in run.call_args_list)
+    assert (p.ENV.read_bytes(), p.COMPOSE.read_bytes()) == original
+    assert not (tmp_path / "performance-in-progress").exists()
+
+
+def test_start_without_pull_flag():
+    with patch.object(p, "run") as run, patch.object(p, "inspect_service", return_value=[{
+            "State": {"Status": "running"}}]):
+        p.start("parser")
+    args = run.call_args.args
+    assert "--pull" not in args
+    assert {"--no-build", "--no-deps", "--force-recreate"} <= set(map(str, args))
+
+
+def test_performance_file_survives_new_web_process(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    from records import performance_files
+    directory = tmp_path / "exchange"
+    monkeypatch.setattr(performance_files, "DIRECTORY", directory)
+    performance_files.write("performance.json", {"version": 1, "values": VALUES})
+    code = ("import json; from pathlib import Path; from records import performance_files as f; "
+            "f.DIRECTORY=Path(" + repr(str(directory)) + "); print(json.dumps(f.read('performance.json')))")
+    result = subprocess.check_output([sys.executable, "-c", code], text=True)
+    assert json.loads(result)["values"] == VALUES
+    assert (directory / "performance.json").stat().st_mode & 0o777 == 0o600

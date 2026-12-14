@@ -164,12 +164,26 @@ def config(args):
 
 def candidate(backup, values):
     env = backup / "candidate.env"
-    lines = ENV.read_text().splitlines(keepends=True)
+    lines = ENV.read_bytes().decode().splitlines(keepends=True)
     pattern = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
-    text = "".join(line for line in lines if not (pattern.match(line) and pattern.match(line)[1] in values))
+    assignment = re.compile(r'''([ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*)(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s]*?)([ \t]+\#.*|[ \t]*)''')
+    seen = set()
+    updated = []
+    for line in lines:
+        match = pattern.match(line)
+        if match and match[1] in values:
+            body = line.rstrip("\r\n")
+            parts = assignment.fullmatch(body)
+            if not parts:
+                raise ValueError("Unsupported performance assignment: " + match[1])
+            updated.append(parts[1] + values[match[1]] + parts[2] + line[len(body):])
+            seen.add(match[1])
+        else:
+            updated.append(line)
+    text = "".join(updated)
     if text and not text.endswith("\n"):
         text += "\n"
-    env.write_text(text + "".join(k + "=" + v + "\n" for k, v in values.items()))
+    env.write_bytes((text + "".join(k + "=" + v + "\n" for k, v in values.items() if k not in seen)).encode())
     env.chmod(0o600)
     cfg = COMPOSE
     # Offline installations contain resolved Compose JSON. Keep the eight
@@ -194,7 +208,7 @@ def candidate(backup, values):
             if name in RESOURCE_SERVICES:
                 for field, key in zip(("mem_limit", "cpus"), RESOURCE_SERVICES[name]):
                     desired = values[key]
-                    if service.get(field) != desired:
+                    if not same_value(key, service.get(field), desired):
                         service[field] = desired
                         changed = True
                 # Some Compose versions normalize service limits into deploy.
@@ -202,7 +216,7 @@ def candidate(backup, values):
                 for field, key in zip(("memory", "cpus"), RESOURCE_SERVICES[name]):
                     if field in limits:
                         desired = values[key]
-                        if limits[field] != desired:
+                        if not same_value(key, limits[field], desired):
                             limits[field] = desired
                             changed = True
             for key in values.keys() & environment.keys():
