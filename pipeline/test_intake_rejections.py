@@ -31,6 +31,55 @@ class RejectionRecordsTests(TestCase):
         self.assertEqual(data["smtp_receipts"], 0)
         self.assertEqual(data["received"], 0)
 
+    def test_multiple_individual_uploads_over_50_mib_and_retry(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import RequestFactory
+        from pipeline.uploads import upload_message
+        from records.models import Incident
+        token = uuid4()
+        size = 26 * 1024 * 1024
+        actor = SimpleNamespace(pk="synthetic", is_authenticated=True, has_perm=lambda p: True)
+        for index in (0, 1, 0):
+            data = b"Subject: synthetic " + str(index).encode() + b"\r\n\r\n"
+            data += b"x" * (size - len(data))
+            request = RequestFactory().post("/messages/upload/", {
+                "delivery_id": str(token), "file_index": index,
+                "message": SimpleUploadedFile(f"synthetic-{index}.eml", data),
+            }, HTTP_X_MICE_UPLOAD="file")
+            request.user = actor
+            self.assertEqual(upload_message(request).status_code, 202)
+        self.assertEqual(Message.objects.count(), 2)
+        self.assertEqual(MailEvent.objects.count(), 2)
+        self.assertEqual(ImportRecord.objects.filter(status="SAVED").count(), 2)
+        self.assertFalse(Incident.objects.exists())
+
+    def test_bundle_retry_is_idempotent_and_conflicting_bytes_rejected(self):
+        from pipeline.bundles import accept_bundle
+        from pipeline.models import WorkItem
+        first = accept_bundle(b"synthetic zip", "upload:retry", "test.zip")
+        self.assertEqual(accept_bundle(b"synthetic zip", "upload:retry", "test.zip").pk, first.pk)
+        with self.assertRaises(ValueError):
+            accept_bundle(b"different zip", "upload:retry", "test.zip")
+        self.assertEqual(WorkItem.objects.count(), 1)
+        self.assertFalse(Message.objects.exists())
+        self.assertFalse(MailEvent.objects.exists())
+
+    def test_smtp_settings_shows_refusals_without_accepted_deliveries(self):
+        from identity.models import User
+        actor = User.objects.create_superuser("refusal-admin", "synthetic-test-password")
+        self.client.force_login(actor)
+        session = self.client.session
+        session["mice_access_version"] = actor.access_version
+        session.save()
+        record_rejection(SMTP_PREFIX, "SMTP", "552")
+        response = self.client.get("/settings/mail-intake/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["rejected_size"], 1)
+        self.assertEqual(response.context["accepted"], 0)
+        response = self.client.get("/imports/?status=REJECTED&source=smtp")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["page"].paginator.count, 1)
+
 
 class ArchiveAcceptanceTests(SimpleTestCase):
     def test_valid_members_and_refusals_persist_in_same_job(self):
