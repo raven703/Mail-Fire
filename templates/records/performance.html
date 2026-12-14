@@ -5,16 +5,21 @@
   <form method="post">
     {% csrf_token %}
     {% include 'records/_settings_fields.html' with form=form %}
+    {% if host.memory_mib %}<p class="muted">Docker-хост: {{ host.memory_mib }} МиБ ОЗУ · {{ host.cpus }} CPU. {% if resource_warning %}<strong>Parser и analysis вместе занимают более 70% расчётного бюджета хоста; учитывайте neural, OCR, БД и остальные сервисы.</strong>{% endif %}</p>{% else %}<p class="muted">Ресурсы Docker-хоста неизвестны. Проверка на хосте обязательна перед записью .env.</p>{% endif %}
+    {% if host.actual %}<dl class="settings-facts">{% for name, row in host.actual.items %}<div><dt>{{ name }} · действующие лимиты</dt><dd>{{ row.memory_mib }} МиБ · {{ row.cpus }} CPU</dd></div>{% endfor %}</dl>{% endif %}
+    <p class="muted">Расчётный бюджет сохранённой конфигурации parser: {{ parser_budget }} МиБ (включая 1024 МиБ для служебных процессов). Виртуальная память не равна RSS.</p>
     <div class="actions settings-actions">
       <button type="submit" name="action" value="save"{% if applying %} disabled{% endif %}>Сохранить конфигурацию</button>
+      <button type="submit" name="action" value="stage"{% if applying %} disabled{% endif %}>Записать в .env без перезапуска</button>
       <button class="primary" type="submit" name="action" value="apply"{% if applying or not host_available %} disabled{% endif %}>Применить и перезапустить</button>
       <a class="action-button" href="{% url 'performance-page' %}">Обновить статус</a>
     </div>
-    {% if application.state == 'queued' %}<p role="status">Ожидание применения на хосте и завершения текущих заданий.</p>
+    {% if application.state == 'queued' %}<p role="status">{% if application.mode == 'stage' %}Ожидание записи .env на хосте. Контейнеры не будут перезапущены.{% else %}Ожидание применения на хосте и завершения текущих заданий.{% endif %}</p>
+    {% elif application.state == 'staged' %}<p role="status">Параметры записаны в .env. Контейнеры не перезапускались. Для применения пересоздайте затронутые сервисы после завершения текущих заданий.</p>{% if application.command %}<pre>{{ application.command }}</pre>{% endif %}
     {% elif application.state == 'applying' %}<p role="status">Применение настроек. Сервисы могут быть временно недоступны.</p>
     {% elif application.state == 'done' %}<p role="status">Последнее применение завершено. Пересоздано сервисов: {{ application.count }}.</p>
     {% elif application.state == 'failed' %}<p role="alert">Применение не завершено. Проверьте журнал задачи на хосте и резервную копию настроек.</p>{% endif %}
-    {% if not host_available %}<p class="muted">Автоматическое применение не подключено или хост недоступен. Администратор может настроить запуск scripts/apply_performance.py по таймеру или применить .env вручную.</p>{% endif %}
+    {% if not host_available %}<p class="muted">Автоматическое применение не подключено или хост недоступен. Нажмите «Записать в .env без перезапуска», затем выполните на хосте <code>python3 scripts/apply_performance.py</code>. При наличии существующего таймера запись выполнится автоматически. Веб-контейнер не имеет доступа к Docker или .env.</p>{% endif %}
     <p class="muted">Применение сохраняет параметры и пересоздаёт только работающие прикладные сервисы, окружение которых изменилось. База данных и тома не пересоздаются.</p>
   </form>
   <p class="muted settings-note">Рекомендуемая конфигурация после benchmark-350: единый анализ включён, параллелизм 2/2. Лимит адресного пространства не равен RSS и не гарантирует отсутствие OOM контейнера.</p>
