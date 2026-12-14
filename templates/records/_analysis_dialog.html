@@ -26,7 +26,7 @@
         {% for hit in overview.active %}{% include 'records/_incident_policy_evidence.html' with expand=False technical_evidence=True %}{% endfor %}
       {% else %}
         {% if processing.previous_evidence %}<p class="muted">Показаны сохранённые результаты предыдущего анализа.</p>{% endif %}
-        {% if processing.previous_evidence %}{% include 'records/_analysis_issues.html' with analysis=message.content.analysis processing=None only %}{% else %}{% include 'records/_analysis_issues.html' with analysis=message.content.analysis processing=processing only %}{% endif %}
+        {% if processing.previous_evidence %}{% include 'records/_analysis_issues.html' with analysis=message.content.analysis processing=None only %}{% else %}{% include 'records/_analysis_issues.html' with analysis=message.content.analysis processing=processing attachments=attachments only %}{% endif %}
         <details class="dlp-disclosure"><summary>Все детекторы сохранённого анализа</summary>{% include 'records/_analysis_detector_summary.html' with analysis=message.content.analysis detector_cycle=processing.cycle %}</details>
         {% saved_trace_sections message.content.analysis as message_sections %}
         {% if message_sections %}{% include 'policy_engine/_diagnostic_cards.html' with sections=message_sections %}{% else %}<p class="muted">Сохранённый маршрут групп недоступен.</p>{% endif %}

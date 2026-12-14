@@ -1,9 +1,10 @@
 {% load dlp_ui %}
 {% saved_analysis_issues analysis processing as issues %}
-{% if issues %}
+{% if issues or processing.state == 'PARTIAL' and attachments %}
 <section class="diagnostic-card" aria-label="Причины неполного анализа">
   <header class="diagnostic-heading"><span><strong>Причины неполного анализа и ручной проверки</strong><small>По сохранённым результатам этого запуска</small></span></header>
   <div class="diagnostic-content">
+    {% for attachment in attachments %}{% if attachment.status != 'ANALYZED' and attachment.processing_reason %}<div class="diagnostic-rule"><p><strong>{{ attachment.name }}</strong> · Вложение</p><p>{{ attachment.processing_reason }}</p></div>{% endif %}{% endfor %}
     {% for issue in issues %}
       <div class="diagnostic-rule">
         <p><strong>{{ issue.rule|default:issue.kind }}</strong>{% if issue.category %} · {{ issue.category }}{% endif %}{% if issue.document %} · {{ issue.document }}{% endif %}</p>

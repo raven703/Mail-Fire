@@ -81,6 +81,10 @@ def detector_summary(analysis, cycle=None):
                     if type(score) in (float, int) and type(threshold) in (float, int)
                     else "Результат не сохранён / недоступен")
                 explicit = rule.get("check_status")
+                llm_status = (window.get("llm") or {}).get("status")
+                if explicit == "pending" and score is None and llm_status in {"unavailable", "error", "skipped"}:
+                    explicit = "unavailable"
+                    reason(target, "llm_unavailable")
                 if rule.get("error"):
                     status = "Ошибка" if explicit != "disabled" else "Отключён"
                 elif explicit in {"disabled", "skipped", "unavailable", "pending", "incomplete"} and score is None:
@@ -159,6 +163,8 @@ def detector_summary(analysis, cycle=None):
                             "Неполная проверка" if "Неполная проверка" in statuses else
                             "Не сработал" if "Не сработал" in statuses and set(statuses) <= {"Не сработал", "Пропущен", "Отключён"} else
                             "Нет данных" if set(statuses) <= {"Нет данных", "Результат не сохранён / недоступен"} else
+                            "Проверяется" if "Проверяется" in statuses else
+                            "Ожидает проверки" if "Ожидает проверки" in statuses else
                             "Отключён" if set(statuses) == {"Отключён"} else
                             "Пропущен" if set(statuses) <= {"Пропущен", "Отключён"} else "Требуется проверка")
         target["partial_result"] = bool(target.get("coverage")) or any(s in {"Ошибка", "Оценка не получена",

@@ -634,7 +634,11 @@ def persist(job, result, *, terminal=False):
         if not hit.get("detection_group") and not (hit.get("category") in checked and hit.get("source", "").startswith("custom-"))]
         + result["findings"])
     analysis.pop("grouped_detection_pending", None)
-    analysis["grouped_detection"] = {"trace": result["trace"], "rule_checks": result.get("rule_checks", []), "needs_review": review_needed(result),
+    from app.check_diagnostics import manual_review_only
+    analysis["grouped_detection"] = {"trace": result["trace"], "rule_checks": result.get("rule_checks", []),
+                                     "review_only": (analysis.get("core_analysis_status") == "ANALYZED"
+                                                     and manual_review_only(result["trace"])),
+                                     "needs_review": review_needed(result),
                                      "pending_llm": bool(result["disputes"])}
     errors = [e for e in analysis.get("engine_errors", []) if e.get("engine") != "grouped"]
     partial = any(step["coverage"] == "incomplete" for step in result["trace"]) or review_needed(result)
@@ -713,6 +717,7 @@ def run(job):
             # Optional arbitration is skipped if no LLM is available/allowed.
             # An explicitly selected direct LLM detector remains a required check.
             optional = not dispute.get("direct")
+            step.setdefault("coverage_before_arbitration", step["coverage"])
             step["coverage"] = "incomplete"
             step["windows"][b].update(state="review", llm={"status": "skipped" if optional else "unavailable",
                 "reason_code": "llm_optional_skipped" if optional else "llm_unavailable"})

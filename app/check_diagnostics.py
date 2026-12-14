@@ -43,3 +43,28 @@ def rule_record(category, rule, document_id, status, reason="", match_count=None
     if match_count is not None:
         row["match_count"] = match_count
     return row
+
+
+def manual_review_only(trace):
+    """Prove every relevant check executed; only a human decision remains.
+    Conservative for older, partial, missing-score and unavailable LLM traces.
+    """
+    review = False
+    for step in trace:
+        if step.get("coverage") != "full":
+            if not (step.get("coverage_before_arbitration") == "full"
+                    and any(w.get("llm", {}).get("status") == "skipped" for w in step.get("windows", []))):
+                return False
+        if step.get("reason_code") or step.get("ocr", {}).get("reason") not in (None, "", "ocr_empty"):
+            return False
+        for window in step.get("windows", []):
+            rules = window.get("rules", [])
+            if not rules or any(r.get("error") or (r.get("score") is None and r.get("match_count") is None)
+                                for r in rules):
+                return False
+            llm = window.get("llm", {}).get("status")
+            if llm in {"unavailable", "error"} or window.get("state") == "incomplete":
+                return False
+            if window.get("state") in {"review", "disputed"}:
+                review = True
+    return review

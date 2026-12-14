@@ -47,3 +47,15 @@ class DiagnosticReasonTests(SimpleTestCase):
 
     def test_unknown_legacy_partial_shows_fallback(self):
         self.assertEqual(len(analysis_issues({}, {"state": "PARTIAL", "reason": "Unknown"})), 1)
+
+    def test_pure_review_display_preserves_partial_state(self):
+        from app.check_diagnostics import manual_review_only
+        from records.dlp_completeness import classify_cycle
+        analysis = self.trace([{"id": "r", "score": .8, "threshold": .7}], "full", "review")
+        self.assertTrue(manual_review_only(analysis["grouped_detection"]["trace"]))
+        meta = {"analysis__grouped_detection__review_only": True, "analysis__engine_errors":
+                [{"engine": "grouped", "error": "incomplete_detection"}]}
+        result = classify_cycle("PARTIAL", meta, [], None, None)
+        self.assertEqual((result["state"], result["label"]), ("PARTIAL", "Требуется проверка"))
+        meta["analysis__engine_errors"].append({"engine": "ml", "error": "RuntimeError"})
+        self.assertEqual(classify_cycle("PARTIAL", meta, [], None, None)["label"], "Неполный анализ")
