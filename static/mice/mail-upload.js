@@ -6,13 +6,16 @@
     if (running) { event.preventDefault(); event.returnValue = ''; }
   });
   document.addEventListener('htmx:beforeRequest', event => {
-    if (running && event.detail.target?.id === 'mice-content' && !window.confirm('Загрузка ещё идёт. Покинуть страницу?')) event.preventDefault();
+    if (running && event.detail.target?.id === 'mice-content') {
+      event.preventDefault();
+      window.alert('Загрузка ещё идёт. Завершите текущий импорт перед переходом.');
+    }
   });
   document.addEventListener('submit', async event => {
     const form = event.target;
     if (!form.matches(selector)) return;
     event.preventDefault();
-    if (running) return;
+    if (running || form.dataset.completed) return;
     const input = form.querySelector('input[type=file]');
     const files = Array.from(input.files);
     if (!files.length) return;
@@ -38,11 +41,17 @@
         ' · Отклонено: ' + rejected + ' · Не подтверждено: ' + unknown;
     };
     const request = async (data) => {
-      const response = await fetch(form.action, {method: 'POST', body: data, credentials: 'same-origin',
-        redirect: 'error', headers: {'X-CSRFToken': csrf, 'X-MICE-Upload': 'file', Accept: 'application/json'}});
-      let body = {};
-      if ((response.headers.get('content-type') || '').includes('application/json')) body = await response.json();
-      return {response, body};
+      const abort = new AbortController();
+      const deadline = window.setTimeout(() => abort.abort(), 300000);
+      try {
+        const response = await fetch(form.action, {method: 'POST', body: data, credentials: 'same-origin',
+          signal: abort.signal, redirect: 'error', headers: {'X-CSRFToken': csrf, 'X-MICE-Upload': 'file', Accept: 'application/json'}});
+        let body = {};
+        if ((response.headers.get('content-type') || '').includes('application/json')) {
+          try { body = await response.json(); } catch (_) { /* A proxy can return invalid JSON. */ }
+        }
+        return {response, body};
+      } finally { window.clearTimeout(deadline); }
     };
     const fields = index => {
       const data = new FormData();
@@ -106,7 +115,7 @@
       }
     } finally {
       running = false;
-      input.disabled = false;
+      form.dataset.completed = 'true';
       // The delivery token identifies this exact batch; reload for a new one.
       button.disabled = true;
       const again = document.createElement('a');

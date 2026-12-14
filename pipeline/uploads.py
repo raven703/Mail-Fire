@@ -104,7 +104,11 @@ def upload_individual(request):
     upload = files[0]
     form = MessageUploadForm(request.POST, request.FILES)
     if not form.is_valid():
+        # Keep the filename only in the permission-gated name field.
         error = " ".join(form.errors.get("message", [])) or "Некорректные данные загрузки"
+        prefix = upload.name + ": "
+        if error.startswith(prefix):
+            error = error[len(prefix):]
         return reject(upload.name, error)
     upload, error = form.cleaned_data["message"][0]
     if error:

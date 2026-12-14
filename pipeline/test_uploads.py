@@ -110,3 +110,40 @@ class UploadTests(SimpleTestCase):
         self.assertEqual(accept.call_args.args[2], f"upload:analyst:{token}:0")
         self.assertContains(response, "message-one", status_code=202)
         self.assertContains(response, "invalid.bin", status_code=202)
+
+
+    def individual(self, token, index, **data):
+        request = RequestFactory().post("/messages/upload/", {
+            "delivery_id": str(token), "file_index": index, **data,
+        }, HTTP_X_MICE_UPLOAD="file")
+        request.user = SimpleNamespace(pk="analyst", is_authenticated=True, has_perm=lambda p: True)
+        return upload_message(request)
+
+    @override_settings(MICE_MAX_MESSAGE_BYTES=10)
+    @patch("pipeline.uploads.record_rejection")
+    @patch("pipeline.uploads.accept_file")
+    def test_independent_requests_keep_valid_files_after_refusal(self, accept, rejected):
+        import json
+        token = uuid4()
+        accept.return_value = {"record": SimpleNamespace(message_id="saved", duplicate=False)}
+        first = self.individual(token, 0, message=SimpleUploadedFile("first.eml", b"12345678"))
+        bad = self.individual(token, 1, message=SimpleUploadedFile("big.eml", b"x"*11))
+        last = self.individual(token, 2, message=SimpleUploadedFile("last.msg", b"12345678"))
+        self.assertEqual([first.status_code, bad.status_code, last.status_code], [202, 400, 202])
+        self.assertEqual(json.loads(bad.content)["status"], "rejected")
+        self.assertEqual([call.args[2] for call in accept.call_args_list],
+                         [f"upload:analyst:{token}:0", f"upload:analyst:{token}:2"])
+        rejected.assert_called_once()
+
+    @override_settings(MICE_MAX_MESSAGE_BYTES=10)
+    @patch("pipeline.uploads.record_rejection")
+    @patch("pipeline.uploads.accept_file")
+    def test_metadata_refusals_do_not_accept_message(self, accept, rejected):
+        token = uuid4()
+        for index, reason in enumerate(("size", "proxy_413")):
+            response = self.individual(token, index, report=reason, name="big.eml", size=11)
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(rejected.call_count, 2)
+        accept.assert_not_called()
+        self.assertEqual(self.individual(token, 3, report="size", name="small.eml", size=9).status_code, 400)
+        self.assertEqual(rejected.call_count, 2)

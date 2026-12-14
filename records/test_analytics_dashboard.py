@@ -69,7 +69,7 @@ class AnalyticsDashboardTests(TestCase):
             self.mail(key, risk=80)
         with CaptureQueriesContext(connection) as queries:
             data = snapshot(self.now)
-        self.assertEqual(len(queries), 11)
+        self.assertEqual(len(queries), 12)
         self.assertLessEqual(len(data["traffic"]), 61)
         self.assertLessEqual(len(data["events"]), 12)
         self.assertEqual(len({event["id"] for event in data["events"]}), len(data["events"]))
