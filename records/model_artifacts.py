@@ -30,6 +30,10 @@ def _save_model(model, database_alias, *args, **kwargs):
         stored = model.metrics.get('artifact_sha256')
         if stored and stored != digest and (model._state.adding or stored != model.artifact_sha256):
             raise ValueError('Stored model checksum mismatch')
+        if model.artifact_sha256 and model.artifact_sha256 != digest:
+            model.inference_config = {}
+            if kwargs.get('update_fields') is not None:
+                kwargs['update_fields'] = set(kwargs['update_fields']) | {'inference_config'}
         model.artifact_sha256, model.artifact_size = digest, size
         model.metrics = {**model.metrics, 'artifact_sha256': digest}
         if kwargs.get('update_fields') is not None:
