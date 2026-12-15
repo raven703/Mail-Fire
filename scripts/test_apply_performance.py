@@ -594,3 +594,36 @@ def test_extended_pairs_are_optional_but_validated():
         with pytest.raises(ValueError):
             p.validate(VALUES | extra, HOST)
     assert p.validate(VALUES | {"MICE_NEURAL_MEMORY": 5120, "MICE_NEURAL_CPUS": 4}, HOST)["MICE_NEURAL_CPUS"] == "4"
+
+
+@pytest.mark.parametrize("key, value, consumers", [
+    ("MICE_NEURAL_CONCURRENCY", 2, {"neural"}),
+    ("MICE_NEURAL_THREADS", 2, {"neural"}),
+    ("MICE_OCR_PARSER_CONCURRENCY", 2, {"ocr-parser"}),
+    ("MICE_SURYA_CONCURRENCY", 2, {"ocr-surya"}),
+    ("MICE_SURYA_GATEWAY_CONCURRENCY", 3, {"ocr-surya-gateway"}),
+    ("MICE_OCR_QUEUE_SIZE", 10, {"ocr-parser", "ocr-surya"}),
+    ("MICE_OCR_SLOT_WAIT_SECONDS", 30, {"ocr-parser", "ocr-surya"}),
+])
+def test_tuning_on_legacy_portable_compose(tmp_path, monkeypatch, key, value, consumers):
+    base = p.validate(VALUES, HOST)
+    doc = config_fixture(base)
+    for service in p.TUNING_CONSUMERS:
+        doc["services"][service] = {"image": "example:local"}
+    env, compose = tmp_path / ".env", tmp_path / "compose.yaml"
+    env.write_text("SECRET=keep\n")
+    compose.write_text(json.dumps(doc))
+    monkeypatch.setattr(p, "ENV", env)
+    monkeypatch.setattr(p, "COMPOSE", compose)
+    desired = p.validate(VALUES | {key: value}, HOST)
+    _, cfg = p.candidate(tmp_path, desired)
+    new = json.loads(cfg.read_text())
+    assert p.changed_services(doc, new, desired) == consumers | {"web"}
+    for service in consumers:
+        assert new["services"][service]["environment"][key] == str(value)
+    for service in set(p.TUNING_CONSUMERS) - consumers:
+        assert new["services"][service] == doc["services"][service]
+    with pytest.raises(ValueError):
+        p.validate(VALUES | {key: True}, HOST)
+    with pytest.raises(ValueError):
+        p.validate(VALUES | {key: p.TUNING_LIMITS[key][1] + 1}, HOST)
