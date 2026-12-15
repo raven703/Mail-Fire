@@ -3,7 +3,7 @@
 <main class="system-status">
   <header class="ui-page-header">
     <div><h1>Состояние системы <strong>MICE {{ product_version }}</strong></h1><p class="muted">Очереди, нагрузка и хранение данных</p></div>
-    <div class="system-refresh"><a class="action-button" href="?tab={{ tab }}&amp;queue={{ request.GET.queue|urlencode }}&amp;status={{ request.GET.status|urlencode }}">Обновить</a></div>
+    <div class="system-refresh"><a class="action-button" href="{% if tab == 'jobs' %}?{{ pagination_query }}&amp;page={{ page.number }}{% else %}?tab={{ tab }}{% endif %}">Обновить</a></div>
   </header>
   <nav class="tabs" aria-label="Разделы диагностики">
     {% for key, title in tabs %}<a href="?tab={{ key }}"{% if key == tab %} aria-current="page"{% endif %}>{{ title }}</a>{% endfor %}
