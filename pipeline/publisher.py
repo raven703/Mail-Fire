@@ -54,7 +54,7 @@ def publish_one(connection):
                 retry=False,
             )
         else:
-            bound = limits(job.queue)
+            bound = limits(job.queue, job.kind)
             app.send_task(
                 "pipeline.execute",
                 args=[str(job.pk)],

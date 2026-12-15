@@ -417,6 +417,9 @@ class InferenceArtifact(models.Model):
 
 
 class MLModel(models.Model):
+    # Deployment-only inference choice. Model architecture and source SHA
+    # remain unchanged for training, publication and policy bindings.
+    inference_config = models.JSONField(default=dict, blank=True)
     artifact_sha256 = models.CharField(max_length=64, db_index=True, editable=False, default='')
     artifact_size = models.PositiveBigIntegerField(editable=False, default=0)
     engine = models.CharField(max_length=24, default="tfidf")

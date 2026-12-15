@@ -146,6 +146,16 @@ def probe_llm(job):
     run_probe(job)
 
 
+def validate_horizon_onnx(job):
+    from records.onnx_horizon import run_validation
+    run_validation(job)
+
+
+def export_onnx_model(job):
+    from records.onnx_models import run_export
+    run_export(job)
+
+
 def import_models(job):
     from records.trainer_views import run_import
     run_import(job)
@@ -179,6 +189,8 @@ handlers = {
     "llm.grouped": ("llm", adjudicate_grouped),
     "analysis.group_trial": ("analysis", prepare_grouped_trial),
     'models.import': ('neural', import_models),
+    'models.onnx_export': ('neural', export_onnx_model),
+    'models.horizon_onnx_validate': ('neural', validate_horizon_onnx),
     "analysis.analyze": ("analysis", analyze_message),
     "neural.infer": ("neural", infer_optional),
     "ml.infer": ("ml", infer_optional),

@@ -23,13 +23,20 @@ GROUPS = (
 )
 
 
-def limits(group):
+ONNX_JOBS = {"models.onnx_export", "models.horizon_onnx_validate"}
+
+
+def limits(group, kind=None):
     if group not in GROUPS:
         raise ValueError(f"Unknown worker group: {group}")
     prefix = "MICE_" + group.upper() + "_"
     default_timeout = "7200" if group in {"training", "neural_training"} else "720" if group == "analysis" else "300"
     hard = int(os.environ.get(prefix + "TIMEOUT", default_timeout))
     soft = int(os.environ.get(prefix + "SOFT_TIMEOUT", str(max(1, hard - 15))))
+    # Explicit admin validation is not a mail inference task. Keep the
+    # publisher and durable ownership deadline in agreement.
+    if group == "neural" and kind in ONNX_JOBS:
+        hard, soft = 7200, 7185
     concurrency = int(os.environ.get(prefix + "CONCURRENCY", "1"))
     prefetch = int(os.environ.get(prefix + "PREFETCH", "1"))
     if min(hard, soft, concurrency, prefetch) < 1 or soft >= hard:

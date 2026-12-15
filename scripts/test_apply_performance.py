@@ -599,6 +599,7 @@ def test_extended_pairs_are_optional_but_validated():
 @pytest.mark.parametrize("key, value, consumers", [
     ("MICE_NEURAL_CONCURRENCY", 2, {"neural"}),
     ("MICE_NEURAL_THREADS", 2, {"neural"}),
+    ("MICE_NEURAL_INTEROP_THREADS", 1, {"neural"}),
     ("MICE_OCR_PARSER_CONCURRENCY", 2, {"ocr-parser"}),
     ("MICE_SURYA_CONCURRENCY", 2, {"ocr-surya"}),
     ("MICE_SURYA_GATEWAY_CONCURRENCY", 3, {"ocr-surya-gateway"}),

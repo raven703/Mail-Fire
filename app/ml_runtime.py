@@ -26,13 +26,27 @@ def infer_models(active, text, *, rules=(), subject=""):
         # Dual mode changes the secondary pass, not the primary raw score.
         # Keep every computation input in
         # the request-local cache key, including subject and context options.
-        key = (sha, model.engine, model.category_id, text, subject,
+        inference_config = getattr(model, "inference_config", {}) or {}
+        backend = inference_config.get("backend", "pytorch")
+        variant_sha = inference_config.get("onnx", {}).get("sha256") if backend != "pytorch" else None
+        key = (sha, backend, variant_sha, model.engine, model.category_id, text, subject,
                json.dumps(options, sort_keys=True, separators=(',', ':')), dual,
                tuple((row['start'], row['end']) for row in exact_spans))
         if key not in cache:
             try:
                 compatible(model.metrics.get('text_preparation_version'))
-                if model.engine == 'tfidf':
+                from app.onnx_fp32 import reference
+                selected = reference(inference_config, sha)
+                if selected is not None:
+                    if model.engine == 'tfidf':
+                        raise ValueError('TF-IDF does not support ONNX')
+                    from app.onnx_fp32 import infer as infer_onnx
+                    from pipeline.trial_progress import observed_call
+                    cache[key] = [observed_call(getattr(model, 'name', model.id), model.engine,
+                        infer_onnx, selected, sha, model.engine, text, model.category_id,
+                        float(model.metrics['threshold']), options=options, subject=subject,
+                        dual=dual, exact_spans=exact_spans)]
+                elif model.engine == 'tfidf':
                     if model.category_id is not None or options is not None:
                         raise ValueError('TF-IDF must be global without BERT fragmentation')
                     from pipeline.trial_progress import observed_call
@@ -55,6 +69,10 @@ def infer_models(active, text, *, rules=(), subject=""):
                 cache[key] = exc
             if not isinstance(cache[key], Exception):
                 for prediction in cache[key]:
+                    if model.engine != 'tfidf':
+                        prediction.update(inference_backend=backend)
+                        if variant_sha:
+                            prediction.update(inference_artifact_sha256=variant_sha)
                     prediction.update(model_input_text=str(text), text_preparation=text.stats,
                                       text_preparation_version=text.stats.get('version'),
                                       span_source_text=str(text), span_coordinate_source='prepared_text',

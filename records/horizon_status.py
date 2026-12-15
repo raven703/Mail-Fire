@@ -28,7 +28,9 @@ def horizon_status(flags):
     # Web and worker have different filesystems: only worker results are evidence.
     local_files = None
     options = Setting.objects.filter(pk="horizon_detection").first()
-    device = (options.value if options else {}).get("device", "cpu")
+    config = options.value if options else {}
+    device = config.get("device", "cpu")
+    validation_job = WorkItem.objects.filter(kind="models.horizon_onnx_validate").order_by("-created_at").first()
     label = (
         "Отключён"
         if not configured or not gate
@@ -51,5 +53,8 @@ def horizon_status(flags):
         model=MODEL,
         last_job=latest.status if latest else "Нет заданий",
         device=device,
+        backend=config.get("backend", "pytorch"),
+        onnx_validation=config.get("onnx_validation", {}),
+        onnx_job=validation_job,
         error="GPU/Horizon недоступен или анализ неполный; проверьте worker и выберите CPU" if latest and latest.output.get("horizon") == "PARTIAL" else "",
     )

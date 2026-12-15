@@ -10,3 +10,9 @@ pydantic-core==2.50.5
 pyyaml==6.0.4
 regex==2026.11.30
 typer==0.29.3
+# CPU ONNX runtime/export closure; use the verified native wheelhouse.
+flatbuffers==25.12.19
+ml-dtypes==0.7.0
+onnx==1.22.0
+onnxruntime==1.32.0
+protobuf==7.36.2

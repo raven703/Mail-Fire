@@ -63,7 +63,7 @@
     {% for row in models %}
     <div class="policy-row">
       <span class="policy-icon" aria-hidden="true">◎</span>
-      <div class="policy-info"><strong>{{ row.name }}</strong><p>{{ row.created_at }} · {{ row.engine }} · {{ row.category.name|default:'Общая модель' }}{% if row.metrics.labels %} · {{ row.metrics.labels|join:', ' }}{% endif %}</p>{% if row.metrics.parent_model_id %}<p>Дообучена из: {{ row.metrics.parent_model_name }} · {{ row.metrics.parent_model_id }}</p>{% endif %}</div>
+      <div class="policy-info"><strong>{{ row.name }}</strong><p>{{ row.created_at }} · {{ row.engine }}{% if row.engine != 'tfidf' %} · {% if row.inference_config.backend == 'onnx-fp32' %}ONNX FP32{% else %}PyTorch{% endif %}{% endif %} · {{ row.category.name|default:'Общая модель' }}{% if row.metrics.labels %} · {{ row.metrics.labels|join:', ' }}{% endif %}</p>{% if row.metrics.parent_model_id %}<p>Дообучена из: {{ row.metrics.parent_model_name }} · {{ row.metrics.parent_model_id }}</p>{% endif %}</div>
       <span class="badge {% if row.active %}OK{% endif %}" title="Контроль качества: {{ row.eligible|yesno:'пройден,не пройден' }}. Решение об использовании принимает администратор.">{% if row.active %}Опубликована{% else %}Неактивна{% endif %}</span>
       <div class="actions">
       <a class="action-button" href="?metrics={{ row.pk|urlencode }}">Метрики</a>
@@ -79,6 +79,34 @@
   </section>
   {% if metric_model %}<section><header><h2>Метрики · {{ metric_model.name }}</h2><a class="action-button" href="{% url 'models-page' %}">Закрыть</a></header>
     <p>Размер выборок: train {{ metric_model.metrics.split_sizes.train|default_if_none:'—' }}, validation {{ metric_model.metrics.split_sizes.validation|default_if_none:'—' }}, test {{ metric_model.metrics.split_sizes.test|default_if_none:'—' }}</p>
+    {% if onnx_supported %}
+      {% with variant=metric_model.inference_config.onnx report=metric_model.inference_config.onnx.validation %}
+        <h3>Движок инференса</h3>
+        <p>Текущий: <strong>{% if metric_model.inference_config.backend == 'onnx-fp32' %}ONNX Runtime FP32{% else %}PyTorch{% endif %}</strong> · Исходный артефакт: {{ metric_model.artifact_size|filesizeformat }}{% if variant.size %} · ONNX: {{ variant.size|filesizeformat }}{% endif %}</p>
+        {% if onnx_job %}<p>Экспорт ONNX: {{ onnx_job.status }}{% if onnx_job.error %} · {{ onnx_job.error }}{% endif %}</p>{% endif %}
+        {% if report %}<p>Проверка: {{ report.passed|yesno:'пройдена,не пройдена' }} · Примеров: {{ report.examples }} · Расхождений: {{ report.disagreements }} · Максимальное отклонение: {{ report.max_score_delta|floatformat:6 }} · F1 PyTorch / ONNX: {{ report.pytorch.f1|floatformat:4 }} / {{ report.onnx.f1|floatformat:4 }} · Время PyTorch / ONNX: {{ report.pytorch_seconds|floatformat:2 }} / {{ report.onnx_seconds|floatformat:2 }} с</p>{% endif %}
+        {% if admin %}
+          <form method="post" class="actions">{% csrf_token %}
+            <input type="hidden" name="model_id" value="{{ metric_model.pk }}">
+            <label>Движок <select name="backend">
+              <option value="pytorch"{% if metric_model.inference_config.backend != 'onnx-fp32' %} selected{% endif %}>PyTorch</option>
+              <option value="onnx-fp32"{% if metric_model.inference_config.backend == 'onnx-fp32' %} selected{% endif %}{% if not report.passed %} disabled{% endif %}>ONNX Runtime FP32</option>
+            </select></label>
+            <button name="action" value="inference_backend">Сохранить</button>
+          </form>
+          {% if perms.identity.view_originals and metric_model.inference_config.backend != 'onnx-fp32' and onnx_datasets %}
+            {% if onnx_job.status != 'PENDING' and onnx_job.status != 'RUNNING' %}
+              <form method="post" class="actions">{% csrf_token %}
+                <input type="hidden" name="model_id" value="{{ metric_model.pk }}">
+                <label>Контрольная выборка <select name="dataset_id" required><option value="">Выберите выборку</option>{% for dataset in onnx_datasets %}<option value="{{ dataset.pk }}">{{ dataset.name }}</option>{% endfor %}</select></label>
+                <button name="action" value="onnx_export">Экспорт и проверка ONNX</button>
+              </form>
+              <p class="muted">Используйте независимую выборку. Исходная модель, обучение и пороги не изменяются.</p>
+            {% endif %}
+          {% endif %}
+        {% endif %}
+      {% endwith %}
+    {% endif %}
     <h3>Validation</h3>{% include 'records/_model_scores.html' with scores=metric_model.metrics.validation %}
     <h3>Test</h3>{% include 'records/_model_scores.html' with scores=metric_model.metrics.test %}
     {% if metric_model.metrics.continuation and not metric_model.metrics.evaluation_history_known %}<p role="alert">История train/validation/test исходной модели неизвестна. Метрики новой версии не гарантируют независимость от её прежних обучающих данных. Проверьте качество на отдельной отложенной выборке перед публикацией.</p>{% endif %}

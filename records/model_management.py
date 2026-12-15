@@ -473,6 +473,22 @@ def models(request):
                 if rename_form.is_valid():
                     rename_model(request.user, rename_row.pk, rename_form.cleaned_data["name"])
                     return tab_redirect("models")
+            elif action in {"onnx_export", "inference_backend"}:
+                tab = "models"
+                model_id = request.POST.get("model_id")
+                get_object_or_404(MLModel.objects.only("pk"), pk=model_id)
+                from records.onnx_models import queue_export, select_backend
+                try:
+                    if action == "onnx_export":
+                        if not request.user.has_perm("identity.view_originals"):
+                            return HttpResponseForbidden("Требуется доступ к контрольным примерам")
+                        queue_export(request.user, model_id, request.POST.get("dataset_id"))
+                    else:
+                        select_backend(request.user, model_id, request.POST.get("backend"))
+                except ValueError as exc:
+                    error = str(exc)
+                else:
+                    return redirect(reverse("models-page") + "?metrics=" + model_id)
             elif action in {"publish", "rollback", "deactivate", "delete"}:
                 try:
                     model_action(request.user, request.POST.get("model_id"), action)
@@ -541,8 +557,18 @@ def models(request):
         context["active_models"] = rows.filter(active=True)[:100]
     else:
         context["models"] = rows[:100]
-        if request.GET.get("metrics"):
-            context["metric_model"] = get_object_or_404(rows, pk=request.GET["metrics"])
+        metric_id = request.GET.get("metrics") or (
+            request.POST.get("model_id") if action in {"onnx_export", "inference_backend"} else None)
+        if metric_id:
+            metric_model = get_object_or_404(rows, pk=metric_id)
+            context["metric_model"] = metric_model
+            from records.onnx_models import SUPPORTED
+            if metric_model.engine in SUPPORTED:
+                context["onnx_supported"] = not metric_model.metrics.get("smoke_only")
+                context["onnx_job"] = WorkItem.objects.filter(kind="models.onnx_export",
+                    payload__model_id=metric_model.pk).order_by("-created_at").first()
+                if admin and request.user.has_perm("identity.view_originals"):
+                    context["onnx_datasets"] = MLDataset.objects.order_by("name", "pk").only("name")
     # Training validation is an ordinary form response, not a failed navigation.
     # Keep the bound modal (including its input and all errors) visible.
     status = 400 if request.method == "POST" and action not in {"train", "preview_training"} else 200
