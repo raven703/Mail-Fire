@@ -31,3 +31,30 @@ def test_invalid_ocr_concurrency_fails_closed():
                             env=env, capture_output=True, text=True)
     assert result.returncode != 0
     assert "Invalid OCR concurrency" in result.stderr
+
+
+@pytest.mark.parametrize("status, header, expected", [
+    (429, "queue_full", "ocr_queue_full"),
+    (503, "busy", "ocr_busy"),
+    (504, "sandbox_timeout", "ocr_timeout"),
+    (503, "sandbox_failed", "ocr_failed"),
+    (503, "untrusted-header", "ocr_unavailable"),
+])
+def test_broker_keeps_only_safe_ocr_reason(status, header, expected):
+    import base64
+    from unittest.mock import patch
+
+    import httpx
+    from app.analysis_broker import AnalysisBroker, OCRUnavailable
+
+    broker = AnalysisBroker.__new__(AnalysisBroker)
+    broker.ocr_url = "http://ocr-parser:8090/parse"
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        status, headers={"X-Parser-Reason": header}, content=b"private OCR error"))
+    factory = httpx.AsyncClient
+    with patch("app.analysis_broker.httpx.AsyncClient",
+               side_effect=lambda **kw: factory(transport=transport, **kw)):
+        with pytest.raises(OCRUnavailable) as caught:
+            broker.ocr({"data": base64.b64encode(b"image").decode(), "name": "private.png"}, 5)
+    assert caught.value.reason == expected
+    assert "private" not in str(caught.value)
