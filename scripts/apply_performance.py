@@ -453,6 +453,11 @@ def changed_services(old, new, values):
                     names.add(name)
             old_env.pop(key, None)
             new_env.pop(key)
+        # Portable gateway declarations may lack an environment mapping.
+        # Ignore only an empty mapping after removing approved fields.
+        if not old_env and not new_env:
+            service.pop("environment", None)
+            target.pop("environment", None)
         if manages_resources(name, values):
             mem, cpu = expected_resources(name, values)
             if limit_bytes(target.get("mem_limit")) != mem or float(target.get("cpus", 0)) != cpu:
