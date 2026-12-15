@@ -214,6 +214,48 @@ def config(args):
     return json.loads(run(*args, "--profile", "*", "config", "--format", "json", capture=True))
 
 
+def read_compose_document():
+    """Read portable JSON or YAML without resolving Compose interpolation."""
+    raw = COMPOSE.read_text()
+    try:
+        document = json.loads(raw)
+    except ValueError:
+        print("Compose YAML: чтение конфигурации...", flush=True)
+        try:
+            import yaml
+        except ImportError:
+            # Offline hosts need no additional packages: the running web
+            # container can parse YAML without changing any service.
+            document = json.loads(web_python(
+                "import json, sys, yaml; "
+                "print(json.dumps(yaml.safe_load(sys.stdin.read())))",
+                input=raw,
+            ))
+        else:
+            try:
+                document = yaml.safe_load(raw)
+            except yaml.YAMLError as exc:
+                raise ValueError("Invalid Compose YAML document") from exc
+        # Expand aliases into independent mappings before changing a service.
+        # Fail before touching live files if the YAML cannot be represented.
+        try:
+            document = json.loads(json.dumps(document))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Unsupported Compose YAML document") from exc
+    if not isinstance(document, dict) or not isinstance(document.get("services"), dict):
+        raise ValueError("Invalid Compose document: expected services mapping")
+    return document
+
+
+def candidate_matches(key, actual, desired):
+    # Source checkouts use .env interpolation; preserve these expressions,
+    # anchors and comments by leaving the original YAML intact if possible.
+    if isinstance(actual, str) and re.fullmatch(
+            r"\$\{" + re.escape(key) + r"(?::?[-?][^{}]*)?\}", actual):
+        return True
+    return same_value(key, actual, desired)
+
+
 def candidate(backup, values):
     env = backup / "candidate.env"
     lines = ENV.read_bytes().decode().splitlines(keepends=True)
@@ -238,20 +280,16 @@ def candidate(backup, values):
     env.write_bytes((text + "".join(k + "=" + v + "\n" for k, v in values.items() if k not in seen)).encode())
     env.chmod(0o600)
     cfg = COMPOSE
-    # Offline installations contain resolved Compose JSON. Keep the eight
-    # allowlisted settings synchronized as literal values: older Compose on
-    # Astra may resolve --env-file from the project directory instead of the
-    # candidate. Never rewrite source YAML or unrelated portable fields.
-    try:
-        document = json.loads(COMPOSE.read_text())
-    except ValueError:
-        document = None
+    # Portable installations can contain literal settings in JSON or YAML.
+    # Synchronize only the allowlisted fields; retain variable expressions.
+    # The effective-config proof in apply() guards every unrelated field.
+    document = read_compose_document()
     if isinstance(document, dict):
         changed = False
         for name, service in document["services"].items():
             environment = service.setdefault("environment", {}) if name == "web" else service.get("environment", {})
             if not isinstance(environment, dict):
-                raise ValueError("Unsupported Compose JSON environment")
+                raise ValueError("Unsupported Compose environment mapping")
             if name == "web":
                 for key in RESOURCE_KEYS:
                     if key not in environment:
@@ -260,7 +298,7 @@ def candidate(backup, values):
             if name in RESOURCE_SERVICES:
                 for field, key in zip(("mem_limit", "cpus"), RESOURCE_SERVICES[name]):
                     desired = values[key]
-                    if not same_value(key, service.get(field), desired):
+                    if not candidate_matches(key, service.get(field), desired):
                         service[field] = desired
                         changed = True
                 # Some Compose versions normalize service limits into deploy.
@@ -268,12 +306,12 @@ def candidate(backup, values):
                 for field, key in zip(("memory", "cpus"), RESOURCE_SERVICES[name]):
                     if field in limits:
                         desired = values[key]
-                        if not same_value(key, limits[field], desired):
+                        if not candidate_matches(key, limits[field], desired):
                             limits[field] = desired
                             changed = True
             for key in values.keys() & environment.keys():
                 desired = values[key]
-                if environment[key] != desired:
+                if not candidate_matches(key, environment[key], desired):
                     environment[key] = desired
                     changed = True
         if changed:

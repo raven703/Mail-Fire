@@ -470,3 +470,84 @@ def test_rollback_attempts_all_touched_services(tmp_path, monkeypatch):
     assert [call.args[0] for call in start.call_args_list] == ["parser", "parser", "analysis"]
     assert (p.ENV.read_bytes(), p.COMPOSE.read_bytes()) == original
     assert (tmp_path / "performance-in-progress").exists()
+
+
+@pytest.mark.parametrize("format", ["json", "yaml", "yaml-web"])
+def test_portable_compose_literal_settings_all_formats(tmp_path, monkeypatch, format):
+    import builtins
+    env, compose = tmp_path / ".env", tmp_path / "compose.yaml"
+    env.write_text("SECRET=keep\nMICE_PARSER_CONCURRENCY=2\n")
+    desired = p.validate(VALUES, HOST)
+    old_values = p.validate(VALUES | {
+        "MICE_UNIFIED_ANALYSIS_ENABLED": False, "MICE_ANALYSIS_CONCURRENCY": 2,
+        "MICE_PARSER_CONCURRENCY": 2, "MICE_SANDBOX_ADDRESS_LIMIT_MIB": 1024,
+        "MICE_PARSER_MEMORY": 3072, "MICE_PARSER_CPUS": 2,
+        "MICE_ANALYSIS_MEMORY": 1024, "MICE_ANALYSIS_CPUS": 1,
+    }, HOST)
+    doc = config_fixture(old_values)
+    doc["name"] = "${COMPOSE_PROJECT_NAME:-mice}"
+    doc["services"]["analysis"]["environment"]["MICE_PARSER_CONCURRENCY"] = "2"
+    doc["services"]["analysis"]["deploy"] = {"resources": {"limits": {
+        "memory": "1024m", "cpus": "1"}}}
+    doc["services"]["web"]["volumes"] = ["data:/data"]
+    doc["services"]["web"]["ports"] = ["0.0.0.0:8080:8000"]
+    doc["volumes"] = {"data": {}}
+    raw = json.dumps(doc) if format == "json" else (
+        "name: " + doc["name"] + "\nservices: "
+        + json.dumps(doc["services"]) + "\nvolumes: " + json.dumps(doc["volumes"]) + "\n")
+    compose.write_text(raw)
+    monkeypatch.setattr(p, "ENV", env)
+    monkeypatch.setattr(p, "COMPOSE", compose)
+    if format == "yaml":
+        pytest.importorskip("yaml")
+    real_import = builtins.__import__
+    def no_host_yaml(name, *args, **kwargs):
+        if name == "yaml":
+            raise ImportError("no host PyYAML")
+        return real_import(name, *args, **kwargs)
+    with patch.object(p, "web_python", return_value=json.dumps(doc)) as web:
+        if format == "yaml-web":
+            monkeypatch.setattr(builtins, "__import__", no_host_yaml)
+        candidate_env, cfg = p.candidate(tmp_path, desired)
+        if format == "yaml-web":
+            web.assert_called_once()
+            assert web.call_args.kwargs["input"] == raw
+            assert "yaml.safe_load" in web.call_args.args[0]
+        else:
+            web.assert_not_called()
+    assert cfg != compose
+    new = json.loads(cfg.read_text())
+    assert new["name"] == doc["name"]
+    assert new["volumes"] == doc["volumes"]
+    assert new["services"]["web"]["volumes"] == doc["services"]["web"]["volumes"]
+    assert new["services"]["web"]["ports"] == doc["services"]["web"]["ports"]
+    assert new["services"]["web"]["environment"] == dict(desired, SECRET="unchanged")
+    assert new["services"]["analysis"]["environment"]["MICE_PARSER_CONCURRENCY"] == "5"
+    assert new["services"]["analysis"]["deploy"]["resources"]["limits"] == {
+        "memory": "4096m", "cpus": "5.0"}
+    assert p.changed_services(doc, new, desired) == {"web", "parser", "analysis"}
+    assert "MICE_PARSER_CONCURRENCY=5\n" in candidate_env.read_text()
+    assert compose.read_text() == raw
+    assert env.read_text() == "SECRET=keep\nMICE_PARSER_CONCURRENCY=2\n"
+
+
+def test_source_yaml_with_interpolation_is_not_rewritten(tmp_path, monkeypatch):
+    pytest.importorskip("yaml")
+    env, compose = tmp_path / ".env", tmp_path / "compose.yaml"
+    env.write_text("MICE_PARSER_CONCURRENCY=2\n")
+    desired = p.validate(VALUES, HOST)
+    doc = config_fixture(desired)
+    for service in doc["services"].values():
+        for key in service.get("environment", {}):
+            if key in desired:
+                service["environment"][key] = "${" + key + ":-2}"
+    for name, keys in p.RESOURCE_SERVICES.items():
+        for field, key in zip(("mem_limit", "cpus"), keys):
+            doc["services"][name][field] = "${" + key + "}"
+    raw = "# keep source comments\nservices: " + json.dumps(doc["services"]) + "\n"
+    compose.write_text(raw)
+    monkeypatch.setattr(p, "ENV", env)
+    monkeypatch.setattr(p, "COMPOSE", compose)
+    _, cfg = p.candidate(tmp_path, desired)
+    assert cfg == compose
+    assert compose.read_text() == raw
