@@ -50,7 +50,13 @@ class Handler(BaseHTTPRequestHandler):
         gate = slots if self.command == "POST" else health_slots
         if not gate.acquire(blocking=False):
             logging.getLogger(__name__).warning("Surya gateway status=503 reason=queue_full")
-            self.send_error(503)
+            self.send_response(503)
+            self.send_header("X-Parser-Reason", "queue_full")
+            self.send_header("Retry-After", "5")
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
             return
         try:
             self.connection.settimeout(650)
