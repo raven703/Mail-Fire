@@ -39,7 +39,10 @@ def _session(graph):
     options = ort.SessionOptions()
     options.intra_op_num_threads = _threads("MICE_NEURAL_THREADS", 2)
     options.inter_op_num_threads = _threads("MICE_NEURAL_INTEROP_THREADS", 1)
-    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    options.execution_mode = (
+        ort.ExecutionMode.ORT_PARALLEL if options.inter_op_num_threads > 1
+        else ort.ExecutionMode.ORT_SEQUENTIAL
+    )
     options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     return ort.InferenceSession(graph, sess_options=options, providers=["CPUExecutionProvider"])
 
