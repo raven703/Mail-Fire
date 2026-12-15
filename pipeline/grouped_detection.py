@@ -125,8 +125,18 @@ def local_prediction(rule, text, category, models, settings):
             return selected if selected is not None else unavailable(
                 "inference_error" if errors else "category_not_in_model", errors)
     if rule.kind == "horizon" and enabled("horizon"):
-        predictions, errors = analyze_document(text, [rule], scorer=partial(
-            score_pairs, device=settings.get("horizon_detection", {}).get("device", "cpu")))
+        horizon = settings.get("horizon_detection", {})
+        backend = horizon.get("backend", "pytorch")
+        kwargs = {"device": horizon.get("device", "cpu")}
+        if backend != "pytorch":
+            from app.horizon import fingerprint
+            validation = horizon.get("onnx_validation", {})
+            if validation.get("rule_hashes", {}).get(rule.id) != fingerprint(rule.config):
+                return unavailable("horizon_onnx_rule_not_validated")
+            kwargs.update(backend=backend, validation=validation)
+        predictions, errors = analyze_document(text, [rule], scorer=partial(score_pairs, **kwargs))
+        if rule.id in predictions:
+            predictions[rule.id]["inference_backend"] = backend
         if not errors and rule.id in predictions:
             return predictions[rule.id]
         return unavailable('inference_error' if errors else 'no_score', errors)
