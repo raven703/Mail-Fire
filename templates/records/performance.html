@@ -1,11 +1,12 @@
 {% extends 'records/settings_base.html' %}
 {% block settings_content %}
 <section class="ui-panel settings-panel">
-  <header><div><h2>Производительность</h2><p class="muted">Настройки очередей анализа и ограничения памяти изолированных обработчиков. Изменения окружения требуют пересоздания затронутых контейнеров.</p></div></header>
+  <header><div><h2>Производительность</h2><p class="muted">Настройки очередей анализа, изолированных обработчиков и вычислительных контейнеров. Изменения окружения требуют пересоздания затронутых контейнеров.</p></div></header>
   <form method="post">
     {% csrf_token %}
     {% include 'records/_settings_fields.html' with form=form %}
-    {% if host.memory_mib %}<p class="muted">Последний снимок Docker-хоста: {{ host.memory_mib }} МиБ ОЗУ · {{ host.cpus }} CPU. {% if resource_warning %}<strong>Parser и analysis вместе занимают более 70% расчётного бюджета хоста; учитывайте neural, OCR, БД и остальные сервисы.</strong>{% endif %}</p>{% else %}<p class="muted">Ресурсы Docker-хоста неизвестны. Проверка на хосте обязательна перед записью .env.</p>{% endif %}
+    <p class="muted">Для дополнительных контейнеров пустая пара CPU/память сохраняет существующие лимиты. Neural и neural-training используют общие параметры. Неактивные сервисы не запускаются.</p>
+    {% if host.memory_mib %}<p class="muted">Последний снимок Docker-хоста: {{ host.memory_mib }} МиБ ОЗУ · {{ host.cpus }} CPU. {% if resource_warning %}<strong>Сумма заданных лимитов превышает 70% памяти хоста. Лимиты не резервируют память; учитывайте одновременные пики, БД и остальные сервисы.</strong>{% endif %}</p>{% else %}<p class="muted">Ресурсы Docker-хоста неизвестны. Проверка на хосте обязательна перед записью .env.</p>{% endif %}
     {% if host.actual %}<dl class="settings-facts">{% for name, row in host.actual.items %}<div><dt>{{ name }} · действующие лимиты</dt><dd>{{ row.memory_mib }} МиБ · {{ row.cpus }} CPU · pids_limit: {{ row.pids_limit|default:'неизвестно' }}</dd></div>{% endfor %}</dl>{% endif %}
     <p class="muted">Расчётный бюджет сохранённой конфигурации parser: {{ parser_budget }} МиБ (включая 1024 МиБ для служебных процессов). Виртуальная память не равна RSS.</p>
     <div class="actions settings-actions">
@@ -27,6 +28,6 @@
     <div><h3>Сохранённая конфигурация</h3><pre>{{ desired_env }}</pre></div>
     <div><h3>Объявленные параметры веб-процесса</h3><pre>{{ declared_env }}</pre></div>
   </div>
-  <p class="muted settings-note">Значения читаются при запуске. Параметры читаются при запуске. Фактические лимиты выше — снимок, полученный при последнем запуске скрипта.</p>
+  <p class="muted settings-note">Параметры читаются при запуске. Фактические лимиты выше — снимок, полученный при последнем запуске скрипта.</p>
 </section>
 {% endblock %}
