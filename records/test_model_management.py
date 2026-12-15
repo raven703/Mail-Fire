@@ -43,6 +43,30 @@ class ModelRenameTests(TestCase):
         session.save()
         self.url = reverse("models-page") + "?tab=models"
 
+    def test_metrics_use_standard_dialog_and_explain_missing_dataset(self):
+        from records.models import MLDataset
+
+        url = self.url + "&metrics=" + self.model.pk
+        response = self.client.get(url)
+        self.assertContains(response, 'aria-labelledby="model-metrics-title"')
+        self.assertContains(response, 'data-close-url="' + self.url + '"')
+        self.assertContains(response, 'form="model-inference-backend"')
+        self.assertContains(response, "Движок инференса")
+        self.assertContains(response, "Для экспорта ONNX требуется контрольная выборка")
+        MLDataset.objects.create(name="Контрольный набор")
+        response = self.client.get(url)
+        self.assertContains(response, "Контрольный набор")
+        self.assertContains(response, "Экспорт и проверка ONNX")
+
+    def test_backend_rejection_keeps_metrics_dialog_open(self):
+        url = self.url + "&metrics=" + self.model.pk
+        response = self.client.post(url, {"action": "inference_backend",
+            "model_id": self.model.pk, "backend": "onnx-fp32"})
+        self.assertContains(response, 'aria-labelledby="model-metrics-title"', status_code=400)
+        self.assertContains(response, "Сначала выполните экспорт ONNX", status_code=400)
+        self.model.refresh_from_db()
+        self.assertEqual(self.model.inference_config, {})
+
     def test_rename_only_changes_display_name(self):
         from records.models import Audit, MLModel
 
