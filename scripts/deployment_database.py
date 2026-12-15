@@ -52,6 +52,45 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
 
 
+def onnx_variants():
+    # Only currently referenced, validated derived artifacts may be exported;
+    # never export the complete immutable store (which contains import jobs).
+    from app.onnx_fp32 import reference
+    variants = {}
+    for model in m.MLModel.objects.defer('artifact').iterator(chunk_size=32):
+        config = model.inference_config or {}
+        variant = config.get('onnx', {})
+        if not variant.get('sha256'):
+            if config.get('backend') == 'onnx-fp32':
+                raise ValueError('Selected ONNX artifact missing: ' + str(model.pk))
+            continue
+        ref = reference({**config, 'backend': 'onnx-fp32'}, model.artifact_sha256)
+        variants[ref.sha256] = ref.size
+    return variants
+
+
+def export_onnx(directory):
+    for sha, size in onnx_variants().items():
+        raw = bytes(m.InferenceArtifact.objects.values_list('data', flat=True).get(pk=sha))
+        if len(raw) != size or hashlib.sha256(raw).hexdigest() != sha:
+            raise ValueError('ONNX artifact checksum mismatch')
+        (directory / ('onnx-' + sha + '.zip')).write_bytes(raw)
+
+
+def restore_onnx(directory):
+    from records.model_artifacts import register
+    variants = onnx_variants()
+    for sha, size in variants.items():
+        path = directory / ('onnx-' + sha + '.zip')
+        if not path.is_file() or path.stat().st_size != size:
+            raise ValueError('Missing or invalid ONNX artifact: ' + sha)
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != sha:
+            raise ValueError('ONNX artifact checksum mismatch')
+        register(raw)
+    return set(variants)
+
+
 def export(directory, production=False):
     directory.mkdir(exist_ok=True)
     with transaction.atomic():
@@ -124,6 +163,7 @@ def export(directory, production=False):
                 serializers.serialize('json', rows(), stream=stream,
                                       use_natural_foreign_keys=label in ('auth.group', 'identity.user'))
             counts[label] = selections[label].count()
+        export_onnx(directory)
         write_json(directory / 'counts.json', counts)
     print('Configuration snapshot exported (no operational tables).')
 
@@ -178,6 +218,7 @@ def restore(directory, production=False):
         # immutable store after the final publication restore, in this transaction.
         repair_missing_artifacts()
         expected_artifacts = set(m.MLModel.objects.values_list('artifact_sha256', flat=True))
+        expected_artifacts.update(restore_onnx(directory))
         if set(m.InferenceArtifact.objects.values_list('pk', flat=True)) != expected_artifacts:
             raise ValueError('Restored model artifact identities do not match publication')
         reset_models = [apps.get_model(label) for label in order]
