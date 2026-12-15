@@ -150,8 +150,11 @@ class Handler(BaseHTTPRequestHandler):
                     reason = str(exc)
                     self.parser_error(422, reason if reason in {"sandbox_timeout", "sandbox_memory_limit", "sandbox_failed"} else "input_rejected")
                     return
-                except OCRUnavailable:
-                    self.parser_error(503, "ocr_unavailable")
+                except OCRUnavailable as exc:
+                    reason = exc.reason if exc.reason in {
+                        "ocr_queue_full", "ocr_busy", "ocr_timeout", "ocr_failed", "ocr_transport",
+                    } else "ocr_unavailable"
+                    self.parser_error(503, reason)
                     return
                 except AnalysisUnavailable:
                     self.parser_error(503, "busy")
