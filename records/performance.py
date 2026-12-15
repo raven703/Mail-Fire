@@ -8,6 +8,8 @@ from django.conf import settings
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
+from django.utils import timezone
+from pipeline.resource_history import latest_resource_samples, resource_history
 from django.views.decorators.http import require_http_methods, require_GET
 
 from records.models import Audit, Setting
@@ -196,6 +198,9 @@ def performance(request):
             response = HttpResponse(env_text(checked.cleaned_data), content_type="text/plain; charset=utf-8")
             response["Content-Disposition"] = 'attachment; filename="mice-performance.env"'
             return response
+    # Reuse existing cgroup telemetry rather than giving Web access to Docker.
+    samples = latest_resource_samples().filter(service__in=RESOURCE_SERVICES)
+    resource_rows = resource_history(samples, now=timezone.now(), expected=RESOURCE_SERVICES)
     actual = host.get("actual", {})
     actual_mismatch = any(
         name in actual and memory in initial and cpu in initial
@@ -205,7 +210,8 @@ def performance(request):
     pending = actual_mismatch or any(value != effective.get(key) for key, value in initial.items())
     return render(request, "records/performance.html", {
         "host": host, "status": status, "published": bool(stored),
-        "status_current": status.get("values") == initial,
+        "resource_rows": resource_rows,
+        "status_current": status.get("values") == (stored or initial),
         "parser_budget": initial["MICE_PARSER_CONCURRENCY"] * initial["MICE_SANDBOX_ADDRESS_LIMIT_MIB"] + RESERVE_MIB,
         "resource_warning": bool(host.get("memory_mib") and sum(initial.get(k, 0) for k in MEMORY_KEYS) > host["memory_mib"] * .7),
         "form": form, "declared_env": env_text(effective), "desired_env": env_text(initial),
