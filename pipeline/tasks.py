@@ -30,6 +30,9 @@ def execute(self, job_id):
         queue, handler = handlers[job.kind]
         if queue != job.queue:
             raise ValueError("Handler queue mismatch")
+        if queue == "neural":
+            from app.neural_threads import configure
+            configure()
         handler(job)
         # A handler must commit effects and completion atomically, never return
         # implicitly successful work after losing its ownership token.
