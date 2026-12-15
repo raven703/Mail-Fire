@@ -28,7 +28,16 @@ EXTRA_RESOURCES = {
     "semantic": ("MICE_SEMANTIC_MEMORY", "MICE_SEMANTIC_CPUS"),
     "ml": ("MICE_ML_MEMORY", "MICE_ML_CPUS"),
 }
-KEYS = CORE_KEYS + tuple(k for pair in EXTRA_RESOURCES.values() for k in pair)
+TUNING_LIMITS = {
+    "MICE_NEURAL_CONCURRENCY": (1, 4),
+    "MICE_NEURAL_THREADS": (0, 32),
+    "MICE_OCR_PARSER_CONCURRENCY": (1, 4),
+    "MICE_SURYA_CONCURRENCY": (1, 4),
+    "MICE_SURYA_GATEWAY_CONCURRENCY": (1, 3),
+    "MICE_OCR_QUEUE_SIZE": (0, 16),
+    "MICE_OCR_SLOT_WAIT_SECONDS": (0, 30),
+}
+KEYS = CORE_KEYS + tuple(k for pair in EXTRA_RESOURCES.values() for k in pair) + tuple(TUNING_LIMITS)
 MEMORY_KEYS = CORE_MEMORY_KEYS + tuple(pair[0] for pair in EXTRA_RESOURCES.values())
 CPU_KEYS = ("MICE_PARSER_CPUS", "MICE_ANALYSIS_CPUS") + tuple(pair[1] for pair in EXTRA_RESOURCES.values())
 RESOURCE_KEYS = MEMORY_KEYS + CPU_KEYS
@@ -89,8 +98,26 @@ class PerformanceForm(forms.Form):
             self.fields[cpu] = forms.DecimalField(required=False, min_value=0.25, max_value=64,
                 max_digits=4, decimal_places=2, label=f"CPU контейнера {label}, ядер")
 
+        self.fields["MICE_NEURAL_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=4,
+            label="Одновременных заданий Neural", help_text="По умолчанию: 1. Пустое поле не изменяет настройку.")
+        self.fields["MICE_NEURAL_THREADS"] = forms.IntegerField(required=False, min_value=0, max_value=32,
+            label="Вычислительных потоков Neural на процесс (0 — автоматически)", help_text="По умолчанию: 0. Пустое поле не изменяет настройку.")
+        self.fields["MICE_OCR_PARSER_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=4,
+            label="Одновременных обработчиков OCR-parser", help_text="По умолчанию: 1. Пустое поле не изменяет настройку.")
+        self.fields["MICE_SURYA_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=4,
+            label="Одновременных обработчиков Surya", help_text="По умолчанию: 1. Пустое поле не изменяет настройку.")
+        self.fields["MICE_SURYA_GATEWAY_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=3,
+            label="Одновременных запросов Surya Gateway", help_text="По умолчанию: 2. Пустое поле не изменяет настройку.")
+        self.fields["MICE_OCR_QUEUE_SIZE"] = forms.IntegerField(required=False, min_value=0, max_value=16,
+            label="Очередь ожидания OCR (на сервис)", help_text="По умолчанию: 3. Пустое поле не изменяет настройку.")
+        self.fields["MICE_OCR_SLOT_WAIT_SECONDS"] = forms.IntegerField(required=False, min_value=0, max_value=30,
+            label="Ожидание свободного обработчика OCR, сек.", help_text="По умолчанию: 5. Пустое поле не изменяет настройку.")
+
     def clean(self):
         values = super().clean()
+        for key in TUNING_LIMITS:
+            if values.get(key) is None:
+                values.pop(key, None)
         for memory, cpu in EXTRA_RESOURCES.values():
             if memory not in values or cpu not in values:
                 continue
@@ -144,6 +171,14 @@ def declared():
             quota = cpu_value(os.environ[cpu], None)
             if mem is not None and quota is not None:
                 values.update({memory: mem, cpu: quota})
+    for key, (minimum, maximum) in TUNING_LIMITS.items():
+        if key in os.environ:
+            try:
+                value = int(os.environ[key])
+            except ValueError:
+                continue
+            if minimum <= value <= maximum:
+                values[key] = value
     return values
 
 
