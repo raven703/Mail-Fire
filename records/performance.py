@@ -85,6 +85,12 @@ PERFORMANCE_GROUPS = (
      ("ml",), ("MICE_ML_CPUS", "MICE_ML_MEMORY")),
 )
 
+PERFORMANCE_SECTIONS = (
+    ("mail", "Обработка писем", ("analysis", "parser")),
+    ("learning", "Машинное обучение", ("neural", "ml", "semantic")),
+    ("ocr", "Распознавание текста (OCR)", ("ocr-parser", "ocr-surya", "ocr-gateway", "ocr-queue")),
+)
+
 
 def memory_mib(value, default):
     match = re.fullmatch(r"([0-9]+)([kmg]?(?:i?b)?)", str(value).strip().lower())
@@ -168,6 +174,13 @@ class PerformanceForm(forms.Form):
              "fields": [self[name] for name in names],
              "actual": [(name, actual[name]) for name in services if name in actual]}
             for key, title, service, description, services, names in PERFORMANCE_GROUPS
+        ]
+
+    def service_sections(self, actual=None):
+        groups = {group["id"]: group for group in self.service_groups(actual)}
+        return [
+            {"id": key, "title": title, "groups": [groups[name] for name in names]}
+            for key, title, names in PERFORMANCE_SECTIONS
         ]
 
     def clean(self):
@@ -306,7 +319,7 @@ def performance(request):
         "status_current": status.get("values") == (stored or initial),
         "parser_budget": initial["MICE_PARSER_CONCURRENCY"] * initial["MICE_SANDBOX_ADDRESS_LIMIT_MIB"] + RESERVE_MIB,
         "resource_warning": bool(host.get("memory_mib") and sum(initial.get(k, 0) for k in MEMORY_KEYS) > host["memory_mib"] * .7),
-        "form": form, "service_groups": form.service_groups(actual),
+        "form": form, "service_sections": form.service_sections(actual),
         "declared_env": env_text(effective), "desired_env": env_text(initial),
         "pending": pending,
     }, status=400 if form.is_bound else 200)
