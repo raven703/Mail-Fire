@@ -48,7 +48,7 @@ def operations(request):
     if error is not None:
         return error
     status, queue = request.GET.get("status", ""), request.GET.get("queue", "")
-    tab = request.GET.get("tab", "jobs" if status or queue else "queues")
+    tab = request.GET.get("tab", "jobs" if status or queue or request.GET.get("kind") else "queues")
     if tab not in dict(TABS):
         tab = "queues"
     admin = request.user.has_perm("identity.administer")
@@ -62,7 +62,8 @@ def operations(request):
         for row in monitor["queues"]:
             row["label"] = QUEUE_LABELS.get(row["name"], row["name"])
         stages, maintenance_stages = stage_groups(stage_snapshot())
-        context.update(monitor=monitor, stages=stages, maintenance_stages=maintenance_stages)
+        context.update(monitor=monitor, stages=stages, maintenance_stages=maintenance_stages,
+                       maintenance_attention=any(row["status"] == "DEAD" or row["expired"] for row in maintenance_stages))
     elif tab == "flow":
         context.update(flow=flow_snapshot(), flow_summary=flow_summary())
     elif tab == "resources":
@@ -108,7 +109,9 @@ def operations(request):
 
 def jobs_return_url(request, default_status=""):
     # Return only to this page, never to a user-provided external URL.
-    filters = {"tab": "jobs", "status": default_status}
+    filters = {"tab": "jobs"}
+    if default_status:
+        filters["status"] = default_status
     for key in ("status", "queue", "kind", "scope"):
         value = request.POST.get("filter_" + key)
         if value is not None:
