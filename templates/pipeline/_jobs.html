@@ -1,2 +1,41 @@
-<section><h2>Последние 100 заданий</h2><form data-live-filter="jobs" method="get"><input type="hidden" name="tab" value="jobs"><label>Очередь<input name="queue" value="{{ request.GET.queue }}"></label><label>Статус<input name="status" value="{{ request.GET.status }}"></label><button data-live-submit>Фильтровать</button></form>{% if can_administer %}<form id="retry-selected" method="post" action="{% url 'jobs-retry-dead' %}">{% csrf_token %}<input type="hidden" name="scope" value="selected"><button>Повторить выбранные DEAD</button></form><form method="post" action="{% url 'jobs-retry-dead' %}">{% csrf_token %}<input type="hidden" name="scope" value="all"><label><input type="checkbox" name="confirm" value="yes" required>Подтверждаю повтор всех доступных заданий DEAD</label><button>Повторить все доступные DEAD</button></form>{% endif %}<div class="ui-table-scroll" role="region" aria-label="Таблица данных" tabindex="0"><table class="ui-data-table"><thead><tr><th>ID / вид</th><th>Очередь</th><th>Статус</th><th>Попытки</th><th>Ошибка</th><th>Действия</th></tr></thead><tbody>{% for job in jobs %}<tr><td>{% if can_administer and job.retryable and job.status == "DEAD" %}<input type="checkbox" form="retry-selected" name="job_ids" value="{{ job.id }}" aria-label="Выбрать {{ job.id }}">{% endif %}{{ job.id }}<br>{{ job.kind }}</td><td>{{ job.queue }}</td><td>{{ job.status }}</td><td>{{ job.attempts }} / {{ job.max_attempts }}</td><td>{% if job.kind == "models.import" %}{{ job.output.error_detail|default:job.error }}{% for warning in job.output.warnings %}<p>Предупреждение: {{ warning }}</p>{% endfor %}{% else %}{{ job.error }}{% endif %}</td><td>{% if can_administer %}{% if job.retryable %}<form method="post" action="{% url 'job-control' job.pk 'retry' %}">{% csrf_token %}<input type="hidden" name="return" value="operations"><button>Повторить</button></form>{% elif job.status == 'PENDING' or job.status == 'RUNNING' %}<form method="post" action="{% url 'job-control' job.pk 'cancel' %}">{% csrf_token %}<input type="hidden" name="return" value="operations"><button>Отменить</button></form>{% endif %}{% endif %}</td></tr>{% empty %}<tr><td colspan="6">Нет заданий</td></tr>{% endfor %}</tbody></table></div></section>
-<section><h2>Диагностика</h2>{% for row in diagnostics %}<p>{{ row.created_at }} · {{ row.service }} · {{ row.level }} · {{ row.event }}</p>{% empty %}<p>Нет записей</p>{% endfor %}</section>
+<section>
+  <h2>Задания системы</h2>
+  <form method="get" class="ui-filter-grid" data-live-filter="jobs">
+    <input type="hidden" name="tab" value="jobs">
+    <label>Статус<select name="status"><option value="">Все статусы</option>{% for key, label in status_choices %}<option value="{{ key }}"{% if job_filters.status == key %} selected{% endif %}>{{ label }}{% if key != 'active' %} ({{ key }}){% endif %}</option>{% endfor %}</select></label>
+    <label>Очередь<select name="queue"><option value="">Все очереди</option>{% for key, label in queue_choices %}<option value="{{ key }}"{% if job_filters.queue == key %} selected{% endif %}>{{ label }} ({{ key }})</option>{% endfor %}</select></label>
+    <label>Вид задания<select name="kind"><option value="">Все виды</option>{% for key, label in kind_choices %}<option value="{{ key }}"{% if job_filters.kind == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Служебные задания<select name="scope"><option value="relevant"{% if job_filters.scope == 'relevant' %} selected{% endif %}>Без завершённого обслуживания</option><option value="all"{% if job_filters.scope == 'all' %} selected{% endif %}>Показать все</option><option value="maintenance"{% if job_filters.scope == 'maintenance' %} selected{% endif %}>Только обслуживание</option></select></label>
+    <button data-live-submit>Применить</button><a class="action-button" href="?tab=jobs">Сбросить</a>
+  </form>
+  <p class="muted">По умолчанию завершённые фоновые задания обслуживания скрыты. Активные задания, ошибки и отменённые задания обслуживания остаются видимыми.</p>
+  {% if can_administer and retry_selected_available %}
+  <form id="retry-selected" method="post" action="{% url 'jobs-retry-dead' %}">{% csrf_token %}<input type="hidden" name="scope" value="selected">{% include 'pipeline/_job_return_filters.html' %}<button>Повторить выбранные задания с ошибкой</button></form>
+  {% endif %}
+  {% if can_administer and job_filters.status == 'DEAD' %}
+  <details><summary>Массовый повтор заданий с ошибкой</summary>
+    <form method="post" action="{% url 'jobs-retry-dead' %}">{% csrf_token %}<input type="hidden" name="scope" value="all">{% include 'pipeline/_job_return_filters.html' %}
+      <p>Действие относится ко всем доступным для повтора заданиям DEAD во всей системе, а не только к текущей странице или фильтру.</p>
+      <label><input type="checkbox" name="confirm" value="yes" required>Подтверждаю повтор во всех очередях</label>
+      <button>Повторить все доступные задания DEAD</button>
+    </form>
+  </details>
+  {% endif %}
+  <div class="ui-table-scroll" role="region" aria-label="Задания системы" tabindex="0">
+    <table class="ui-data-table"><thead><tr><th>Задание</th><th>Очередь</th><th>Статус</th><th>Создано</th><th>Попытки</th><th>Ошибка / предупреждения</th><th>Действия</th></tr></thead>
+    <tbody>{% for job in jobs %}
+      <tr>
+        <td>{% if can_administer and job.retryable and job.status == "DEAD" %}<input type="checkbox" form="retry-selected" name="job_ids" value="{{ job.id }}" aria-label="Выбрать {{ job.id }}">{% endif %}<strong>{{ job.kind_label }}</strong><br><small class="muted">{{ job.kind }}</small><br><small class="muted">{{ job.id }}</small></td>
+        <td>{{ job.queue_label }}<br><small class="muted">{{ job.queue }}</small></td>
+        <td><span class="badge {% if job.status == 'DEAD' %}HIGH{% elif job.status == 'DONE' %}OK{% elif job.status == 'RUNNING' or job.status == 'PENDING' %}MEDIUM{% endif %}" title="{{ job.status }}">{{ job.status_label }}</span></td>
+        <td>{{ job.created_at|date:'d.m.Y H:i:s' }}</td>
+        <td>{{ job.attempts }} / {{ job.max_attempts }}{% if job.deferrals %}<br><small>Отсрочек: {{ job.deferrals }}</small>{% endif %}</td>
+        <td>{% if job.kind == "models.import" %}{{ job.output.error_detail|default:job.error|default:'—' }}{% for warning in job.output.warnings %}<p>Предупреждение: {{ warning }}</p>{% endfor %}{% else %}{{ job.error|default:'—' }}{% endif %}</td>
+        <td>{% if can_administer %}{% if job.retryable %}<form method="post" action="{% url 'job-control' job.pk 'retry' %}">{% csrf_token %}<input type="hidden" name="return" value="operations">{% include 'pipeline/_job_return_filters.html' %}<button>Повторить</button></form>{% elif job.status == 'PENDING' or job.status == 'RUNNING' %}<form method="post" action="{% url 'job-control' job.pk 'cancel' %}">{% csrf_token %}<input type="hidden" name="return" value="operations">{% include 'pipeline/_job_return_filters.html' %}<button>Отменить</button></form>{% else %}—{% endif %}{% else %}—{% endif %}</td>
+      </tr>
+    {% empty %}<tr><td colspan="7">Нет заданий по выбранным фильтрам</td></tr>{% endfor %}</tbody></table>
+  </div>
+  {% include 'ui/pagination.html' with page=page %}
+  <p class="muted">Завершено означает завершение технического задания, не обязательно полный анализ письма. Попытки — выполненные попытки / установленный предел.</p>
+</section>
+<section><h2>Диагностика</h2><details><summary>Последние записи диагностики</summary>{% for row in diagnostics %}<p>{{ row.created_at }} · {{ row.service }} · {{ row.level }} · {{ row.event }}</p>{% empty %}<p>Нет записей</p>{% endfor %}</details></section>

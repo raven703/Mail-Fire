@@ -23,7 +23,10 @@ if not UNIFIED and OCR_BACKEND in {"rapidocr", "tesseract", "surya"}:
     CONCURRENCY = int(os.environ.get(key, "1"))
     WAITING = int(os.environ.get("MICE_OCR_QUEUE_SIZE", "3"))
     WAIT = float(os.environ.get("MICE_OCR_SLOT_WAIT_SECONDS", "5"))
-    if not 1 <= CONCURRENCY <= 4:
+    # OCR-parser uses the same slot ceiling as the unified parser.
+    # Surya has its own independent backend capacity limit.
+    maximum = 4 if OCR_BACKEND == "surya" else 32
+    if not 1 <= CONCURRENCY <= maximum:
         raise ValueError("Invalid OCR concurrency")
 else:
     CONCURRENCY = int(os.environ.get("MICE_PARSER_CONCURRENCY", "2")) if UNIFIED else 1

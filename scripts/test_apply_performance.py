@@ -601,6 +601,8 @@ def test_extended_pairs_are_optional_but_validated():
     ("MICE_NEURAL_THREADS", 2, {"neural"}),
     ("MICE_NEURAL_INTEROP_THREADS", 1, {"neural"}),
     ("MICE_OCR_PARSER_CONCURRENCY", 2, {"ocr-parser"}),
+    ("MICE_OCR_PARSER_CONCURRENCY", 8, {"ocr-parser"}),
+    ("MICE_OCR_PARSER_CONCURRENCY", 32, {"ocr-parser"}),
     ("MICE_SURYA_CONCURRENCY", 2, {"ocr-surya"}),
     ("MICE_SURYA_GATEWAY_CONCURRENCY", 3, {"ocr-surya-gateway"}),
     ("MICE_OCR_QUEUE_SIZE", 10, {"ocr-parser", "ocr-surya"}),

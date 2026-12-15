@@ -24,9 +24,28 @@ def test_admission_is_independent_of_unified_mode(backend, unified, expected):
         + repr(expected) + "; assert p.broker is None"], env=env, check=True)
 
 
-def test_invalid_ocr_concurrency_fails_closed():
-    env = dict(os.environ, OCR_BACKEND="rapidocr", MICE_UNIFIED_ANALYSIS_ENABLED="false",
-               MICE_OCR_PARSER_CONCURRENCY="5")
+@pytest.mark.parametrize("backend", ["rapidocr", "tesseract"])
+@pytest.mark.parametrize("count", [5, 6, 8, 32])
+def test_extended_ocr_parser_concurrency(backend, count):
+    env = dict(os.environ, OCR_BACKEND=backend, MICE_UNIFIED_ANALYSIS_ENABLED="false",
+               MICE_OCR_PARSER_CONCURRENCY=str(count), MICE_OCR_QUEUE_SIZE="3",
+               MICE_OCR_SLOT_WAIT_SECONDS="5")
+    code = ("from app import parser_service as p; "
+            f"assert p.CONCURRENCY == {count}; "
+            f"assert all(p.slots.acquire(blocking=False) for _ in range({count})); "
+            "assert not p.slots.acquire(blocking=False)")
+    subprocess.run([sys.executable, "-c", code], env=env, check=True)
+
+
+@pytest.mark.parametrize("backend, key, count", [
+    ("rapidocr", "MICE_OCR_PARSER_CONCURRENCY", "0"),
+    ("rapidocr", "MICE_OCR_PARSER_CONCURRENCY", "33"),
+    ("tesseract", "MICE_OCR_PARSER_CONCURRENCY", "33"),
+    ("surya", "MICE_SURYA_CONCURRENCY", "5"),
+])
+def test_invalid_ocr_concurrency_fails_closed(backend, key, count):
+    env = dict(os.environ, OCR_BACKEND=backend, MICE_UNIFIED_ANALYSIS_ENABLED="false")
+    env[key] = count
     result = subprocess.run([sys.executable, "-c", "import app.parser_service"],
                             env=env, capture_output=True, text=True)
     assert result.returncode != 0

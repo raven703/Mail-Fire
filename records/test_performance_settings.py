@@ -81,6 +81,34 @@ class PerformanceFormTests(SimpleTestCase):
         self.assertFalse(PerformanceForm({**VALUES, "MICE_NEURAL_CONCURRENCY": "5"}).is_valid())
         self.assertFalse(PerformanceForm({**VALUES, "MICE_OCR_SLOT_WAIT_SECONDS": "31"}).is_valid())
 
+    def test_ocr_parser_extended_parallelism(self):
+        for value in (5, 6, 8, 32):
+            form = PerformanceForm({**VALUES, "MICE_OCR_PARSER_CONCURRENCY": str(value)})
+            self.assertTrue(form.is_valid(), form.errors)
+            self.assertEqual(form.cleaned_data["MICE_OCR_PARSER_CONCURRENCY"], value)
+        for value in (0, 33):
+            self.assertFalse(PerformanceForm({**VALUES, "MICE_OCR_PARSER_CONCURRENCY": str(value)}).is_valid())
+        self.assertFalse(PerformanceForm({**VALUES, "MICE_SURYA_CONCURRENCY": "5"}).is_valid())
+
+    def test_service_groups_contain_each_field_once(self):
+        form = PerformanceForm(VALUES)
+        groups = form.service_groups({"neural": {"cpus": 4, "memory_mib": 8192}})
+        names = [field.name for group in groups for field in group["fields"]]
+        self.assertCountEqual(names, list(form.fields))
+        neural = next(group for group in groups if group["id"] == "neural")
+        self.assertEqual(neural["actual"], [("neural", {"cpus": 4, "memory_mib": 8192})])
+        self.assertIn("MICE_NEURAL_INTEROP_THREADS", [field.name for field in neural["fields"]])
+        sections = form.service_sections()
+        self.assertEqual(
+            [(section["id"], [group["id"] for group in section["groups"]]) for section in sections],
+            [("mail", ["analysis", "parser"]), ("learning", ["neural", "ml", "semantic"]),
+             ("ocr", ["ocr-parser", "ocr-surya", "ocr-gateway", "ocr-queue"])],
+        )
+        self.assertCountEqual(
+            [field.name for section in sections for group in section["groups"] for field in group["fields"]],
+            list(form.fields),
+        )
+
     def test_old_saved_settings_receive_resource_defaults(self):
         from records.performance import declared, env_text
         old = {key: declared()[key] for key in tuple(VALUES)[:4]}
@@ -119,6 +147,20 @@ class PerformancePageTests(TestCase):
         self.assertContains(response, "MICE_ANALYSIS_CONCURRENCY=2")
         self.assertContains(self.client.get("/settings/performance/"), "./apply-performance.sh")
         self.assertContains(self.client.get("/settings/performance/"), "Требуется применение администратором")
+
+    def test_grouped_page_renders_each_control_and_preserves_invalid_input(self):
+        from records.performance import KEYS, PERFORMANCE_GROUPS
+        response = self.client.get("/settings/performance/")
+        for key in KEYS:
+            self.assertContains(response, f'name="{key}"', count=1)
+        for group_id, *_ in PERFORMANCE_GROUPS:
+            self.assertContains(response, f'id="performance-{group_id}"')
+        self.assertContains(response, "Показать технические параметры .env")
+        response = self.client.post("/settings/performance/",
+            {**VALUES, "MICE_OCR_PARSER_CONCURRENCY": "33"})
+        self.assertContains(response, 'value="33"', status_code=400)
+        self.assertContains(response, 'id="performance-ocr-parser"', status_code=400)
+        self.assertFalse(Setting.objects.filter(pk="performance_deployment").exists())
 
     def test_invalid_and_legacy_actions_do_not_publish(self):
         for action in ("stage", "apply"):

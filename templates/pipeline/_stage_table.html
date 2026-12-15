@@ -1,0 +1,11 @@
+<div class="ui-table-scroll" role="region" aria-label="Задания по этапам" tabindex="0">
+  <table class="ui-data-table"><thead><tr><th>Этап</th><th>Статус</th><th>Заданий</th><th>Макс. попыток</th><th>Среднее время, с</th><th>p95, с</th><th>Возраст старейшего активного, с</th><th>Просрочено</th></tr></thead>
+  <tbody>{% for row in rows %}
+    <tr>
+      <td><strong>{{ row.kind_label|default:row.kind }}</strong><br><small class="muted">{{ row.kind }}</small></td>
+      <td><span class="badge {% if row.status == 'DEAD' %}HIGH{% elif row.status == 'DONE' %}OK{% elif row.status == 'RUNNING' or row.status == 'PENDING' %}MEDIUM{% endif %}" title="{{ row.status }}">{{ row.status_label|default:row.status }}</span></td>
+      <td><a href="?tab=jobs&amp;kind={{ row.kind|urlencode }}&amp;status={{ row.status|urlencode }}&amp;scope=all">{{ row.count }}</a></td>
+      <td>{{ row.max_attempts }}</td><td>{{ row.average_seconds|floatformat:2|default:'—' }}</td><td>{{ row.p95_seconds|floatformat:2|default:'—' }}</td><td>{{ row.oldest_seconds|floatformat:0|default:'—' }}</td><td>{{ row.expired }}</td>
+    </tr>
+  {% empty %}<tr><td colspan="8">Нет заданий</td></tr>{% endfor %}</tbody></table>
+</div>

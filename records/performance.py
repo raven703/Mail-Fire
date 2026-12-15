@@ -32,7 +32,7 @@ TUNING_LIMITS = {
     "MICE_NEURAL_CONCURRENCY": (1, 4),
     "MICE_NEURAL_THREADS": (0, 32),
     "MICE_NEURAL_INTEROP_THREADS": (0, 32),
-    "MICE_OCR_PARSER_CONCURRENCY": (1, 4),
+    "MICE_OCR_PARSER_CONCURRENCY": (1, 32),
     "MICE_SURYA_CONCURRENCY": (1, 4),
     "MICE_SURYA_GATEWAY_CONCURRENCY": (1, 3),
     "MICE_OCR_QUEUE_SIZE": (0, 16),
@@ -48,6 +48,48 @@ RESOURCE_SERVICES = {"parser": ("MICE_PARSER_MEMORY", "MICE_PARSER_CPUS"),
                      "neural-training": EXTRA_RESOURCES["neural"]}
 MIB = 1024**2
 RESERVE_MIB = 1024
+
+# Presentation only: one field in exactly one group. The allowlist,
+# validation and exchange format remain independent of the UI layout.
+PERFORMANCE_GROUPS = (
+    ("analysis", "Конвейер анализа писем", "analysis",
+     "Управляет одновременной обработкой писем и передачей результатов между этапами.",
+     ("analysis",), ("MICE_UNIFIED_ANALYSIS_ENABLED", "MICE_ANALYSIS_CONCURRENCY",
+                     "MICE_ANALYSIS_CPUS", "MICE_ANALYSIS_MEMORY")),
+    ("parser", "Разбор писем и вложений", "parser",
+     "Извлекает текст и выполняет проверки в изолированных процессах. Это не OCR.",
+     ("parser",), ("MICE_PARSER_CONCURRENCY", "MICE_PARSER_CPUS", "MICE_PARSER_MEMORY",
+                   "MICE_SANDBOX_ADDRESS_LIMIT_MIB")),
+    ("neural", "Нейросетевые модели", "neural / neural-training",
+     "Инференс RuBERT, SetFit и Horizon. Лимиты CPU и ОЗУ также используются контейнером neural-training, но число заданий и потоки относятся к neural.",
+     ("neural", "neural-training"), ("MICE_NEURAL_CONCURRENCY", "MICE_NEURAL_CPUS",
+                    "MICE_NEURAL_MEMORY", "MICE_NEURAL_THREADS", "MICE_NEURAL_INTEROP_THREADS")),
+    ("ocr-parser", "Распознавание текста", "ocr-parser",
+     "Распознаёт текст в изображениях и сканах через RapidOCR или Tesseract.",
+     ("ocr-parser",), ("MICE_OCR_PARSER_CONCURRENCY", "MICE_OCR_PARSER_CPUS",
+                       "MICE_OCR_PARSER_MEMORY")),
+    ("ocr-surya", "Распознавание текста Surya", "ocr-surya",
+     "Отдельный вычислительный сервис OCR Surya. Эти настройки не включают отключённый сервис.",
+     ("ocr-surya",), ("MICE_SURYA_CONCURRENCY", "MICE_SURYA_CPUS", "MICE_SURYA_MEMORY")),
+    ("ocr-gateway", "Шлюз запросов Surya", "ocr-surya-gateway",
+     "Передаёт запросы в Surya, сам текст не распознаёт. Ограничение запросов защищает память шлюза: он буферизует тела запросов и ответов до 70 МиБ.",
+     (), ("MICE_SURYA_GATEWAY_CONCURRENCY",)),
+    ("ocr-queue", "Очереди распознавания", "ocr-parser / ocr-surya",
+     "Общие значения для двух OCR-сервисов; каждый имеет собственную очередь. Это не очередь писем.",
+     (), ("MICE_OCR_QUEUE_SIZE", "MICE_OCR_SLOT_WAIT_SECONDS")),
+    ("semantic", "Семантический анализ", "semantic",
+     "Ресурсы сервиса семантического сопоставления текста.",
+     ("semantic",), ("MICE_SEMANTIC_CPUS", "MICE_SEMANTIC_MEMORY")),
+    ("ml", "Классические ML-модели", "ml",
+     "Ресурсы отдельного сервиса машинного обучения, в том числе TF-IDF. Нейросети настраиваются выше.",
+     ("ml",), ("MICE_ML_CPUS", "MICE_ML_MEMORY")),
+)
+
+PERFORMANCE_SECTIONS = (
+    ("mail", "Обработка писем", ("analysis", "parser")),
+    ("learning", "Машинное обучение", ("neural", "ml", "semantic")),
+    ("ocr", "Распознавание текста (OCR)", ("ocr-parser", "ocr-surya", "ocr-gateway", "ocr-queue")),
+)
 
 
 def memory_mib(value, default):
@@ -74,10 +116,10 @@ class PerformanceForm(forms.Form):
     MICE_ANALYSIS_CONCURRENCY = forms.IntegerField(min_value=1, max_value=32, label="Одновременных заданий анализа",
         help_text="Сколько писем может обрабатываться одновременно в едином конвейере. Больше заданий — больше потребление памяти и CPU.")
     MICE_PARSER_CONCURRENCY = forms.IntegerField(min_value=1, max_value=32, label="Одновременных изолированных обработчиков",
-        help_text="Лимит параллельной обработки в контейнере parser.")
+        help_text="Максимум одновременно выполняемых запросов к parser в едином конвейере. Изолированные процессы создаются по мере поступления работы.")
     MICE_SANDBOX_ADDRESS_LIMIT_MIB = forms.IntegerField(min_value=512, max_value=8192,
                                                        label="Лимит адресного пространства обработчика, МиБ",
-        help_text="Лимит виртуальной памяти одного изолированного процесса; это не размер фактически занятой ОЗУ.")
+        help_text="Верхняя граница виртуальной памяти отдельного процесса, не фактическая ОЗУ. Для единого конвейера действует расчёт: число обработчиков × этот лимит + 1024 МиБ.")
 
     MICE_PARSER_MEMORY = forms.IntegerField(min_value=2048, max_value=262144,
         label="Память контейнера parser, МиБ", help_text="Общий cgroup-лимит, включая песочницы и служебные процессы.")
@@ -100,22 +142,46 @@ class PerformanceForm(forms.Form):
                 max_digits=4, decimal_places=2, label=f"CPU контейнера {label}, ядер")
 
         self.fields["MICE_NEURAL_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=4,
-            label="Одновременных заданий Neural", help_text="По умолчанию: 1. Пустое поле не изменяет настройку.")
+            label="Одновременных нейросетевых заданий", help_text="Число рабочих процессов Celery. Каждый может загрузить собственную копию моделей; с ростом числа процессов увеличивается расход ОЗУ. По умолчанию: 1.")
         self.fields["MICE_NEURAL_THREADS"] = forms.IntegerField(required=False, min_value=0, max_value=32,
-            label="Вычислительных потоков Neural на процесс (0 — автоматически)", help_text="По умолчанию: 0. Пустое поле не изменяет настройку.")
+            label="Потоков вычислений на процесс (intra-op)", help_text="Потоки для одной вычислительной операции. 0 — штатные настройки движка (ONNX FP32: 2; PyTorch: собственное значение). По умолчанию: 0.")
         self.fields["MICE_NEURAL_INTEROP_THREADS"] = forms.IntegerField(required=False, min_value=0, max_value=32,
-            label="Межоперационных потоков Neural (inter-op, 0 — автоматически)",
-            help_text="Для CPU обычно достаточно 1. Пустое поле не изменяет настройку.")
-        self.fields["MICE_OCR_PARSER_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=4,
-            label="Одновременных обработчиков OCR-parser", help_text="По умолчанию: 1. Пустое поле не изменяет настройку.")
+            label="Потоков между операциями (inter-op)",
+            help_text="Параллельное выполнение независимых операций внутри модели. 0 — штатные настройки движка (ONNX FP32: 1; PyTorch: собственное значение). По умолчанию: 0.")
+        self.fields["MICE_OCR_PARSER_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=32,
+            label="Одновременных заданий OCR", help_text="Сколько запросов OCR может выполняться параллельно в ocr-parser. Обработчики создаются по требованию. По умолчанию: 1.")
         self.fields["MICE_SURYA_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=4,
-            label="Одновременных обработчиков Surya", help_text="По умолчанию: 1. Пустое поле не изменяет настройку.")
+            label="Одновременных заданий Surya", help_text="Число параллельных запросов к вычислительному сервису Surya, не число потоков CPU. По умолчанию: 1.")
         self.fields["MICE_SURYA_GATEWAY_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=3,
-            label="Одновременных запросов Surya Gateway", help_text="По умолчанию: 2. Пустое поле не изменяет настройку.")
+            label="Одновременных запросов через шлюз", help_text="Число одновременно передаваемых запросов. Это независимый программный предел; он не задаёт число вычислительных обработчиков Surya. По умолчанию: 2.")
         self.fields["MICE_OCR_QUEUE_SIZE"] = forms.IntegerField(required=False, min_value=0, max_value=16,
-            label="Очередь ожидания OCR (на сервис)", help_text="По умолчанию: 3. Пустое поле не изменяет настройку.")
+            label="Максимум ожидающих OCR-запросов (на сервис)", help_text="Дополнительные места ожидания сверх выполняемых заданий. 0 — без очереди; при заполнении новый запрос отклоняется для повторной обработки. По умолчанию: 3.")
         self.fields["MICE_OCR_SLOT_WAIT_SECONDS"] = forms.IntegerField(required=False, min_value=0, max_value=30,
-            label="Ожидание свободного обработчика OCR, сек.", help_text="По умолчанию: 5. Пустое поле не изменяет настройку.")
+            label="Ожидание свободного OCR-обработчика, сек.", help_text="Время ожидания свободного места выполнения, а не тайм-аут распознавания. 0 — не ждать. По умолчанию: 5.")
+
+        # Repeated resource labels are clear inside the service group.
+        for key in CPU_KEYS:
+            self.fields[key].label = "Лимит CPU, логических процессоров"
+            self.fields[key].help_text = "Суммарная квота контейнера; дробные значения допустимы. Не резервирует отдельные ядра."
+        for key in MEMORY_KEYS:
+            self.fields[key].label = "Лимит ОЗУ контейнера, МиБ"
+            self.fields[key].help_text = "Общий верхний предел памяти контейнера, не резервирование памяти. 1024 МиБ = 1 ГиБ."
+
+    def service_groups(self, actual=None):
+        actual = actual or {}
+        return [
+            {"id": key, "title": title, "service": service, "description": description,
+             "fields": [self[name] for name in names],
+             "actual": [(name, actual[name]) for name in services if name in actual]}
+            for key, title, service, description, services, names in PERFORMANCE_GROUPS
+        ]
+
+    def service_sections(self, actual=None):
+        groups = {group["id"]: group for group in self.service_groups(actual)}
+        return [
+            {"id": key, "title": title, "groups": [groups[name] for name in names]}
+            for key, title, names in PERFORMANCE_SECTIONS
+        ]
 
     def clean(self):
         values = super().clean()
@@ -253,7 +319,8 @@ def performance(request):
         "status_current": status.get("values") == (stored or initial),
         "parser_budget": initial["MICE_PARSER_CONCURRENCY"] * initial["MICE_SANDBOX_ADDRESS_LIMIT_MIB"] + RESERVE_MIB,
         "resource_warning": bool(host.get("memory_mib") and sum(initial.get(k, 0) for k in MEMORY_KEYS) > host["memory_mib"] * .7),
-        "form": form, "declared_env": env_text(effective), "desired_env": env_text(initial),
+        "form": form, "service_sections": form.service_sections(actual),
+        "declared_env": env_text(effective), "desired_env": env_text(initial),
         "pending": pending,
     }, status=400 if form.is_bound else 200)
 
