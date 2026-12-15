@@ -108,7 +108,7 @@ Optional settings (omitting a value preserves the existing configuration):
 | --- | ---: | --- |
 | MICE_NEURAL_CONCURRENCY | 1 | 1–4 |
 | MICE_NEURAL_THREADS | 0 | 0–32 (0 = native defaults) |
-| MICE_OCR_PARSER_CONCURRENCY | 1 | 1–4 |
+| MICE_OCR_PARSER_CONCURRENCY | 1 | 1–32 |
 | MICE_SURYA_CONCURRENCY | 1 | 1–4 |
 | MICE_SURYA_GATEWAY_CONCURRENCY | 2 | 1–3 |
 | MICE_OCR_QUEUE_SIZE | 3 | 0–16 |
