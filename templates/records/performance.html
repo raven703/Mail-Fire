@@ -9,9 +9,12 @@
     {% if pending %}<p role="status" class="settings-notice"><strong>Требуется применение администратором.</strong> Сохранённые настройки отличаются от объявленных или измеренных параметров работающих сервисов.</p>{% endif %}
     {% if host.memory_mib %}<p class="muted">Последний снимок Docker-хоста при применении: {{ host.memory_mib }} МиБ ОЗУ · {{ host.cpus }} логических CPU. {% if resource_warning %}<strong>Сумма заданных лимитов превышает 70% памяти хоста. Лимиты не резервируют память; учитывайте одновременные пики, БД и остальные сервисы.</strong>{% endif %}</p>{% else %}<p class="muted">Ресурсы Docker-хоста пока неизвестны. Скрипт проверит их перед применением.</p>{% endif %}
     <p class="muted">Поля показывают сохранённые значения. Пустая пара CPU и ОЗУ у дополнительных сервисов оставляет действующие лимиты без изменений; пустой необязательный числовой параметр также не меняет настройку. Отключённые сервисы не запускаются.</p>
-    {% for group in service_groups %}
-    <section class="settings-operation" aria-labelledby="performance-{{ group.id }}">
-      <h3 id="performance-{{ group.id }}">{{ group.title }} <small class="muted">({{ group.service }})</small></h3>
+    {% for section in service_sections %}
+    <section class="settings-operation" aria-labelledby="performance-section-{{ section.id }}">
+      <h3 id="performance-section-{{ section.id }}">{{ section.title }}</h3>
+      {% for group in section.groups %}
+      <div class="settings-operation" role="group" aria-labelledby="performance-{{ group.id }}">
+      <h4 id="performance-{{ group.id }}">{{ group.title }} <small class="muted">({{ group.service }})</small></h4>
       <p class="muted">{{ group.description }}</p>
       {% for name, row in group.actual %}
       <p class="muted">Последний замер действующих лимитов {{ name }}: {{ row.cpus }} CPU · {{ row.memory_mib }}{% if row.memory_mib != 'без лимита' %} МиБ{% endif %} · PIDs: {{ row.pids_limit|default:'неизвестно' }}.</p>
@@ -28,6 +31,8 @@
         {% endfor %}
       </div>
       {% if group.id == 'parser' %}<p class="muted">Расчётный бюджет сохранённой конфигурации parser: {{ parser_budget }} МиБ (включая 1024 МиБ для служебных процессов). Виртуальная память не равна RSS.</p>{% endif %}
+      </div>
+      {% endfor %}
     </section>
     {% endfor %}
     <div class="actions settings-actions">
