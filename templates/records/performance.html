@@ -4,11 +4,32 @@
   <header><div><h2>Производительность</h2><p class="muted">Настройки очередей анализа, изолированных обработчиков и вычислительных контейнеров. Изменения окружения требуют пересоздания затронутых контейнеров.</p></div></header>
   <form method="post">
     {% csrf_token %}
-    {% include 'records/_settings_fields.html' with form=form %}
-    <p class="muted">Для дополнительных контейнеров пустая пара CPU/память сохраняет существующие лимиты. Neural и neural-training используют общие параметры. Неактивные сервисы не запускаются.</p>
-    {% if host.memory_mib %}<p class="muted">Последний снимок Docker-хоста: {{ host.memory_mib }} МиБ ОЗУ · {{ host.cpus }} CPU. {% if resource_warning %}<strong>Сумма заданных лимитов превышает 70% памяти хоста. Лимиты не резервируют память; учитывайте одновременные пики, БД и остальные сервисы.</strong>{% endif %}</p>{% else %}<p class="muted">Ресурсы Docker-хоста неизвестны. Проверка на хосте обязательна перед записью .env.</p>{% endif %}
-    {% if host.actual %}<dl class="settings-facts">{% for name, row in host.actual.items %}<div><dt>{{ name }} · действующие лимиты</dt><dd>{{ row.memory_mib }} МиБ · {{ row.cpus }} CPU · pids_limit: {{ row.pids_limit|default:'неизвестно' }}</dd></div>{% endfor %}</dl>{% endif %}
-    <p class="muted">Расчётный бюджет сохранённой конфигурации parser: {{ parser_budget }} МиБ (включая 1024 МиБ для служебных процессов). Виртуальная память не равна RSS.</p>
+    {{ form.non_field_errors }}
+    {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
+    {% if pending %}<p role="status" class="settings-notice"><strong>Требуется применение администратором.</strong> Сохранённые настройки отличаются от объявленных или измеренных параметров работающих сервисов.</p>{% endif %}
+    {% if host.memory_mib %}<p class="muted">Последний снимок Docker-хоста при применении: {{ host.memory_mib }} МиБ ОЗУ · {{ host.cpus }} логических CPU. {% if resource_warning %}<strong>Сумма заданных лимитов превышает 70% памяти хоста. Лимиты не резервируют память; учитывайте одновременные пики, БД и остальные сервисы.</strong>{% endif %}</p>{% else %}<p class="muted">Ресурсы Docker-хоста пока неизвестны. Скрипт проверит их перед применением.</p>{% endif %}
+    <p class="muted">Поля показывают сохранённые значения. Пустая пара CPU и ОЗУ у дополнительных сервисов оставляет действующие лимиты без изменений; пустой необязательный числовой параметр также не меняет настройку. Отключённые сервисы не запускаются.</p>
+    {% for group in service_groups %}
+    <section class="settings-operation" aria-labelledby="performance-{{ group.id }}">
+      <h3 id="performance-{{ group.id }}">{{ group.title }} <small class="muted">({{ group.service }})</small></h3>
+      <p class="muted">{{ group.description }}</p>
+      {% for name, row in group.actual %}
+      <p class="muted">Последний замер действующих лимитов {{ name }}: {{ row.cpus }} CPU · {{ row.memory_mib }}{% if row.memory_mib != 'без лимита' %} МиБ{% endif %} · PIDs: {{ row.pids_limit|default:'неизвестно' }}.</p>
+      {% endfor %}
+      <div class="settings-fields">
+        {% for field in group.fields %}
+        <div class="settings-field{% if field.widget_type == 'checkbox' %} settings-field-switch{% elif field.widget_type == 'number' %} settings-field-number{% endif %}">
+          <div class="settings-field-label">
+            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {% if field.help_text %}<small id="{{ field.auto_id }}_helptext" class="muted">{{ field.help_text }}{% if field.field.min_value is not None and field.field.max_value is not None %} Допустимый диапазон: {{ field.field.min_value }}–{{ field.field.max_value }}.{% endif %}</small>{% endif %}
+          </div>
+          <div class="settings-field-control">{{ field }}{{ field.errors }}</div>
+        </div>
+        {% endfor %}
+      </div>
+      {% if group.id == 'parser' %}<p class="muted">Расчётный бюджет сохранённой конфигурации parser: {{ parser_budget }} МиБ (включая 1024 МиБ для служебных процессов). Виртуальная память не равна RSS.</p>{% endif %}
+    </section>
+    {% endfor %}
     <div class="actions settings-actions">
       <button class="primary" type="submit" name="action" value="save">Сохранить настройки</button>
       <a class="action-button" href="{% url 'performance-page' %}">Обновить статус</a>
@@ -19,16 +40,16 @@
     {% elif status_current and status.state == 'failed' %}<p role="alert">Применение не завершено. Проверьте вывод скрипта на хосте.</p>{% endif %}
     <p class="muted">Скрипт обновляет .env и пересоздаёт только затронутые работающие сервисы. Таймеры и автоматический перезапуск из Web не используются.</p>
   </form>
-  <p class="muted settings-note">Рекомендуемая конфигурация после benchmark-350: единый анализ включён, параллелизм 2/2. Лимит адресного пространства не равен RSS и не гарантирует отсутствие OOM контейнера.</p>
 </section>
 <section class="ui-panel settings-panel">
   <header><div><h2>Параметры развёртывания</h2><p class="muted">Сохранённые значения и окружение веб-процесса.</p></div><a class="action-button" hx-boost="false" href="?download=env" download>Скачать параметры .env</a></header>
-  {% if pending %}<p role="status" class="settings-notice"><span class="badge WARNING">Требуется применение администратором</span> Сохранённая конфигурация отличается от объявленных или измеренных параметров работающих сервисов.</p>{% endif %}
+  <details class="settings-help"><summary>Показать технические параметры .env</summary>
   <div class="settings-config-grid">
     <div><h3>Сохранённая конфигурация</h3><pre>{{ desired_env }}</pre></div>
     <div><h3>Объявленные параметры веб-процесса</h3><pre>{{ declared_env }}</pre></div>
   </div>
-  <p class="muted settings-note">Параметры читаются при запуске. Фактические лимиты выше — снимок, полученный при последнем запуске скрипта.</p>
+  <p class="muted settings-note">Параметры читаются при запуске. Фактические лимиты в разделах выше — снимок при последнем запуске скрипта, не показания в реальном времени.</p>
+  </details>
 </section>
 <section class="ui-panel settings-panel">
   <header><div><h2>Нагрузка вычислительных контейнеров</h2><p class="muted">Последние замеры существующего мониторинга. CPU: 100% от квоты (без квоты — от одного CPU). Устаревшие данные не считаются текущими.</p></div></header>
