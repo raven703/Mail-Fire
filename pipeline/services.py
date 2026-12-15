@@ -125,7 +125,7 @@ def claim(job_id, worker):
     job.token = uuid.uuid4()
     job.started_at = now
     # Hard task timeout is enforced by prefork; grace covers process termination.
-    job.deadline = now + timedelta(seconds=limits(job.queue)["hard"] + 30)
+    job.deadline = now + timedelta(seconds=limits(job.queue, job.kind)["hard"] + 30)
     job.save()
     number = (job.runs.aggregate(n=Max("number"))["n"] or 0) + 1
     Attempt.objects.create(job=job, number=number, token=job.token, worker=worker)
