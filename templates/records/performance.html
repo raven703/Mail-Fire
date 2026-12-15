@@ -30,4 +30,22 @@
   </div>
   <p class="muted settings-note">Параметры читаются при запуске. Фактические лимиты выше — снимок, полученный при последнем запуске скрипта.</p>
 </section>
+<section class="ui-panel settings-panel">
+  <header><div><h2>Нагрузка вычислительных контейнеров</h2><p class="muted">Последние замеры существующего мониторинга. CPU: 100% от квоты (без квоты — от одного CPU). Устаревшие данные не считаются текущими.</p></div></header>
+  <div class="table-wrap">
+    <table class="ui-table">
+      <thead><tr><th>Контейнер</th><th>Состояние</th><th>CPU</th><th>ОЗУ</th><th>PIDs</th><th>Замер</th></tr></thead>
+      <tbody>{% for item in resource_rows %}{% with sample=item.latest %}
+        <tr><td>{{ item.service }}</td><td>{{ item.label }}</td>
+        {% if sample and item.state != 'missing' and item.state != 'stale' and item.state != 'completed' %}
+          <td>{% if sample.cpu is not None %}{{ sample.cpu }}%{% else %}—{% endif %}{% if sample.cpu_cores %} / {{ sample.cpu_cores|floatformat:2 }} CPU{% endif %}</td>
+          <td>{% if sample.ram_used is not None %}{{ sample.ram_used|filesizeformat }}{% else %}—{% endif %}{% if sample.ram_total is not None %} / {{ sample.ram_total|filesizeformat }}{% endif %}</td>
+          <td>{{ sample.pids_used|default_if_none:'—' }} / {{ sample.pids_limit|default_if_none:'—' }}</td>
+          <td>{{ sample.created_at|date:'d.m.Y H:i:s' }}</td>
+        {% else %}<td>—</td><td>—</td><td>—</td><td>{% if sample %}{{ sample.created_at|date:'d.m.Y H:i:s' }}{% else %}—{% endif %}</td>{% endif %}
+        </tr>
+      {% endwith %}{% endfor %}</tbody>
+    </table>
+  </div>
+</section>
 {% endblock %}
