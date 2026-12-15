@@ -3,6 +3,16 @@
 import os
 import sys
 
+# Set native thread budgets before importing Celery/Django/model libraries.
+# Zero means retain the runtime's current defaults.
+if os.environ.get("MICE_WORKER_GROUP") == "neural":
+    threads = int(os.environ.get("MICE_NEURAL_THREADS", "0"))
+    if not 0 <= threads <= 32:
+        raise ValueError("Invalid neural thread budget")
+    if threads:
+        for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+            os.environ[key] = str(threads)
+
 from mice.celery import app
 from pipeline.config import limits
 
