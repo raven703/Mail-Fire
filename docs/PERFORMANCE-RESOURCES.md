@@ -79,3 +79,22 @@ Publisher finishes its current publish on SIGTERM and exits before claiming
 another intent. No change to work-item durability or sandbox limits.
 Disabling unified analysis is refused while pending `analysis.analyze` jobs
 remain: drain them before switching, so the parser does not reject old work.
+
+
+## Extended compute resource limits
+
+The performance page also supports neural (shared with neural-training),
+ocr-parser, ocr-surya, semantic and ml memory/CPU pairs. On older offline
+installations these values may not be present in the web environment. Leave
+both fields empty to preserve the installed limits; specify both to change
+them. The host command synchronizes literal JSON/YAML and source interpolation
+using the existing safety checks. It does not activate inactive profiles.
+Actual limits appear after the next explicit host apply. The parser/analysis
+reserve check remains mandatory; additional limits are individual ceilings,
+not reserved allocations. Watch simultaneous peak RSS and host CPU load.
+
+Existing offline updates retain Compose and .env; no automatic resource
+change, new dependency, Docker socket or model conversion is introduced.
+Neural-training uses the same quota keys as neural by design; applying a
+new neural pair changes both declarations and recreates only running affected
+services. Wait for active jobs to finish before applying.
