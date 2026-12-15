@@ -34,6 +34,7 @@ class HorizonForm(DetectorForm):
         super().__init__(*args, **kwargs)
         if can_validate:
             self.fields["dataset"].queryset = MLDataset.objects.order_by("name", "pk").only("name")
+            self.fields["dataset"].label_from_instance = lambda row: row.name
         else:
             self.fields.pop("dataset")
 
