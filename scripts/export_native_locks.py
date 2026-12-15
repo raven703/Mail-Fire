@@ -14,7 +14,7 @@ SEEDS = {
     "ocr": "rapidocr",
     "training": "scikit-learn",
     "semantic": "fastembed",
-    "neural": "torch transformers setfit datasets accelerate sentence-transformers pydantic-settings",
+    "neural": "torch transformers setfit datasets accelerate sentence-transformers pydantic-settings onnxruntime",
 }
 
 
