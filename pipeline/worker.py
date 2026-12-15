@@ -13,8 +13,8 @@ if os.environ.get("MICE_WORKER_GROUP") == "neural":
         for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
             os.environ[key] = str(threads)
 
-from mice.celery import app
-from pipeline.config import limits
+from mice.celery import app  # noqa: E402
+from pipeline.config import limits  # noqa: E402
 
 
 def main():
