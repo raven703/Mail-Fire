@@ -111,7 +111,8 @@ def encoder(path, device):
         raise ValueError("Horizon device must be cpu or cuda")
     if device == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("Requested CUDA unavailable; select CPU explicitly")
-    torch.set_num_threads(max(1, min(4, int(os.environ.get("MICE_HORIZON_THREADS", "2")))))
+    threads = int(os.environ.get("MICE_NEURAL_THREADS", "0"))
+    torch.set_num_threads(threads or max(1, min(4, int(os.environ.get("MICE_HORIZON_THREADS", "2")))))
     tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True, trust_remote_code=False)
     model = (
         AutoModelForSequenceClassification.from_pretrained(
@@ -142,10 +143,8 @@ ONNX_FILES = {
     "config.json": "2e2548d8faeda02604825e6cbb545fdd9a7a6e27805e1748dd6963459ab997d6",
     "tokenizer.json": "aebee76d0312011b0d73b08a255d4d11d25c83e9639324870c7b916ea102e13e",
     "tokenizer_config.json": "1d2f82c1341a79748e00efe82e67690f99d00b3c2a894f2b23128fd9d3519da3",
-    "special_tokens_map.json": "baec30ea10906f16adb8c41d74d979f9c09f19e1351351",
+    "special_tokens_map.json": "baec30ea10906f16adb8c18af7a34023002c1746542612b8b41c9f09e1351351",
 }
-# Use the full hash from the pinned completion/checkpoint-manifest.json.
-ONNX_FILES["special_tokens_map.json"] = "baec30ea10906f16adb8c41d74d979f9c09f19e1351351"
 
 
 @lru_cache(maxsize=1)
