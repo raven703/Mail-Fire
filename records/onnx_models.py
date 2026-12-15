@@ -29,31 +29,43 @@ def validation_rows(model, dataset):
     from app.semantic_text import prepare
 
     history = model.metrics.get("split_group_hashes", {})
-    train_hashes = set(history.get("train", ()))
+    train_hashes = set(history.get("train", ())) | set(history.get("validation", ()))
     test_hashes = set(history.get("test", ()))
     if str(model.dataset_id) == str(dataset) and not test_hashes:
         raise ValueError("Для проверки ONNX требуется отдельная выборка или известное разбиение test.")
     rows = TrainingExample.objects.filter(dataset_id=dataset, approved=True).order_by("pk")
     if not MLDataset.objects.filter(pk=dataset).exists():
         raise ValueError("Выберите существующую контрольную выборку.")
-    groups = {}
-    for row in rows.values("text", "labels").iterator(chunk_size=32):
+    groups, candidates = {}, {0: [], 1: []}
+    for index, row in enumerate(rows.values("text", "labels")[:10001].iterator(chunk_size=16)):
+        if index >= 10000:
+            raise ValueError("Контрольная выборка превышает 10000 примеров.")
         key = group_hash(row["text"])
         if key in train_hashes or (str(model.dataset_id) == str(dataset) and key not in test_hashes):
             continue
         label = int(model.category_id in row["labels"])
+        if key in groups:
+            if groups[key] != label:
+                raise ValueError("Противоречивые метки контрольной выборки.")
+            continue
+        groups[key] = label
+        chosen = candidates[label]
+        if len(chosen) >= MAX_EXAMPLES_PER_CLASS and key >= chosen[-1][0]:
+            continue
+        if len(row["text"]) > 250000:
+            raise ValueError("Контрольный текст превышает лимит анализа.")
         text = str(prepare(row["text"]))
         if not text.strip():
             continue
-        if key in groups and groups[key][1] != label:
-            raise ValueError("Противоречивые метки контрольной выборки.")
-        groups.setdefault(key, (text, label))
+        chosen.append((key, text, label))
+        chosen.sort(key=lambda item: item[0])
+        del chosen[MAX_EXAMPLES_PER_CLASS:]
     result = []
     for label in (0, 1):
-        chosen = sorted((key, text, target) for key, (text, target) in groups.items() if target == label)
+        chosen = candidates[label]
         if len(chosen) < MIN_EXAMPLES_PER_CLASS:
             raise ValueError("Для проверки ONNX требуется не менее 6 положительных и 6 отрицательных примеров.")
-        result.extend(chosen[:MAX_EXAMPLES_PER_CLASS])
+        result.extend(chosen)
     return result
 
 
@@ -96,7 +108,8 @@ def _predict(loaded, text, category, base_threshold, spec):
     from app.ml_engines import _infer_loaded
 
     def classify(part):
-        return _infer_loaded(loaded, part, category, base_threshold, options=spec["context"])
+        subject = "Контрольный пример" if (spec["context"] or {}).get("include_subject") else ""
+        return _infer_loaded(loaded, part, category, base_threshold, options=spec["context"], subject=subject)
 
     result = classify(text)
     if spec["dual"] is not None:
@@ -219,7 +232,7 @@ def select_backend(actor, model_id, backend):
     from app.onnx_fp32 import reference
 
     model = MLModel.objects.select_for_update().defer("artifact").get(pk=model_id)
-    if model.engine not in SUPPORTED or backend not in {"pytorch", BACKEND}:
+    if model.engine not in SUPPORTED or model.metrics.get("smoke_only") or backend not in {"pytorch", BACKEND}:
         raise ValueError("Неизвестный или неподдерживаемый движок.")
     config = {**(model.inference_config or {}), "backend": backend}
     if backend == BACKEND:
