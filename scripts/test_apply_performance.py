@@ -542,6 +542,8 @@ def test_source_yaml_with_interpolation_is_not_rewritten(tmp_path, monkeypatch):
             if key in desired:
                 service["environment"][key] = "${" + key + ":-2}"
     for name, keys in p.RESOURCE_SERVICES.items():
+        if name not in doc['services']:
+            continue
         for field, key in zip(("mem_limit", "cpus"), keys):
             doc["services"][name][field] = "${" + key + "}"
     raw = "# keep source comments\nservices: " + json.dumps(doc["services"]) + "\n"
@@ -551,3 +553,44 @@ def test_source_yaml_with_interpolation_is_not_rewritten(tmp_path, monkeypatch):
     _, cfg = p.candidate(tmp_path, desired)
     assert cfg == compose
     assert compose.read_text() == raw
+
+
+@pytest.mark.parametrize("name", ["neural", "ocr-parser", "ocr-surya", "semantic", "ml", "neural-training"])
+@pytest.mark.parametrize("fmt", ["json", "yaml"])
+def test_extended_resource_limits_are_targeted(tmp_path, monkeypatch, name, fmt):
+    memory, cpu = p.RESOURCE_SERVICES[name]
+    desired = p.validate(VALUES | {memory: 5120, cpu: 4}, HOST)
+    doc = config_fixture(p.validate(VALUES, HOST))
+    doc["services"][name] = {"image": "mice-neural:123456789abc", "pull_policy": "never",
+                             "mem_limit": "3g", "cpus": 2, "environment": {"KEEP": "yes"}}
+    other = "semantic" if name != "semantic" else "ml"
+    doc["services"][other] = {"mem_limit": "2g", "cpus": 1}
+    env, compose = tmp_path / ".env", tmp_path / "compose.yaml"
+    env.write_text("SECRET=keep\n")
+    raw = json.dumps(doc) if fmt == "json" else "services: " + json.dumps(doc["services"]) + "\n"
+    if fmt == "yaml":
+        pytest.importorskip("yaml")
+    compose.write_text(raw)
+    monkeypatch.setattr(p, "ENV", env)
+    monkeypatch.setattr(p, "COMPOSE", compose)
+    _, cfg = p.candidate(tmp_path, desired)
+    new = json.loads(cfg.read_text())
+    assert p.changed_services(doc, new, desired) == {"web", name}
+    assert new["services"][name]["environment"] == {"KEEP": "yes"}
+    assert new["services"][other] == doc["services"][other]
+    assert p.limit_bytes(new["services"][name]["mem_limit"]) == 5120 * p.MIB
+    assert float(new["services"][name]["cpus"]) == 4
+    assert p.actual_matches(name, {"HostConfig": {"Memory": 5120 * p.MIB, "NanoCpus": 4 * 10**9}}, desired)
+    assert compose.read_text() == raw
+    assert env.read_text() == "SECRET=keep\n"
+
+
+def test_extended_pairs_are_optional_but_validated():
+    assert "MICE_NEURAL_CPUS" not in p.validate(VALUES, HOST)
+    for extra in ({"MICE_NEURAL_CPUS": 4},
+                  {"MICE_NEURAL_CPUS": 17, "MICE_NEURAL_MEMORY": 5120},
+                  {"MICE_NEURAL_CPUS": True, "MICE_NEURAL_MEMORY": 5120},
+                  {"MICE_NEURAL_CPUS": 4, "MICE_NEURAL_MEMORY": 40000}):
+        with pytest.raises(ValueError):
+            p.validate(VALUES | extra, HOST)
+    assert p.validate(VALUES | {"MICE_NEURAL_MEMORY": 5120, "MICE_NEURAL_CPUS": 4}, HOST)["MICE_NEURAL_CPUS"] == "4"
