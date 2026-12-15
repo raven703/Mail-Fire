@@ -13,15 +13,32 @@ import tempfile
 import time
 from pathlib import Path
 
-KEYS = ("MICE_UNIFIED_ANALYSIS_ENABLED", "MICE_ANALYSIS_CONCURRENCY",
+CORE_KEYS = ("MICE_UNIFIED_ANALYSIS_ENABLED", "MICE_ANALYSIS_CONCURRENCY",
         "MICE_PARSER_CONCURRENCY", "MICE_SANDBOX_ADDRESS_LIMIT_MIB",
         "MICE_PARSER_MEMORY", "MICE_PARSER_CPUS", "MICE_ANALYSIS_MEMORY", "MICE_ANALYSIS_CPUS")
-MEMORY_KEYS = ("MICE_PARSER_MEMORY", "MICE_ANALYSIS_MEMORY")
-CPU_KEYS = ("MICE_PARSER_CPUS", "MICE_ANALYSIS_CPUS")
+CORE_MEMORY_KEYS = ("MICE_PARSER_MEMORY", "MICE_ANALYSIS_MEMORY")
+EXTRA_RESOURCES = {
+    "neural": ("MICE_NEURAL_MEMORY", "MICE_NEURAL_CPUS"),
+    "ocr-parser": ("MICE_OCR_PARSER_MEMORY", "MICE_OCR_PARSER_CPUS"),
+    "ocr-surya": ("MICE_SURYA_MEMORY", "MICE_SURYA_CPUS"),
+    "semantic": ("MICE_SEMANTIC_MEMORY", "MICE_SEMANTIC_CPUS"),
+    "ml": ("MICE_ML_MEMORY", "MICE_ML_CPUS"),
+}
+KEYS = CORE_KEYS + tuple(k for pair in EXTRA_RESOURCES.values() for k in pair)
+MEMORY_KEYS = CORE_MEMORY_KEYS + tuple(pair[0] for pair in EXTRA_RESOURCES.values())
+CPU_KEYS = ("MICE_PARSER_CPUS", "MICE_ANALYSIS_CPUS") + tuple(pair[1] for pair in EXTRA_RESOURCES.values())
 RESOURCE_KEYS = MEMORY_KEYS + CPU_KEYS
 MIB = 1024**2
 RESOURCE_SERVICES = {"parser": ("MICE_PARSER_MEMORY", "MICE_PARSER_CPUS"),
-                     "analysis": ("MICE_ANALYSIS_MEMORY", "MICE_ANALYSIS_CPUS")}
+                     "analysis": ("MICE_ANALYSIS_MEMORY", "MICE_ANALYSIS_CPUS"),
+                     **EXTRA_RESOURCES,
+                     "neural-training": EXTRA_RESOURCES["neural"]}
+
+
+def manages_resources(name, values):
+    return name in RESOURCE_SERVICES and all(key in values for key in RESOURCE_SERVICES[name])
+
+
 PROTECTED = {"db", "rabbitmq", "converter", "migrate", "frontend"}
 # Numerical settings are consumed only by the parser, analysis worker
 # command, and the admin UI. Keep the routing switch conservative: old
@@ -145,28 +162,38 @@ def jobs_running(unified=True):
 
 
 def validate(values, host=None):
-    if not isinstance(values, dict) or set(values) != set(KEYS):
+    if not isinstance(values, dict) or not set(CORE_KEYS) <= set(values) <= set(KEYS):
         raise ValueError("Invalid performance request keys; save settings again after upgrading")
-    flag, analysis, parser, memory = (values[k] for k in KEYS[:4])
+    for pair in EXTRA_RESOURCES.values():
+        if len(set(pair) & values.keys()) == 1:
+            raise ValueError("Both memory and CPU must be specified: " + pair[0])
+    flag, analysis, parser, memory = (values[k] for k in CORE_KEYS[:4])
     if type(flag) is not bool or any(type(v) is not int for v in (analysis, parser, memory)):
         raise ValueError("Invalid performance request types")
     if not (1 <= analysis <= 32 and 1 <= parser <= 32 and 512 <= memory <= 8192):
         raise ValueError("Invalid performance request limits")
-    for key, minimum in zip(MEMORY_KEYS, (2048, 512)):
+    for key in MEMORY_KEYS:
+        if key not in values:
+            continue
+        minimum = 2048 if key == "MICE_PARSER_MEMORY" else 512
         if type(values[key]) is not int or not minimum <= values[key] <= 262144:
             raise ValueError("Invalid memory budget")
     for key in CPU_KEYS:
+        if key not in values:
+            continue
         value = values[key]
         if type(value) not in (int, float) or not 0.25 <= value <= 64 or round(value, 2) != value:
             raise ValueError("Invalid CPU quota")
     if flag and (analysis > parser or parser * memory + 1024 > values["MICE_PARSER_MEMORY"]):
         raise ValueError("Unsafe unified analysis settings: insufficient parser budget")
     if host is not None:
-        if sum(values[k] for k in MEMORY_KEYS) > host["memory_mib"] - 2048:
+        if sum(values[k] for k in CORE_MEMORY_KEYS) > host["memory_mib"] - 2048:
             raise ValueError("Insufficient Docker host memory reserve")
-        if any(values[k] > host["cpus"] for k in CPU_KEYS):
+        if any(values[k] > host["memory_mib"] for k in MEMORY_KEYS if k in values):
+            raise ValueError("Memory limit exceeds Docker host memory")
+        if any(values[k] > host["cpus"] for k in CPU_KEYS if k in values):
             raise ValueError("CPU quota exceeds Docker host CPU count")
-    return {k: str(values[k]).lower() + ("m" if k in MEMORY_KEYS else "") for k in KEYS}
+    return {k: str(values[k]).lower() + ("m" if k in MEMORY_KEYS else "") for k in KEYS if k in values}
 
 
 def host_resources():
@@ -176,7 +203,7 @@ def host_resources():
     if memory <= 0 or cpus <= 0:
         raise ValueError("Docker host resources unavailable")
     actual = {}
-    for name in RESOURCE_SERVICES:
+    for name in sorted(set(RESOURCE_SERVICES) & running()):
         rows = inspect_service(name)
         if len(rows) == 1 and rows[0]["State"]["Running"]:
             cfg = rows[0]["HostConfig"]
@@ -184,7 +211,7 @@ def host_resources():
             quota, period = cfg.get("CpuQuota", 0), cfg.get("CpuPeriod", 0)
             actual[name] = {"memory_mib": cfg["Memory"] // MIB if cfg["Memory"] else "без лимита",
                             "cpus": nano / 10**9 if nano else quota / period if quota > 0 and period > 0 else "без лимита",
-                            "pids_limit": cfg.get("PidsLimit") or "без лимита"}
+                            "pids_limit": cfg["PidsLimit"] if (cfg.get("PidsLimit") or 0) > 0 else "без лимита"}
     return {"at": time.time(), "memory_mib": memory, "cpus": cpus, "actual": actual}
 
 
@@ -201,7 +228,7 @@ def expected_resources(name, values):
 
 
 def actual_matches(name, row, values):
-    if name not in RESOURCE_SERVICES:
+    if not manages_resources(name, values):
         return True
     memory, cpus = expected_resources(name, values)
     cfg = row["HostConfig"]
@@ -292,10 +319,10 @@ def candidate(backup, values):
                 raise ValueError("Unsupported Compose environment mapping")
             if name == "web":
                 for key in RESOURCE_KEYS:
-                    if key not in environment:
+                    if key in values and key not in environment:
                         environment[key] = values[key]
                         changed = True
-            if name in RESOURCE_SERVICES:
+            if manages_resources(name, values):
                 for field, key in zip(("mem_limit", "cpus"), RESOURCE_SERVICES[name]):
                     desired = values[key]
                     if not candidate_matches(key, service.get(field), desired):
@@ -345,8 +372,9 @@ def candidate_override(backup, values):
         if set(spec) & {"mem_limit", "cpus", "deploy"} and name not in RESOURCE_SERVICES:
             raise ValueError("Legacy performance override contains unrelated limits")
         for key in env:
-            env[key] = values[key]
-        if name in RESOURCE_SERVICES:
+            if key in values:
+                env[key] = values[key]
+        if manages_resources(name, values):
             memory, cpu = RESOURCE_SERVICES[name]
             if "mem_limit" in spec:
                 spec["mem_limit"] = values[memory]
@@ -388,9 +416,9 @@ def changed_services(old, new, values):
         target = new["services"][name]
         old_env = service.get("environment", {})
         new_env = target.get("environment", {})
-        if name == "web" and not set(RESOURCE_KEYS) <= set(new_env):
+        if name == "web" and not (set(RESOURCE_KEYS) & values.keys()) <= set(new_env):
             raise ValueError("Missing web resource environment; update Compose")
-        for key in KEYS:
+        for key in values:
             added = name == "web" and key in RESOURCE_KEYS and key in new_env
             if key not in old_env and not added:
                 continue
@@ -405,7 +433,7 @@ def changed_services(old, new, values):
                     names.add(name)
             old_env.pop(key, None)
             new_env.pop(key)
-        if name in RESOURCE_SERVICES:
+        if manages_resources(name, values):
             mem, cpu = expected_resources(name, values)
             if limit_bytes(target.get("mem_limit")) != mem or float(target.get("cpus", 0)) != cpu:
                 raise ValueError("Compose resource override or outdated YAML: " + name)
@@ -485,8 +513,8 @@ def apply(values):
     affected = changed_services(old, new, values) & active
     for name in sorted(active - PROTECTED):
         desired = new["services"][name].get("environment", {})
-        relevant = {key: values[key] for key in KEYS if key in desired and uses_setting(name, key)}
-        if not relevant and name not in RESOURCE_SERVICES:
+        relevant = {key: values[key] for key in values if key in desired and uses_setting(name, key)}
+        if not relevant and not manages_resources(name, values):
             continue
         rows = inspect_service(name)
         if not rows:
@@ -548,7 +576,7 @@ def apply(values):
             rows = inspect_service(name)
             for row in rows:
                 env = dict(item.split("=", 1) for item in row["Config"]["Env"] if "=" in item)
-                if (any(not same_value(k, env.get(k), values[k]) for k in KEYS
+                if (any(not same_value(k, env.get(k), values[k]) for k in values
                        if k in new["services"][name].get("environment", {}) and uses_setting(name, k))
                         or not actual_matches(name, row, values)):
                     raise ValueError("Runtime settings differ: " + name)
