@@ -90,6 +90,15 @@ class PerformanceFormTests(SimpleTestCase):
             self.assertFalse(PerformanceForm({**VALUES, "MICE_OCR_PARSER_CONCURRENCY": str(value)}).is_valid())
         self.assertFalse(PerformanceForm({**VALUES, "MICE_SURYA_CONCURRENCY": "5"}).is_valid())
 
+    def test_service_groups_contain_each_field_once(self):
+        form = PerformanceForm(VALUES)
+        groups = form.service_groups({"neural": {"cpus": 4, "memory_mib": 8192}})
+        names = [field.name for group in groups for field in group["fields"]]
+        self.assertCountEqual(names, list(form.fields))
+        neural = next(group for group in groups if group["id"] == "neural")
+        self.assertEqual(neural["actual"], [("neural", {"cpus": 4, "memory_mib": 8192})])
+        self.assertIn("MICE_NEURAL_INTEROP_THREADS", [field.name for field in neural["fields"]])
+
     def test_old_saved_settings_receive_resource_defaults(self):
         from records.performance import declared, env_text
         old = {key: declared()[key] for key in tuple(VALUES)[:4]}
@@ -128,6 +137,20 @@ class PerformancePageTests(TestCase):
         self.assertContains(response, "MICE_ANALYSIS_CONCURRENCY=2")
         self.assertContains(self.client.get("/settings/performance/"), "./apply-performance.sh")
         self.assertContains(self.client.get("/settings/performance/"), "Требуется применение администратором")
+
+    def test_grouped_page_renders_each_control_and_preserves_invalid_input(self):
+        from records.performance import KEYS, PERFORMANCE_GROUPS
+        response = self.client.get("/settings/performance/")
+        for key in KEYS:
+            self.assertContains(response, f'name="{key}"', count=1)
+        for group_id, *_ in PERFORMANCE_GROUPS:
+            self.assertContains(response, f'id="performance-{group_id}"')
+        self.assertContains(response, "Показать технические параметры .env")
+        response = self.client.post("/settings/performance/",
+            {**VALUES, "MICE_OCR_PARSER_CONCURRENCY": "33"})
+        self.assertContains(response, 'value="33"', status_code=400)
+        self.assertContains(response, 'id="performance-ocr-parser"', status_code=400)
+        self.assertFalse(Setting.objects.filter(pk="performance_deployment").exists())
 
     def test_invalid_and_legacy_actions_do_not_publish(self):
         for action in ("stage", "apply"):
