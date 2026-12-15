@@ -31,6 +31,7 @@ EXTRA_RESOURCES = {
 TUNING_LIMITS = {
     "MICE_NEURAL_CONCURRENCY": (1, 4),
     "MICE_NEURAL_THREADS": (0, 32),
+    "MICE_NEURAL_INTEROP_THREADS": (0, 32),
     "MICE_OCR_PARSER_CONCURRENCY": (1, 4),
     "MICE_SURYA_CONCURRENCY": (1, 4),
     "MICE_SURYA_GATEWAY_CONCURRENCY": (1, 3),
@@ -102,6 +103,9 @@ class PerformanceForm(forms.Form):
             label="Одновременных заданий Neural", help_text="По умолчанию: 1. Пустое поле не изменяет настройку.")
         self.fields["MICE_NEURAL_THREADS"] = forms.IntegerField(required=False, min_value=0, max_value=32,
             label="Вычислительных потоков Neural на процесс (0 — автоматически)", help_text="По умолчанию: 0. Пустое поле не изменяет настройку.")
+        self.fields["MICE_NEURAL_INTEROP_THREADS"] = forms.IntegerField(required=False, min_value=0, max_value=32,
+            label="Межоперационных потоков Neural (inter-op, 0 — автоматически)",
+            help_text="Для CPU обычно достаточно 1. Пустое поле не изменяет настройку.")
         self.fields["MICE_OCR_PARSER_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=4,
             label="Одновременных обработчиков OCR-parser", help_text="По умолчанию: 1. Пустое поле не изменяет настройку.")
         self.fields["MICE_SURYA_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=4,
