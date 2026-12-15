@@ -40,7 +40,8 @@ def route(message, key, *, after_semantic=False):
             Q(engine="tfidf", category_id__isnull=True)).defer("artifact").order_by("pk")
         models = [{"id": row.pk, "engine": row.engine, "category_id": row.category_id,
                    "active": True, "metrics": row.metrics, "sha256": row.artifact_sha256,
-                   "eligible": row.eligible, "artifact_size": row.artifact_size}
+                   "eligible": row.eligible, "artifact_size": row.artifact_size,
+                   "inference_config": row.inference_config}
                   for row in candidates.iterator(chunk_size=100)]
         if models:
             request_evaluation(message.pk, "before-inference:" + key)
@@ -76,6 +77,7 @@ def run(job):
                 models.append(SimpleNamespace(id=metadata["id"], engine=metadata["engine"], active=metadata.get('active', True),
                                               category_id=metadata["category_id"], metrics=metadata["metrics"],
                                               eligible=metadata.get('eligible', True),
+                                              inference_config=metadata.get('inference_config', {}),
                                               artifact=ArtifactRef(metadata['sha256'], size)))
             from pipeline.semantic_detection import documents
             message = Message.objects.get(pk=job.payload['message_id'])
