@@ -1,6 +1,6 @@
 {% extends 'records/ml_base.html' %}
 {% block ml_content %}
-  {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+  {% if error and not metric_model %}<p role="alert" class="error">{{ error }}</p>{% endif %}
   {% if tab == 'examples' %}
   <section>
     <header><h2>Обучающие примеры</h2><a class="action-button primary" href="?tab=label&amp;new=1">＋ Добавить пример</a></header>
@@ -66,7 +66,7 @@
       <div class="policy-info"><strong>{{ row.name }}</strong><p>{{ row.created_at }} · {{ row.engine }}{% if row.engine != 'tfidf' %} · {% if row.inference_config.backend == 'onnx-fp32' %}ONNX FP32{% else %}PyTorch{% endif %}{% endif %} · {{ row.category.name|default:'Общая модель' }}{% if row.metrics.labels %} · {{ row.metrics.labels|join:', ' }}{% endif %}</p>{% if row.metrics.parent_model_id %}<p>Дообучена из: {{ row.metrics.parent_model_name }} · {{ row.metrics.parent_model_id }}</p>{% endif %}</div>
       <span class="badge {% if row.active %}OK{% endif %}" title="Контроль качества: {{ row.eligible|yesno:'пройден,не пройден' }}. Решение об использовании принимает администратор.">{% if row.active %}Опубликована{% else %}Неактивна{% endif %}</span>
       <div class="actions">
-      <a class="action-button" href="?metrics={{ row.pk|urlencode }}">Метрики</a>
+      <a class="action-button" hx-boost="false" href="?tab=models&amp;metrics={{ row.pk|urlencode }}">Метрики</a>
       {% if admin and perms.identity.view_originals %}<a class="action-button" hx-boost="false" href="?tab=training&amp;new=1&amp;mode=finetune&amp;parent={{ row.pk|urlencode }}">Дообучить</a>{% endif %}
       {% if admin %}
         <a class="action-button" href="?tab=models&amp;rename={{ row.pk|urlencode }}">Переименовать</a>
@@ -77,7 +77,15 @@
     </div>
     {% empty %}<p class="empty">Обученных моделей нет</p>{% endfor %}
   </section>
-  {% if metric_model %}<section><header><h2>Метрики · {{ metric_model.name }}</h2><a class="action-button" href="{% url 'models-page' %}">Закрыть</a></header>
+  {% if metric_model %}
+  <dialog class="editor-dialog editor-dialog-wide" data-editor data-close-url="{% url 'models-page' %}?tab=models" aria-labelledby="model-metrics-title">
+    <div class="editor-dialog-layout">
+      <header class="editor-dialog-header">
+        <div class="editor-dialog-title"><h2 id="model-metrics-title">Метрики модели</h2><p>{{ metric_model.name }}</p></div>
+        <button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button>
+      </header>
+      <div class="editor-dialog-body">
+        {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <p>Размер выборок: train {{ metric_model.metrics.split_sizes.train|default_if_none:'—' }}, validation {{ metric_model.metrics.split_sizes.validation|default_if_none:'—' }}, test {{ metric_model.metrics.split_sizes.test|default_if_none:'—' }}</p>
     {% if onnx_supported %}
       {% with variant=metric_model.inference_config.onnx report=metric_model.inference_config.onnx.validation %}
@@ -86,22 +94,28 @@
         {% if onnx_job %}<p>Экспорт ONNX: {{ onnx_job.status }}{% if onnx_job.error %} · {{ onnx_job.error }}{% endif %}</p>{% endif %}
         {% if report %}<p>Проверка: {{ report.passed|yesno:'пройдена,не пройдена' }} · Примеров: {{ report.examples }} · Расхождений: {{ report.disagreements }} · Максимальное отклонение: {{ report.max_score_delta|floatformat:6 }} · F1 PyTorch / ONNX: {{ report.pytorch.f1|floatformat:4 }} / {{ report.onnx.f1|floatformat:4 }} · Время PyTorch / ONNX: {{ report.pytorch_seconds|floatformat:2 }} / {{ report.onnx_seconds|floatformat:2 }} с</p>{% endif %}
         {% if admin %}
-          <form method="post" class="actions">{% csrf_token %}
+          <form id="model-inference-backend" method="post" action="{% url 'models-page' %}?tab=models&amp;metrics={{ metric_model.pk|urlencode }}" class="actions" hx-boost="false">{% csrf_token %}
+            <input type="hidden" name="action" value="inference_backend">
             <input type="hidden" name="model_id" value="{{ metric_model.pk }}">
             <label>Движок <select name="backend">
               <option value="pytorch"{% if metric_model.inference_config.backend != 'onnx-fp32' %} selected{% endif %}>PyTorch</option>
               <option value="onnx-fp32"{% if metric_model.inference_config.backend == 'onnx-fp32' %} selected{% endif %}{% if not report.passed %} disabled{% endif %}>ONNX Runtime FP32</option>
             </select></label>
-            <button name="action" value="inference_backend">Сохранить</button>
           </form>
-          {% if perms.identity.view_originals and metric_model.inference_config.backend != 'onnx-fp32' and onnx_datasets %}
-            {% if onnx_job.status != 'PENDING' and onnx_job.status != 'RUNNING' %}
-              <form method="post" class="actions">{% csrf_token %}
+          {% if perms.identity.view_originals and metric_model.inference_config.backend != 'onnx-fp32' %}
+            {% if onnx_job.status == 'PENDING' or onnx_job.status == 'RUNNING' %}
+              <p class="muted">Экспорт и проверка выполняются в Neural.</p>
+              <a class="action-button" hx-boost="false" href="?tab=models&amp;metrics={{ metric_model.pk|urlencode }}">Обновить статус</a>
+            {% elif onnx_datasets %}
+              <form method="post" action="{% url 'models-page' %}?tab=models&amp;metrics={{ metric_model.pk|urlencode }}" class="actions" hx-boost="false">{% csrf_token %}
                 <input type="hidden" name="model_id" value="{{ metric_model.pk }}">
-                <label>Контрольная выборка <select name="dataset_id" required><option value="">Выберите выборку</option>{% for dataset in onnx_datasets %}<option value="{{ dataset.pk }}">{{ dataset.name }}</option>{% endfor %}</select></label>
+                <label>Контрольная выборка <select name="dataset_id" required><option value="">Выберите выборку</option>{% for dataset in onnx_datasets %}<option value="{{ dataset.pk }}"{% if onnx_selected_dataset == dataset.pk %} selected{% endif %}>{{ dataset.name }}</option>{% endfor %}</select></label>
                 <button name="action" value="onnx_export">Экспорт и проверка ONNX</button>
               </form>
               <p class="muted">Используйте независимую выборку. Исходная модель, обучение и пороги не изменяются.</p>
+            {% else %}
+              <p class="muted">Для экспорта ONNX требуется контрольная выборка: минимум 6 утверждённых положительных и 6 отрицательных примеров. Подготовьте её во вкладке «Наборы данных».</p>
+              <a class="action-button" hx-boost="false" href="{% url 'datasets-page' %}">Наборы данных</a>
             {% endif %}
           {% endif %}
         {% endif %}
@@ -110,7 +124,14 @@
     <h3>Validation</h3>{% include 'records/_model_scores.html' with scores=metric_model.metrics.validation %}
     <h3>Test</h3>{% include 'records/_model_scores.html' with scores=metric_model.metrics.test %}
     {% if metric_model.metrics.continuation and not metric_model.metrics.evaluation_history_known %}<p role="alert">История train/validation/test исходной модели неизвестна. Метрики новой версии не гарантируют независимость от её прежних обучающих данных. Проверьте качество на отдельной отложенной выборке перед публикацией.</p>{% endif %}
-  </section>{% endif %}
+      </div>
+      <footer class="editor-dialog-footer">
+        {% if admin and onnx_supported %}<button type="submit" class="primary" form="model-inference-backend">Сохранить</button>{% else %}<span></span>{% endif %}
+        <button type="button" data-dialog-close>Закрыть</button>
+      </footer>
+    </div>
+  </dialog>
+  {% endif %}
   {% endif %}
 
   {% if rename_form %}
