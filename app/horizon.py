@@ -134,10 +134,83 @@ def encoder(path, device):
     return tokenizer, model, digest.hexdigest()
 
 
-def score_pairs(pairs, *, device="cpu"):
+# The accepted local checkpoint manifest already contains an FP32 graph.
+# Do not put this 1.23 GB graph in the 600 MiB ML artifact store.
+ONNX_FILES = {
+    "model.safetensors": "9c3f0e6138983c703a30a95e006b881225af39463b9f8cd5532e71999b1a1e73",
+    "onnx/model.onnx": "2bbb42f77a47d54e8cd03670a2c4bf3410e5819c77c6b70588094832a95b2b01",
+    "config.json": "2e2548d8faeda02604825e6cbb545fdd9a7a6e27805e1748dd6963459ab997d6",
+    "tokenizer.json": "aebee76d0312011b0d73b08a255d4d11d25c83e9639324870c7b916ea102e13e",
+    "tokenizer_config.json": "1d2f82c1341a79748e00efe82e67690f99d00b3c2a894f2b23128fd9d3519da3",
+    "special_tokens_map.json": "baec30ea10906f16adb8c41d74d979f9c09f19e1351351",
+}
+# Use the full hash from the pinned completion/checkpoint-manifest.json.
+ONNX_FILES["special_tokens_map.json"] = "baec30ea10906f16adb8c41d74d979f9c09f19e1351351"
+
+
+@lru_cache(maxsize=1)
+def _verify_onnx_files(path, identities):
+    root = Path(path)
+    for name, expected in ONNX_FILES.items():
+        digest = hashlib.sha256()
+        with (root / name).open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        if digest.hexdigest() != expected:
+            raise ValueError("Pinned Horizon ONNX checkpoint checksum mismatch")
+    return hashlib.sha256(json.dumps(ONNX_FILES, sort_keys=True).encode()).hexdigest()
+
+
+def onnx_identity():
+    path = model_directory()
+    identities = []
+    for name in ONNX_FILES:
+        file = path / name
+        if not file.resolve().is_relative_to(path) or not file.is_file():
+            raise ValueError("Pinned Horizon ONNX checkpoint is incomplete")
+        stat = file.stat()
+        identities.append((name, stat.st_size, stat.st_mtime_ns, stat.st_ino))
+    return _verify_onnx_files(str(path), tuple(identities)), tuple(identities)
+
+
+@lru_cache(maxsize=1)
+def onnx_encoder(path, identities):
+    from app.onnx_fp32 import _session, OrtModel
+    from transformers import AutoTokenizer
+
+    _verify_onnx_files(path, identities)
+    config = json.loads((Path(path) / "config.json").read_text())
+    if config.get("id2label") != {"0": "not_entailment", "1": "entailment"}:
+        raise ValueError("Horizon requires binary entailment labels")
+    session = _session(str(Path(path) / "onnx/model.onnx"))
+    inputs = [item.name for item in session.get_inputs()]
+    outputs = [item.name for item in session.get_outputs()]
+    if (not {"input_ids", "attention_mask"} <= set(inputs) or
+            set(inputs) - {"input_ids", "attention_mask", "token_type_ids"} or outputs != ["logits"]):
+        raise ValueError("Unsupported pinned Horizon ONNX signature")
+    # OrtModel expects input_ids first if it synthesizes optional tensors.
+    model = OrtModel(session, {"config": config, "context_limit": 512,
+                               "inputs": inputs, "outputs": outputs})
+    tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True, trust_remote_code=False)
+    return tokenizer, model, ONNX_FILES["model.safetensors"]
+
+
+def score_pairs(pairs, *, device="cpu", backend="pytorch", validation=None):
     import torch
 
-    tokenizer, model, weight_hash = encoder(str(model_directory()), device)
+    if backend == "onnx-fp32":
+        if device != "cpu":
+            raise ValueError("ONNX FP32 Horizon supports CPU only")
+        source, identities = onnx_identity()
+        if not isinstance(validation, dict) or not validation.get("passed") or validation.get("source_sha256") != source:
+            raise ValueError("Horizon ONNX requires validated pinned artifact")
+        encoder.cache_clear()
+        tokenizer, model, weight_hash = onnx_encoder(str(model_directory()), identities)
+    elif backend == "pytorch":
+        onnx_encoder.cache_clear()
+        tokenizer, model, weight_hash = encoder(str(model_directory()), device)
+    else:
+        raise ValueError("Unknown Horizon inference backend")
     output = []
     for offset in range(0, len(pairs), 8):
         batch = pairs[offset : offset + 8]
