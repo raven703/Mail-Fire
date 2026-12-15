@@ -16,9 +16,19 @@ def local_call(*args, **kwargs):
 
 LIMIT = 70 * 1024**2
 UNIFIED = os.environ.get("MICE_UNIFIED_ANALYSIS_ENABLED", "false").lower() == "true"
-CONCURRENCY = int(os.environ.get("MICE_PARSER_CONCURRENCY", "2")) if UNIFIED else 1
-WAITING = int(os.environ.get("MICE_PARSER_QUEUE_SIZE", "3"))
-WAIT = float(os.environ.get("MICE_PARSER_SLOT_WAIT_SECONDS", "5"))
+# OCR services must not enable unified analysis merely to get more slots.
+OCR_BACKEND = os.environ.get("OCR_BACKEND", "disabled").lower()
+if not UNIFIED and OCR_BACKEND in {"rapidocr", "tesseract", "surya"}:
+    key = "MICE_SURYA_CONCURRENCY" if OCR_BACKEND == "surya" else "MICE_OCR_PARSER_CONCURRENCY"
+    CONCURRENCY = int(os.environ.get(key, "1"))
+    WAITING = int(os.environ.get("MICE_OCR_QUEUE_SIZE", "3"))
+    WAIT = float(os.environ.get("MICE_OCR_SLOT_WAIT_SECONDS", "5"))
+    if not 1 <= CONCURRENCY <= 4:
+        raise ValueError("Invalid OCR concurrency")
+else:
+    CONCURRENCY = int(os.environ.get("MICE_PARSER_CONCURRENCY", "2")) if UNIFIED else 1
+    WAITING = int(os.environ.get("MICE_PARSER_QUEUE_SIZE", "3"))
+    WAIT = float(os.environ.get("MICE_PARSER_SLOT_WAIT_SECONDS", "5"))
 if not 1 <= CONCURRENCY <= 32 or not 0 <= WAITING <= 32 or not 0 <= WAIT <= 30:
     raise ValueError("Invalid parser admission limits")
 slots = threading.BoundedSemaphore(CONCURRENCY)
