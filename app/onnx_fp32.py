@@ -48,20 +48,42 @@ def _check_graph(graph):
     import onnx
 
     model = onnx.load_model_from_string(graph)
-    onnx.checker.check_model(model)
     if any(entry.domain not in ("", "ai.onnx") for entry in model.opset_import):
         raise ValueError("Custom ONNX domains are not supported")
-    if model.functions or any(node.domain not in ("", "ai.onnx") or
-            node.op_type in {"QuantizeLinear", "DequantizeLinear", "DynamicQuantizeLinear",
-                             "MatMulInteger", "QLinearMatMul", "ConvInteger", "QLinearConv"}
-            for node in model.graph.node):
-        raise ValueError("Nonstandard or quantized ONNX graph")
-    for tensor in model.graph.initializer:
+    def tensor_check(tensor):
         if tensor.data_location == onnx.TensorProto.EXTERNAL or tensor.external_data:
             raise ValueError("External ONNX tensor files are forbidden")
         if tensor.data_type in (onnx.TensorProto.FLOAT16, onnx.TensorProto.BFLOAT16,
                                onnx.TensorProto.DOUBLE):
             raise ValueError("Only FP32 floating point weights are supported")
+
+    def graph_check(graph):
+        if graph.sparse_initializer:
+            raise ValueError("Sparse initializers are not supported")
+        for tensor in graph.initializer:
+            tensor_check(tensor)
+        for node in graph.node:
+            if node.domain not in ("", "ai.onnx") or node.op_type in {
+                    "QuantizeLinear", "DequantizeLinear", "DynamicQuantizeLinear",
+                    "MatMulInteger", "QLinearMatMul", "ConvInteger", "QLinearConv"}:
+                raise ValueError("Nonstandard or quantized ONNX graph")
+            for attr in node.attribute:
+                if attr.type == onnx.AttributeProto.TENSOR:
+                    tensor_check(attr.t)
+                elif attr.type == onnx.AttributeProto.TENSORS:
+                    for tensor in attr.tensors:
+                        tensor_check(tensor)
+                elif attr.type == onnx.AttributeProto.GRAPH:
+                    graph_check(attr.g)
+                elif attr.type == onnx.AttributeProto.GRAPHS:
+                    for subgraph in attr.graphs:
+                        graph_check(subgraph)
+                elif attr.type in (onnx.AttributeProto.SPARSE_TENSOR, onnx.AttributeProto.SPARSE_TENSORS):
+                    raise ValueError("Sparse ONNX attributes are not supported")
+    if model.functions or model.training_info:
+        raise ValueError("Only frozen standard ONNX inference graphs are supported")
+    graph_check(model.graph)
+    onnx.checker.check_model(model)
     return model
 
 
@@ -106,8 +128,6 @@ def export_loaded(loaded, source_sha, *, horizon=False):
         limit = min(limit, embeddings.position_embeddings.num_embeddings)
     if not 3 <= limit <= 4096:
         raise ValueError("Invalid ONNX model context limit")
-    if hasattr(config, "_attn_implementation"):
-        config._attn_implementation = "eager"
     inputs = tokenizer(["проверка модели", "второй пример для экспорта"],
                        ["гипотеза", "проверка"] if horizon else None,
                        return_tensors="pt", padding=True, truncation=True, max_length=min(64, limit))
@@ -143,7 +163,7 @@ def export_loaded(loaded, source_sha, *, horizon=False):
                               input_names=names, output_names=outputs, dynamic_axes=axes,
                               opset_version=OPSET, dynamo=False, external_data=False,
                               do_constant_folding=True)
-        if graph_path.stat().st_size > MAX_ARTIFACT:
+        if graph_path.stat().st_size > 512 * 1024**2:
             raise ValueError("ONNX graph exceeds artifact size limit")
         graph = graph_path.read_bytes()
         _check_graph(graph)
@@ -217,13 +237,14 @@ class OrtModel:
         if "input_ids" not in tokens:
             raise ValueError("Missing model token IDs")
         feed = {}
+        ids = tokens["input_ids"].detach().cpu().numpy().astype(np.int64, copy=False)
         for name in self.inputs:
             if name in tokens:
                 feed[name] = tokens[name].detach().cpu().numpy().astype(np.int64, copy=False)
             elif name == "token_type_ids":
-                feed[name] = np.zeros_like(feed["input_ids"])
+                feed[name] = np.zeros_like(ids)
             elif name == "attention_mask":
-                feed[name] = np.ones_like(feed["input_ids"])
+                feed[name] = np.ones_like(ids)
             else:
                 raise ValueError("Missing ONNX graph input")
         result = self.session.run(self.outputs, feed)
