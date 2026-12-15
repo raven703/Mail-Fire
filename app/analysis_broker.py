@@ -22,7 +22,9 @@ class AnalysisUnavailable(RuntimeError):
 
 
 class OCRUnavailable(AnalysisUnavailable):
-    pass
+    def __init__(self, message, *, reason="ocr_unavailable"):
+        super().__init__(message)
+        self.reason = reason
 
 
 class AnalysisRejected(ValueError):
@@ -133,13 +135,20 @@ class AnalysisBroker:
                 __import__("logging").getLogger(__name__).warning(
                     "OCR unavailable provider=%s status=%d reason=%s",
                     provider, exc.response.status_code, reason)
-                raise OCRUnavailable("OCR temporarily unavailable") from None
+                code = {
+                    "queue_full": "ocr_queue_full", "busy": "ocr_busy",
+                    "sandbox_timeout": "ocr_timeout", "sandbox_failed": "ocr_failed",
+                    "internal_error": "ocr_failed",
+                }.get(reason, {429: "ocr_queue_full", 504: "ocr_timeout"}.get(
+                    exc.response.status_code, "ocr_unavailable"))
+                raise OCRUnavailable("OCR temporarily unavailable", reason=code) from None
             return {"text": "", "status": "FAILED", "details": {"error": "OCRRejected"}}
         except (httpx.TransportError, TimeoutError) as exc:
             __import__("logging").getLogger(__name__).warning(
                 "OCR unavailable provider=%s reason=%s", provider,
                 "timeout" if isinstance(exc, (httpx.TimeoutException, TimeoutError)) else "transport")
-            raise OCRUnavailable("OCR transport unavailable") from None
+            code = "ocr_timeout" if isinstance(exc, (httpx.TimeoutException, TimeoutError)) else "ocr_transport"
+            raise OCRUnavailable("OCR transport unavailable", reason=code) from None
         if (not isinstance(result.get("text"), str) or not isinstance(result.get("details"), dict)
                 or result.get("status") not in {"ANALYZED", "PARTIAL", "FAILED", "ENCRYPTED", "UNSUPPORTED"}):
             raise ValueError("Invalid OCR response")
