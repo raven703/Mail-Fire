@@ -22,7 +22,7 @@ class AnalysisUnavailable(RuntimeError):
 
 
 class OCRUnavailable(AnalysisUnavailable):
-    def __init__(self, message, *, reason="ocr_unavailable"):
+    def __init__(self, message="OCR temporarily unavailable", *, reason="ocr_unavailable"):
         super().__init__(message)
         self.reason = reason
 
