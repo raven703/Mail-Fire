@@ -98,6 +98,16 @@ class PerformanceFormTests(SimpleTestCase):
         neural = next(group for group in groups if group["id"] == "neural")
         self.assertEqual(neural["actual"], [("neural", {"cpus": 4, "memory_mib": 8192})])
         self.assertIn("MICE_NEURAL_INTEROP_THREADS", [field.name for field in neural["fields"]])
+        sections = form.service_sections()
+        self.assertEqual(
+            [(section["id"], [group["id"] for group in section["groups"]]) for section in sections],
+            [("mail", ["analysis", "parser"]), ("learning", ["neural", "ml", "semantic"]),
+             ("ocr", ["ocr-parser", "ocr-surya", "ocr-gateway", "ocr-queue"])],
+        )
+        self.assertCountEqual(
+            [field.name for section in sections for group in section["groups"] for field in group["fields"]],
+            list(form.fields),
+        )
 
     def test_old_saved_settings_receive_resource_defaults(self):
         from records.performance import declared, env_text
