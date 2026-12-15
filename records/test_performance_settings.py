@@ -69,6 +69,7 @@ class PerformanceFormTests(SimpleTestCase):
     def test_parallelism_settings(self):
         for key, value in (("MICE_NEURAL_CONCURRENCY", "2"),
                            ("MICE_NEURAL_THREADS", "0"),
+                           ("MICE_NEURAL_INTEROP_THREADS", "1"),
                            ("MICE_OCR_PARSER_CONCURRENCY", "2"),
                            ("MICE_SURYA_CONCURRENCY", "1"),
                            ("MICE_SURYA_GATEWAY_CONCURRENCY", "3"),
