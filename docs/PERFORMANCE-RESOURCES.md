@@ -79,3 +79,61 @@ Publisher finishes its current publish on SIGTERM and exits before claiming
 another intent. No change to work-item durability or sandbox limits.
 Disabling unified analysis is refused while pending `analysis.analyze` jobs
 remain: drain them before switching, so the parser does not reject old work.
+
+
+## Extended compute resource limits
+
+The performance page also supports neural (shared with neural-training),
+ocr-parser, ocr-surya, semantic and ml memory/CPU pairs. On older offline
+installations these values may not be present in the web environment. Leave
+both fields empty to preserve the installed limits; specify both to change
+them. The host command synchronizes literal JSON/YAML and source interpolation
+using the existing safety checks. It does not activate inactive profiles.
+Actual limits appear after the next explicit host apply. The parser/analysis
+reserve check remains mandatory; additional limits are individual ceilings,
+not reserved allocations. Watch simultaneous peak RSS and host CPU load.
+
+Existing offline updates retain Compose and .env; no automatic resource
+change, new dependency, Docker socket or model conversion is introduced.
+Neural-training uses the same quota keys as neural by design; applying a
+new neural pair changes both declarations and recreates only running affected
+services. Wait for active jobs to finish before applying.
+
+
+## Bounded OCR and neural parallelism
+
+Optional settings (omitting a value preserves the existing configuration):
+
+| Key | Default | Allowed |
+| --- | ---: | --- |
+| MICE_NEURAL_CONCURRENCY | 1 | 1–4 |
+| MICE_NEURAL_THREADS | 0 | 0–32 (0 = native defaults) |
+| MICE_OCR_PARSER_CONCURRENCY | 1 | 1–4 |
+| MICE_SURYA_CONCURRENCY | 1 | 1–4 |
+| MICE_SURYA_GATEWAY_CONCURRENCY | 2 | 1–3 |
+| MICE_OCR_QUEUE_SIZE | 3 | 0–16 |
+| MICE_OCR_SLOT_WAIT_SECONDS | 5 | 0–30 |
+
+OCR slots are independent of the unified parser switch. Surya gateway
+uses a separate bounded health/resource pool, and forwards only known
+diagnostic reason headers. Its request bodies are buffered; its cap
+remains conservative to avoid memory exhaustion. Increasing backend slots
+does not bypass sandbox, request size, PID, memory or wall-clock limits.
+Transient OCR errors retain the existing durable retry/deferral path,
+but distinguish busy, queue full, timeout, transport and execution errors.
+No OCR failure is treated as a successful analysis.
+
+Neural concurrency is a Celery prefork process count, not a thread count.
+Each process may load its own model cache. The explicit native thread
+budget is applied before Celery imports (OMP/MKL/OpenBLAS); verify actual
+Torch intra/inter-op behavior in the worker and avoid oversubscription.
+Start by measuring 1 process x 4 threads versus 2 processes x 2 threads,
+with 4 CPU and adequate RAM. Do not assume both configurations fit 5 GiB
+without measuring real model peaks. Keep Surya at one slot until measured.
+Test queue pressure, real OCR output, repeated deferrals, and unchanged
+detection quality before deployment.
+
+No inference engine changes here. This change requires rebuilding the
+affected runtime, parser, OCR, Surya and neural images according to the
+repository dependency graph; validate the offline package and existing
+portable configuration before applying. No GitHub Actions.

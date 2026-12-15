@@ -1,5 +1,6 @@
 """Bounded HTTP-to-Unix adapter; no OCR or arbitrary forwarding in the gateway."""
 import http.client
+import logging
 import os
 import socket
 import subprocess
@@ -9,7 +10,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 
 LIMIT = 70 * 1024**2
-slots = threading.BoundedSemaphore(2)
+# This gateway buffers requests; bound simultaneous large bodies separately
+# from the backend's waiting queue. Health checks have their own small pool.
+CAPACITY = int(os.environ.get("MICE_SURYA_GATEWAY_CONCURRENCY", "2"))
+if not 1 <= CAPACITY <= 3:
+    raise ValueError("Invalid Surya gateway concurrency")
+slots = threading.BoundedSemaphore(CAPACITY)
+health_slots = threading.BoundedSemaphore(2)
 
 
 class Connection(http.client.HTTPConnection):
@@ -40,8 +47,16 @@ class Handler(BaseHTTPRequestHandler):
         } and not backend_resources:
             self.send_error(404)
             return
-        if not slots.acquire(blocking=False):
-            self.send_error(503)
+        gate = slots if self.command == "POST" else health_slots
+        if not gate.acquire(blocking=False):
+            logging.getLogger(__name__).warning("Surya gateway status=503 reason=queue_full")
+            self.send_response(503)
+            self.send_header("X-Parser-Reason", "queue_full")
+            self.send_header("Retry-After", "5")
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
             return
         try:
             self.connection.settimeout(650)
@@ -66,12 +81,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(response.status)
                 self.send_header("Content-Type", "text/plain" if backend_resources else "application/json")
                 self.send_header("Content-Length", str(len(data)))
+                reason = response.getheader("X-Parser-Reason")
+                if reason in {"queue_full", "busy", "sandbox_timeout", "sandbox_failed", "internal_error"}:
+                    self.send_header("X-Parser-Reason", reason)
+                if response.status in {429, 503, 504}:
+                    self.send_header("Retry-After", "5")
                 self.end_headers()
                 self.wfile.write(data)
         except (OSError, ValueError, http.client.HTTPException):
             self.send_error(503)
         finally:
-            slots.release()
+            gate.release()
 
     do_GET = relay
     do_POST = relay

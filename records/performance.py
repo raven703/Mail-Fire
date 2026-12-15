@@ -8,6 +8,8 @@ from django.conf import settings
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
+from django.utils import timezone
+from pipeline.resource_history import latest_resource_samples, resource_history
 from django.views.decorators.http import require_http_methods, require_GET
 
 from records.models import Audit, Setting
@@ -15,11 +17,34 @@ from records.operations import admin_access
 from records import performance_files
 
 
-KEYS = ("MICE_UNIFIED_ANALYSIS_ENABLED", "MICE_ANALYSIS_CONCURRENCY",
+CORE_KEYS = ("MICE_UNIFIED_ANALYSIS_ENABLED", "MICE_ANALYSIS_CONCURRENCY",
         "MICE_PARSER_CONCURRENCY", "MICE_SANDBOX_ADDRESS_LIMIT_MIB",
         "MICE_PARSER_MEMORY", "MICE_PARSER_CPUS", "MICE_ANALYSIS_MEMORY", "MICE_ANALYSIS_CPUS")
-MEMORY_KEYS = ("MICE_PARSER_MEMORY", "MICE_ANALYSIS_MEMORY")
-RESOURCE_KEYS = MEMORY_KEYS + ("MICE_PARSER_CPUS", "MICE_ANALYSIS_CPUS")
+CORE_MEMORY_KEYS = ("MICE_PARSER_MEMORY", "MICE_ANALYSIS_MEMORY")
+EXTRA_RESOURCES = {
+    "neural": ("MICE_NEURAL_MEMORY", "MICE_NEURAL_CPUS"),
+    "ocr-parser": ("MICE_OCR_PARSER_MEMORY", "MICE_OCR_PARSER_CPUS"),
+    "ocr-surya": ("MICE_SURYA_MEMORY", "MICE_SURYA_CPUS"),
+    "semantic": ("MICE_SEMANTIC_MEMORY", "MICE_SEMANTIC_CPUS"),
+    "ml": ("MICE_ML_MEMORY", "MICE_ML_CPUS"),
+}
+TUNING_LIMITS = {
+    "MICE_NEURAL_CONCURRENCY": (1, 4),
+    "MICE_NEURAL_THREADS": (0, 32),
+    "MICE_OCR_PARSER_CONCURRENCY": (1, 4),
+    "MICE_SURYA_CONCURRENCY": (1, 4),
+    "MICE_SURYA_GATEWAY_CONCURRENCY": (1, 3),
+    "MICE_OCR_QUEUE_SIZE": (0, 16),
+    "MICE_OCR_SLOT_WAIT_SECONDS": (0, 30),
+}
+KEYS = CORE_KEYS + tuple(k for pair in EXTRA_RESOURCES.values() for k in pair) + tuple(TUNING_LIMITS)
+MEMORY_KEYS = CORE_MEMORY_KEYS + tuple(pair[0] for pair in EXTRA_RESOURCES.values())
+CPU_KEYS = ("MICE_PARSER_CPUS", "MICE_ANALYSIS_CPUS") + tuple(pair[1] for pair in EXTRA_RESOURCES.values())
+RESOURCE_KEYS = MEMORY_KEYS + CPU_KEYS
+RESOURCE_SERVICES = {"parser": ("MICE_PARSER_MEMORY", "MICE_PARSER_CPUS"),
+                     "analysis": ("MICE_ANALYSIS_MEMORY", "MICE_ANALYSIS_CPUS"),
+                     **EXTRA_RESOURCES,
+                     "neural-training": EXTRA_RESOURCES["neural"]}
 MIB = 1024**2
 RESERVE_MIB = 1024
 
@@ -65,13 +90,46 @@ class PerformanceForm(forms.Form):
     def __init__(self, *args, host=None, **kwargs):
         self.host = host or {}
         super().__init__(*args, **kwargs)
+        for name, (memory, cpu) in EXTRA_RESOURCES.items():
+            label = "neural / neural-training" if name == "neural" else name
+            self.fields[memory] = forms.IntegerField(required=False, min_value=512, max_value=262144,
+                label=f"Память контейнера {label}, МиБ",
+                help_text="Оставьте оба поля пустыми, чтобы не менять лимиты.")
+            self.fields[cpu] = forms.DecimalField(required=False, min_value=0.25, max_value=64,
+                max_digits=4, decimal_places=2, label=f"CPU контейнера {label}, ядер")
+
+        self.fields["MICE_NEURAL_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=4,
+            label="Одновременных заданий Neural", help_text="По умолчанию: 1. Пустое поле не изменяет настройку.")
+        self.fields["MICE_NEURAL_THREADS"] = forms.IntegerField(required=False, min_value=0, max_value=32,
+            label="Вычислительных потоков Neural на процесс (0 — автоматически)", help_text="По умолчанию: 0. Пустое поле не изменяет настройку.")
+        self.fields["MICE_OCR_PARSER_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=4,
+            label="Одновременных обработчиков OCR-parser", help_text="По умолчанию: 1. Пустое поле не изменяет настройку.")
+        self.fields["MICE_SURYA_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=4,
+            label="Одновременных обработчиков Surya", help_text="По умолчанию: 1. Пустое поле не изменяет настройку.")
+        self.fields["MICE_SURYA_GATEWAY_CONCURRENCY"] = forms.IntegerField(required=False, min_value=1, max_value=3,
+            label="Одновременных запросов Surya Gateway", help_text="По умолчанию: 2. Пустое поле не изменяет настройку.")
+        self.fields["MICE_OCR_QUEUE_SIZE"] = forms.IntegerField(required=False, min_value=0, max_value=16,
+            label="Очередь ожидания OCR (на сервис)", help_text="По умолчанию: 3. Пустое поле не изменяет настройку.")
+        self.fields["MICE_OCR_SLOT_WAIT_SECONDS"] = forms.IntegerField(required=False, min_value=0, max_value=30,
+            label="Ожидание свободного обработчика OCR, сек.", help_text="По умолчанию: 5. Пустое поле не изменяет настройку.")
 
     def clean(self):
         values = super().clean()
-        for key in ("MICE_PARSER_CPUS", "MICE_ANALYSIS_CPUS"):
-            if key in values:
+        for key in TUNING_LIMITS:
+            if values.get(key) is None:
+                values.pop(key, None)
+        for memory, cpu in EXTRA_RESOURCES.values():
+            if memory not in values or cpu not in values:
+                continue
+            if (values[memory] is None) != (values[cpu] is None):
+                self.add_error(cpu if values[cpu] is None else memory, "Укажите оба лимита или оставьте оба поля пустыми.")
+            elif values[memory] is None:
+                values.pop(memory)
+                values.pop(cpu)
+        for key in CPU_KEYS:
+            if values.get(key) is not None:
                 values[key] = float(values[key])  # JSON-safe, bounded fractional CPU quota.
-        if values.get("MICE_UNIFIED_ANALYSIS_ENABLED") and all(k in values for k in KEYS):
+        if values.get("MICE_UNIFIED_ANALYSIS_ENABLED") and all(k in values for k in CORE_KEYS):
             if values["MICE_ANALYSIS_CONCURRENCY"] > values["MICE_PARSER_CONCURRENCY"]:
                 self.add_error("MICE_ANALYSIS_CONCURRENCY", "Число заданий не должно превышать число sandbox.")
             required = values["MICE_PARSER_CONCURRENCY"] * values["MICE_SANDBOX_ADDRESS_LIMIT_MIB"] + RESERVE_MIB
@@ -79,19 +137,23 @@ class PerformanceForm(forms.Form):
                 self.add_error("MICE_PARSER_MEMORY",
                     f"Расчётный бюджет parser: минимум {required} МиБ (включая резерв {RESERVE_MIB} МиБ).")
         total = self.host.get("memory_mib")
-        if type(total) is int and all(k in values for k in MEMORY_KEYS):
-            if sum(values[k] for k in MEMORY_KEYS) > total - 2048:
+        if type(total) is int and all(k in values for k in CORE_MEMORY_KEYS):
+            if sum(values[k] for k in CORE_MEMORY_KEYS) > total - 2048:
                 self.add_error("MICE_PARSER_MEMORY", "Оставьте не менее 2048 МиБ хоста для остальных сервисов. Это минимальный резерв, не гарантия отсутствия OOM.")
+        if type(total) is int:
+            for key in MEMORY_KEYS:
+                if values.get(key) is not None and values[key] > total:
+                    self.add_error(key, "Лимит памяти превышает ОЗУ Docker-хоста.")
         cpus = self.host.get("cpus")
         if type(cpus) is int and cpus > 0:
-            for key in ("MICE_PARSER_CPUS", "MICE_ANALYSIS_CPUS"):
-                if key in values and values[key] > cpus:
+            for key in CPU_KEYS:
+                if values.get(key) is not None and values[key] > cpus:
                     self.add_error(key, "Лимит CPU превышает число CPU Docker-хоста.")
         return values
 
 
 def declared():
-    return {
+    values = {
         "MICE_UNIFIED_ANALYSIS_ENABLED": settings.MICE_UNIFIED_ANALYSIS_ENABLED,
         "MICE_ANALYSIS_CONCURRENCY": int(os.environ.get("MICE_ANALYSIS_CONCURRENCY", "2")),
         "MICE_PARSER_CONCURRENCY": int(os.environ.get("MICE_PARSER_CONCURRENCY", "2")),
@@ -101,6 +163,23 @@ def declared():
         "MICE_ANALYSIS_MEMORY": memory_mib(os.environ.get("MICE_ANALYSIS_MEMORY", "1g"), 1024),
         "MICE_ANALYSIS_CPUS": cpu_value(os.environ.get("MICE_ANALYSIS_CPUS", "1"), 1),
     }
+    # Old offline Compose files may not expose these settings to Web.
+    # Do not guess defaults and accidentally replace custom resource limits.
+    for memory, cpu in EXTRA_RESOURCES.values():
+        if memory in os.environ and cpu in os.environ:
+            mem = memory_mib(os.environ[memory], None)
+            quota = cpu_value(os.environ[cpu], None)
+            if mem is not None and quota is not None:
+                values.update({memory: mem, cpu: quota})
+    for key, (minimum, maximum) in TUNING_LIMITS.items():
+        if key in os.environ:
+            try:
+                value = int(os.environ[key])
+            except ValueError:
+                continue
+            if minimum <= value <= maximum:
+                values[key] = value
+    return values
 
 
 def read_exchange(name):
@@ -111,7 +190,7 @@ def read_exchange(name):
 
 
 def env_text(values):
-    return "\n".join(f"{key}={str(values[key]).lower()}{'m' if key in MEMORY_KEYS else ''}" for key in KEYS) + "\n"
+    return "\n".join(f"{key}={str(values[key]).lower()}{'m' if key in MEMORY_KEYS else ''}" for key in KEYS if key in values) + "\n"
 
 
 @require_http_methods(["GET", "POST"])
@@ -154,18 +233,22 @@ def performance(request):
             response = HttpResponse(env_text(checked.cleaned_data), content_type="text/plain; charset=utf-8")
             response["Content-Disposition"] = 'attachment; filename="mice-performance.env"'
             return response
+    # Reuse existing cgroup telemetry rather than giving Web access to Docker.
+    samples = latest_resource_samples().filter(service__in=RESOURCE_SERVICES)
+    resource_rows = resource_history(samples, now=timezone.now(), expected=RESOURCE_SERVICES)
     actual = host.get("actual", {})
     actual_mismatch = any(
-        name in actual and (actual[name].get("memory_mib") != initial[memory]
-                            or actual[name].get("cpus") != initial[cpu])
-        for name, memory, cpu in (("parser", "MICE_PARSER_MEMORY", "MICE_PARSER_CPUS"),
-                                  ("analysis", "MICE_ANALYSIS_MEMORY", "MICE_ANALYSIS_CPUS")))
-    pending = actual_mismatch or any(initial[key] != effective[key] for key in KEYS)
+        name in actual and memory in initial and cpu in initial
+        and (actual[name].get("memory_mib") != initial[memory]
+             or actual[name].get("cpus") != initial[cpu])
+        for name, (memory, cpu) in RESOURCE_SERVICES.items())
+    pending = actual_mismatch or any(value != effective.get(key) for key, value in initial.items())
     return render(request, "records/performance.html", {
         "host": host, "status": status, "published": bool(stored),
-        "status_current": status.get("values") == initial,
+        "resource_rows": resource_rows,
+        "status_current": status.get("values") == (stored or initial),
         "parser_budget": initial["MICE_PARSER_CONCURRENCY"] * initial["MICE_SANDBOX_ADDRESS_LIMIT_MIB"] + RESERVE_MIB,
-        "resource_warning": bool(host.get("memory_mib") and sum(initial[k] for k in MEMORY_KEYS) > host["memory_mib"] * .7),
+        "resource_warning": bool(host.get("memory_mib") and sum(initial.get(k, 0) for k in MEMORY_KEYS) > host["memory_mib"] * .7),
         "form": form, "declared_env": env_text(effective), "desired_env": env_text(initial),
         "pending": pending,
     }, status=400 if form.is_bound else 200)

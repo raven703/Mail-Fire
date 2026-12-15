@@ -54,6 +54,32 @@ class PerformanceFormTests(SimpleTestCase):
         for cpu in ("0", "0.249", "64.01", "nan", "inf", "1.001"):
             self.assertFalse(PerformanceForm({**VALUES, "MICE_PARSER_CPUS": cpu}).is_valid())
 
+    def test_optional_container_resources(self):
+        from records.performance import env_text
+        legacy = PerformanceForm(VALUES)
+        self.assertTrue(legacy.is_valid())
+        self.assertNotIn("MICE_NEURAL_CPUS", legacy.cleaned_data)
+        selected = PerformanceForm({**VALUES, "MICE_NEURAL_MEMORY": "5120", "MICE_NEURAL_CPUS": "4"})
+        self.assertTrue(selected.is_valid())
+        self.assertIn("MICE_NEURAL_MEMORY=5120m", env_text(selected.cleaned_data))
+        self.assertFalse(PerformanceForm({**VALUES, "MICE_NEURAL_CPUS": "4"}).is_valid())
+        self.assertFalse(PerformanceForm({**VALUES, "MICE_NEURAL_MEMORY": "5120",
+            "MICE_NEURAL_CPUS": "9"}, host={"memory_mib": 30720, "cpus": 8}).is_valid())
+
+    def test_parallelism_settings(self):
+        for key, value in (("MICE_NEURAL_CONCURRENCY", "2"),
+                           ("MICE_NEURAL_THREADS", "0"),
+                           ("MICE_OCR_PARSER_CONCURRENCY", "2"),
+                           ("MICE_SURYA_CONCURRENCY", "1"),
+                           ("MICE_SURYA_GATEWAY_CONCURRENCY", "3"),
+                           ("MICE_OCR_QUEUE_SIZE", "10"),
+                           ("MICE_OCR_SLOT_WAIT_SECONDS", "30")):
+            form = PerformanceForm({**VALUES, key: value})
+            self.assertTrue(form.is_valid(), form.errors)
+            self.assertEqual(form.cleaned_data[key], int(value))
+        self.assertFalse(PerformanceForm({**VALUES, "MICE_NEURAL_CONCURRENCY": "5"}).is_valid())
+        self.assertFalse(PerformanceForm({**VALUES, "MICE_OCR_SLOT_WAIT_SECONDS": "31"}).is_valid())
+
     def test_old_saved_settings_receive_resource_defaults(self):
         from records.performance import declared, env_text
         old = {key: declared()[key] for key in tuple(VALUES)[:4]}
