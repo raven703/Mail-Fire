@@ -83,6 +83,15 @@ class ClientClassificationTests(SimpleTestCase):
             with self.assertRaises(ParserRejected):
                 self.request(code)
 
+    def test_ocr_reasons_are_transient_and_visible(self):
+        from records.processing_status import REASONS
+        for reason in ("ocr_queue_full", "ocr_busy", "ocr_timeout", "ocr_failed", "ocr_transport"):
+            with self.assertRaises(ParserUnavailable) as caught:
+                self.request(503, {"X-Parser-Reason": reason, "Retry-After": "5"})
+            self.assertEqual(caught.exception.reason, reason)
+            self.assertEqual(caught.exception.retry_after, 5)
+            self.assertIn(reason, REASONS)
+
     def test_transport_is_temporary_and_safe(self):
         with patch('pipeline.parser_client.httpx.Client', side_effect=httpx.ConnectError('password')):
             with self.assertRaises(ParserUnavailable) as caught:
