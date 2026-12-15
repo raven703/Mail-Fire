@@ -81,6 +81,15 @@ class PerformanceFormTests(SimpleTestCase):
         self.assertFalse(PerformanceForm({**VALUES, "MICE_NEURAL_CONCURRENCY": "5"}).is_valid())
         self.assertFalse(PerformanceForm({**VALUES, "MICE_OCR_SLOT_WAIT_SECONDS": "31"}).is_valid())
 
+    def test_ocr_parser_extended_parallelism(self):
+        for value in (5, 6, 8, 32):
+            form = PerformanceForm({**VALUES, "MICE_OCR_PARSER_CONCURRENCY": str(value)})
+            self.assertTrue(form.is_valid(), form.errors)
+            self.assertEqual(form.cleaned_data["MICE_OCR_PARSER_CONCURRENCY"], value)
+        for value in (0, 33):
+            self.assertFalse(PerformanceForm({**VALUES, "MICE_OCR_PARSER_CONCURRENCY": str(value)}).is_valid())
+        self.assertFalse(PerformanceForm({**VALUES, "MICE_SURYA_CONCURRENCY": "5"}).is_valid())
+
     def test_old_saved_settings_receive_resource_defaults(self):
         from records.performance import declared, env_text
         old = {key: declared()[key] for key in tuple(VALUES)[:4]}
