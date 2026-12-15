@@ -24,7 +24,22 @@ EXTRA_RESOURCES = {
     "semantic": ("MICE_SEMANTIC_MEMORY", "MICE_SEMANTIC_CPUS"),
     "ml": ("MICE_ML_MEMORY", "MICE_ML_CPUS"),
 }
-KEYS = CORE_KEYS + tuple(k for pair in EXTRA_RESOURCES.values() for k in pair)
+TUNING_LIMITS = {
+    "MICE_NEURAL_CONCURRENCY": (1, 4),
+    "MICE_NEURAL_THREADS": (0, 32),
+    "MICE_OCR_PARSER_CONCURRENCY": (1, 4),
+    "MICE_SURYA_CONCURRENCY": (1, 4),
+    "MICE_SURYA_GATEWAY_CONCURRENCY": (1, 3),
+    "MICE_OCR_QUEUE_SIZE": (0, 16),
+    "MICE_OCR_SLOT_WAIT_SECONDS": (0, 30),
+}
+TUNING_CONSUMERS = {
+    "neural": {"MICE_NEURAL_CONCURRENCY", "MICE_NEURAL_THREADS"},
+    "ocr-parser": {"MICE_OCR_PARSER_CONCURRENCY", "MICE_OCR_QUEUE_SIZE", "MICE_OCR_SLOT_WAIT_SECONDS"},
+    "ocr-surya": {"MICE_SURYA_CONCURRENCY", "MICE_OCR_QUEUE_SIZE", "MICE_OCR_SLOT_WAIT_SECONDS"},
+    "ocr-surya-gateway": {"MICE_SURYA_GATEWAY_CONCURRENCY"},
+}
+KEYS = CORE_KEYS + tuple(k for pair in EXTRA_RESOURCES.values() for k in pair) + tuple(TUNING_LIMITS)
 MEMORY_KEYS = CORE_MEMORY_KEYS + tuple(pair[0] for pair in EXTRA_RESOURCES.values())
 CPU_KEYS = ("MICE_PARSER_CPUS", "MICE_ANALYSIS_CPUS") + tuple(pair[1] for pair in EXTRA_RESOURCES.values())
 RESOURCE_KEYS = MEMORY_KEYS + CPU_KEYS
@@ -47,6 +62,7 @@ NUMERIC_CONSUMERS = {
     "web": set(KEYS[1:]),
     "parser": {"MICE_PARSER_CONCURRENCY", "MICE_SANDBOX_ADDRESS_LIMIT_MIB"},
     "analysis": {"MICE_ANALYSIS_CONCURRENCY"},
+    **TUNING_CONSUMERS,
 }
 LEGACY_SHARED = {
     "publisher", "smtp", "directory-import", "beat", "ingestion", "extraction",
@@ -167,6 +183,9 @@ def validate(values, host=None):
     for pair in EXTRA_RESOURCES.values():
         if len(set(pair) & values.keys()) == 1:
             raise ValueError("Both memory and CPU must be specified: " + pair[0])
+    for key, (minimum, maximum) in TUNING_LIMITS.items():
+        if key in values and (type(values[key]) is not int or not minimum <= values[key] <= maximum):
+            raise ValueError("Invalid tuning value: " + key)
     flag, analysis, parser, memory = (values[k] for k in CORE_KEYS[:4])
     if type(flag) is not bool or any(type(v) is not int for v in (analysis, parser, memory)):
         raise ValueError("Invalid performance request types")
@@ -314,14 +333,14 @@ def candidate(backup, values):
     if isinstance(document, dict):
         changed = False
         for name, service in document["services"].items():
-            environment = service.setdefault("environment", {}) if name == "web" else service.get("environment", {})
+            required = (set(RESOURCE_KEYS) | set(TUNING_LIMITS)) if name == "web" else TUNING_CONSUMERS.get(name, set())
+            environment = service.setdefault("environment", {}) if name == "web" or required & values.keys() else service.get("environment", {})
             if not isinstance(environment, dict):
                 raise ValueError("Unsupported Compose environment mapping")
-            if name == "web":
-                for key in RESOURCE_KEYS:
-                    if key in values and key not in environment:
-                        environment[key] = values[key]
-                        changed = True
+            for key in sorted(required & values.keys()):
+                if key not in environment:
+                    environment[key] = values[key]
+                    changed = True
             if manages_resources(name, values):
                 for field, key in zip(("mem_limit", "cpus"), RESOURCE_SERVICES[name]):
                     desired = values[key]
@@ -416,10 +435,11 @@ def changed_services(old, new, values):
         target = new["services"][name]
         old_env = service.get("environment", {})
         new_env = target.get("environment", {})
-        if name == "web" and not (set(RESOURCE_KEYS) & values.keys()) <= set(new_env):
-            raise ValueError("Missing web resource environment; update Compose")
+        required = (set(RESOURCE_KEYS) | set(TUNING_LIMITS)) if name == "web" else TUNING_CONSUMERS.get(name, set())
+        if not (required & values.keys()) <= set(new_env):
+            raise ValueError("Missing resource/tuning environment: " + name)
         for key in values:
-            added = name == "web" and key in RESOURCE_KEYS and key in new_env
+            added = key in required and key in new_env
             if key not in old_env and not added:
                 continue
             if not same_value(key, new_env.get(key), values[key]):
