@@ -73,6 +73,7 @@ def ml_models(buckets):
     return {row.artifact_sha256: SimpleNamespace(
             id=row.pk, name=row.name, engine=row.engine, metrics=row.metrics, active=row.active,
             eligible=row.eligible, category_id=row.category_id,
+            inference_config=row.inference_config,
             artifact=ArtifactRef(row.artifact_sha256, row.artifact_size)) for row in rows}
 
 
