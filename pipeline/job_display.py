@@ -1,9 +1,7 @@
 """Presentation names for diagnostic jobs; persisted identifiers stay unchanged."""
-from pipeline.config import GROUPS
-
 STATUS_LABELS = {
     "PENDING": "Ожидает", "RUNNING": "В работе", "DONE": "Завершено",
-    "DEAD": "Ошибка — исчерпаны попытки или прекращён повтор", "CANCELLED": "Отменено",
+    "DEAD": "Ошибка", "CANCELLED": "Отменено",
 }
 QUEUE_LABELS = {
     "neural": "Нейросетевые модели", "neural_training": "Обучение нейросетей",
