@@ -226,7 +226,7 @@ def apply_selection(actor, source, ids, values, *, dataset_id=None, go_training=
                 if before["labels"] != labels and approval == "keep":
                     row.approved = False
                     row.reviewed_by_ref_id = None
-            if approval == "approve":
+            if approval == "approve" and (replace or not row.approved):
                 validate_labels(row.labels, valid)
                 row.approved, row.reviewed_by_ref_id = True, actor.pk
             elif approval == "unapprove":
@@ -235,7 +235,7 @@ def apply_selection(actor, source, ids, values, *, dataset_id=None, go_training=
                 row.dataset_id = target.pk
                 present.add(row.group_sha)
             after = {"labels": row.labels, "approved": row.approved, "dataset": row.dataset_id}
-            if before != after or approval == "approve":
+            if before != after:
                 changed.append(row)
                 audits.append(Audit(actor=actor.pk, action="ml_example_bulk", target=row.pk,
                                     details={"before": before, **after}))
