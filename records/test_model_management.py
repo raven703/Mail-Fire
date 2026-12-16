@@ -43,7 +43,7 @@ class ModelRenameTests(TestCase):
         session.save()
         self.url = reverse("models-page") + "?tab=models"
 
-    def test_metrics_use_standard_dialog_and_explain_missing_dataset(self):
+    def test_metrics_use_standard_dialog_and_automatic_examples(self):
         from records.models import MLDataset
 
         url = self.url + "&metrics=" + self.model.pk
@@ -52,10 +52,11 @@ class ModelRenameTests(TestCase):
         self.assertContains(response, 'data-close-url="' + self.url + '"')
         self.assertContains(response, 'form="model-inference-backend"')
         self.assertContains(response, "Движок инференса")
-        self.assertContains(response, "Для экспорта ONNX требуется контрольная выборка")
+        self.assertContains(response, "Утверждённые примеры подбираются автоматически")
+        self.assertContains(response, "Экспорт и проверка ONNX")
         MLDataset.objects.create(name="Контрольный набор")
         response = self.client.get(url)
-        self.assertContains(response, "Контрольный набор")
+        self.assertNotContains(response, 'name="dataset_id"')
         self.assertContains(response, "Экспорт и проверка ONNX")
 
     def test_backend_rejection_keeps_metrics_dialog_open(self):
