@@ -123,3 +123,16 @@ def preview(text, config):
             "model_input": str(result) if configuration(config)["apply_neural"] else str(prepared),
             "normalization": {k: v for k, v in stats.items() if k != "deterministic_text"},
             "rut5_text": str(result)}
+
+
+def source_window(text, base, start, end):
+    """Project a normalized window to the original prepared input for LLM."""
+    if text is base or str(text) == str(base):
+        return start, end
+    points = [point for point in text.offsets[start:end] if point is not None]
+    if not points:
+        return 0, 0
+    lo, hi = min(a for a, _ in points), max(b for _, b in points)
+    selected = [i for i, point in enumerate(base.offsets)
+                if point is not None and point[0] < hi and point[1] > lo]
+    return (selected[0], selected[-1] + 1) if selected else (0, 0)
