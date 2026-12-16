@@ -13,6 +13,7 @@ QUEUE_LABELS = {
     "maintenance": "Обслуживание системы",
 }
 KIND_LABELS = {
+    "normalizer.preview": "Проверка нормализации текста",
     "analysis.analyze": "Единый анализ письма",
     "analysis.group_trial": "Пробная проверка группы правил",
     "analysis.grouped": "Проверка групп правил",
