@@ -118,6 +118,25 @@ class GroupedDetectionTests(SimpleTestCase):
         self.assertTrue(any(hit['rule_id'] == 'e' for hit in result['findings']))
         self.assertEqual(result['trace'][0]['text_preparation']['removed_urls'], 1)
 
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.enabled", return_value=True)
+    @patch("pipeline.grouped_detection.local_prediction", return_value={"confidence": .2, "threshold": .7})
+    def test_normalization_and_exclusions_are_rule_local(self, predict, enabled, models):
+        group = {"title": "Models", "role": "neural", "mode": "any", "rules": ["h", "m"], "scope": "document"}
+        config = self.config(group)
+        config["settings"]["normalizer"] = {"enabled": True, "apply_neural": True, "sensitivity": "medium"}
+        config["groups"][0]["category"]["id"] = "normalized-test"
+        rules = config["groups"][0]["rules"]
+        next(r for r in rules if r["id"] == "m")["config"] = {
+            "exclude_phrases": ["медвед"], "ml_exclusion_mode": "input"}
+        result = analyze([("body", "", "привет медвед бoмба")], config)
+        observed = {call.args[0].kind: str(call.args[1]) for call in predict.call_args_list}
+        self.assertEqual(observed["horizon"], "привет медвед бомба")
+        self.assertEqual(observed["ml"], "привет        бомба")
+        trace = [r for step in result["trace"] for window in step["windows"] for r in window.get("rules", []) if r["kind"] == "ml"]
+        self.assertEqual(trace[0]["ml_exclusions"]["count"], 1)
+        self.assertIn("mixed_script_or_digits", trace[0]["normalization"]["transforms"])
+
     def group(self, **overrides):
         return {"title": "Models", "mode": "priority", "rules": ["h", "m"],
                 "leader": "h", "supporter": "m", "upper": .85, "lower": .55,

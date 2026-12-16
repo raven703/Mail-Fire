@@ -19,7 +19,7 @@ def analyze(payload):
     enabled = config["settings"].get("detectors", {})
     disabled = {category for key, value in DETECTORS.items() if not enabled.get(key, True) for category in value[2]}
     disabled.update(config.get("inactive_categories", []))
-    normalization = {"enabled": bool(options["enabled"] and enabled.get("normalizer", True)), "transforms": []}
+    normalization = {"enabled": bool(options["enabled"] and options.get("apply_keywords", True) and enabled.get("normalizer", True)), "transforms": []}
     # Never combine context from different MIME documents. Older callers without
     # documents retain the single-source API, but the mail pipeline supplies them.
     documents = payload.get("documents", [{"id": "message", "text": text}])

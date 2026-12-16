@@ -37,7 +37,7 @@ class WorkItem(models.Model):
 
     @property
     def retryable(self):
-        if self.kind in {"horizon.infer", "llm.infer"}:
+        if self.kind in {"horizon.infer", "llm.infer", "normalizer.preview"}:
             return False
         return self.status == self.Status.CANCELLED or (
             self.status == self.Status.DEAD and self.kind != TECHNICAL_RETENTION_KIND
