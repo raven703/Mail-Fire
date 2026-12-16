@@ -47,6 +47,8 @@ def run(job):
 
 def status(actor, job_id):
     from uuid import UUID
+    if not actor.is_active or not actor.has_perm("identity.administer"):
+        return None
     try:
         job_id = UUID(str(job_id))
     except (ValueError, TypeError):

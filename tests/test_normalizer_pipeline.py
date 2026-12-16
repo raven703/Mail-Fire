@@ -91,3 +91,31 @@ def test_lock_matches_runtime():
     assert lock["weights_sha256"] == WEIGHTS_SHA
     assert len(WEIGHTS_SHA) == 64
     assert set(lock["files"]) == FILES
+
+
+def test_pytorch_and_onnx_receive_identical_normalized_input():
+    import hashlib
+    import sys
+    from types import SimpleNamespace
+    from app.ml_runtime import infer_models
+    from app.model_cache import ArtifactRef
+    from app.onnx_fp32 import BACKEND
+    text = normalized_input("привет бoмба медвед", config())
+    text = apply_input_exclusions(text, {"ml_exclusion_mode": "input", "exclude_phrases": ["медвед"]})
+    sha = hashlib.sha256(b"test-source").hexdigest()
+    models = [SimpleNamespace(id=backend, engine="rubert", active=True, category_id="test",
+        metrics={"threshold": .5}, artifact=ArtifactRef(sha, 20),
+        inference_config=options) for backend, options in (
+            ("pytorch", {}), (BACKEND, {"backend": BACKEND, "onnx": {
+                "source_sha256": sha, "sha256": "b" * 64, "size": 20,
+                "validation": {"passed": True}}}))]
+    with patch("app.ml_engines.infer_binary", return_value={"confidence": .8}) as native, \
+         patch("app.onnx_fp32.infer", return_value={"confidence": .8}) as onnx, \
+         patch.dict(sys.modules, {"pipeline.trial_progress": SimpleNamespace(
+             observed_call=lambda title, kind, fn, *args, **kwargs: fn(*args, **kwargs))}):
+        predictions, errors = infer_models(models, text)
+    assert not errors
+    assert len(predictions) == 2
+    assert native.call_args.args[1] is text
+    assert onnx.call_args.args[3] is text
+    assert str(text) == "привет бомба       "
