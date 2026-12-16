@@ -4,19 +4,34 @@
 {% include 'ui/page_header.html' with title='Эталонные документы' %}
 {% include 'records/_reference_tabs.html' %}
 {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
-{% if not worker_gate %}<p role="alert">Semantic-worker отключён в параметрах развёртывания. Для визуальных задач требуется MICE_SEMANTIC_INFERENCE_ENABLED.</p>{% endif %}
+{% if not worker_gate %}<p class="warning" role="alert">Служба поиска по изображениям отключена. Попросите администратора включить её в конфигурации сервера. {% if admin %}<a class="action-button" href="{% url 'detectors-page' %}?edit=semantic">Состояние службы и настройки</a>{% endif %}</p>{% endif %}
 {% if tab == 'visual' %}
 <section>
-<header><h2>Визуальные эталоны</h2>{% if can_edit %}<a class="action-button" href="?tab=visual&amp;new=1">Добавить образец</a>{% endif %}</header>
-<p>Паспорта, штампы, логотипы и фирменные бланки. Визуальная модель сравнивает целые страницы и области изображения; OpenCV дополнительно проверяет геометрию. OCR-координаты не используются.</p>
-<p class="muted">Сохраняется только выбранное изображение или его область. Не загружайте лишние персональные данные. Для вариантов одного бланка добавьте несколько образцов и выберите их в одном правиле категории.</p>
-<p>Движок: DINOv2-small · ONNX FP32 CPU · pgvector · OpenCV. Включение обнаружения не отменяет другие проверки.</p>
-{% if admin %}<details><summary>Настройки визуального анализа</summary><form method="post" action="?tab=visual">{% csrf_token %}{{ settings_form.as_p }}<p class="muted">Индексация всего архива увеличивает нагрузку. Используется существующий worker semantic и его лимиты CPU/RAM. Поиск по неиндексированным вложениям неполон.</p><button name="action" value="settings">Сохранить</button></form></details>{% else %}<p>Обнаружение: {{ options.enabled|yesno:"включено,выключено" }} · Полная индексация: {{ options.index_all|yesno:"включена,выключена" }}</p>{% endif %}
+<div class="detail-toolbar" role="group" aria-label="Действия с визуальными эталонами">
+{% if can_edit %}<a class="action-button" href="?tab=visual&amp;new=1">{% include 'ui/toolbar_icon.html' with icon='add' only %}Добавить образец</a>{% endif %}
+{% if admin %}<a class="action-button" href="?tab=visual&amp;settings=1">{% include 'ui/toolbar_icon.html' with icon='settings' only %}Настройки анализа</a>{% endif %}
+<a class="action-button" href="?tab=search">{% include 'ui/toolbar_icon.html' with icon='search' only %}Поиск и проверка</a>
+</div>
+<p>Автоматическая проверка по эталонам: <strong>{{ options.enabled|yesno:"включена,выключена" }}</strong> · Подготовка архива без эталонов: <strong>{{ options.index_all|yesno:"включена,выключена" }}</strong></p>
+<p class="muted">Для поиска паспортов разных владельцев выбирайте «Паспорт гражданина РФ». Добавьте отдельно основной разворот и страницу с фотографией. Совпадения проверяются политиками категории паспортов. Другие проверки письма продолжаются.</p>
+{% if show_settings %}
+<dialog class="editor-dialog" data-editor data-close-url="{% url 'visual-references' %}?tab=visual" aria-labelledby="visual-settings-title">
+<form class="editor-dialog-layout" method="post" action="?tab=visual&amp;settings=1">{% csrf_token %}
+<header class="editor-dialog-header"><h2 id="visual-settings-title">Настройки анализа изображений</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
+<div class="editor-dialog-body">{{ settings_form.as_p }}
+<p>Если проверка по эталонам включена и есть активные образцы, поддерживаемые вложения проверяются и индексируются. Дополнительная индексация нужна только для поиска по архиву без образцов.</p>
+<p class="muted">Существующие письма можно проиндексировать отдельно на вкладке «Визуальный поиск». Состояние службы: {% if worker_gate %}разрешена настройками развёртывания{% else %}отключена администратором сервера{% endif %}.</p>
+<details><summary>Технические сведения</summary><p>DINOv2-small, ONNX Runtime FP32 CPU, pgvector, OpenCV. Используется общий semantic worker. Нагрузка ограничена ресурсами сервиса.</p></details>
+</div>
+<footer class="editor-dialog-footer"><button class="primary" name="action" value="settings">Сохранить</button><button type="button" data-dialog-close>Закрыть</button></footer>
+</form>
+</dialog>
+{% endif %}
 <div class="table-scroll"><table class="ui-data-table"><thead><tr><th>Образец</th><th>Тип и название</th><th>Метод / порог</th><th>Индекс</th><th>Действия</th></tr></thead><tbody>
 {% for row in refs %}<tr>
 <td><img src="{% url 'visual-reference-image' row.pk %}" alt="Образец" loading="lazy" width="100"></td>
-<td>{{ row.name }}<br><small>{% if row.fingerprint.visual_template.kind == "document" %}Тип документа{% elif row.fingerprint.visual_template.kind == "stamp" %}Печать / штамп{% elif row.fingerprint.visual_template.kind == "letterhead" %}Фирменный бланк{% elif row.fingerprint.visual_template.kind == "logo" %}Логотип{% else %}Изображение{% endif %} · {{ row.fingerprint.visual_template.enabled|yesno:"включён,выключен" }}</small></td>
-<td>{% if row.fingerprint.visual_template.method == "combined" %}Векторы + OpenCV{% else %}Визуальные векторы{% endif %} · {{ row.fingerprint.visual_template.threshold }}</td>
+<td>{{ row.name }}<br><small>{% if row.fingerprint.visual_template.kind == "passport_ru" %}Паспорт гражданина РФ{% elif row.fingerprint.visual_template.kind == "document" %}Другой тип документа{% elif row.fingerprint.visual_template.kind == "stamp" %}Печать / штамп{% elif row.fingerprint.visual_template.kind == "letterhead" %}Фирменный бланк{% elif row.fingerprint.visual_template.kind == "logo" %}Логотип{% else %}Другое изображение{% endif %} · {{ row.fingerprint.visual_template.enabled|yesno:"включён,выключен" }}</small></td>
+<td>{% if row.fingerprint.visual_template.method == "combined" %}С проверкой деталей{% else %}По внешнему виду{% endif %} · {{ row.fingerprint.visual_template.threshold }}</td>
 <td>{% if row.visual_index.complete %}Готов{% elif row.visual_index %}Неполный{% else %}Ожидает индексации{% endif %}</td>
 <td><div class="actions"><a class="action-button" href="?tab=search&amp;reference={{ row.pk }}">Проверить</a>{% if can_edit %}<a class="action-button" href="?tab=visual&amp;edit={{ row.pk }}">Настройки</a>{% endif %}</div></td>
 </tr>{% empty %}<tr><td colspan="5">Нет визуальных эталонов.</td></tr>{% endfor %}
@@ -27,19 +42,26 @@
 <dialog class="editor-dialog editor-dialog-wide" data-editor data-close-url="{% url 'visual-references' %}?tab=visual" aria-labelledby="visual-editor-title">
 <form class="editor-dialog-layout" method="post" enctype="multipart/form-data" action="?tab=visual" hx-boost="false">{% csrf_token %}
 <header class="editor-dialog-header"><h2 id="visual-editor-title">{% if edit_row %}Настройки эталона{% else %}Добавить визуальный образец{% endif %}</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
-<div class="editor-dialog-body">{{ form.as_p }}{% if edit_row %}<input type="hidden" name="reference_id" value="{{ edit_row.pk }}"><img src="{% url 'visual-reference-image' edit_row.pk %}" alt="Образец" width="180">{% else %}{% include 'records/_visual_sample_preview.html' %}{% endif %}</div>
+<div class="editor-dialog-body">{{ form.non_field_errors }}{{ form.name.as_field_group }}{{ form.kind.as_field_group }}
+{% if edit_row %}<input type="hidden" name="reference_id" value="{{ edit_row.pk }}"><img src="{% url 'visual-reference-image' edit_row.pk %}" alt="Образец" width="180">{% else %}{{ form.file.as_field_group }}{{ form.page.as_field_group }}{{ form.crop }}{% include 'records/_visual_sample_preview.html' %}{% endif %}
+{{ form.enabled.as_field_group }}
+<details{% if form.method.errors or form.threshold.errors %} open{% endif %}><summary>Дополнительные параметры сравнения</summary>{{ form.method.as_field_group }}{{ form.threshold.as_field_group }}</details>
+</div>
 <footer class="editor-dialog-footer"><button class="primary" name="action" value="{% if edit_row %}edit{% else %}create{% endif %}">Сохранить</button><button type="button" data-dialog-close>Закрыть</button>{% if edit_row %}<button name="action" value="reindex" formnovalidate>Обновить индекс</button>{% if admin %}<button name="action" value="delete" formnovalidate data-confirm="Удалить эталон?">Удалить</button>{% endif %}{% endif %}</footer>
 </form>
 </dialog>
 {% endif %}
 {% else %}
-<section><header><h2>Визуальный поиск и пробный прогон</h2></header>
-<p>Индексировано вложений: {{ indexed }} · Неполных индексов: {{ partial }}. Поиск охватывает только уже рассчитанные визуальные векторы. Отсутствие результата не подтверждает отсутствие изображения в переписке.</p>
-{% if can_edit %}<form method="post" action="?tab=search">{% csrf_token %}<button name="action" value="index_archive">Индексировать следующую порцию архива</button></form>{% endif %}
+<section>
+<div class="detail-toolbar" role="group" aria-label="Действия визуального поиска">
+{% if can_edit %}<form method="post" action="?tab=search">{% csrf_token %}<button name="action" value="index_archive">{% include 'ui/toolbar_icon.html' with icon='refresh' only %}Подготовить следующую порцию архива</button></form>{% endif %}
+{% if job.status == 'PENDING' or job.status == 'RUNNING' %}<a class="action-button" href="?tab=search&amp;job={{ job.pk }}">{% include 'ui/toolbar_icon.html' with icon='refresh' only %}Обновить результат</a>{% endif %}
+</div>
+<p>Вложений, доступных для поиска: {{ indexed }} · Частично подготовленных: {{ partial }}. Поиск видит только подготовленные вложения; отсутствие совпадений не доказывает отсутствие документа в переписке. Подготовка архива выполняется порциями до 100 писем.</p>
 {% for row in archive_jobs %}<small>{{ row.status }}: {{ row.count }} · </small>{% endfor %}
-<form method="post" enctype="multipart/form-data" action="?tab=search" hx-boost="false">{% csrf_token %}{{ form.as_p }}{% include 'records/_visual_sample_preview.html' %}<div class="actions"><button name="action" value="search">Найти совпадения / проверить</button></div></form>
-{% if job %}<h3>Последний поиск · {{ job.status }}</h3>{% if job.status == 'PENDING' or job.status == 'RUNNING' %}<a class="action-button" href="?tab=search&amp;job={{ job.pk }}">Обновить результат</a>{% elif job.status == 'DONE' %}
-<p>Оценка сходства не является вероятностью утечки или проверкой подлинности.</p>
+<form method="post" enctype="multipart/form-data" action="?tab=search" hx-boost="false">{% csrf_token %}{{ form.non_field_errors }}{{ form.reference.as_field_group }}{{ form.file.as_field_group }}{{ form.page.as_field_group }}{{ form.crop }}{% include 'records/_visual_sample_preview.html' %}<details{% if form.threshold.errors %} open{% endif %}><summary>Дополнительные параметры сравнения</summary>{{ form.threshold.as_field_group }}</details><div class="actions"><button name="action" value="search">{% include 'ui/toolbar_icon.html' with icon='search' only %}Найти совпадения / проверить</button></div></form>
+{% if job %}<h3>Последний поиск · {{ job.status }}</h3>{% if job.status == 'PENDING' or job.status == 'RUNNING' %}<p>Поиск выполняется. Обновите результат кнопкой на панели действий.</p>{% elif job.status == 'DONE' %}
+<p>Чем выше сходство, тем более похожи изображения. Совпадение не подтверждает подлинность документа или факт утечки.</p>
 <div class="table-scroll"><table class="ui-data-table"><thead><tr><th>Документ</th><th>Страница / область</th><th>Сходство</th><th>Результат</th></tr></thead><tbody>
 {% for item in job.output.items %}<tr><td>{% if item.message %}<a href="{% url 'message-detail' item.message %}">{{ item.filename }}</a>{% else %}Пробный прогон{% endif %}</td><td>{% if item.attachment %}<a href="{% url 'visual-attachment-image' item.attachment %}?page={{ item.page_index|add:1 }}&amp;box={{ item.box|join:','|urlencode }}">Страница {{ item.page }} · область</a>{% else %}{{ item.box }}{% endif %}</td><td>{{ item.score|floatformat:3 }}</td><td>{% if item.matched == False %}OpenCV не подтвердил{% elif item.matched == True %}Совпадение{% else %}Векторный кандидат{% endif %}</td></tr>{% empty %}<tr><td colspan="4">Совпадения не найдены.</td></tr>{% endfor %}
 </tbody></table></div>

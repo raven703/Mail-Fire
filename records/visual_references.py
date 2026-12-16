@@ -21,20 +21,32 @@ from records.models import Attachment, Audit, Blob, Message, Reference, Setting,
 from records.operations import admin_access
 from records.workspace import access
 
-TYPES = [("document","Тип документа"),("stamp","Печать / штамп"),
-         ("letterhead","Фирменный бланк"),("logo","Логотип"),("image","Изображение")]
-METHODS = [("vector","Визуальные векторы"),("combined","Векторы + OpenCV")]
+TYPES = [("passport_ru", "Паспорт гражданина РФ"), ("document","Другой тип документа"),
+         ("stamp","Печать / штамп"), ("letterhead","Фирменный бланк"),
+         ("logo","Логотип"), ("image","Другое изображение")]
+METHODS = [("vector","Похожие изображения (для типов документов)"),
+           ("combined","Похожие изображения с проверкой деталей (для печатей и логотипов)")]
+THRESHOLD_HELP = ("Начните с 0,85. Меньшее значение находит больше похожих изображений, "
+                  "но может давать лишние совпадения. Большее значение требует большего сходства. "
+                  "Это не вероятность утечки и не оценка риска.")
+KIND_HELP = ("Выберите, что нужно находить. Для паспорта любого владельца выберите «Паспорт гражданина РФ»: "
+             "результат относится к существующей категории паспортов. Остальные типы относятся к эталонным документам.")
+METHOD_HELP = ("Для паспортов и других бланков обычно достаточно поиска похожих изображений. "
+               "Проверка деталей строже и подходит для конкретных печатей и логотипов.")
 MAX_QUERY = 4*1024**2
 
 
 class VisualSettingsForm(forms.Form):
-    enabled = forms.BooleanField(required=False,label="Визуальное обнаружение")
-    index_all = forms.BooleanField(required=False,label="Индексировать все поддерживаемые изображения")
+    enabled = forms.BooleanField(required=False,label="Автоматически проверять письма по активным визуальным эталонам",
+        help_text="При совпадении создаётся находка для оценки политиками. Сохранённые эталоны не удаляются при отключении.")
+    index_all = forms.BooleanField(required=False,label="Готовить изображения для поиска по архиву, даже если эталонов нет",
+        help_text="Создаёт поисковый индекс при обработке новых писем. Не проверяет старый архив автоматически. Увеличивает нагрузку и размер базы.")
 
 
 class SampleForm(forms.Form):
-    file = forms.FileField(label="Документ или изображение")
-    page = forms.IntegerField(min_value=1,max_value=200,initial=1,label="Страница / изображение №")
+    file = forms.FileField(label="Файл с образцом", help_text="Рекомендуется JPG, PNG или PDF. Также поддерживаются TIFF, WebP и извлекаемые изображения из офисных документов. Используйте обезличенный образец.")
+    page = forms.IntegerField(min_value=1,max_value=200,initial=1,label="Номер страницы или изображения",
+        help_text="Для отдельной картинки оставьте 1. Для PDF укажите страницу с нужным образцом, для офисного файла — номер извлечённого изображения.")
     crop = forms.CharField(required=False,widget=forms.HiddenInput,initial="")
 
     def clean_file(self):
@@ -60,17 +72,17 @@ class SampleForm(forms.Form):
 
 class VisualReferenceForm(SampleForm):
     name = forms.CharField(max_length=160,label="Название эталона")
-    kind = forms.ChoiceField(choices=TYPES,label="Тип")
-    method = forms.ChoiceField(choices=METHODS,label="Метод",initial="vector")
-    threshold = forms.FloatField(min_value=.5,max_value=1,initial=.85,label="Минимальное сходство",
-                                 help_text="Косинусное сходство, не вероятность утечки. Порог требует настройки на своих образцах.")
-    enabled = forms.BooleanField(required=False,initial=True,label="Использовать в обнаружении")
+    kind = forms.ChoiceField(choices=TYPES,label="Что искать",help_text=KIND_HELP)
+    method = forms.ChoiceField(choices=METHODS,label="Способ сравнения",initial="vector",help_text=METHOD_HELP)
+    threshold = forms.FloatField(min_value=.5,max_value=1,initial=.85,label="Минимальное сходство (0,5–1)",help_text=THRESHOLD_HELP)
+    enabled = forms.BooleanField(required=False,initial=True,label="Использовать этот образец при автоматической проверке писем")
 
 
 class SearchForm(SampleForm):
-    threshold = forms.FloatField(min_value=.5,max_value=1,initial=.85,label="Минимальное сходство")
+    threshold = forms.FloatField(min_value=.5,max_value=1,initial=.85,label="Минимальное сходство (0,5–1)",help_text=THRESHOLD_HELP)
     reference = forms.ModelChoiceField(queryset=Reference.objects.none(),required=False,
-        label="Проверить эталон (необязательно)",empty_label="Поиск по индексированному архиву")
+        label="Задача поиска",empty_label="Найти похожие изображения в письмах",
+        help_text="Оставьте поиск по письмам или выберите сохранённый эталон для пробной проверки загруженного файла.")
 
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
@@ -79,10 +91,10 @@ class SearchForm(SampleForm):
 
 class ReferenceSettingsForm(forms.Form):
     name = forms.CharField(max_length=160,label="Название")
-    kind = forms.ChoiceField(choices=TYPES,label="Тип")
-    method = forms.ChoiceField(choices=METHODS,label="Метод")
-    threshold = forms.FloatField(min_value=.5,max_value=1,label="Минимальное сходство")
-    enabled = forms.BooleanField(required=False,label="Использовать в обнаружении")
+    kind = forms.ChoiceField(choices=TYPES,label="Что искать",help_text=KIND_HELP)
+    method = forms.ChoiceField(choices=METHODS,label="Способ сравнения",help_text=METHOD_HELP)
+    threshold = forms.FloatField(min_value=.5,max_value=1,label="Минимальное сходство (0,5–1)",help_text=THRESHOLD_HELP)
+    enabled = forms.BooleanField(required=False,label="Использовать этот образец при автоматической проверке писем")
 
 
 def raster(raw,name,page,crop=None,mime=""):
@@ -139,7 +151,7 @@ def page(request):
     can_edit=request.user.has_perm("identity.investigate")
     admin=request.user.has_perm("identity.administer")
     stored=Setting.objects.filter(pk="visual_detection").first()
-    options={"enabled":False,"index_all":False,**(stored.value if stored else {})}
+    options={"enabled":True,"index_all":False,**(stored.value if stored else {})}
     settings_form=VisualSettingsForm(initial=options)
     form=None
     error=""
@@ -148,7 +160,7 @@ def page(request):
         edit_row=get_object_or_404(Reference,pk=request.GET["edit"],fingerprint__has_key="visual_template")
         form=ReferenceSettingsForm(initial={"name":edit_row.name,**edit_row.fingerprint["visual_template"]})
     elif tab=="visual" and request.GET.get("new"):
-        form=VisualReferenceForm()
+        form=VisualReferenceForm(initial={"kind": request.GET.get("kind", "passport_ru")})
     elif tab=="search":
         form=SearchForm(initial={"reference":request.GET.get("reference")})
     from pipeline.inference import enabled
@@ -156,7 +168,7 @@ def page(request):
     if request.method=="POST":
         action=request.POST.get("action")
         if action in {"create","search","reindex","index_archive"} and not worker_gate:
-            return HttpResponseBadRequest("Включите существующий semantic worker (MICE_SEMANTIC_INFERENCE_ENABLED).")
+            return HttpResponseBadRequest("Служба поиска по изображениям отключена. Обратитесь к администратору MICE: необходимо включить профиль semantic и разрешить MICE_SEMANTIC_INFERENCE_ENABLED в настройках развёртывания.")
         if action in {"create","edit","delete","reindex","index_archive"}:
             denied=access(request,write=True)
             if denied is not None:
@@ -254,6 +266,8 @@ def page(request):
     return render(request,"records/visual_references.html",{"tab":tab,"refs":Paginator(refs,50).get_page(request.GET.get("page")),
         "form":form,"edit_row":edit_row,"job":job,"can_edit":can_edit,"admin":admin,"error":error,
         "options":options,"settings_form":settings_form,"model":MODEL,"worker_gate":worker_gate,
+        "show_settings": admin and tab == "visual" and (request.GET.get("settings") == "1" or request.POST.get("action") == "settings"),
+        "type_labels":dict(TYPES),
         "indexed":VisualIndex.objects.filter(attachment__isnull=False,model=MODEL,complete=True).count(),
         "partial":VisualIndex.objects.filter(attachment__isnull=False,model=MODEL,complete=False).count(),
         "archive_jobs":WorkItem.objects.filter(kind="visual.index").values("status").order_by("status").annotate(

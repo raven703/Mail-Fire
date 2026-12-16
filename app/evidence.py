@@ -88,12 +88,22 @@ def evidence_count(findings):
     # because another method detected the same category. Legacy-only counting
     # stays unchanged, including multiple genuine regex occurrences.
     findings = list(findings)
+    # Visual passport evidence corroborates the document type, not a new
+    # occurrence for each reference image or each OCR/visual method. Preserve
+    # all evidence rows for the analyst and only deduplicate policy counts.
+    visual_passports = [f for f in findings if f.get("category") == "RU_PASSPORT"
+                        and f.get("source") == "visual-reference"]
+    findings = [f for f in findings if not (f.get("category") == "RU_PASSPORT"
+                and f.get("source") == "visual-reference")]
+    covered_passports = {f.get("document_id", "message") for f in findings
+                         if f.get("category") == "RU_PASSPORT"}
+    visual_only = {f.get("document_id", "message") for f in visual_passports} - covered_passports
     confirmations = {'custom-horizon', 'custom-ml', 'supervised-ml', 'custom-llm'}
     non_horizon = [f for f in findings if f.get('source') not in confirmations]
     covered = {(f.get('document_id', 'message'), f['category']) for f in non_horizon}
     horizon = {(f.get('document_id', 'message'), f['category']) for f in findings if f.get('source') in confirmations} - covered
     findings = non_horizon
-    return len(horizon) + len({(f.get("document_id", "message"), f["start"], f["end"])
+    return len(visual_only) + len(horizon) + len({(f.get("document_id", "message"), f["start"], f["end"])
                 if f.get("end", 0) > f.get("start", 0) else
                 (f.get("document_id", "message"), f["category"], f.get("source"),
                  f.get("rule_id"), f.get("filename"), f.get("excerpt")) for f in findings})

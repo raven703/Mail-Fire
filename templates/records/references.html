@@ -3,9 +3,13 @@
 <main class="management">
   {% include 'ui/page_header.html' with title='Эталонные документы' %}
   {% include 'records/_reference_tabs.html' %}
-  <header><h2>{% if tab == "templates" %}Текстовые шаблоны{% elif tab == "semantic" %}Семантические эталоны{% else %}Отпечатки документов{% endif %}</h2>{% if can_edit %}<a class="action-button" href="{% url 'references-page' %}?tab={{ tab }}&amp;new=1">Добавить {% if tab == "templates" %}шаблон{% else %}документ{% endif %}</a>{% endif %}</header>
-  {% if tab == "templates" %}<p>Встроенные признаки паспорта, СНИЛС и ИНН. Для включения шаблона образец не обязателен. Можно загрузить образец для проверки, в том числе с принудительным OCR.</p>{% if can_edit %}<div class="actions">{% for key, spec in template_types.items %}<a class="action-button" href="?tab=templates&amp;new=1&amp;kind={{ key }}">{{ spec.label }}</a>{% endfor %}</div>{% endif %}{% elif tab == "semantic" %}<p>Семантическое сходство текста. Обычные эталоны общие с отпечатками; для поиска по смыслу нужен индекс.</p>{% else %}<p>Поиск копий и фрагментов защищаемого текста. Для изображений используйте визуальные эталоны.</p>{% endif %}
-  <div class="actions"><a class="action-button" href="{% url 'semantic-page' %}">Семантический поиск и индексация</a></div>
+  <div class="detail-toolbar" role="group" aria-label="Действия с эталонами">
+    {% if can_edit %}
+      {% if tab == "templates" %}{% for key, spec in template_types.items %}<a class="action-button" href="?tab=templates&amp;new=1&amp;kind={{ key }}">{% include 'ui/toolbar_icon.html' with icon='add' only %}{{ spec.label }}</a>{% endfor %}
+      {% else %}<a class="action-button" href="{% url 'references-page' %}?tab={{ tab }}&amp;new=1">{% include 'ui/toolbar_icon.html' with icon='add' only %}Добавить документ</a>{% endif %}
+    {% endif %}
+    {% if tab == "semantic" %}<a class="action-button" href="{% url 'semantic-page' %}">{% include 'ui/toolbar_icon.html' with icon='search' only %}Семантический поиск и индексация</a>{% endif %}
+  </div>
   <div class="cards management-stats">
     <article><span>Документов в базе</span><strong>{{ stats.total }}</strong><small>По текущему поиску</small></article>
     <article><span>Проиндексировано</span><strong>{{ stats.indexed }}</strong><small>Семантический индекс</small></article>
@@ -16,7 +20,7 @@
     {% for row in page %}
     <div class="policy-row"><span class="policy-icon" aria-hidden="true">▤</span>
       <div class="policy-info"><strong>{{ row.name }}</strong><p>{% if row.fingerprint.document_template %}Шаблон типа документа{% else %}{{ row.blob_sha_ref.size|filesizeformat }} · {{ row.chunk_count|default:0 }} фрагментов{% endif %} · {{ row.created_at }}</p></div>
-      <div><p>Fingerprint: {% if row.fingerprint.document_template %}Не применяется{% elif row.fingerprint.sha256 %}Готов{% else %}Нет отпечатка{% endif %}</p><p>Semantic: {% if row.fingerprint.document_template %}Не применяется{% elif row.chunk_count %}Индекс есть{% else %}Не индексирован{% endif %}</p></div>
+      <div>{% if row.fingerprint.document_template %}<p>Тип документа: по текстовым признакам</p>{% else %}<p>Отпечаток: {% if row.fingerprint.sha256 %}Готов{% else %}Нет отпечатка{% endif %}</p><p>Смысловой индекс: {% if row.chunk_count %}Готов{% else %}Не индексирован{% endif %}</p>{% endif %}</div>
       <div class="actions"><a class="action-button" href="{% url 'reference-detail' row.pk %}?{{ pagination_query }}">Просмотр и совпадения</a><a class="action-button" href="{% url 'reference-detail' row.pk %}?tab={{ tab }}&amp;settings=1">Настройки</a></div>
     </div>
     {% empty %}<p class="empty">{% if query %}Документы не найдены{% else %}Пока нет эталонных документов{% endif %}</p>{% endfor %}
