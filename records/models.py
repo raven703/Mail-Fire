@@ -143,6 +143,9 @@ class Metric(models.Model):
 
 
 class MLDataset(models.Model):
+    PURPOSES = (("training", "Обучение"), ("quality", "Контроль качества"),
+                ("technical", "Техническая проверка"))
+    purpose = models.CharField(max_length=16, choices=PURPOSES, default="training")
     name = models.CharField(max_length=160)
     source = models.CharField(max_length=120, default="external-llm")
     description = models.TextField(default="")
