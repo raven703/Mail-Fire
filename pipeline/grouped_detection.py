@@ -12,7 +12,7 @@ from app.check_diagnostics import unavailable, rule_record
 from app.horizon import analyze_document, chunks, score_pairs
 from app.rule_groups import effective_groups, grouped
 from app.semantic_text import prepare
-from app.normalizer_pipeline import normalized_input, apply_input_exclusions, exclude_evidence
+from app.normalizer_pipeline import normalized_input, apply_input_exclusions, exclude_evidence, source_window
 from pipeline.evidence import same_generation
 from pipeline.inference import enabled
 from pipeline.parser_client import call
@@ -219,6 +219,7 @@ def analyze(parts, config, references=()):
         with observed_scope(filename or identifier, "document"):
             semantic_inputs = {}
             normalized_inputs = {}
+            rule_inputs = {}
             normalized_subject = None
             normalizer = settings.get("normalizer", {})
             local_refs = [{**hit, "reference_id": hit.get("reference_id", hit.get("rule_id"))} for hit in references
@@ -314,6 +315,7 @@ def analyze(parts, config, references=()):
                                     with observed_scope('Подготовка содержательного текста', 'text_preparation'):
                                         semantic_inputs[raw_text] = prepare(raw_text, representations=config.get('body_representations', ()) if identifier == 'body' else ())
                                 text = semantic_inputs[raw_text]
+                                base_semantic_text = text
                                 if any(r.kind in {"ml", "horizon"} and enabled(r.kind) and flags.get(r.kind, True) for r in members):
                                     if raw_text not in normalized_inputs:
                                         normalized_inputs[raw_text] = normalized_input(
@@ -385,6 +387,9 @@ def analyze(parts, config, references=()):
                             if ocr:
                                 step["ocr"] = ocr
                             if semantic_group:
+                                if text.stats.get("normalization", {}).get("rut5", {}).get("error"):
+                                    step["coverage"] = "incomplete"
+                                    step["reason_code"] = "rut5_normalization_unavailable"
                                 step['text_preparation'] = text.stats
                                 step['coordinate_source'] = 'prepared_text'
                             trace.append(step)
@@ -432,7 +437,13 @@ def analyze(parts, config, references=()):
                                                 normalized_subject = normalized_input(subject, normalizer if flags.get("normalizer", True) else {})
                                             model_subject = normalized_subject
                                         if rule.kind == "ml":
-                                            model_input = apply_input_exclusions(model_input, rule.config)
+                                            # Mask full prepared document before slicing: an excluded
+                                            # phrase may straddle a candidate-window boundary.
+                                            input_key = (rule.id, id(text))
+                                            if input_key not in rule_inputs:
+                                                rule_inputs[input_key] = apply_input_exclusions(text, rule.config)
+                                            masked = rule_inputs[input_key]
+                                            model_input = masked if multitask or whole else masked[start:end]
                                             model_subject = apply_input_exclusions(model_subject, rule.config)
                                         key = (rule.id, 0, len(original), True) if multitask else (rule.id, start, end, whole)
                                         if not model_input.strip():
@@ -564,6 +575,9 @@ def analyze(parts, config, references=()):
                                 accepted = [{**hit, "document_id": identifier, "filename": filename,
                                              "detection_group": group["title"], "confirmation": state}
                                             for key in matched for hit in evidence.get(key, [])]
+                                # LLM receives original prepared coordinates, not generated RuT5 text.
+                                llm_start, llm_end = (source_window(text, base_semantic_text, start, end)
+                                    if semantic_group else (start, end))
                                 if direct and not context_only:
                                     # Preserve local evidence while the existing LLM worker scores direct rules.
                                     if group["mode"] == "any" and accepted:
@@ -571,7 +585,7 @@ def analyze(parts, config, references=()):
                                     if sum(bool(item.get("direct")) for item in disputes) < MAX_WINDOWS:
                                         observation["state"] = "disputed"
                                         disputes.append({"category": category.id, "group": {**group, "rules": [r.id for r in members]}, "document_id": identifier,
-                                            "start": start, "end": end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1],
+                                            "start": start, "end": end, "llm_start": llm_start, "llm_end": llm_end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1],
                                             "direct": direct, "scores": scores, "thresholds": thresholds, "evidence": evidence,
                                             "filename": filename})
                                     else:
@@ -582,7 +596,7 @@ def analyze(parts, config, references=()):
                                 elif state == "disputed":
                                     if len(disputes) < MAX_WINDOWS * max(1, len(buckets)):
                                         disputes.append({"category": category.id, "group": group, "document_id": identifier,
-                                            "start": start, "end": end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1],
+                                            "start": start, "end": end, "llm_start": llm_start, "llm_end": llm_end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1],
                                             "strong": scores.get(group["leader"], -1) >= group["upper"]})
                                     else:
                                         observation["state"] = "review"
@@ -809,14 +823,15 @@ def adjudicate(job):
         use_filtered = all(g.get("scope") != "document" for g in effective_groups(category, bucket["rules"]))
         text = prepare((filtered_texts if use_filtered else texts)[dispute["document_id"]],
                        representations=config.get('body_representations', ()) if dispute['document_id'] == 'body' else ())
-        fragment = text[dispute["start"]:dispute["end"]]
+        llm_start, llm_end = dispute.get("llm_start", dispute["start"]), dispute.get("llm_end", dispute["end"])
+        fragment = text[llm_start:llm_end]
         limit = options["max_chars"]
         if not fragment.strip() or (len(fragment) > limit and not dispute.get("direct")):
             result["trace"][a]["coverage"] = "incomplete"
             observation["llm"] = {"status": "unavailable"}
             continue
-        before = text[max(0, dispute["start"] - 200):dispute["start"]]
-        after = text[dispute["end"]:dispute["end"] + 200]
+        before = text[max(0, llm_start - 200):llm_start]
+        after = text[llm_end:llm_end + 200]
         payload = "\n".join((fragment, before, after, subject, body))[:limit]
         request_options = options | {"timeout_seconds": min(options["timeout_seconds"],
                                                                max(2, int(deadline - monotonic())))}
@@ -839,7 +854,7 @@ def adjudicate(job):
                 tick = monotonic()
                 batch, failures = observed_call('LLM: ' + ', '.join(spec['id'] for spec in specs[offset:offset + BATCH_SIZE]),
                                               'llm', score_rules, fragment, specs[offset:offset + BATCH_SIZE], batch_options,
-                                              norm_defaults | {"enabled": False})
+                                              norm_defaults | config.get("settings", {}).get("normalizer", {}))
                 duration = round((monotonic() - tick) * 1000, 2)
                 for item in observation["rules"]:
                     if item.get("id") in {spec["id"] for spec in specs[offset:offset + BATCH_SIZE]}:
@@ -860,8 +875,8 @@ def adjudicate(job):
                 scores[key] = prediction["confidence"]
                 thresholds[key] = row["config"].get("min_confidence", .75)
                 evidence[key] = [{**_make_finding(SimpleNamespace(**category), SimpleNamespace(**row),
-                    fragment, "custom-llm", confidence=scores[key]), "start": dispute["start"],
-                    "end": dispute["end"], "model": prediction["model"],
+                    fragment, "custom-llm", confidence=scores[key]), "start": llm_start,
+                    "end": llm_end, "model": prediction["model"],
                     "coordinate_source": "prepared_text", "model_input_text": str(fragment[:options['max_chars']])}]
             for row, item in zip([r for key in group["rules"] for r in bucket["rules"] if r["id"] == key],
                                  observation["rules"]):
@@ -901,7 +916,7 @@ def adjudicate(job):
         arbitration_count += 1
         tick = monotonic()
         predictions, errors = observed_call(group['title'], 'llm', score_rules, payload, [{"id": identifier, "category": category["name"],
-            "criterion": group["llm_criterion"]}], request_options, DEFAULTS | {"enabled": False})
+            "criterion": group["llm_criterion"]}], request_options, DEFAULTS | config.get("settings", {}).get("normalizer", {}))
         prediction = predictions.get(identifier)
         if errors or prediction is None:
             result["trace"][a]["coverage"] = "incomplete"
