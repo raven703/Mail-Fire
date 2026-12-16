@@ -142,11 +142,88 @@ def local_prediction(rule, text, category, models, settings):
     return unavailable('no_score')
 
 
+def filter_provenance_text(text, details, records):
+    """Use exact parser offsets, not substring search, for mixed documents.
+
+    Native spans remain available when individual OCR pages cannot be aligned.
+    Unknown non-whitespace gaps are never sent to models as trusted text.
+    """
+    def valid(start, end):
+        return type(start) is int and type(end) is int and 0 <= start <= end <= len(text)
+
+    def stats(reason, accepted=0, skipped=0):
+        return {"reason": reason, "accepted": accepted, "skipped": skipped}
+
+    native = details.get("native_text_ranges")
+    if not isinstance(native, list) or any(not isinstance(r, list) or len(r) != 2 or not valid(*r) for r in native):
+        return "", stats("ocr_alignment_unknown")
+    ranges = sorted((a, b) for a, b in native if a < b)
+    if any(b > c for (_, b), (c, _) in zip(ranges, ranges[1:])):
+        return "", stats("ocr_alignment_unknown")
+    accepted = skipped = 0
+    known = list(ranges)
+    keep = list(ranges)
+    unknown = False
+    for page in records:
+        a, b = page.get("text_start"), page.get("text_end")
+        blocks = page.get("blocks")
+        if not valid(a, b) or any(a < end and start < b for start, end in known):
+            unknown = True
+            continue
+        if a < b:
+            known.append((a, b))
+        if not isinstance(blocks, list) or any(
+                not isinstance(block, dict) or not isinstance(block.get("text"), str) for block in blocks):
+            unknown = True
+            continue
+        separator = " " if (page.get("engine") or page.get("backend")) == "tesseract" else "\n"
+        if text[a:b] != separator.join(block["text"] for block in blocks):
+            unknown = True
+            continue
+        offset = a
+        for block in blocks:
+            value = block["text"]
+            confidence = block.get("confidence")
+            if value.strip():
+                if type(confidence) in (int, float) and OCR_MIN_CONFIDENCE <= confidence <= 1:
+                    keep.append((offset, offset + len(value)))
+                    accepted += 1
+                else:
+                    skipped += 1
+            offset += len(value) + len(separator)
+    # Check provenance completeness without allocating a per-character map.
+    cursor = 0
+    for a, b in sorted(known):
+        if text[cursor:a].strip():
+            unknown = True
+        cursor = max(cursor, b)
+    if text[cursor:].strip():
+        unknown = True
+    if not records and (details.get("ocr_state") in {"done", "unknown", "error"}
+                        and (details.get("ocr_required") or details.get("ocr_state") in {"done", "error"})):
+        unknown = True
+    # Keep offsets and separators. Mask untrusted non-whitespace between spans.
+    pieces, cursor = [], 0
+    for a, b in sorted(keep):
+        pieces.extend(("".join(c if c.isspace() else " " for c in text[cursor:a]), text[a:b]))
+        cursor = b
+    pieces.append("".join(c if c.isspace() else " " for c in text[cursor:]))
+    filtered = "".join(pieces)
+    if unknown:
+        return filtered, stats("ocr_alignment_unknown", accepted, skipped)
+    if not records:
+        return filtered, None
+    return filtered, stats("ocr_low_confidence" if skipped else "ocr_empty" if not filtered.strip() else "",
+                           accepted, skipped)
+
+
 def filter_ocr_text(text, details, filename=""):
     """Mask unreliable OCR blocks without changing offsets or native PDF text."""
     from app.ocr_evidence import pages
     details = details if isinstance(details, dict) else {}
     records = pages(details)
+    if details.get("text_provenance_version") == 1:
+        return filter_provenance_text(text, details, records)
     image = PurePath(filename.lower()).suffix in {".png", ".jpg", ".jpeg", ".gif", ".tif", ".tiff", ".bmp", ".webp"}
     if not records:
         ocr_used = details.get("ocr_state") in {"done", "error"} or (
@@ -247,9 +324,10 @@ def analyze(parts, config, references=()):
                         if not text.strip() and not local_refs:
                             rule_checks.extend(rule_record(category, rule, identifier,
                                 "incomplete" if ocr and ocr["reason"] != "ocr_empty" else "skipped",
-                                "ocr_unavailable" if ocr else "no_text") for rule in rules.values())
+                                (ocr["reason"] or "no_text") if ocr else "no_text") for rule in rules.values())
                             if ocr:
-                                trace.append({"category": category.id, "group": "Нейросетевое обнаружение", "role": "neural",
+                                trace.append({"category": category.id, "category_name": category.name,
+                                    "group": "Нейросетевое обнаружение", "role": "neural",
                                     "document_id": identifier, "document": filename or "Письмо",
                                     "coverage": "incomplete" if ocr["reason"] != "ocr_empty" else "targeted",
                                     "ocr": ocr, "chars": len(original), "windows": [],

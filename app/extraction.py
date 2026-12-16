@@ -31,10 +31,24 @@ def _archive_members(archive, budget):
         yield member.filename, "", archive.read(member)
 
 
+def _shift_provenance(details, offset):
+    """Translate parser-owned character offsets when concatenating children."""
+    native = [[a + offset, b + offset] for a, b in details.get("native_text_ranges", [])]
+    records = []
+    for page in details.get("ocr", []):
+        page = dict(page)
+        if "text_start" in page and "text_end" in page:
+            page["text_start"] += offset
+            page["text_end"] += offset
+        records.append(page)
+    return native, records
+
+
 def _extract_children(children, depth, budget, use_ocr, force_ocr):
     from app.advanced_detectors import static_scan
 
-    texts, states, findings, ocr_records = [], [], [], []
+    texts, states, findings, ocr_records, native = [], [], [], [], []
+    offset = 0
     ocr_required = incomplete = False
     for name, mime, data in children:
         if data is None:
@@ -43,15 +57,21 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr):
             continue
         text, state, details = extract(data, name, depth + 1, budget, mime=mime,
                                        use_ocr=use_ocr, force_ocr=force_ocr)
+        if texts:
+            offset += 1
+        ranges, records = _shift_provenance(details, offset)
+        native.extend(ranges)
+        ocr_records.extend(records)
         texts.append(text)
+        offset += len(text)
         states.append(state)
         findings.extend(static_scan(data, name)["findings"])
         findings.extend(details.get("findings", []))
-        ocr_records.extend(details.get("ocr", []))
         needs_ocr = state == "PARTIAL" and details.get("ocr_required") is True
         ocr_required |= needs_ocr
         incomplete |= state != "ANALYZED" and (not needs_ocr or bool(details.get("error")))
-    details = {"children": states, "ocr": ocr_records, "findings": findings}
+    details = {"children": states, "ocr": ocr_records, "findings": findings,
+               "native_text_ranges": native}
     if not use_ocr:
         details["ocr_required"] = ocr_required
     if incomplete:
@@ -60,6 +80,18 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr):
 
 
 def extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_ocr=False):
+    text, status, details = _extract(data, name, depth, budget, mime=mime,
+                                     use_ocr=use_ocr, force_ocr=force_ocr)
+    if "native_text_ranges" not in details:
+        # Simple native formats have no OCR. Never infer native provenance
+        # from a successful image extraction or an unknown/failed parser.
+        details["native_text_ranges"] = ([[0, len(text)]] if text and status == "ANALYZED"
+                                          and not details.get("ocr") and not details.get("ocr_required") else [])
+    details["text_provenance_version"] = 1
+    return text, status, details
+
+
+def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_ocr=False):
     budget = budget if budget is not None else [0, 0]
     budget[0] += 1
     budget[1] += len(data)
@@ -74,7 +106,12 @@ def extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_oc
                 return "", "PARTIAL", {"error": "mail depth"}
             mail = parse_mail(data)
             text, status, details = _extract_children(mail["attachments"], depth, budget, use_ocr, force_ocr)
-            return "\n".join(filter(None, (mail["text"], text))), status, details
+            body = mail["text"]
+            offset = len(body) + 1 if body and text else len(body)
+            native, records = _shift_provenance(details, offset)
+            details["native_text_ranges"] = ([[0, len(body)]] if body else []) + native
+            details["ocr"] = records
+            return "\n".join(filter(None, (body, text))), status, details
         if data.startswith(b"%PDF"):
             import pymupdf
 
@@ -84,27 +121,44 @@ def extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_oc
                 if len(doc) > 200:
                     return "", "PARTIAL", {"error": "page limit"}
                 pages = []
-                ocr_pages = []
+                ocr_pages, native = [], []
+                offset = 0
+                failed = False
                 for index, page in enumerate(doc):
                     text = page.get_text()
+                    if index:
+                        offset += 1
                     if (force_ocr or len(text.strip()) < 20) and use_ocr and settings().ocr_backend != "disabled":
                         from app.ocr import recognize
-                        if page.rect.width * page.rect.height * 4 > 25000000:
-                            raise ValueError("Pixel limit")
-                        text, metadata = recognize(
-                            page.get_pixmap(matrix=pymupdf.Matrix(2, 2)).tobytes("png"), index + 1
-                        )
-                        ocr_pages.append(metadata)
+                        try:
+                            if page.rect.width * page.rect.height * 4 > 25000000:
+                                raise ValueError("Pixel limit")
+                            recognized, metadata = recognize(
+                                page.get_pixmap(matrix=pymupdf.Matrix(2, 2)).tobytes("png"), index + 1
+                            )
+                        except Exception:
+                            # Keep native text of this and other pages; the
+                            # missing OCR remains a real extraction failure.
+                            failed = True
+                            if text:
+                                native.append([offset, offset + len(text)])
+                        else:
+                            text = recognized
+                            ocr_pages.append({**metadata, "text_start": offset, "text_end": offset + len(text)})
+                    elif text:
+                        native.append([offset, offset + len(text)])
                     pages.append(text)
+                    offset += len(text)
                 return (
                     "\n".join(pages),
-                    "PARTIAL" if any(len(t.strip()) < 20 and index + 1 not in
+                    "PARTIAL" if failed or any(len(t.strip()) < 20 and index + 1 not in
                                      {p["page"] for p in ocr_pages}
                                      for index, t in enumerate(pages)) else "ANALYZED",
                     {
                         "ocr_required": any(len(t.strip()) < 20 for t in pages),
                         "pages": len(pages),
-                        "ocr": ocr_pages,
+                        "ocr": ocr_pages, "native_text_ranges": native,
+                        **({"error": "OCR page extraction failed"} if failed else {}),
                     },
                 )
         image_suffixes = {".png", ".jpg", ".jpeg", ".tiff", ".tif", ".bmp", ".webp", ".gif"}
@@ -115,6 +169,7 @@ def extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_oc
 
             from PIL import Image
             texts, pages = [], []
+            offset = 0
             with Image.open(io.BytesIO(data)) as image:
                 if getattr(image, "n_frames", 1) > 200:
                     raise ValueError("Page limit")
@@ -125,10 +180,13 @@ def extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_oc
                     output = io.BytesIO()
                     image.convert("RGB").save(output, format="PNG")
                     text, details = recognize(output.getvalue(), index + 1)
+                    if texts:
+                        offset += 1
                     texts.append(text)
-                    pages.append(details)
+                    pages.append({**details, "text_start": offset, "text_end": offset + len(text)})
+                    offset += len(text)
             text = "\n".join(texts)
-            return text, "ANALYZED", {"pages": len(pages), "ocr": pages}
+            return text, "ANALYZED", {"pages": len(pages), "ocr": pages, "native_text_ranges": []}
         if suffix == ".docx":
             from docx import Document
 

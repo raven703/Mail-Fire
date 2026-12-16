@@ -33,7 +33,13 @@ def analyze_message(payload, ocr):
         if attempted:
             ocr_name = name + ".eml" if mime == "message/rfc822" and not name.lower().endswith(".eml") else name
             result = ocr(data, ocr_name)
-            text, status, details = result["text"], result["status"], result["details"]
+            if result["status"] == "FAILED" and text.strip() and details.get("text_provenance_version") == 1:
+                # A rejected OCR object must not erase already extracted native
+                # text. Transport failures still follow the broker retry path.
+                status = "PARTIAL"
+                details = {**details, "error": result["details"].get("error") or "OCR extraction failed"}
+            else:
+                text, status, details = result["text"], result["status"], result["details"]
         details = {**details, **evidence(details, status, required=required,
                                         enabled=payload["ocr_enabled"], attempted=attempted)}
         identifier = str(uuid.uuid4())
