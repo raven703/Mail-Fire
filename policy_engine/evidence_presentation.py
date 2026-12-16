@@ -9,12 +9,13 @@ METHODS = {
     "horizon": "Horizon", "llm": "Языковая модель",
     "custom-keywords": "Ключевые слова", "custom-regex": "Регулярное выражение",
     "custom-reference": "Эталонные документы", "semantic-reference": "Семантическое сходство",
+    "visual-reference": "Визуальный эталон", "document-template": "Текстовый шаблон документа",
     "custom-ml": "Машинное обучение", "supervised-ml": "Машинное обучение",
     "custom-horizon": "Horizon", "custom-llm": "Языковая модель",
     "text": "Статическое правило", "rubert": "RuBERT", "setfit": "SetFit", "tfidf": "TF-IDF",
 }
 CONTEXTUAL = {"custom-ml", "supervised-ml", "custom-horizon", "custom-llm",
-              "custom-reference", "semantic-reference"}
+              "custom-reference", "semantic-reference", "visual-reference", "document-template"}
 MODES = {"any": "Любое правило (OR)", "all": "Все правила (AND)", "priority": "Приоритетное обнаружение"}
 REASONS = {
     "any_detector_matched": "Сработало хотя бы одно включённое правило.",
