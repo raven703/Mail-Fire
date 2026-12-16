@@ -1,11 +1,12 @@
 {% extends 'records/ml_base.html' %}
 {% block ml_content %}
+  {% if bulk_training_notice %}<p role="status">{{ bulk_training_notice }}</p>{% endif %}
   <p class="muted">Загрузите CSV или JSONL с колонками text и labels. Для обучения используются примеры с подтверждёнными метками.</p>
   <section>
     <header><h2>Наборы данных</h2>{% if admin %}<a class="action-button primary" href="{% url 'datasets-page' %}?import=1">＋ Импортировать датасет</a>{% endif %}<a class="action-button" href="{% if dataset %}{% url 'dataset-detail' dataset.pk %}{% else %}{% url 'datasets-page' %}{% endif %}">Обновить</a></header>
     {% for row in datasets %}
     <div class="policy-row">
-      <div class="policy-info"><strong>{{ row.name }} · v{{ row.version }}</strong><p>{{ row.example_count }} примеров · {{ row.source }} · {{ row.status }}</p></div>
+      <div class="policy-info"><strong>{{ row.name }} · v{{ row.version }}</strong><p>{{ row.example_count }} примеров · {{ row.get_purpose_display }} · {{ row.source }} · {{ row.status }}</p></div>
       <a class="action-button" href="{% url 'dataset-detail' row.pk %}">Проверить примеры</a>
       {% if admin %}<form method="post" action="{% url 'dataset-detail' row.pk %}" hx-confirm="Удалить весь набор и его обучающие примеры? Обученные модели останутся.">{% csrf_token %}<button name="action" value="delete">Удалить</button></form>{% endif %}
     </div>
@@ -13,19 +14,21 @@
   </section>
   {% if dataset %}
   <section class="ml-dataset-review">
-    <header><div><h2>Проверка разметки</h2><strong>{{ dataset.name }}</strong> · {{ approved_count }} допущено к обучению из {{ total }}</div><a class="action-button" href="{% url 'datasets-page' %}">Закрыть</a></header>
+    <header><div><h2>Проверка разметки</h2><strong>{{ dataset.name }}</strong> · {{ dataset.get_purpose_display }} · {{ approved_count }} подтверждено из {{ total }}</div><a class="action-button" href="{% url 'datasets-page' %}">Закрыть</a></header>
     {% if dataset.description %}<p>{{ dataset.description }}</p>{% endif %}
     {% if stats %}<details><summary>Статистика по меткам</summary><div class="ui-table-scroll" role="region" aria-label="Таблица данных" tabindex="0"><table class="ui-data-table"><thead><tr><th>Метка</th><th>Всего</th><th>Допущено к обучению</th></tr></thead><tbody>{% for label, counts in stats %}<tr><td>{{ label }}</td><td>{{ counts.total }}</td><td>{{ counts.approved }}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
+    <form method="get" class="filters"><label>Разметка<select name="approval"><option value="">Все</option><option value="approved"{% if approval_filter == "approved" %} selected{% endif %}>Подтверждена</option><option value="pending"{% if approval_filter == "pending" %} selected{% endif %}>Ожидает подтверждения</option></select></label><button>Применить</button></form>
+    {% if examples.paginator.count %}<form id="bulk-dataset-examples" method="post" hx-boost="false" action="{% url 'bulk-training' 'dataset' %}?dataset={{ dataset.pk|urlencode }}&amp;approval={{ approval_filter|urlencode }}&amp;page={{ examples.number }}">{% csrf_token %}<div class="message-bulk-bar"><label><input type="checkbox" data-select-page="example_ids"> Выбрать страницу</label><span data-selection-count>Выбрано: 0</span><button name="scope" value="selected" data-bulk-training-selected disabled>Массовая разметка и наборы</button><button name="scope" value="filtered">Все примеры по фильтру</button><button type="reset">Снять выбор</button></div></form>{% endif %}
     {% for sample in examples %}
-    <article class="ml-example">
+    <article class="ml-example"><label><input type="checkbox" form="bulk-dataset-examples" name="example_ids" value="{{ sample.pk }}"> Выбрать пример</label>
       <p class="ml-example-text">{{ sample.preview|truncatechars:300 }}</p>
-      <p class="muted">Метки: {{ sample.labels|join:', ' }} · {{ sample.approved|yesno:'Допущено к обучению,Ожидает подтверждения' }}</p>
-      <div class="actions"><a class="action-button" href="?page={{ examples.number }}&amp;edit={{ sample.pk|urlencode }}">Изменить и проверить разметку</a>
+      <p class="muted">Метки: {{ sample.label_names|join:', ' }} · {{ sample.approved|yesno:'Разметка подтверждена,Ожидает подтверждения' }}</p>
+      <div class="actions"><a class="action-button" href="?page={{ examples.number }}&amp;approval={{ approval_filter|urlencode }}&amp;edit={{ sample.pk|urlencode }}">Изменить и проверить разметку</a>
       {% if admin %}<form method="post" hx-confirm="Удалить обучающий пример?">{% csrf_token %}<input type="hidden" name="example_id" value="{{ sample.pk }}"><button name="action" value="delete_example">Удалить</button></form>{% endif %}</div>
     </article>
     {% empty %}<p>Нет примеров</p>{% endfor %}
     {% if examples.paginator.count %}
-    <nav class="pagination">{% if examples.has_previous %}<a class="action-button" href="?page={{ examples.previous_page_number }}">Назад</a>{% endif %}<span>Примеры {{ examples.start_index }}–{{ examples.end_index }}</span>{% if examples.has_next %}<a class="action-button" href="?page={{ examples.next_page_number }}">Далее</a>{% endif %}</nav>
+    <nav class="pagination">{% if examples.has_previous %}<a class="action-button" href="?page={{ examples.previous_page_number }}&amp;approval={{ approval_filter|urlencode }}">Назад</a>{% endif %}<span>Примеры {{ examples.start_index }}–{{ examples.end_index }}</span>{% if examples.has_next %}<a class="action-button" href="?page={{ examples.next_page_number }}&amp;approval={{ approval_filter|urlencode }}">Далее</a>{% endif %}</nav>
     {% endif %}
   </section>
   {% endif %}
@@ -37,7 +40,7 @@
       <div class="editor-dialog-body">
         {{ import_form.non_field_errors }}
         <div class="filters">{{ import_form.name.as_field_group }}{{ import_form.source.as_field_group }}</div>
-        {{ import_form.file.as_field_group }}{{ import_form.description.as_field_group }}
+        {{ import_form.purpose.as_field_group }}{{ import_form.file.as_field_group }}{{ import_form.description.as_field_group }}
         <details{% if import_form.label_mapping.errors %} open{% endif %}><summary>Сопоставление меток</summary>
           {{ import_form.label_mapping.as_field_group }}
           <p class="muted">Оставьте поле пустым, если названия или коды категорий совпадают. Для безопасных текстов укажите NORMAL или пустой список меток.</p>
