@@ -90,11 +90,15 @@ class DeploymentTests(unittest.TestCase):
         with patch.object(bundle, 'service_containers', side_effect=lambda p, n: ready if n == 'db' else []), \
              patch.object(bundle, 'wait_services') as wait, patch.object(bundle, 'run') as run:
             bundle.start_services(['compose'], 'mice', ['db', 'web'])
+        run.assert_called_once()
         command = run.call_args[0][0]
         self.assertEqual(command[-1], 'web')
         for flag in ('--no-deps', '--no-recreate', '--no-build'):
             self.assertIn(flag, command)
-        wait.assert_called_once_with('mice', ['db', 'web'])
+        self.assertEqual(wait.call_args_list, [
+            unittest.mock.call('mice', ['db']),
+            unittest.mock.call('mice', ['web']),
+        ])
 
     def test_created_container_prevents_success_and_reports_service(self):
         with patch.object(bundle, 'service_containers', return_value=[{
