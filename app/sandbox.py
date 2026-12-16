@@ -306,6 +306,9 @@ def _main(protocol):
             output["attachments"] = [
                 [name, mime, base64.b64encode(value).decode()] for name, mime, value in output["attachments"]
             ]
+        elif request["operation"] == "visual_pages":
+            from app.visual_pages import render
+            output = render(data, request["name"])
         elif request["operation"] == "preview":
             from app.document_preview import render
 
