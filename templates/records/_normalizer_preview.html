@@ -1,0 +1,21 @@
+<section data-normalizer-preview>
+  <h3>Проверка нормализации</h3>
+  <p class="muted">Используются текущие параметры формы. Настройки не сохраняются, письма и инциденты не создаются. RuT5 предлагает варианты; изменения слов и числа не принимаются автоматически. Пробный текст временно хранится в техническом задании.</p>
+  <label for="normalizer-preview-text">Исходный текст</label>
+  <textarea id="normalizer-preview-text" rows="5" maxlength="8000" data-normalizer-text placeholder="Введите текст для проверки"></textarea>
+  <div class="actions"><button type="button" data-normalizer-check>Проверить нормализацию</button></div>
+  <p role="status" aria-live="polite" data-normalizer-status></p>
+  <div hidden data-normalizer-results>
+    <h4>Подготовленный текст (без нормализации)</h4><pre data-normalizer-prepared></pre>
+    <h4>Детерминированная нормализация</h4><pre data-normalizer-deterministic></pre>
+    <div hidden data-normalizer-rut5-section>
+      <h4>RuT5 — принятый вариант</h4><pre data-normalizer-rut5></pre>
+      <h4>Предложения RuT5</h4><div data-normalizer-candidates></div>
+    </div>
+    <h4>Текст для передачи ML-моделям и Horizon</h4>
+    <p class="muted">До разбиения на окна и исключений конкретного правила.</p>
+    <pre data-normalizer-output></pre>
+    <button type="button" data-normalizer-copy>Копировать результат</button>
+    <p class="muted" data-normalizer-metrics></p>
+  </div>
+</section>
