@@ -1,6 +1,7 @@
 """Local DINOv2-small FP32 features and optional geometric verification."""
 import hashlib
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 import io
 import os
@@ -70,20 +71,27 @@ def embeddings(images):
     model = session()
     mean = np.array([.485,.456,.406], dtype=np.float32)
     std = np.array([.229,.224,.225], dtype=np.float32)
-    for image in images:
+    def prepare(image):
         # Preserve aspect ratio and full image rather than center-cropping stamps.
         image = ImageOps.contain(image, (224,224), Image.Resampling.BICUBIC)
         canvas = Image.new("RGB", (224,224), "white")
         canvas.paste(image, ((224-image.width)//2,(224-image.height)//2))
-        value = ((np.asarray(canvas, dtype=np.float32)/255 - mean)/std).transpose(2,0,1)[None]
+        return ((np.asarray(canvas, dtype=np.float32)/255 - mean)/std).transpose(2,0,1)
+    fixed = model.get_inputs()[0].shape[0]
+    if isinstance(fixed, int) and fixed != 1:
+        raise ValueError("Unsupported fixed visual batch")
+    batch_size = 1 if fixed == 1 else 8
+    iterator = iter(images)
+    while batch := list(islice(iterator, batch_size)):
+        value = np.stack([prepare(image) for image in batch])
         out = model.run(["last_hidden_state"], {"pixel_values": np.ascontiguousarray(value)})[0]
-        if out.ndim != 3 or out.shape[0] != 1 or out.shape[2] != DIMENSIONS:
-            raise ValueError("Invalid visual embedding shape")
-        vector = out[0,0].astype(np.float32)
-        norm = np.linalg.norm(vector)
-        if not np.isfinite(vector).all() or not np.isfinite(norm) or norm <= 0:
-            raise ValueError("Invalid visual embedding")
-        yield (vector/norm).tolist()
+        if out.ndim != 3 or out.shape[0] != len(batch) or out.shape[2] != DIMENSIONS or out.dtype != np.float32:
+            raise ValueError("Invalid FP32 visual embedding shape")
+        for vector in out[:,0]:
+            norm = np.linalg.norm(vector)
+            if not np.isfinite(vector).all() or not np.isfinite(norm) or norm <= 0:
+                raise ValueError("Invalid visual embedding")
+            yield (vector/norm).tolist()
 
 
 def verify(sample, candidate):
