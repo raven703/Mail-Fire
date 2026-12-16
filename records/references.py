@@ -47,8 +47,11 @@ class ReferenceForm(forms.Form):
 def prepare_reference(data, name, kind, extracted):
     if kind:
         spec = template_config(kind)
-        if extracted is not None and not match_document(extracted.get("text") or "", spec):
-            raise ValueError("Образец не подтверждает тип документа")
+        if extracted is not None:
+            if extracted.get("status") not in {"ANALYZED", "PARTIAL"} or not extracted.get("text"):
+                raise ValueError("Текст не извлечён; состояние: " + str(extracted.get("status", "UNKNOWN")))
+            if not match_document(extracted["text"], spec):
+                raise ValueError("Образец не подтверждает тип документа")
         return {
             "name": TEMPLATES[kind]["label"] + " — шаблон",
             "data": ("document-template:" + kind).encode(),
