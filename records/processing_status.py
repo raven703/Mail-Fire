@@ -7,7 +7,7 @@ from pipeline.models import WorkItem
 LABELS = {
     "PENDING": "Ожидает обработки", "PROCESSING": "Обрабатывается",
     "RETRYING": "Ожидает повторной попытки", "ANALYZED": "Обработано",
-    "PARTIAL": "Неполный анализ", "FAILED": "Не удалось обработать",
+    "PARTIAL": "Неполный анализ", "FAILED": "Ошибка анализа",
 }
 
 REASONS = {
@@ -50,6 +50,18 @@ def latest_jobs(messages):
     return latest
 
 
+def status_kind(state, label):
+    """Stable presentation token; storage and filters keep their original state."""
+    if state == "PARTIAL":
+        if label == "Проверено с ограничениями":
+            return "limited"
+        if label == "Требуется проверка":
+            return "review"
+        return "partial"
+    return {"ANALYZED": "complete", "FAILED": "failed", "PENDING": "waiting",
+            "PROCESSING": "running", "RETRYING": "waiting", "UNKNOWN": "unknown"}.get(state, "unknown")
+
+
 def describe(message, job=None, cycle=None):
     state = message.status
     reason = ""
@@ -83,7 +95,7 @@ def describe(message, job=None, cycle=None):
         # The core job's attempt counters are not those of downstream stages.
         if state != "ANALYZED":
             job = None
-    return {"state": state, "label": label, "reason": reason, "cycle": cycle or {},
+    return {"state": state, "label": label, "kind": status_kind(state, label), "reason": reason, "cycle": cycle or {},
             "attempts": job.attempts if job else None, "deferrals": job.deferrals if job else None,
             "next_retry": job.available_at if state == "RETRYING" and job else None,
             "previous_evidence": previous}

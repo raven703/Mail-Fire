@@ -45,8 +45,15 @@ def analysis_issues(analysis, processing=None):
                 add("Требуется проверка", category, document, code="manual_review")
         if step.get("reason_code"):
             add("Неполная проверка", category, document, code=step["reason_code"])
-        if step.get("ocr", {}).get("reason") not in (None, "", "ocr_empty"):
-            add("Неполная проверка", category, document, "OCR", "ocr_unavailable", step["ocr"]["reason"])
+        ocr = step.get("ocr") or {}
+        if ocr.get("reason") == "ocr_low_confidence":
+            accepted, skipped = ocr.get("accepted"), ocr.get("skipped")
+            detail = (f"Принято блоков: {accepted}; исключено: {skipped}"
+                      if type(accepted) is int and type(skipped) is int else "")
+            add("Ограничение OCR" if type(accepted) is int and accepted > 0 else "Неполная проверка",
+                category, document, "OCR", "ocr_low_confidence", detail)
+        elif ocr.get("reason") not in (None, "", "ocr_empty"):
+            add("Неполная проверка", category, document, "OCR", "ocr_unavailable", ocr["reason"])
         if step.get("coverage") == "incomplete" and len(issues) == issue_count:
             add("Неполная проверка", category, document, code="coverage_incomplete")
     for row in analysis.get("rule_checks", []) + grouped.get("rule_checks", []):

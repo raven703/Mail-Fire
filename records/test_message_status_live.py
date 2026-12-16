@@ -32,6 +32,7 @@ class LiveStatusAccessTests(SimpleTestCase):
     def test_templates_compile(self):
         for name in ("identity/base.html", "records/messages.html",
                      "records/incidents.html", "records/_message_tabs.html",
+                     "records/_message_status_badge.html",
                      "records/_message_card_header.html", "records/incident.html"):
             with self.subTest(template=name):
                 self.assertIsNotNone(get_template(name))
@@ -84,7 +85,7 @@ class LiveStatusDatabaseTests(TestCase):
         event = MailEvent.objects.create(message=self.mail, source="test", source_key="live-status")
         Incident.objects.create(message=self.mail, event=event, risk=90, findings=[])
         row = self.get_rows()[self.mail.pk]
-        self.assertEqual(row, {"state": "ANALYZED", "label": "Обработано", "reason": "",
+        self.assertEqual(row, {"state": "ANALYZED", "label": "Обработано", "kind": "complete", "reason": "",
             "severity": "HIGH", "risk": 90, "attachments": 0, "incidents": 1})
         self.assertNotIn(self.other.pk, self.get_rows())
 
@@ -96,3 +97,30 @@ class LiveStatusDatabaseTests(TestCase):
         for query in queries:
             for field in ('"subject"', '"text"', '"recipients"', '"headers"', '"artifact"'):
                 self.assertNotIn(field, query["sql"])
+
+
+    def test_ocr_quality_limit_live_status_keeps_partial_and_risk(self):
+        self.content.analysis.update(core_analysis_status="ANALYZED",
+            grouped_detection={"ocr_quality": {"documents": 1, "accepted": 95, "skipped": 5},
+                               "needs_review": True},
+            engine_errors=[{"engine": "grouped", "error": "incomplete_detection"}])
+        self.content.save(update_fields=["analysis"])
+        self.mail.status = "PARTIAL"
+        self.mail.save(update_fields=["status"])
+        revision = AnalysisRevision.objects.create(message=self.mail, fingerprint="f" * 64,
+            detector_version="1", message_status="PARTIAL", results={"content_id": self.content.pk})
+        policy = WorkItem.objects.create(kind="policy.evaluate", queue="policy",
+            status="DONE", deduplication_key="quality-policy",
+            payload={"message_id": self.mail.pk, "analysis_id": str(revision.pk)},
+            output={"evaluation_complete": True})
+        Evaluation.objects.create(job=policy, analysis=revision, policy_revisions=[], policy_snapshot=[],
+            decisions=[], settings_snapshot={"incident_assessment": {"incomplete": True}})
+        event = MailEvent.objects.create(message=self.mail, source="test", source_key="quality-live")
+        Incident.objects.create(message=self.mail, event=event, risk=90, findings=[])
+        row = self.get_rows()[self.mail.pk]
+        self.assertEqual((row["state"], row["label"]), ("PARTIAL", "Проверено с ограничениями"))
+        self.assertEqual(row["kind"], "limited")
+        self.assertIn("95 из 100", row["reason"])
+        self.assertEqual((row["risk"], row["incidents"]), (90, 1))
+        self.mail.refresh_from_db()
+        self.assertEqual(self.mail.status, "PARTIAL")

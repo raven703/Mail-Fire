@@ -14,6 +14,8 @@ LABELS = {
     "ml_excluded_text": "Весь фрагмент исключён из входа модели",
     "rut5_normalization_unavailable": "RuT5 недоступна; использован детерминированный текст",
     "ocr_unavailable": "Нет пригодного текста OCR",
+    "ocr_low_confidence": "Низкая уверенность распознавания OCR",
+    "ocr_alignment_unknown": "Не удалось сопоставить блоки OCR с извлечённым текстом",
     "legacy_priority_unused": "Правило не входит в выбранную приоритетную пару",
     "no_native_match": "Нет исходной находки для контекстного уточнения",
     "not_routed": "Для правила не предусмотрен маршрут обнаружения",
@@ -70,3 +72,75 @@ def manual_review_only(trace):
             if window.get("state") in {"review", "disputed"}:
                 review = True
     return review
+
+
+def analysis_limit_summary(trace, rule_checks=()):
+    """Prove that OCR quality and/or explicit input budgets are the only limits.
+
+    Unknown causes, missing results, technical errors and human review win.
+    Older incomplete traces without explicit provenance are not reclassified.
+    """
+    documents, scope = {}, set()
+    if any(row.get("status") in {"error", "incomplete", "unavailable", "pending"}
+           for row in rule_checks):
+        return None
+    for step in trace:
+        coverage = step.get("coverage")
+        ocr = step.get("ocr") or {}
+        reason = step.get("reason_code")
+        limited_scope = (step.get("scope_limited") is True
+                         and reason in {"document_limit", "window_limit"})
+        if (reason and not limited_scope) or ocr.get("reason") not in (None, "", "ocr_empty", "ocr_low_confidence"):
+            return None
+        windows = step.get("windows", [])
+        if coverage == "incomplete":
+            limited_ocr = ocr.get("reason") == "ocr_low_confidence"
+            if limited_ocr:
+                accepted, skipped = ocr.get("accepted"), ocr.get("skipped")
+                key = step.get("document_id")
+                if (step.get("ocr_quality_limited") is not True
+                        or type(accepted) is not int or accepted <= 0 or type(skipped) is not int or skipped <= 0
+                        or not key or key in {"subject", "body"} or not windows):
+                    return None
+                counts = (accepted, skipped)
+                if key in documents and documents[key] != counts:
+                    return None
+                documents[key] = counts
+            if limited_scope:
+                selected = step.get("windows_selected")
+                total = step.get("windows_total")
+                if (type(selected) is not int or selected <= 0 or type(total) is not int or total < selected
+                        or not step.get("document_id") or not windows):
+                    return None
+                # A budget-truncation placeholder is not a failed inference.
+                # All actually selected windows must still have saved results.
+                placeholders = [w for w in windows if w == {"state": "review"}]
+                if placeholders and (len(placeholders) != 1 or selected >= total):
+                    return None
+                windows = [w for w in windows if w != {"state": "review"}]
+                if len(windows) != selected:
+                    return None
+                scope.add(reason)
+            if not (limited_ocr or limited_scope):
+                return None
+        elif coverage not in {"full", "targeted"} or limited_scope or ocr.get("reason") == "ocr_low_confidence":
+            return None
+        for window in windows:
+            rules = window.get("rules", [])
+            if (window.get("state") not in {"negative", "diagnostic", "detected", "confirmed",
+                                            "incident", "llm_confirmed", "llm_rejected"}
+                    or not rules or any(r.get("error") or r.get("check_status") not in {"matched", "not_matched"}
+                                        or (r.get("score") is None and r.get("match_count") is None) for r in rules)
+                    or (window.get("llm") or {}).get("status") not in {None, "llm_confirmed", "llm_rejected"}):
+                return None
+    if not documents and not scope:
+        return None
+    return {"ocr": {"documents": len(documents), "accepted": sum(a for a, _ in documents.values()),
+                    "skipped": sum(b for _, b in documents.values())} if documents else None,
+            "scope": sorted(scope) if scope else None}
+
+
+def ocr_quality_summary(trace, rule_checks=()):
+    """OCR-only summary (kept for the targeted regression)."""
+    limits = analysis_limit_summary(trace, rule_checks)
+    return limits["ocr"] if limits and not limits["scope"] else None
