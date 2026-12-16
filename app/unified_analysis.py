@@ -8,7 +8,7 @@ from app.config import settings
 
 def analyze_message(payload, ocr):
     from app.mail import parse_mail
-    from app.extraction import extract
+    from app.extraction import extract, ocr_filename
     from app.ocr_evidence import evidence
     from app.detection_evidence import analyze
     from app.advanced_detectors import static_scan
@@ -31,8 +31,7 @@ def analyze_message(payload, ocr):
         required = bool(details.get("ocr_required"))
         attempted = required and payload["ocr_enabled"]
         if attempted:
-            ocr_name = name + ".eml" if mime == "message/rfc822" and not name.lower().endswith(".eml") else name
-            result = ocr(data, ocr_name)
+            result = ocr(data, ocr_filename(name, mime))
             if result["status"] == "FAILED" and text.strip() and details.get("text_provenance_version") == 1:
                 # A rejected OCR object must not erase already extracted native
                 # text. Transport failures still follow the broker retry path.

@@ -8,6 +8,19 @@ from app.config import settings
 
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tiff", ".tif", ".bmp", ".webp", ".gif"}
+IMAGE_MIME_SUFFIX = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif",
+                     "image/tiff": ".tiff", "image/bmp": ".bmp", "image/x-ms-bmp": ".bmp",
+                     "image/webp": ".webp"}
+
+
+def ocr_filename(name, mime):
+    """Preserve routing of unnamed MIME attachments across the OCR broker."""
+    suffix = PurePosixPath(name.lower()).suffix
+    if mime == "message/rfc822" and suffix != ".eml":
+        return name + ".eml"
+    if mime in IMAGE_MIME_SUFFIX and suffix not in IMAGE_SUFFIXES:
+        return name + IMAGE_MIME_SUFFIX[mime]
+    return name
 
 
 def _archive_members(archive, budget, include=None):
@@ -72,7 +85,7 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr):
         findings.extend(details.get("findings", []))
         needs_ocr = state == "PARTIAL" and details.get("ocr_required") is True
         ocr_required |= needs_ocr
-        ocr_failed |= details.get('ocr_failed') is True
+        ocr_failed |= details.get("ocr_failed") is True
         incomplete |= state != "ANALYZED" and (not needs_ocr or bool(details.get("error")))
     details = {"children": states, "ocr": ocr_records, "findings": findings,
                "native_text_ranges": native}
@@ -87,8 +100,10 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr):
 def _office_media(data, text, prefix, depth, budget, use_ocr, force_ocr):
     """Native Office text plus only embedded supported raster images."""
     native = [[0, len(text)]] if text else []
+
     def media(path):
         return path.parts[:2] == (prefix, "media") and path.suffix.lower() in IMAGE_SUFFIXES
+
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             if not any(media(PurePosixPath(m.filename)) for m in archive.infolist() if not m.is_dir()):
@@ -205,7 +220,7 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
                      "native_text_ranges": native,
                      **({"error": "OCR page extraction failed", "ocr_failed": True} if failed else {})},
                 )
-        if (suffix in IMAGE_SUFFIXES or mime.startswith("image/") or
+        if (suffix in IMAGE_SUFFIXES or mime in IMAGE_MIME_SUFFIX or
                 data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a",
                                  b"II*\x00", b"MM\x00*")) or
                 data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
