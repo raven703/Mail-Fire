@@ -43,3 +43,60 @@ class OnnxSelectionTests(TestCase):
         InferenceArtifact.objects.filter(pk=sha).delete()
         with self.assertRaises(ValueError):
             select_backend(self.actor, self.model.pk, "onnx-fp32")
+
+
+    def test_automatic_examples_include_approved_training_and_standalone(self):
+        from records.models import TrainingExample, MLDataset
+        from records.onnx_models import validation_rows, sample_warnings, queue_export
+        dataset = MLDataset.objects.create(name="Training")
+        TrainingExample.objects.create(dataset=dataset, text="Положительный пример для проверки.",
+            labels=[self.category.pk], approved=True, group_sha="a"*64)
+        TrainingExample.objects.create(text="Отрицательный пример для проверки.",
+            labels=["NORMAL"], approved=True, group_sha="b"*64)
+        TrainingExample.objects.create(text="Неподтверждённый пример.",
+            labels=[self.category.pk], approved=False, group_sha="c"*64)
+        rows = validation_rows(self.model)
+        self.assertEqual(sorted(row[2] for row in rows), [0, 1])
+        self.assertTrue(sample_warnings(rows))
+        job = queue_export(self.actor, self.model.pk)
+        self.assertIsNone(job.payload["dataset_id"])
+
+    def test_no_examples_warn_but_allow_technical_artifact_after_acknowledgement(self):
+        from records.onnx_models import validation_rows, sample_warnings, compare
+        self.assertEqual(validation_rows(self.model), [])
+        report = compare(None, None, [], self.model, rule_options(self.model))
+        self.assertFalse(report["passed"])
+        self.assertIsNone(report["onnx"])
+        sha, size = register(b"technically verified derived")
+        report.update(technical_passed=True, warnings=sample_warnings([]),
+                      source_threshold=.5, rule_options_sha256=digest_rows(rule_options(self.model)))
+        self.model.inference_config = {"backend": "pytorch", "onnx": {
+            "source_sha256": self.model.artifact_sha256, "sha256": sha,
+            "size": size, "validation": report}}
+        self.model.save(update_fields=["inference_config"])
+        with self.assertRaisesMessage(ValueError, "Подтвердите"):
+            select_backend(self.actor, self.model.pk, "onnx-fp32")
+        select_backend(self.actor, self.model.pk, "onnx-fp32", acknowledge=True)
+        self.model.refresh_from_db()
+        self.assertEqual(self.model.inference_config["backend"], "onnx-fp32")
+        select_backend(self.actor, self.model.pk, "pytorch")
+        report["technical_passed"] = False
+        self.model.refresh_from_db()
+        config = self.model.inference_config
+        config["onnx"]["validation"] = report
+        self.model.inference_config = config
+        self.model.save(update_fields=["inference_config"])
+        with self.assertRaises(ValueError):
+            select_backend(self.actor, self.model.pk, "onnx-fp32", acknowledge=True)
+
+    def test_horizon_automatic_warning_requires_confirmation(self):
+        from unittest.mock import patch
+        from records.onnx_horizon import validate_selection
+        current = {"onnx_validation": {"technical_passed": True, "passed": False,
+            "source_sha256": "a"*64, "rule_hashes": {}, "warnings": ["Нет примеров"]}}
+        with patch("records.onnx_horizon.configurations", return_value=([], {})):
+            with self.assertRaisesMessage(ValueError, "Подтвердите"):
+                validate_selection("cpu", "onnx-fp32", current)
+            validate_selection("cpu", "onnx-fp32", current, acknowledge=True)
+            with self.assertRaises(ValueError):
+                validate_selection("cuda", "onnx-fp32", current, acknowledge=True)
