@@ -5,7 +5,7 @@ from django.test import TestCase
 from django.template.loader import get_template
 from pgvector.django import CosineDistance
 
-from pipeline.visual_detection import analyze_message, needed
+from pipeline.visual_detection import analyze_message, compare_attachment, needed, references, visual_category
 from records.models import Attachment, Blob, Content, Message, Reference, VisualIndex, VisualRegion
 from records.references import prepare_reference
 from app.document_templates import TEMPLATES
@@ -21,6 +21,53 @@ class VisualReferenceTests(TestCase):
     def test_independent_archive_switch(self):
         self.assertTrue(needed({"settings": {"visual_detection": {"enabled": False, "index_all": True}}}))
         self.assertFalse(needed({}))
+
+    def test_visual_passport_uses_native_category_and_preserves_evidence(self):
+        from app.evidence import evidence_count
+        from policy_engine.rules import policy_matches
+        blob = Blob.objects.create(sha="1"*64, data=b"x", size=1)
+        message = Message.objects.create(original_sha_ref=blob, format="EML")
+        attachment = Attachment.objects.create(message=message, blob_sha_ref=blob, name="scan.png")
+        spec = {"kind": "passport_ru", "method": "vector", "threshold": .85, "enabled": True}
+        ref = Reference.objects.create(name="Passport sample", blob_sha_ref=blob, text="",
+                                       fingerprint={"visual_template": spec})
+        ref_index = VisualIndex.objects.create(reference=ref, source_sha=blob.sha, model=MODEL, complete=True)
+        index = VisualIndex.objects.create(attachment=attachment, source_sha=blob.sha, model=MODEL, complete=True)
+        vector = [1.] + [0.]*383
+        for item in (index, ref_index):
+            VisualRegion.objects.create(index=item, page=1, page_index=0, box=[0,0,1,1], embedding=vector)
+        snapshot = {"references": [{"id": ref.pk, "fingerprint": ref.fingerprint}]}
+        self.assertTrue(needed(snapshot))
+        self.assertFalse(needed({**snapshot, "inactive_categories": ["RU_PASSPORT"]}))
+        self.assertFalse(needed({**snapshot, "settings": {"detectors": {"pii": False}}}))
+        self.assertFalse(needed({**snapshot, "settings": {"visual_detection": {"enabled": False}}}))
+        hits, errors = compare_attachment(attachment, index, references(snapshot), {ref.pk: ref_index})
+        self.assertEqual(errors, [])
+        self.assertEqual(len(hits), 1)
+        self.assertEqual((hits[0]["category"], hits[0]["source"]), ("RU_PASSPORT", "visual-reference"))
+        self.assertEqual(visual_category({"kind": "document"}), "REFERENCE_DOCUMENT")
+        self.assertIn("visual", hits[0])
+        self.assertEqual(len(policy_matches(hits, {"categories": ["RU_PASSPORT"]})), 1)
+        text_hit = {"category": "RU_PASSPORT", "source": "document-template",
+                    "rule_id": "text", "risk": 75, "document_id": attachment.pk,
+                    "start": 0, "end": 0, "excerpt": "passport"}
+        second = {**hits[0], "rule_id": "another-reference", "reference_id": "another-reference"}
+        evidence = [text_hit, hits[0], second]
+        self.assertEqual(evidence_count(evidence), 1)
+        self.assertEqual(evidence_count([hits[0], second]), 1)
+        self.assertEqual(len(policy_matches(evidence, {"categories": ["RU_PASSPORT"]})), 3)
+        self.assertFalse(policy_matches(evidence, {"categories": ["RU_PASSPORT"], "min_count": 2}))
+
+    def test_reference_form_requires_explicit_type(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from records.visual_references import VisualReferenceForm
+        values = {"name": "Passport", "page": 1, "method": "vector", "threshold": .85, "enabled": "on"}
+        file = SimpleUploadedFile("sample.png", b"sample")
+        form = VisualReferenceForm(values, {"file": file})
+        self.assertFalse(form.is_valid())
+        self.assertIn("kind", form.errors)
+        form = VisualReferenceForm({**values, "kind": "passport_ru"}, {"file": file})
+        self.assertTrue(form.is_valid(), form.errors)
 
     def test_vector_index_and_cascade(self):
         blob = Blob.objects.create(sha="a"*64, data=b"x", size=1)
@@ -47,7 +94,7 @@ class VisualReferenceTests(TestCase):
         self.assertEqual(errors, [])
 
     def test_templates_compile(self):
-        for name in ("records/references.html", "records/visual_references.html", "records/_visual_sample_preview.html", "records/_evidence_category_body.html"):
+        for name in ("records/references.html", "records/visual_references.html", "records/_visual_sample_preview.html", "records/_evidence_category_body.html", "records/_reference_tabs.html", "records/detectors.html"):
             get_template(name)
 
     def test_match_and_failure_do_not_skip_remaining_attachments(self):

@@ -43,7 +43,7 @@
 <form class="editor-dialog-layout" method="post" enctype="multipart/form-data" action="?tab=visual" hx-boost="false">{% csrf_token %}
 <header class="editor-dialog-header"><h2 id="visual-editor-title">{% if edit_row %}Настройки эталона{% else %}Добавить визуальный образец{% endif %}</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
 <div class="editor-dialog-body">{{ form.non_field_errors }}{{ form.name.as_field_group }}{{ form.kind.as_field_group }}
-{% if edit_row %}<input type="hidden" name="reference_id" value="{{ edit_row.pk }}"><img src="{% url 'visual-reference-image' edit_row.pk %}" alt="Образец" width="180">{% else %}{{ form.file.as_field_group }}{{ form.page.as_field_group }}{{ form.crop }}{% include 'records/_visual_sample_preview.html' %}{% endif %}
+{% if edit_row %}<input type="hidden" name="reference_id" value="{{ edit_row.pk }}"><img src="{% url 'visual-reference-image' edit_row.pk %}" alt="Образец" width="180">{% else %}{{ form.file.as_field_group }}{{ form.page.as_field_group }}{{ form.crop.errors }}{{ form.crop }}{% include 'records/_visual_sample_preview.html' %}{% endif %}
 {{ form.enabled.as_field_group }}
 <details{% if form.method.errors or form.threshold.errors %} open{% endif %}><summary>Дополнительные параметры сравнения</summary>{{ form.method.as_field_group }}{{ form.threshold.as_field_group }}</details>
 </div>
@@ -54,16 +54,17 @@
 {% else %}
 <section>
 <div class="detail-toolbar" role="group" aria-label="Действия визуального поиска">
+<button type="submit" form="visual-search-form" name="action" value="search" hx-boost="false">{% include 'ui/toolbar_icon.html' with icon='search' only %}Найти совпадения / проверить</button>
 {% if can_edit %}<form method="post" action="?tab=search">{% csrf_token %}<button name="action" value="index_archive">{% include 'ui/toolbar_icon.html' with icon='refresh' only %}Подготовить следующую порцию архива</button></form>{% endif %}
 {% if job.status == 'PENDING' or job.status == 'RUNNING' %}<a class="action-button" href="?tab=search&amp;job={{ job.pk }}">{% include 'ui/toolbar_icon.html' with icon='refresh' only %}Обновить результат</a>{% endif %}
 </div>
 <p>Вложений, доступных для поиска: {{ indexed }} · Частично подготовленных: {{ partial }}. Поиск видит только подготовленные вложения; отсутствие совпадений не доказывает отсутствие документа в переписке. Подготовка архива выполняется порциями до 100 писем.</p>
 {% for row in archive_jobs %}<small>{{ row.status }}: {{ row.count }} · </small>{% endfor %}
-<form method="post" enctype="multipart/form-data" action="?tab=search" hx-boost="false">{% csrf_token %}{{ form.non_field_errors }}{{ form.reference.as_field_group }}{{ form.file.as_field_group }}{{ form.page.as_field_group }}{{ form.crop }}{% include 'records/_visual_sample_preview.html' %}<details{% if form.threshold.errors %} open{% endif %}><summary>Дополнительные параметры сравнения</summary>{{ form.threshold.as_field_group }}</details><div class="actions"><button name="action" value="search">{% include 'ui/toolbar_icon.html' with icon='search' only %}Найти совпадения / проверить</button></div></form>
+<form id="visual-search-form" method="post" enctype="multipart/form-data" action="?tab=search" hx-boost="false">{% csrf_token %}{{ form.non_field_errors }}{{ form.reference.as_field_group }}{{ form.file.as_field_group }}{{ form.page.as_field_group }}{{ form.crop.errors }}{{ form.crop }}{% include 'records/_visual_sample_preview.html' %}<details{% if form.threshold.errors %} open{% endif %}><summary>Дополнительные параметры сравнения</summary>{{ form.threshold.as_field_group }}</details></form>
 {% if job %}<h3>Последний поиск · {{ job.status }}</h3>{% if job.status == 'PENDING' or job.status == 'RUNNING' %}<p>Поиск выполняется. Обновите результат кнопкой на панели действий.</p>{% elif job.status == 'DONE' %}
 <p>Чем выше сходство, тем более похожи изображения. Совпадение не подтверждает подлинность документа или факт утечки.</p>
 <div class="table-scroll"><table class="ui-data-table"><thead><tr><th>Документ</th><th>Страница / область</th><th>Сходство</th><th>Результат</th></tr></thead><tbody>
-{% for item in job.output.items %}<tr><td>{% if item.message %}<a href="{% url 'message-detail' item.message %}">{{ item.filename }}</a>{% else %}Пробный прогон{% endif %}</td><td>{% if item.attachment %}<a href="{% url 'visual-attachment-image' item.attachment %}?page={{ item.page_index|add:1 }}&amp;box={{ item.box|join:','|urlencode }}">Страница {{ item.page }} · область</a>{% else %}{{ item.box }}{% endif %}</td><td>{{ item.score|floatformat:3 }}</td><td>{% if item.matched == False %}OpenCV не подтвердил{% elif item.matched == True %}Совпадение{% else %}Векторный кандидат{% endif %}</td></tr>{% empty %}<tr><td colspan="4">Совпадения не найдены.</td></tr>{% endfor %}
+{% for item in job.output.items %}<tr><td>{% if item.message %}<a href="{% url 'message-detail' item.message %}">{{ item.filename }}</a>{% else %}Пробный прогон{% endif %}</td><td>{% if item.attachment %}<a href="{% url 'visual-attachment-image' item.attachment %}?page={{ item.page_index|add:1 }}&amp;box={{ item.box|join:','|urlencode }}">Страница {{ item.page }} · область</a>{% else %}{{ item.box }}{% endif %}</td><td>{{ item.score|floatformat:3 }}</td><td>{% if item.matched == False %}Детали не совпали{% elif item.matched == True %}Совпадение{% else %}Похожее изображение{% endif %}</td></tr>{% empty %}<tr><td colspan="4">Совпадения не найдены.</td></tr>{% endfor %}
 </tbody></table></div>
 {% else %}<p role="alert">Поиск не завершён: {{ job.error }}</p>{% endif %}{% endif %}
 </section>

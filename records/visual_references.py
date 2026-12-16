@@ -72,7 +72,7 @@ class SampleForm(forms.Form):
 
 class VisualReferenceForm(SampleForm):
     name = forms.CharField(max_length=160,label="Название эталона")
-    kind = forms.ChoiceField(choices=TYPES,label="Что искать",help_text=KIND_HELP)
+    kind = forms.ChoiceField(choices=[("", "Выберите тип"), *TYPES],label="Что искать",help_text=KIND_HELP)
     method = forms.ChoiceField(choices=METHODS,label="Способ сравнения",initial="vector",help_text=METHOD_HELP)
     threshold = forms.FloatField(min_value=.5,max_value=1,initial=.85,label="Минимальное сходство (0,5–1)",help_text=THRESHOLD_HELP)
     enabled = forms.BooleanField(required=False,initial=True,label="Использовать этот образец при автоматической проверке писем")
@@ -91,7 +91,7 @@ class SearchForm(SampleForm):
 
 class ReferenceSettingsForm(forms.Form):
     name = forms.CharField(max_length=160,label="Название")
-    kind = forms.ChoiceField(choices=TYPES,label="Что искать",help_text=KIND_HELP)
+    kind = forms.ChoiceField(choices=[("", "Выберите тип"), *TYPES],label="Что искать",help_text=KIND_HELP)
     method = forms.ChoiceField(choices=METHODS,label="Способ сравнения",help_text=METHOD_HELP)
     threshold = forms.FloatField(min_value=.5,max_value=1,label="Минимальное сходство (0,5–1)",help_text=THRESHOLD_HELP)
     enabled = forms.BooleanField(required=False,label="Использовать этот образец при автоматической проверке писем")
@@ -160,9 +160,12 @@ def page(request):
         edit_row=get_object_or_404(Reference,pk=request.GET["edit"],fingerprint__has_key="visual_template")
         form=ReferenceSettingsForm(initial={"name":edit_row.name,**edit_row.fingerprint["visual_template"]})
     elif tab=="visual" and request.GET.get("new"):
-        form=VisualReferenceForm(initial={"kind": request.GET.get("kind", "passport_ru")})
+        form=VisualReferenceForm()
     elif tab=="search":
-        form=SearchForm(initial={"reference":request.GET.get("reference")})
+        selected=Reference.objects.filter(pk=request.GET.get("reference"),
+            fingerprint__has_key="visual_template").defer("text").first() if request.GET.get("reference") else None
+        form=SearchForm(initial={"reference":selected.pk if selected else None,
+                                 "threshold":selected.fingerprint["visual_template"]["threshold"] if selected else .85})
     from pipeline.inference import enabled
     worker_gate=enabled("semantic")
     if request.method=="POST":
@@ -267,7 +270,7 @@ def page(request):
         "form":form,"edit_row":edit_row,"job":job,"can_edit":can_edit,"admin":admin,"error":error,
         "options":options,"settings_form":settings_form,"model":MODEL,"worker_gate":worker_gate,
         "show_settings": admin and tab == "visual" and (request.GET.get("settings") == "1" or request.POST.get("action") == "settings"),
-        "type_labels":dict(TYPES),
+
         "indexed":VisualIndex.objects.filter(attachment__isnull=False,model=MODEL,complete=True).count(),
         "partial":VisualIndex.objects.filter(attachment__isnull=False,model=MODEL,complete=False).count(),
         "archive_jobs":WorkItem.objects.filter(kind="visual.index").values("status").order_by("status").annotate(

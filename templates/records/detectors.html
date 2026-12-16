@@ -35,7 +35,11 @@
           {% include 'records/_normalizer_preview.html' %}
         {% endif %}
         {% if selected.id == 'semantic' %}
-        <h3>Готовность к автоматическому анализу</h3>
+        <h3>Общая служба поиска по тексту и изображениям</h3>
+        <p>Эта служба нужна для смысловых и визуальных эталонов. Выключатель «Семантическое сходство» регулирует автоматическое сравнение текста, а не запуск службы и не визуальный анализ. В полной установке службу рекомендуется оставлять включённой: без заданий она не выполняет распознавание.</p>
+        {% if admin and not selected.readiness.gate %}<p class="warning">Служба отключена конфигурацией сервера. Администратору: в .env установите MICE_SEMANTIC_INFERENCE_ENABLED=true, добавьте профиль semantic к COMPOSE_PROFILES, не удаляя остальные профили, затем примените конфигурацию Compose. Переключатель этой страницы не управляет контейнерами.</p>{% endif %}
+        {% if perms.identity.view_originals %}<a class="action-button" href="{% url 'visual-references' %}?tab=visual{% if admin %}&amp;settings=1{% endif %}">Визуальный анализ</a>{% endif %}
+        <h3>Готовность смыслового анализа</h3>
         <dl><dt>Состояние</dt><dd>{{ selected.readiness.label }}</dd><dt>Обычные эталоны</dt><dd>{{ selected.readiness.total }}</dd><dt>В индексе текущей модели</dt><dd>{{ selected.readiness.indexed }}</dd><dt>Worker</dt><dd>{{ selected.readiness.worker_label }}</dd><dt>Разрешён развёртыванием</dt><dd>{{ selected.readiness.gate|yesno:'Да,Нет' }}</dd><dt>Категория активна</dt><dd>{{ selected.readiness.category_active|yesno:'Да,Нет' }}</dd><dt>Порог</dt><dd>{{ selected.readiness.threshold|default_if_none:'Некорректный' }}</dd></dl>
         <p>Без обычных загруженных и проиндексированных эталонов сравнение невозможно. Шаблоны типов документов не входят в семантический индекс.</p>
         <p class="muted">Замеры worker и наличие индекса не подтверждают успешную загрузку модели или работу очереди.</p>
