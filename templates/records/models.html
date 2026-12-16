@@ -1,5 +1,6 @@
 {% extends 'records/ml_base.html' %}
 {% block ml_content %}
+  {% if bulk_training_notice %}<p role="status">{{ bulk_training_notice }}</p>{% endif %}
   {% if error and not metric_model %}<p role="alert" class="error">{{ error }}</p>{% endif %}
   {% if tab == 'examples' %}
   <section>
@@ -19,6 +20,8 @@
         <span data-selection-count aria-live="polite">Выбрано: 0</span>
         <button type="submit" name="action" value="approve_examples" data-example-approval="pending" data-confirm="Допустить выбранные примеры к обучению? Убедитесь, что категории указаны верно." disabled>Допустить к обучению</button>
         <button type="submit" name="action" value="unapprove_examples" data-example-approval="approved" data-confirm="Исключить выбранные примеры из будущего обучения? Сами примеры и действующие модели сохранятся." disabled>Исключить из обучения</button>
+        <button type="submit" formaction="{% url 'bulk-training' 'examples' %}?{{ request.GET.urlencode }}" name="scope" value="selected" data-bulk-training-selected disabled>Массовая разметка и наборы</button>
+        <button type="submit" formaction="{% url 'bulk-training' 'examples' %}?{{ request.GET.urlencode }}" name="scope" value="filtered">Все примеры по фильтру</button>
         <button type="reset">Снять выбор</button>
         <span class="muted">Выбирайте примеры независимо от статуса. Изменение допуска не удаляет примеры и не меняет уже обученные модели.</span>
       </div>
@@ -26,7 +29,7 @@
     {% elif examples.paginator.count %}<p class="muted">Примеры из наборов данных проверяются в соответствующем наборе.</p>{% endif %}
     {% for sample in examples %}
       <div class="policy-row">
-        {% if not sample.dataset_id %}<input type="checkbox" form="approve-examples" name="example_ids" value="{{ sample.pk }}" data-example-state="{{ sample.approved|yesno:'approved,pending' }}" aria-label="Выбрать пример {{ forloop.counter }}">{% endif %}
+        <input type="checkbox" form="approve-examples" name="example_ids" value="{{ sample.pk }}" data-example-state="{{ sample.approved|yesno:'approved,pending' }}"{% if sample.dataset_id %} data-example-in-dataset{% endif %} aria-label="Выбрать пример {{ forloop.counter }}">
         <div class="policy-info"><strong>{{ sample.label_names|join:', ' }}</strong><p>{{ sample.preview|truncatechars:280 }}</p><small>{% if sample.source == 'message' %}Из письма{% elif sample.source == 'incident' %}Из инцидента{% elif sample.source == 'manual' %}Добавлен вручную{% else %}Импортирован{% endif %} · {{ sample.created_at|date:'d.m.Y H:i' }}</small></div>
         <span class="badge {% if sample.approved %}OK{% else %}MEDIUM{% endif %}">{{ sample.approved|yesno:'Допущено к обучению,Ожидает подтверждения' }}</span>
         {% if sample.dataset_id %}<a class="action-button" href="{% url 'dataset-detail' sample.dataset_id %}?edit={{ sample.pk|urlencode }}">Проверить в датасете</a>
@@ -92,30 +95,30 @@
         <h3>Движок инференса</h3>
         <p>Текущий: <strong>{% if metric_model.inference_config.backend == 'onnx-fp32' %}ONNX Runtime FP32{% else %}PyTorch{% endif %}</strong> · Исходный артефакт: {{ metric_model.artifact_size|filesizeformat }}{% if variant.size %} · ONNX: {{ variant.size|filesizeformat }}{% endif %}</p>
         {% if onnx_job %}<p>Экспорт ONNX: {{ onnx_job.status }}{% if onnx_job.error %} · {{ onnx_job.error }}{% endif %}</p>{% endif %}
-        {% if report %}<p>Проверка: {{ report.passed|yesno:'пройдена,не пройдена' }} · Примеров: {{ report.examples }} · Расхождений: {{ report.disagreements }} · Максимальное отклонение: {{ report.max_score_delta|floatformat:6 }} · F1 PyTorch / ONNX: {{ report.pytorch.f1|floatformat:4 }} / {{ report.onnx.f1|floatformat:4 }} · Время PyTorch / ONNX: {{ report.pytorch_seconds|floatformat:2 }} / {{ report.onnx_seconds|floatformat:2 }} с</p>{% endif %}
+        {% if report %}<p>Техническая проверка: {{ onnx_ready|yesno:'пройдена,не пройдена' }} · Примеров: {{ report.examples }}{% if report.examples %} · Расхождений: {{ report.disagreements }} · Максимальное отклонение: {{ report.max_score_delta|floatformat:6 }} · Время PyTorch / ONNX: {{ report.pytorch_seconds|floatformat:2 }} / {{ report.onnx_seconds|floatformat:2 }} с{% endif %}</p>
+          {% if report.pytorch %}<p>F1 PyTorch / ONNX: {{ report.pytorch.f1|floatformat:4 }} / {{ report.onnx.f1|floatformat:4 }}. {% if report.metrics_basis %}Сравнение на утверждённых примерах, не независимая оценка качества.{% endif %}</p>{% endif %}
+          {% for warning in onnx_warnings %}<p class="warning" role="status">{{ warning }}</p>{% endfor %}
+        {% endif %}
         {% if admin %}
           <form id="model-inference-backend" method="post" action="{% url 'models-page' %}?tab=models&amp;metrics={{ metric_model.pk|urlencode }}" class="actions" hx-boost="false">{% csrf_token %}
             <input type="hidden" name="action" value="inference_backend">
             <input type="hidden" name="model_id" value="{{ metric_model.pk }}">
             <label>Движок <select name="backend">
               <option value="pytorch"{% if metric_model.inference_config.backend != 'onnx-fp32' %} selected{% endif %}>PyTorch</option>
-              <option value="onnx-fp32"{% if metric_model.inference_config.backend == 'onnx-fp32' %} selected{% endif %}{% if not report.passed %} disabled{% endif %}>ONNX Runtime FP32</option>
+              <option value="onnx-fp32"{% if metric_model.inference_config.backend == 'onnx-fp32' %} selected{% endif %}{% if not onnx_ready %} disabled{% endif %}>ONNX Runtime FP32</option>
             </select></label>
+            {% if onnx_warnings and metric_model.inference_config.backend != 'onnx-fp32' %}<label><input type="checkbox" name="acknowledge" value="1"> Разрешить ONNX с указанными предупреждениями</label>{% endif %}
           </form>
           {% if perms.identity.view_originals and metric_model.inference_config.backend != 'onnx-fp32' %}
             {% if onnx_job.status == 'PENDING' or onnx_job.status == 'RUNNING' %}
               <p class="muted">Экспорт и проверка выполняются в Neural.</p>
               <a class="action-button" hx-boost="false" href="?tab=models&amp;metrics={{ metric_model.pk|urlencode }}">Обновить статус</a>
-            {% elif onnx_datasets %}
+            {% else %}
               <form method="post" action="{% url 'models-page' %}?tab=models&amp;metrics={{ metric_model.pk|urlencode }}" class="actions" hx-boost="false">{% csrf_token %}
                 <input type="hidden" name="model_id" value="{{ metric_model.pk }}">
-                <label>Контрольная выборка <select name="dataset_id" required><option value="">Выберите выборку</option>{% for dataset in onnx_datasets %}<option value="{{ dataset.pk }}"{% if onnx_selected_dataset == dataset.pk %} selected{% endif %}>{{ dataset.name }}</option>{% endfor %}</select></label>
                 <button name="action" value="onnx_export">Экспорт и проверка ONNX</button>
               </form>
-              <p class="muted">Используйте независимую выборку. Исходная модель, обучение и пороги не изменяются.</p>
-            {% else %}
-              <p class="muted">Для экспорта ONNX требуется контрольная выборка: минимум 6 утверждённых положительных и 6 отрицательных примеров. Подготовьте её во вкладке «Наборы данных».</p>
-              <a class="action-button" hx-boost="false" href="{% url 'datasets-page' %}">Наборы данных</a>
+              <p class="muted">Утверждённые примеры подбираются автоматически. При их отсутствии доступна техническая проверка. Исходная модель, обучение и пороги не изменяются.</p>
             {% endif %}
           {% endif %}
         {% endif %}

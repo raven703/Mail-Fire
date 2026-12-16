@@ -49,10 +49,11 @@
         <p>Движок: {% if selected.readiness.backend == 'onnx-fp32' %}ONNX Runtime FP32{% else %}PyTorch{% endif %}</p>
         {% with report=selected.readiness.onnx_validation job=selected.readiness.onnx_job %}
           {% if job %}<p>Проверка ONNX: {{ job.status }}{% if job.error %} · {{ job.error }}{% endif %}</p>{% endif %}
-          {% if report %}<p>Результат: {{ report.passed|yesno:'пройдена,не пройдена' }} · Правил: {{ report.rules|length }} · Время PyTorch / ONNX: {{ report.pytorch_seconds|floatformat:2 }} / {{ report.onnx_seconds|floatformat:2 }} с</p>{% endif %}
+          {% if report %}<p>Техническая проверка: {{ selected.readiness.onnx_ready|yesno:'пройдена,не пройдена' }} · Правил: {{ report.rules|length }} · Время PyTorch / ONNX: {{ report.pytorch_seconds|floatformat:2 }} / {{ report.onnx_seconds|floatformat:2 }} с</p>{% endif %}
+          {% for warning in selected.readiness.onnx_warnings %}<p class="warning" role="status">{{ warning }}</p>{% endfor %}
           {% if admin and perms.identity.view_originals and selected.readiness.backend != 'onnx-fp32' and job.status != 'PENDING' and job.status != 'RUNNING' %}
             <button type="submit" name="action" value="validate_onnx">Проверить ONNX</button>
-            <p class="muted">Для ONNX требуется штатный FP32-файл локального Horizon и независимая размеченная выборка. Активация доступна после проверки текущих правил.</p>
+            <p class="muted">Для ONNX требуется штатный FP32-файл локального Horizon. Примеры подбираются автоматически; если их нет, выполняется техническая проверка.</p>
           {% endif %}
         {% endwith %}
         <p class="muted">Файлы модели проверяются только neural-worker. Выбор GPU не обнаруживает и не включает его автоматически. Без доступной CUDA выберите CPU; остальные детекторы продолжают работу.</p>

@@ -71,5 +71,5 @@ class LabelForm(forms.Form):
         if not 1 <= len(labels) <= 20:
             raise forms.ValidationError("Выберите от 1 до 20 категорий")
         if "NORMAL" in labels and len(labels) != 1:
-            raise forms.ValidationError("NORMAL нельзя совмещать с категориями")
+            raise forms.ValidationError("Безопасный материал нельзя совмещать с другими категориями")
         return labels

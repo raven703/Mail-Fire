@@ -42,7 +42,11 @@ def horizon_status(flags):
         if tested
         else "Модель не проверена успешным анализом"
     )
+    from records.onnx_models import technically_ready
+    from records.onnx_horizon import selection_warnings
     return dict(
+        onnx_ready=technically_ready(config.get("onnx_validation", {})),
+        onnx_warnings=selection_warnings(config),
         label=label,
         configured=configured,
         gate=gate,

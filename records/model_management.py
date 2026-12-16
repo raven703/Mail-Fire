@@ -68,7 +68,7 @@ class TrainingForm(forms.Form):
         if preview:
             self.fields["name"].required = False
             self.fields["min_f1"].required = False
-        self.fields["dataset"].queryset = MLDataset.objects.order_by("name", "-version")
+        self.fields["dataset"].queryset = MLDataset.objects.filter(purpose="training").order_by("name", "-version")
         self.fields["dataset"].label_from_instance = lambda row: f"{row.name} (v{row.version})"
         self.fields["category"].queryset = Category.objects.filter(active=True).exclude(mode="label").exclude(pk__in=LEGACY_ALIASES).order_by("name")
         self.fields["category"].label_from_instance = lambda row: row.name
@@ -100,7 +100,7 @@ class TrainingForm(forms.Form):
 
 
 def selected_examples(dataset_id, include_added=False):
-    rows = TrainingExample.objects.all()
+    rows = TrainingExample.objects.filter(Q(dataset__isnull=True) | Q(dataset__purpose="training"))
     if dataset_id:
         selection = Q(dataset_id=dataset_id)
         if include_added:
@@ -367,6 +367,17 @@ def example_filters(request):
             "approval": request.GET.get("approval", "")[:16]}
 
 
+def filtered_examples(filters):
+    samples = TrainingExample.objects.all()
+    if filters["category"]:
+        samples = samples.filter(labels__contains=[filters["category"]])
+    if filters["source"]:
+        samples = samples.filter(source=filters["source"])
+    if filters["approval"] in {"approved", "pending"}:
+        samples = samples.filter(approved=filters["approval"] == "approved")
+    return samples
+
+
 def examples_url(request, *, page=True):
     from urllib.parse import urlencode
     params = {"tab": "examples", **{k: v for k, v in example_filters(request).items() if v}}
@@ -482,9 +493,10 @@ def models(request):
                     if action == "onnx_export":
                         if not request.user.has_perm("identity.view_originals"):
                             return HttpResponseForbidden("Требуется доступ к контрольным примерам")
-                        queue_export(request.user, model_id, request.POST.get("dataset_id"))
+                        queue_export(request.user, model_id)
                     else:
-                        select_backend(request.user, model_id, request.POST.get("backend"))
+                        select_backend(request.user, model_id, request.POST.get("backend"),
+                                       acknowledge=request.POST.get("acknowledge") == "1")
                 except ValueError as exc:
                     error = str(exc)
                 else:
@@ -502,6 +514,8 @@ def models(request):
         mode = "finetune" if request.GET.get("mode") == "finetune" else "new"
         if train_form is None:
             initial = {"mode": mode, "parent_model": request.GET.get("parent")}
+            if request.GET.get("dataset") and MLDataset.objects.filter(pk=request.GET["dataset"], purpose="training").exists():
+                initial.update(dataset=request.GET["dataset"], include_added=False)
             if mode == "finetune" and initial["parent_model"]:
                 parent = MLModel.objects.filter(pk=initial["parent_model"]).only("name").first()
                 if parent:
@@ -518,7 +532,7 @@ def models(request):
         rename_form = ModelRenameForm(initial={"name": rename_row.name})
     active = MLModel.objects.filter(active=True)
     rows = MLModel.objects.select_related("category").defer("artifact").order_by("-created_at", "-pk")
-    context = {"tab": tab, "admin": admin, "can_label": can_label, "train_form": train_form,
+    context = {"bulk_training_notice": getattr(request, "session", {}).pop("bulk_training_notice", ""), "tab": tab, "admin": admin, "can_label": can_label, "train_form": train_form,
                "example_form": example_form, "error": error, "active_count": active.count(), "ml_status": ml_status()}
     context.update(rename_form=rename_form, rename_row=rename_row)
     if tab == "label":
@@ -530,27 +544,21 @@ def models(request):
             review_form = ReviewExampleForm(initial={"labels": review_row.labels, "approved": review_row.approved})
         names = dict(Category.objects.order_by("name").values_list("pk", "name"))
         filters = example_filters(request)
-        samples = TrainingExample.objects.all()
-        if filters["category"]:
-            samples = samples.filter(labels__contains=[filters["category"]])
-        if filters["source"]:
-            samples = samples.filter(source=filters["source"])
-        if filters["approval"] in {"approved", "pending"}:
-            samples = samples.filter(approved=filters["approval"] == "approved")
+        samples = filtered_examples(filters)
         counts = samples.aggregate(total=Count("pk"), approved=Count("pk", filter=Q(approved=True)))
         counts["pending"] = counts["total"] - counts["approved"]
         page = Paginator(samples.defer("text").annotate(preview=Left("text", 281)).order_by("-created_at", "-pk"), 50).get_page(request.GET.get("page"))
         for sample in page:
             sample.label_names = [names.get(label, label) for label in sample.labels]
         context.update(examples=page, example_counts=counts, example_filters=filters,
-                       selectable_examples=any(not sample.dataset_id for sample in page),
+                       selectable_examples=bool(page.object_list),
                        example_categories=list(names.items()),
                        example_sources=TrainingExample.objects.order_by("source").values_list("source", flat=True).distinct(),
                        examples_url=examples_url(request), review_form=review_form, review_row=review_row,
                        pagination_query=examples_url(request, page=False).split("?", 1)[1])
     elif tab == "training":
-        context["approved_count"] = TrainingExample.objects.filter(approved=True).count()
-        context["pending_count"] = TrainingExample.objects.filter(approved=False).count()
+        context["approved_count"] = selected_examples(None).filter(approved=True).count()
+        context["pending_count"] = selected_examples(None).filter(approved=False).count()
         context["preview_stats"] = preview_stats
         context["jobs"] = WorkItem.objects.filter(kind__in=["training.model", "training.neural"]).order_by("-created_at")[:30]
     elif tab == "quality":
@@ -562,14 +570,15 @@ def models(request):
         if metric_id:
             metric_model = get_object_or_404(rows, pk=metric_id)
             context["metric_model"] = metric_model
-            from records.onnx_models import SUPPORTED
+            from records.onnx_models import SUPPORTED, technically_ready, selection_warnings
             if metric_model.engine in SUPPORTED:
                 context["onnx_supported"] = not metric_model.metrics.get("smoke_only")
                 context["onnx_job"] = WorkItem.objects.filter(kind="models.onnx_export",
                     payload__model_id=metric_model.pk).order_by("-created_at").first()
-                if admin and request.user.has_perm("identity.view_originals"):
-                    context["onnx_datasets"] = MLDataset.objects.order_by("name", "pk").only("name")
-                    context["onnx_selected_dataset"] = request.POST.get("dataset_id", "")
+                variant = (metric_model.inference_config or {}).get("onnx", {})
+                context["onnx_ready"] = bool(variant.get("sha256") and technically_ready(variant.get("validation", {})))
+                if context["onnx_ready"]:
+                    context["onnx_warnings"] = selection_warnings(metric_model)
     # Training validation is an ordinary form response, not a failed navigation.
     # Keep the bound modal (including its input and all errors) visible.
     status = 400 if request.method == "POST" and action not in {"train", "preview_training"} else 200

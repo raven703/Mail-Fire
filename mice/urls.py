@@ -16,6 +16,7 @@ from records.analytics import overview
 from records.attachments import attachment
 from records.catalogs import catalog as identity_catalog
 from records.datasets import datasets
+from records.bulk_training import bulk_training
 from records.detectors import detectors
 from records.llm_configuration import configuration as llm_page
 from records.messages import imports, message_statuses, messages
@@ -39,6 +40,7 @@ urlpatterns = [
     path("messages/reanalyze/", bulk_reanalyze, name="messages-reanalyze"),
     path("semantic/", semantic_page, name="semantic-page"),
     path("models/", models_page, name="models-page"),
+    path("training/bulk/<str:source>/", bulk_training, name="bulk-training"),
     path("llm/", llm_page, name="llm-page"),
     path("rulepacks/", rulepacks_page, name="rulepacks-page"),
     path("overview/", overview, name="overview-page"),

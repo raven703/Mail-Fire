@@ -61,11 +61,8 @@ def message_statuses(request):
     } for row in rows}})
 
 
-@require_GET
-def messages(request):
-    error = access(request)
-    if error is not None:
-        return error
+def filtered_messages(request):
+    """Shared list query for display and explicitly selected filter scope."""
     resolve_period(request)
     rows = filter_dates(Message.objects.defer("headers", "error"), list_period(request.GET))
     rows = with_incident_risk(rows).annotate(is_read=Exists(
@@ -120,6 +117,15 @@ def messages(request):
     column = F(sort)
     order = column.asc(nulls_last=True) if request.GET.get("order") == "asc" else column.desc(nulls_last=True)
     rows = rows.order_by(order, "pk")
+    return rows, query, status
+
+
+@require_GET
+def messages(request):
+    error = access(request)
+    if error is not None:
+        return error
+    rows, query, status = filtered_messages(request)
     params = request.GET.copy()
     params["view"] = "messages"
     messages_url = "?" + params.urlencode()
@@ -135,7 +141,8 @@ def messages(request):
             "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"), "messages_url": messages_url, "threads_url": threads_url,
             "sources": MailEvent.objects.values_list("source", flat=True).distinct().order_by("source"),
         })
-    page = Paginator(rows, 50).get_page(request.GET.get("page"))
+    page_size = 100 if request.GET.get("page_size") == "100" else 50
+    page = Paginator(rows, page_size).get_page(request.GET.get("page"))
     identifiers = [row.pk for row in page]
     deliveries = {}
     for event in MailEvent.objects.filter(message_id__in=identifiers).order_by("created_at", "pk"):
@@ -144,6 +151,7 @@ def messages(request):
     for row in page:
         row.delivery = deliveries.get(row.pk)
     return render(request, "records/messages.html", {
+        "bulk_training_notice": getattr(request, "session", {}).pop("bulk_training_notice", ""),
         "page": page, "query": query, "status": status, "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"),
         "request_token": uuid4().hex,
         "messages_url": messages_url, "threads_url": threads_url,

@@ -10,7 +10,7 @@ from django.db import transaction
 from pipeline.models import WorkItem
 from pipeline.services import enqueue, finish, locked_current
 from records.models import Audit, CategoryRule, MLDataset, Setting
-from records.onnx_models import SCORE_TOLERANCE, _metrics, digest_rows, validation_rows
+from records.onnx_models import SCORE_TOLERANCE, _metrics, digest_rows, validation_rows, technically_ready, sample_warnings
 
 
 def configurations():
@@ -22,9 +22,7 @@ def configurations():
 
 
 @transaction.atomic
-def queue_validation(actor, dataset_id):
-    if not dataset_id or not MLDataset.objects.filter(pk=dataset_id).exists():
-        raise ValueError("Выберите контрольную выборку Horizon.")
+def queue_validation(actor, dataset_id=None):
     row, _ = Setting.objects.select_for_update().get_or_create(pk="horizon_detection", defaults={"value": {}})
     if row.value.get("backend") == "onnx-fp32":
         raise ValueError("Перед повторной проверкой Horizon выберите PyTorch.")
@@ -59,17 +57,26 @@ def run_validation(job):
     if not actor.is_active or not actor.has_perm("identity.administer") or not actor.has_perm("identity.view_originals"):
         raise ValueError("Horizon validation authorization revoked")
     rules, rule_hashes = configurations()
+    warnings = []
     if not rules:
-        raise ValueError("No enabled Horizon rules to validate")
+        warnings.append("Нет включённых правил Horizon: проверена только работа движка.")
     if len(rules) > 24:
-        raise ValueError("Too many Horizon rules for a bounded validation job")
-    rows = samples(rules, job.payload["dataset_id"])
+        warnings.append("Сравнены первые 24 правила Horizon.")
+    rules = rules[:24]
+    rows = samples(rules, job.payload.get("dataset_id"))
+    for category_id, examples in rows.items():
+        warnings.extend(f"{category_id}: {warning}" for warning in sample_warnings(examples))
     data_hash = digest_rows(rows)
     source, _ = onnx_identity()
     validation = {"passed": True, "source_sha256": source}
 
     def predict(backend):
         predictions = {}
+        # Real finite FP32 score from each backend, even with no approved examples.
+        smoke, _ = score_pairs([("Технический тест инференса.", "Обычное сообщение.")],
+                               device="cpu", backend=backend, validation=validation)
+        if len(smoke) != 1 or not math.isfinite(smoke[0]) or not 0 <= smoke[0] <= 1:
+            raise ValueError("Invalid Horizon technical smoke")
         started = time.monotonic()
         for rule in rules:
             values = []
@@ -77,18 +84,22 @@ def run_validation(job):
                 output, errors = analyze_document(text, [rule], scorer=partial(
                     score_pairs, device="cpu", backend=backend, validation=validation))
                 if errors or rule.pk not in output:
-                    raise ValueError("Incomplete Horizon validation inference")
+                    limits = {"document_character_limit", "message_window_limit", "message_pair_limit"}
+                    if not errors or any(e.get("error") not in limits for e in errors):
+                        raise ValueError("Horizon inference failed on a comparison example")
+                    values.append((label, None))
+                    continue
                 values.append((label, output[rule.pk]))
             predictions[rule.pk] = values
-        return predictions, time.monotonic() - started
+        return predictions, time.monotonic() - started, smoke[0]
 
     # Never keep both 1.23 GB models resident just to compare them.
     try:
-        baseline, baseline_seconds = predict("pytorch")
+        baseline, baseline_seconds, smoke_a = predict("pytorch")
         encoder.cache_clear()
         import gc
         gc.collect()
-        optimized, optimized_seconds = predict("onnx-fp32")
+        optimized, optimized_seconds, smoke_b = predict("onnx-fp32")
     finally:
         encoder.cache_clear()
         onnx_encoder.cache_clear()
@@ -98,26 +109,37 @@ def run_validation(job):
         max_delta = 0.
         disagreements = 0
         for (_, before), (_, after) in zip(a, b):
+            if before is None or after is None:
+                disagreements += 1
+                continue
             delta = abs(before["confidence"] - after["confidence"])
             max_delta = max(max_delta, delta)
             if (not math.isfinite(delta) or delta > SCORE_TOLERANCE or
                     before["matched"] != after["matched"] or
                     (before["start"], before["end"]) != (after["start"], after["end"])):
                 disagreements += 1
-        before_metrics = _metrics([label for label, _ in a], [p["matched"] for _, p in a])
-        after_metrics = _metrics([label for label, _ in b], [p["matched"] for _, p in b])
+        paired = [(label, before, after) for (label, before), (_, after) in zip(a, b) if before is not None and after is not None]
+        before_metrics = _metrics([label for label, _, _ in paired], [p["matched"] for _, p, _ in paired]) if paired else None
+        after_metrics = _metrics([label for label, _, _ in paired], [p["matched"] for _, _, p in paired]) if paired else None
+        if disagreements:
+            warnings.append(f"{rule.title or rule.pk}: расхождений {disagreements}.")
         reports[rule.pk] = {"examples": len(a), "disagreements": disagreements,
                             "max_score_delta": max_delta, "pytorch": before_metrics, "onnx": after_metrics}
-    report = {"passed": all(item["disagreements"] == 0 for item in reports.values()),
-              "source_sha256": source, "dataset_id": job.payload["dataset_id"],
+    if abs(smoke_a - smoke_b) > SCORE_TOLERANCE:
+        warnings.append("Численное расхождение технической проверки Horizon.")
+    report = {"passed": bool(reports) and all(item["examples"] and item["disagreements"] == 0 for item in reports.values()),
+              "technical_passed": True, "warnings": warnings,
+              "metrics_basis": "automatic_comparison_not_independent",
+              "examples": sum(len(values) for values in rows.values()),
+              "smoke": {"pytorch": smoke_a, "onnx": smoke_b},
+              "source_sha256": source, "dataset_id": job.payload.get("dataset_id"),
               "dataset_sha256": data_hash, "rule_hashes": rule_hashes, "rules": reports,
               "pytorch_seconds": baseline_seconds, "onnx_seconds": optimized_seconds}
     with transaction.atomic():
         locked_current(job.pk, job.token)
         row = Setting.objects.select_for_update().get(pk="horizon_detection")
         current_rules, current_hashes = configurations()
-        if (row.value.get("backend") == "onnx-fp32" or current_hashes != rule_hashes or
-                digest_rows(samples(current_rules, job.payload["dataset_id"])) != data_hash):
+        if row.value.get("backend") == "onnx-fp32" or current_hashes != rule_hashes:
             raise ValueError("Horizon validation configuration changed")
         row.value = {**row.value, "onnx_validation": report}
         row.save(update_fields=["value"])
@@ -126,13 +148,22 @@ def run_validation(job):
         finish(job.pk, job.token, {"validation": report})
 
 
-def validate_selection(device, backend, current):
+def selection_warnings(current):
+    report = current.get("onnx_validation", {})
+    warnings = list(report.get("warnings", []))
+    if technically_ready(report) and report.get("rule_hashes") != configurations()[1]:
+        warnings.append("Правила Horizon изменились после сравнения.")
+    return warnings
+
+
+def validate_selection(device, backend, current, *, acknowledge=False):
     if backend not in {"pytorch", "onnx-fp32"}:
         raise ValueError("Неизвестный движок Horizon.")
     if backend == "onnx-fp32":
         report = current.get("onnx_validation", {})
-        _, hashes = configurations()
         if device != "cpu":
             raise ValueError("ONNX Runtime FP32 для Horizon поддерживает CPU.")
-        if not report.get("passed") or report.get("rule_hashes") != hashes:
-            raise ValueError("Сначала выполните проверку ONNX для текущих правил Horizon.")
+        if not technically_ready(report) or not report.get("source_sha256"):
+            raise ValueError("Сначала выполните техническую проверку ONNX Horizon.")
+        if current.get("backend") != "onnx-fp32" and selection_warnings(current) and not acknowledge:
+            raise ValueError("Подтвердите переключение Horizon с предупреждениями.")

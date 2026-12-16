@@ -405,16 +405,24 @@
           claim.disabled = count === 0;
           toggle.disabled = items.length === 0;
         }
+        form.querySelectorAll('[data-bulk-training-selected]').forEach(button => button.disabled = count === 0);
+        const reanalysis = form.querySelector('[data-reanalysis-selected]');
+        if (reanalysis) {
+          reanalysis.disabled = count === 0 || count > 50;
+          reanalysis.title = count > 50 ? 'Для переанализа выберите не более 50 писем; массовая разметка доступна.' : '';
+        }
         const approvalActions = form.querySelectorAll('[data-example-approval]');
         if (approvalActions.length) {
           toggle.disabled = items.length === 0;
           approvalActions.forEach(button => {
-            button.disabled = !items.some(box => box.checked && box.dataset.exampleState === button.dataset.exampleApproval);
+            button.disabled = items.some(box => box.checked && box.hasAttribute('data-example-in-dataset')) ||
+              !items.some(box => box.checked && box.dataset.exampleState === button.dataset.exampleApproval);
           });
         }
       };
       if (form.id === 'approve-examples') {
         form.addEventListener('submit', event => {
+          if (event.submitter?.name === 'scope') return;
           const message = event.submitter?.dataset.confirm;
           if (!message || !window.confirm(message)) event.preventDefault();
         });
@@ -422,6 +430,27 @@
       toggle.addEventListener('change', () => { boxes().forEach(box => box.checked = toggle.checked); update(); });
       boxes().forEach(box => box.addEventListener('change', update));
       form.addEventListener('reset', () => setTimeout(() => { boxes().forEach(box => box.checked = false); update(); }, 0));
+      update();
+    });
+    document.querySelectorAll('[data-bulk-training-form]').forEach(form => {
+      if (form.dataset.ready) return;
+      form.dataset.ready = 'true';
+      const panel = (selector, visible) => {
+        const node = form.querySelector(selector);
+        if (!node) return;
+        node.hidden = !visible;
+        node.querySelectorAll('input, select, textarea, button').forEach(field => field.disabled = !visible);
+      };
+      const update = () => {
+        const destination = form.elements.namedItem('destination').value;
+        const replace = form.elements.namedItem('label_mode').value === 'replace';
+        panel('[data-bulk-labels]', replace);
+        panel('[data-bulk-new]', destination === 'new');
+        panel('[data-bulk-existing]', destination === 'existing');
+        form.querySelectorAll('[data-bulk-go-training]').forEach(button => button.disabled =
+          destination === 'keep' || (destination === 'new' && form.elements.namedItem('purpose').value !== 'training'));
+      };
+      form.addEventListener('change', update);
       update();
     });
     document.querySelectorAll('[data-training-options]').forEach(form => {

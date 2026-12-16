@@ -47,19 +47,30 @@
     const rows = [...current.querySelectorAll('tbody tr[data-message-id]')];
     if (!rows.length) return;
     const url = new URL(current.dataset.messageStatusUrl, window.location.href);
-    rows.slice(0, 50).forEach(row => url.searchParams.append('id', row.dataset.messageId));
     const controller = new AbortController();
     request = controller;
     const deadline = setTimeout(() => controller.abort(), 10000);
     try {
-      const response = await fetch(url, {
-        signal: controller.signal, credentials: 'same-origin', cache: 'no-store',
-        headers: {'Accept': 'application/json'}
-      });
-      if (!response.ok || !response.headers.get('Content-Type')?.includes('application/json')) {
-        throw new Error('Status unavailable');
+      // Keep the existing 50-ID server bound for a 100-row page.
+      const batches = [];
+      for (let offset = 0; offset < rows.length; offset += 50) {
+        const part = new URL(url.href);
+        rows.slice(offset, offset+50).forEach(row => part.searchParams.append('id', row.dataset.messageId));
+        batches.push(part);
       }
-      const payload = await response.json();
+      const payload = {rows: {}};
+      for (const part of batches) {
+        const response = await fetch(part, {
+          signal: controller.signal, credentials: 'same-origin', cache: 'no-store',
+          headers: {'Accept': 'application/json'}
+        });
+        if (!response.ok || !response.headers.get('Content-Type')?.includes('application/json')) {
+          throw new Error('Status unavailable');
+        }
+        const data = await response.json();
+        if (!data.rows || typeof data.rows !== 'object') throw new Error('Invalid status response');
+        Object.assign(payload.rows, data.rows);
+      }
       if (version !== generation || current !== table || !current.isConnected || document.hidden || controller.signal.aborted) return;
       if (!payload.rows || typeof payload.rows !== 'object') throw new Error('Invalid status response');
       rows.forEach(row => {
