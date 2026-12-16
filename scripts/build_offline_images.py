@@ -35,7 +35,8 @@ COMPONENT_LOCKS = {
     'ocr': PARSER_LOCKS + ('requirements.ocr.lock',),
     'training': RUNTIME_LOCKS + ('training/requirements.ubuntu.lock', 'requirements.training.lock'),
     'semantic': RUNTIME_LOCKS + ('semantic/requirements.ubuntu.lock', 'requirements.semantic.lock'),
-    'neural': RUNTIME_LOCKS + ('neural/requirements.ubuntu.lock', 'requirements.neural.lock'),
+    'neural': RUNTIME_LOCKS + ('neural/requirements.ubuntu.lock', 'requirements.neural.lock',
+                               'neural/rut5.lock.json'),
     'surya': RUNTIME_LOCKS + ('surya/requirements.ubuntu.lock', 'surya/requirements.lock',
                              'surya/requirements.document.lock'),
 }

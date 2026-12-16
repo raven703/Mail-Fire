@@ -1,0 +1,14 @@
+{
+  "repository": "cointegrated/rut5-small-normalizer",
+  "revision": "e8b8b9093503603eee9f2ebc7dd581675b4d211a",
+  "license": "MIT",
+  "weights_sha256": "caf06bd752da50da95338e9c6830d24c628a11d08f33d3ea934499736375b8e8",
+  "files": [
+    "config.json",
+    "model.safetensors",
+    "spiece.model",
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+    "README.md"
+  ]
+}

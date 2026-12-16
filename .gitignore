@@ -39,3 +39,7 @@ test-data/mailfire-synthetic-250-corrected/mailfire-synthetic-250/
 test-data/results-benchmark350-20261123/observations.jsonl
 test-data/results-current-20261120/incident-observations.json
 test-data/results-benchmark300-20261120/results.csv
+
+# Materialized pinned RuT5 files for dependency seed preparation.
+neural/rut5-model/
+neural/.rut5-*/

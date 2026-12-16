@@ -45,7 +45,9 @@ def route(message, key, *, after_semantic=False):
                   for row in candidates.iterator(chunk_size=100)]
         if models:
             request_evaluation(message.pk, "before-inference:" + key)
-            kind = "neural.infer" if any(row["engine"] != "tfidf" for row in models) else "ml.infer"
+            normalizer = config.get("settings", {}).get("normalizer", {})
+            use_rut5 = normalizer.get("enabled") and normalizer.get("apply_neural") and normalizer.get("rut5_enabled")
+            kind = "neural.infer" if use_rut5 or any(row["engine"] != "tfidf" for row in models) else "ml.infer"
             return enqueue(kind, {"message_id": message.pk, "content_id": message.content_id,
                                   "snapshot": {"models": models, "categories": categories}}, "inference:" + key)
     return request_evaluation(message.pk, key)
@@ -87,6 +89,10 @@ def run(job):
                 reconstructed, recovered = body_representations(bytes(message.original_sha_ref.data))
                 if reconstructed == documents(source, message.pk)[0][2]:
                     representations = recovered
+            from app.normalizer_pipeline import normalized_input
+            settings = analysis.get("configuration_snapshot", {}).get("settings", {})
+            normalizer = settings.get("normalizer", {}) if settings.get("detectors", {}).get("normalizer", True) else {}
+            normalized_subject = normalized_input(message.subject, normalizer)
             analysis['ml_skipped_documents'] = []
             for identifier, filename, document_text in documents(source, job.payload['message_id']):
                 if not document_text.strip():
@@ -94,7 +100,10 @@ def run(job):
                     continue
                 from app.semantic_text import prepare
                 prepared = prepare(document_text, representations=representations if identifier == 'body' else ())
-                local, failures = infer_models(models, prepared, subject=message.subject if identifier == 'body' else '')
+                prepared = normalized_input(prepared, normalizer)
+                local, failures = infer_models(models, prepared, subject=normalized_subject if identifier == 'body' else '')
+                if prepared.stats.get('normalization', {}).get('rut5', {}).get('error'):
+                    errors.append({'document_id': identifier, 'error': 'rut5_normalization_unavailable'})
                 predictions.extend({**p, 'document_id':identifier, 'filename':filename} for p in local)
                 errors.extend({**e, 'document_id':identifier} for e in failures)
             # Preserve original prediction metadata; policy ML rules consume

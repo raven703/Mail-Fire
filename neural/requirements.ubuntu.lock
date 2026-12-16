@@ -16,3 +16,6 @@ ml-dtypes==0.7.0
 onnx==1.22.0
 onnxruntime==1.32.0
 protobuf==7.36.2
+
+# RuT5 tokenizer; required in the offline Neural image.
+sentencepiece==0.2.1

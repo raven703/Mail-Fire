@@ -16,6 +16,11 @@ class StructuredRuleForm(forms.ModelForm):
         return super()._get_validation_exclusions() | {'risk'}
     phrases = forms.CharField(required=False, label="Ключевые фразы — по одной на строку", widget=forms.Textarea(attrs={"rows": 4}))
     exclude_phrases = forms.CharField(required=False, label="Исключающие фразы — по одной на строку", widget=forms.Textarea(attrs={"rows": 3}))
+    ml_exclusion_mode = forms.ChoiceField(required=False, label="Способ применения исключений ML", choices=[
+        ("off", "Не применять"),
+        ("input", "Исключать фразы из входа модели"),
+        ("evidence", "Исключать только локализованные доказательства (2HEAD)"),
+    ], help_text="Вход: целые фразы без учёта регистра заменяются пробелами. Доказательства: классификация сохраняется.")
     match_type = forms.ChoiceField(required=False, initial="substring", label="Сопоставление", choices=[
         ("substring", "Подстрока"), ("word", "Целое слово"), ("morphology", "Морфология"), ("flexible", "Гибкое совпадение")])
     min_score = forms.IntegerField(required=False, initial=1, min_value=1, max_value=1000, label="Минимальная сумма весов")
@@ -108,6 +113,7 @@ class StructuredRuleForm(forms.ModelForm):
         if self.instance.pk and not config.get('model_thresholds'):
             self.initial['min_confidence'] = config.get('min_confidence', .7)
         self.initial['dual_threshold'] = config.get('dual_threshold', False)
+        self.initial['ml_exclusion_mode'] = config.get('ml_exclusion_mode', 'off')
         self.fields['model_sha256'].widget.attrs['data-model-engines'] = json.dumps(
             {sha: model.engine for sha, model in self._models.items()})
         self.initial['configure_context'] = 'context' in config
@@ -172,6 +178,11 @@ class StructuredRuleForm(forms.ModelForm):
             config.update(reference_ids=values.get("reference_ids", []), min_similarity=values.get("min_similarity") if values.get("min_similarity") is not None else .8)
         elif kind == "ml":
             sha = values.get('model_sha256')
+            mode = values.get('ml_exclusion_mode') or 'off'
+            if mode == 'evidence' and (not sha or getattr(self._models.get(sha), 'engine', '') != 'rubert-multitask'):
+                raise forms.ValidationError('Исключение доказательств требует конкретной модели 2HEAD.')
+            if mode != 'off':
+                config['ml_exclusion_mode'] = mode
             if sha:
                 problem = incompatibility(self._models.get(sha), self.category_id)
                 if problem:
@@ -235,7 +246,7 @@ class StructuredRuleForm(forms.ModelForm):
                         updated['model_thresholds'] = True
                     # Explicitly clearing a selected model/context must not leave
                     # obsolete keys behind through the legacy preservation merge.
-                    for key in ('model_sha256', 'context', 'min_confidence', 'model_thresholds', 'allow_experimental', 'dual_threshold'):
+                    for key in ('model_sha256', 'context', 'min_confidence', 'model_thresholds', 'allow_experimental', 'dual_threshold', 'ml_exclusion_mode'):
                         if key not in validated:
                             updated.pop(key, None)
                 self.instance.config = updated
