@@ -307,3 +307,14 @@ def image(request,reference_id=None,attachment_id=None):
     response=HttpResponse(raw,content_type="image/jpeg")
     response["X-Content-Type-Options"]="nosniff"
     return response
+
+
+def purge_searches():
+    """Temporary visual query data/results must not remain in durable jobs."""
+    from django.utils import timezone
+    from datetime import timedelta
+    from pipeline.services import cancel
+    expired = WorkItem.objects.filter(kind="visual.search", created_at__lt=timezone.now()-timedelta(minutes=30))
+    for job in expired.filter(status__in=["PENDING","RUNNING"])[:100]:
+        cancel(job.pk)
+    expired.filter(status__in=["DONE","DEAD","CANCELLED"]).exclude(payload={},output={}).update(payload={},output={})
