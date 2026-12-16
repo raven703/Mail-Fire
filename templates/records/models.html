@@ -1,5 +1,6 @@
 {% extends 'records/ml_base.html' %}
 {% block ml_content %}
+  {% if bulk_training_notice %}<p role="status">{{ bulk_training_notice }}</p>{% endif %}
   {% if error and not metric_model %}<p role="alert" class="error">{{ error }}</p>{% endif %}
   {% if tab == 'examples' %}
   <section>
@@ -19,6 +20,8 @@
         <span data-selection-count aria-live="polite">Выбрано: 0</span>
         <button type="submit" name="action" value="approve_examples" data-example-approval="pending" data-confirm="Допустить выбранные примеры к обучению? Убедитесь, что категории указаны верно." disabled>Допустить к обучению</button>
         <button type="submit" name="action" value="unapprove_examples" data-example-approval="approved" data-confirm="Исключить выбранные примеры из будущего обучения? Сами примеры и действующие модели сохранятся." disabled>Исключить из обучения</button>
+        <button type="submit" formaction="{% url 'bulk-training' 'examples' %}?{{ request.GET.urlencode }}" name="scope" value="selected" data-bulk-training-selected disabled>Массовая разметка и наборы</button>
+        <button type="submit" formaction="{% url 'bulk-training' 'examples' %}?{{ request.GET.urlencode }}" name="scope" value="filtered">Все примеры по фильтру</button>
         <button type="reset">Снять выбор</button>
         <span class="muted">Выбирайте примеры независимо от статуса. Изменение допуска не удаляет примеры и не меняет уже обученные модели.</span>
       </div>
@@ -26,7 +29,7 @@
     {% elif examples.paginator.count %}<p class="muted">Примеры из наборов данных проверяются в соответствующем наборе.</p>{% endif %}
     {% for sample in examples %}
       <div class="policy-row">
-        {% if not sample.dataset_id %}<input type="checkbox" form="approve-examples" name="example_ids" value="{{ sample.pk }}" data-example-state="{{ sample.approved|yesno:'approved,pending' }}" aria-label="Выбрать пример {{ forloop.counter }}">{% endif %}
+        <input type="checkbox" form="approve-examples" name="example_ids" value="{{ sample.pk }}" data-example-state="{{ sample.approved|yesno:'approved,pending' }}"{% if sample.dataset_id %} data-example-in-dataset{% endif %} aria-label="Выбрать пример {{ forloop.counter }}">
         <div class="policy-info"><strong>{{ sample.label_names|join:', ' }}</strong><p>{{ sample.preview|truncatechars:280 }}</p><small>{% if sample.source == 'message' %}Из письма{% elif sample.source == 'incident' %}Из инцидента{% elif sample.source == 'manual' %}Добавлен вручную{% else %}Импортирован{% endif %} · {{ sample.created_at|date:'d.m.Y H:i' }}</small></div>
         <span class="badge {% if sample.approved %}OK{% else %}MEDIUM{% endif %}">{{ sample.approved|yesno:'Допущено к обучению,Ожидает подтверждения' }}</span>
         {% if sample.dataset_id %}<a class="action-button" href="{% url 'dataset-detail' sample.dataset_id %}?edit={{ sample.pk|urlencode }}">Проверить в датасете</a>
