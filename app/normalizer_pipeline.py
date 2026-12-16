@@ -42,8 +42,13 @@ def normalized_input(text, config, *, preview=False):
         try:
             edits, info = restore(value, changed, cfg["rut5_scope"])
             for a, b, replacement in reversed(edits):
+                old = value[a:b]
                 value = value[:a] + replacement + value[b:]
-                offsets[a:b] = [None] * len(replacement)
+                from difflib import SequenceMatcher
+                mapped = [None] * len(replacement)
+                for x, y, length in SequenceMatcher(None, old, replacement, autojunk=False).get_matching_blocks():
+                    mapped[y:y+length] = offsets[a+x:a+x+length]
+                offsets[a:b] = mapped
             if not preview:
                 info.pop("candidates", None)
             stats["rut5"] = info
