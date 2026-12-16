@@ -27,16 +27,7 @@ class HorizonForm(DetectorForm):
     device = forms.ChoiceField(choices=[("cpu", "CPU"), ("cuda", "GPU (CUDA, требуется подготовленный worker)")], initial="cpu", label="Устройство Horizon")
     backend = forms.ChoiceField(choices=[("pytorch", "PyTorch"), ("onnx-fp32", "ONNX Runtime FP32")],
                                 required=False, initial="pytorch", label="Движок инференса")
-    dataset = forms.ModelChoiceField(queryset=MLDataset.objects.none(), required=False,
-                                     label="Контрольная выборка")
-
-    def __init__(self, *args, can_validate=False, **kwargs):
-        super().__init__(*args, **kwargs)
-        if can_validate:
-            self.fields["dataset"].queryset = MLDataset.objects.order_by("name", "pk").only("name")
-            self.fields["dataset"].label_from_instance = lambda row: row.name
-        else:
-            self.fields.pop("dataset")
+    acknowledge = forms.BooleanField(required=False, label="Разрешить ONNX с указанными предупреждениями")
 
 
 class NormalizerForm(DetectorForm):
@@ -67,7 +58,7 @@ def update_detector(actor, name, values):
         row = Setting.objects.select_for_update().filter(pk="horizon_detection").first()
         current = row.value if row else {}
         backend = values.get("backend") or current.get("backend", "pytorch")
-        validate_selection(values["device"], backend, current)
+        validate_selection(values["device"], backend, current, acknowledge=values.get("acknowledge", False))
         stored = {**current, "device": values["device"]}
         if values.get("backend") or "backend" in current:
             stored["backend"] = backend
@@ -123,8 +114,10 @@ def detectors(request):
             row = Setting.objects.filter(pk="horizon_detection").first()
             initial["device"] = (row.value if row else {}).get("device", "cpu")
             initial["backend"] = (row.value if row else {}).get("backend", "pytorch")
-        kwargs = {"can_validate": admin and request.user.has_perm("identity.view_originals")} if form_class is HorizonForm else {}
+        kwargs = {}
         form = form_class(request.POST if request.method == "POST" else None, initial=initial, **kwargs)
+        if form_class is HorizonForm and not horizon.get("onnx_warnings"):
+            form.fields["acknowledge"].widget = forms.HiddenInput()
     if request.method == "POST":
         denied = admin_access(request)
         if denied is not None:
@@ -140,8 +133,7 @@ def detectors(request):
                     if not request.user.has_perm("identity.view_originals"):
                         return HttpResponseBadRequest("Требуется доступ к контрольным примерам")
                     from records.onnx_horizon import queue_validation
-                    dataset = values.get("dataset")
-                    queue_validation(request.user, dataset.pk if dataset else None)
+                    queue_validation(request.user)
                     return redirect(request.path + "?edit=horizon")
                 values.pop("dataset", None)
                 if values.get("backend") == "":
