@@ -19,5 +19,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=dependencies /app/.venv /app/.venv
 COPY --from=seed /opt/embedding-models /opt/embedding-models
+COPY semantic/visual-model/model.onnx /opt/embedding-models/visual/model.onnx
+RUN chmod a+r /opt/embedding-models/visual/model.onnx
 USER mice
 ENV EMBEDDING_CACHE_DIR=/opt/embedding-models EMBEDDING_OFFLINE=true HF_HUB_OFFLINE=1
