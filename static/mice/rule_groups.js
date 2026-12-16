@@ -266,7 +266,7 @@
     node.title = !independentKinds.has(rule.kind) ? 'Самостоятельное обнаружение недоступно для этого типа правила' :
       checked ? 'Самостоятельное обнаружение включено. Нейросетевое подтверждение не требуется.' :
         'Самостоятельное обнаружение выключено. Действует логика группы.';
-    node.append(stageIcon(true));
+    node.append(independentIcon());
     return node;
   }
 
@@ -312,7 +312,7 @@
         const summary = element('div', '', 'group-independent-summary');
         summary.dataset.independentCount = '';
         summary.title = 'Учитываются включённые правила с параметром самостоятельного обнаружения. Логика группы и политика безопасности действуют отдельно.';
-        summary.append(stageIcon(true), element('span', `Самостоятельное обнаружение: ${count} из ${members.length} правил`));
+        summary.append(independentIcon(), element('span', `Самостоятельное обнаружение: ${count} из ${members.length} правил`));
         column.append(summary);
       }
       column.append(element('p', i ? 'Оценка содержания и подтверждение' :
@@ -356,6 +356,20 @@
     if (focusNode) focusNode.focus();
     updateActions();
   }
+
+    function independentIcon() {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      for (const [k, v] of Object.entries({viewBox: '0 0 24 24', width: '20', height: '20',
+        fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round',
+        'stroke-linejoin': 'round', 'aria-hidden': 'true', class: 'group-stage-icon'})) svg.setAttribute(k, v);
+      const frame = document.createElementNS(ns, 'rect');
+      for (const [k, v] of Object.entries({x: '2', y: '2', width: '20', height: '20', rx: '4'})) frame.setAttribute(k, v);
+      const letter = document.createElementNS(ns, 'path');
+      letter.setAttribute('d', 'M7.5 17 L12 7 L16.5 17 M9.1 13.5 H14.9');
+      svg.append(frame, letter);
+      return svg;
+    }
 
     function stageIcon(neuralStage) {
       const ns = 'http://www.w3.org/2000/svg';
