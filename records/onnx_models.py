@@ -152,6 +152,8 @@ def compare(source, target, rows, model, options):
             started = time.monotonic()
             b = _predict(target, text, model.category_id, base_threshold, spec)
             optimized_seconds += time.monotonic() - started
+            if not all(math.isfinite(p["confidence"]) and 0 <= p["confidence"] <= 1 for p in (a, b)):
+                raise ValueError("Nonfinite or invalid classifier output")
             delta = abs(a["confidence"] - b["confidence"])
             max_delta = max(max_delta, delta)
             if (not math.isfinite(delta) or delta > SCORE_TOLERANCE or
@@ -229,6 +231,9 @@ def run_export(job):
     if not math.isfinite(probe["confidence"]) or probe.get("coverage") == "incomplete":
         raise ValueError("ONNX classifier smoke failed")
     report = compare(source, target, rows, model, options)
+    if report["pytorch"] is not None and report["onnx"] is not None and any(
+            report["onnx"][key] < report["pytorch"][key] for key in ("precision", "recall", "f1")):
+        warnings.append("На автоматически подобранных примерах метрики ONNX ниже метрик PyTorch.")
     if report["disagreements"]:
         warnings.append(f"Расхождения PyTorch и ONNX: {report['disagreements']}.")
     if not smoke.get("numerically_close", False):
