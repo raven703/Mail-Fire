@@ -67,7 +67,7 @@ def render(data, options):
                        "image": base64.b64encode(raw).decode()})
         return True
 
-    def walk(raw, name, depth=0):
+    def walk(raw, name, depth=0, mime=""):
         budget[0] += 1
         budget[1] += len(raw)
         limits = settings()
@@ -108,7 +108,7 @@ def render(data, options):
             if suffix in {".eml", ".msg"}:
                 from app.mail import parse_mail
                 for child, mime, value in parse_mail(raw)["attachments"]:
-                    if supported(child, mime) and not walk(value, name + "/" + child, depth+1):
+                    if supported(child, mime) and not walk(value, name + "/" + child, depth+1, mime):
                         return False
                 return True
             if zipfile.is_zipfile(io.BytesIO(raw)):
@@ -130,7 +130,7 @@ def render(data, options):
                         if not walk(archive.read(member), name + "/" + child, depth+1):
                             return False
                 return True
-            if supported(name):
+            if supported(name, mime):
                 errors.append("unsupported_visual")
         except Exception as exc:
             errors.append("invalid_image_or_document:" + type(exc).__name__)
@@ -140,5 +140,5 @@ def render(data, options):
         nonlocal seen
         seen += 1
 
-    walk(data, str(options.get("name", "document"))[:512])
+    walk(data, str(options.get("name", "document"))[:512], mime=str(options.get("mime", ""))[:100])
     return {"pages": result, "errors": sorted(set(errors)), "next": seen - 1 if more else None}
