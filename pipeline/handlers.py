@@ -38,6 +38,8 @@ def recover_deliveries(job):
         count = recover()
         from records.normalizer_preview import purge_expired
         purge_expired()
+        from records.visual_references import purge_searches
+        purge_searches()
         finish(job.pk, job.token, {"recovered": count})
 
 
