@@ -577,7 +577,7 @@ def analyze(parts, config, references=()):
                                             for key in matched for hit in evidence.get(key, [])]
                                 # LLM receives original prepared coordinates, not generated RuT5 text.
                                 llm_start, llm_end = (source_window(text, base_semantic_text, start, end)
-                                    if semantic_group else (start, end))
+                                    if semantic_group and (direct or state == "disputed") else (start, end))
                                 if direct and not context_only:
                                     # Preserve local evidence while the existing LLM worker scores direct rules.
                                     if group["mode"] == "any" and accepted:
@@ -793,6 +793,9 @@ def adjudicate(job):
     from time import monotonic
 
     from app.text_normalizer import DEFAULTS
+    norm_options = DEFAULTS | config.get("settings", {}).get("normalizer", {})
+    if not config.get("settings", {}).get("detectors", {}).get("normalizer", True):
+        norm_options = {**norm_options, "enabled": False}
     from pipeline.config import limits
     llm_started = monotonic()
     deadline = llm_started + min(240, limits("llm")["soft"] - 5)
@@ -842,7 +845,6 @@ def adjudicate(job):
             specs = [{"id": r["id"], "category": category["name"], "criterion": r["config"]["criterion"]}
                      for r in direct_rules]
             from app.llm_analyzer import BATCH_SIZE
-            from app.text_normalizer import DEFAULTS as norm_defaults
             predictions = {}
             errors = []
             for offset in range(0, len(specs), BATCH_SIZE):
@@ -854,7 +856,7 @@ def adjudicate(job):
                 tick = monotonic()
                 batch, failures = observed_call('LLM: ' + ', '.join(spec['id'] for spec in specs[offset:offset + BATCH_SIZE]),
                                               'llm', score_rules, fragment, specs[offset:offset + BATCH_SIZE], batch_options,
-                                              norm_defaults | config.get("settings", {}).get("normalizer", {}))
+                                              norm_options)
                 duration = round((monotonic() - tick) * 1000, 2)
                 for item in observation["rules"]:
                     if item.get("id") in {spec["id"] for spec in specs[offset:offset + BATCH_SIZE]}:
@@ -916,7 +918,7 @@ def adjudicate(job):
         arbitration_count += 1
         tick = monotonic()
         predictions, errors = observed_call(group['title'], 'llm', score_rules, payload, [{"id": identifier, "category": category["name"],
-            "criterion": group["llm_criterion"]}], request_options, DEFAULTS | config.get("settings", {}).get("normalizer", {}))
+            "criterion": group["llm_criterion"]}], request_options, norm_options)
         prediction = predictions.get(identifier)
         if errors or prediction is None:
             result["trace"][a]["coverage"] = "incomplete"
