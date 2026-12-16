@@ -3,7 +3,7 @@
 from app.categories import safe_regex
 
 
-INDEPENDENT_KINDS = {"keywords", "regex", "reference"}
+INDEPENDENT_KINDS = {"keywords", "regex", "reference", "native"}
 
 
 def validate_config(kind, config):
@@ -19,6 +19,9 @@ def validate_config(kind, config):
 
 
 def _validate_config(kind, config):
+    if kind == 'native':
+        from app.native_rules import validate
+        return validate(config)
     if kind == 'llm':
         from app.llm_analyzer import validate_rule
         return validate_rule(config)
