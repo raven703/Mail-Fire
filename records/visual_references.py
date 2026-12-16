@@ -85,8 +85,8 @@ class ReferenceSettingsForm(forms.Form):
     enabled = forms.BooleanField(required=False,label="Использовать в обнаружении")
 
 
-def raster(raw,name,page,crop=None):
-    opts = {"name":name[:400],"start":page-1,"count":1}
+def raster(raw,name,page,crop=None,mime=""):
+    opts = {"name":name[:400],"start":page-1,"count":1,"mime":mime[:100]}
     if crop is not None:
         opts["crop"]=crop
     result = call("visual_pages",raw,json.dumps(opts,ensure_ascii=False))
@@ -101,7 +101,7 @@ def raster(raw,name,page,crop=None):
 
 def sample(values):
     file = values["file"]
-    return raster(file.read(settings.MICE_MAX_MESSAGE_BYTES+1),file.name,values["page"],values["crop"])
+    return raster(file.read(settings.MICE_MAX_MESSAGE_BYTES+1),file.name,values["page"],values["crop"],getattr(file,"content_type","") or "")
 
 
 def error_message(exc):
@@ -298,7 +298,7 @@ def image(request,reference_id=None,attachment_id=None):
             crop=[float(v) for v in box.split(",")] if box else None
             if crop is not None and (len(crop)!=4 or any(not 0<=v<=1 for v in crop) or crop[0]>=crop[2] or crop[1]>=crop[3]):
                 raise ValueError("Invalid crop")
-            raw,_=raster(bytes(row.blob_sha_ref.data),row.name,page,crop)
+            raw,_=raster(bytes(row.blob_sha_ref.data),row.name,page,crop,row.mime)
         except (ValueError,RuntimeError,KeyError,TypeError):
             return HttpResponse("Просмотр страницы недоступен",status=422)
     if not raw.startswith(b"\xff\xd8") or len(raw)>MAX_QUERY:
@@ -309,12 +309,13 @@ def image(request,reference_id=None,attachment_id=None):
     return response
 
 
+@transaction.atomic
 def purge_searches():
     """Temporary visual query data/results must not remain in durable jobs."""
     from django.utils import timezone
     from datetime import timedelta
     from pipeline.services import cancel
     expired = WorkItem.objects.filter(kind="visual.search", created_at__lt=timezone.now()-timedelta(minutes=30))
-    for job in expired.filter(status__in=["PENDING","RUNNING"])[:100]:
+    for job in expired.filter(status__in=["PENDING","RUNNING"]).select_for_update(skip_locked=True).order_by("created_at")[:100]:
         cancel(job.pk)
     expired.filter(status__in=["DONE","DEAD","CANCELLED"]).exclude(payload={},output={}).update(payload={},output={})
