@@ -24,6 +24,7 @@ MAX_IMPORT_BYTES = 12 * 1024**2
 
 class DatasetImportForm(forms.Form):
     name = forms.CharField(min_length=2, max_length=160, label="Название")
+    purpose = forms.ChoiceField(choices=MLDataset.PURPOSES, initial="training", required=False, label="Назначение набора")
     source = forms.CharField(max_length=120, initial="external-llm", required=False, label="Источник")
     description = forms.CharField(max_length=2000, required=False, label="Описание")
     file = forms.FileField(label="CSV / JSONL (UTF-8, до 12 МиБ)",
@@ -79,7 +80,7 @@ def import_rows(upload, mapping):
 
 
 @transaction.atomic
-def save_import(actor, name, description, source, rows, fingerprint):
+def save_import(actor, name, description, source, rows, fingerprint, purpose="training"):
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(hashtext('ml-dataset-import'))")
     existing = MLDataset.objects.filter(fingerprint=fingerprint).first()
@@ -87,7 +88,7 @@ def save_import(actor, name, description, source, rows, fingerprint):
         raise ValueError(f"Этот файл уже загружен как «{existing.name}»")
     version = (MLDataset.objects.filter(name=name).aggregate(latest=Max("version"))["latest"] or 0) + 1
     dataset = MLDataset.objects.create(
-        name=name, description=description, source=source, version=version, status="REVIEW",
+        name=name, description=description, source=source, version=version, status="REVIEW", purpose=purpose,
         fingerprint=fingerprint, example_count=len(rows),
     )
     TrainingExample.objects.bulk_create([
@@ -161,7 +162,7 @@ def datasets(request, dataset_id=None):
                 try:
                     rows, fingerprint = import_rows(values["file"], values["label_mapping"])
                     imported = save_import(request.user, values["name"], values["description"],
-                                           values["source"], rows, fingerprint)
+                                           values["source"], rows, fingerprint, purpose=values.get("purpose") or "training")
                 except ValueError as exc:
                     import_form.add_error(None, str(exc))
                 else:
