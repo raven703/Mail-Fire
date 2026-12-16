@@ -172,3 +172,19 @@
 [data-group-editor] .group-stage-column { min-height: 180px; }
 [data-group-editor] .group-rule-card { flex-wrap:nowrap; }
 [data-group-editor] .group-rule-drop { min-height:36px; }
+
+/* An icon switch, not an action button: keep the common switch semantics. */
+[data-group-editor] .group-independent-summary {
+  display:flex; align-items:center; gap:8px; font-size:0.9285714rem; font-weight:550;
+}
+[data-group-editor] .group-independent-switch {
+  display:inline-flex; align-items:center; justify-content:center;
+  flex:none; width:38px; min-height:38px; padding:0;
+  border:0; border-radius:7px; background:transparent; box-shadow:none;
+  color:var(--muted); cursor:pointer;
+}
+[data-group-editor] .group-independent-switch .group-stage-icon { color:inherit; }
+[data-group-editor] .group-independent-switch[aria-checked="true"] { color:var(--accent); }
+[data-group-editor] .group-independent-switch:hover:not(:disabled) { background:var(--selected); }
+[data-group-editor] .group-independent-switch:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+[data-group-editor] .group-independent-switch:disabled { cursor:default; }

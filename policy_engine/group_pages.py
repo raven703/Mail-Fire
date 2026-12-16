@@ -13,6 +13,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 
 from app.rule_groups import fixed_groups, validate_fixed_groups
+from policy_engine.rule_config import INDEPENDENT_KINDS
 from pipeline.evidence import configuration
 from pipeline.models import WorkItem
 from pipeline.services import enqueue, finish, locked_current
@@ -121,7 +122,9 @@ def start_trial(request, category, groups):
 def group_rows(category):
     if not category.pk:
         return []
-    return [{"id": r.pk, "title": r.title or r.kind, "kind": r.kind, "enabled": r.enabled}
+    return [{"id": r.pk, "title": r.title or r.kind, "kind": r.kind, "enabled": r.enabled,
+             "independent_detection": r.kind in INDEPENDENT_KINDS and
+                 (r.config or {}).get("independent_detection") is True and not (r.config or {}).get("builtin_context")}
             for r in CategoryRule.objects.filter(category=category).order_by("priority", "created_at", "pk")]
 
 

@@ -95,6 +95,30 @@ class CategoryEditorTests(TestCase):
         self.assertTrue(response.context['rules_form'].errors[0])
         self.assertContains(response, 'Изменения не сохранены', status_code=400)
 
+    def test_independent_detection_switch_uses_existing_formset(self):
+        from policy_engine.group_pages import group_rows
+
+        data = self.payload()
+        rule_id = data['rules-0-id']
+        data['rules-0-independent_detection'] = 'on'
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        rule = CategoryRule.objects.get(pk=rule_id)
+        self.assertIs(rule.config['independent_detection'], True)
+        row = next(row for row in group_rows(self.category) if row['id'] == rule_id)
+        self.assertTrue(row['independent_detection'])
+
+        data = self.payload()
+        data.pop('rules-0-independent_detection')
+        invalid = {**data, 'name': ''}
+        self.assertEqual(self.client.post(self.url, invalid).status_code, 400)
+        rule.refresh_from_db()
+        self.assertIs(rule.config['independent_detection'], True)
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        rule.refresh_from_db()
+        self.assertNotIn('independent_detection', rule.config)
+        row = next(row for row in group_rows(self.category) if row['id'] == rule_id)
+        self.assertFalse(row['independent_detection'])
+
     def test_missing_management_form_never_saves(self):
         data = self.payload()
         del data['rules-TOTAL_FORMS']
