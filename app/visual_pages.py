@@ -138,4 +138,4 @@ def render(data, options):
         seen += 1
 
     walk(data, str(options.get("name", "document"))[:512])
-    return {"pages": result, "errors": sorted(set(errors)), "next": start + len(result) if more else None}
+    return {"pages": result, "errors": sorted(set(errors)), "next": seen - 1 if more else None}
