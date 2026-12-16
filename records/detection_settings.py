@@ -79,6 +79,11 @@ def parse(raw):
         raise ValueError('Detection settings must be objects')
     if 'detectors' in pack['settings'] and any(type(v) is not bool for v in pack['settings']['detectors'].values()):
         raise ValueError('Detector flags must be boolean')
+    if 'normalizer' in pack['settings']:
+        from app.text_normalizer import configuration
+        normalizer = configuration(pack['settings']['normalizer'])
+        if any(type(normalizer[key]) is not bool for key in ('enabled', 'apply_keywords', 'apply_neural', 'rut5_enabled')) or normalizer['mode'] not in ('detect', 'augment') or normalizer['sensitivity'] not in ('low', 'medium', 'high') or normalizer['rut5_scope'] not in ('selective', 'all'):
+            raise ValueError('Invalid normalizer configuration')
     categories, rules, models = {}, {}, {}
     for cat in pack['categories']:
         if set(cat) - set(CATEGORY_FIELDS) or set(CATEGORY_FIELDS) - {'base_risk', 'override_builtin_risk'} - set(cat) or not isinstance(cat['id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', cat['id']):
