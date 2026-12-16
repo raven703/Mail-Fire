@@ -29,7 +29,7 @@ MAX_WINDOWS = 24
 MAX_DISPUTES = 8
 OFFICE_MIN_CHARS = 4000
 OFFICE_FALLBACK_WINDOWS = 2
-EXACT = {"keywords", "regex", "reference"}
+EXACT = {"keywords", "regex", "reference", "native"}
 
 
 def priority_result(group, scores):
@@ -163,6 +163,7 @@ def analyze(parts, config, references=()):
             semantic_inputs = {}
             normalized_inputs = {}
             rule_inputs = {}
+            native_cache = {}
             normalized_subject = None
             normalizer = settings.get("normalizer", {})
             local_refs = [{**hit, "reference_id": hit.get("reference_id", hit.get("rule_id"))} for hit in references
@@ -211,11 +212,11 @@ def analyze(parts, config, references=()):
                     variant_prepared = PreparedDocument(variant[0]) if variant else None
                     exact, exact_times, exact_errors = {}, {}, {}
                     for rule in rules.values():
-                        if rule.kind not in EXACT or not flags.get(rule.kind, True):
+                        if rule.kind not in EXACT or not flags.get("pii" if rule.kind == "native" else rule.kind, True):
                             continue
                         tick = monotonic()
                         try:
-                            hits = observed_call(rule.title, rule.kind, _hits, rule, category, text, local_refs, {}, prepared=prepared, compiled=compiled, regex_search=regex_spans)
+                            hits = observed_call(rule.title, rule.kind, _hits, rule, category, text, local_refs, {}, prepared=prepared, compiled=compiled, regex_search=regex_spans, native_cache=native_cache)
                             if variant and (rule.kind == "keywords" or rule.kind == "regex" and normalization_safe_regex(rule.config.get("pattern", ""))):
                                 for hit in _hits(rule, category, variant[0], local_refs, {}, prepared=variant_prepared, compiled=compiled, regex_search=regex_spans):
                                     mapped = map_finding(hit, text, variant[1], variant[2])
@@ -364,7 +365,7 @@ def analyze(parts, config, references=()):
                                 end = start + len(fragment)
                                 scores, evidence, thresholds, details = {}, {}, {}, {}
                                 for rule in members:
-                                    if not flags.get(rule.kind, True):
+                                    if not flags.get("pii" if rule.kind == "native" else rule.kind, True):
                                         details[rule.id] = {'check_status': 'disabled', 'reason_code': 'engine_disabled'}
                                         continue
                                     if rule.id in exact:
