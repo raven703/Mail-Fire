@@ -536,4 +536,4 @@ class VisualRegion(models.Model):
     embedding = VectorField(dimensions=384)
 
     class Meta:
-        indexes = [models.Index(fields=["index", "page_index"])]
+        indexes = [models.Index(fields=["index", "page_index"], name="records_vis_index_i_4ac752_idx")]
