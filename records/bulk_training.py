@@ -4,6 +4,7 @@ Uses the same category picker, text, permissions and training form as single-ite
 labeling. No implicit training or publication; no modification of source mail.
 """
 import hashlib
+from uuid import uuid4
 
 from django import forms
 from django.core import signing
@@ -134,7 +135,7 @@ def refresh_datasets(ids):
 
 
 @transaction.atomic
-def apply_selection(actor, source, ids, values, *, dataset_id=None, go_training=False):
+def apply_selection(actor, source, ids, values, *, dataset_id=None, go_training=False, operation_id=None):
     if not (actor.has_perm("identity.investigate") and actor.has_perm("identity.view_originals")):
         raise PermissionError("Требуется доступ к содержимому и разметке.")
     if go_training and not actor.has_perm("identity.administer"):
@@ -144,6 +145,8 @@ def apply_selection(actor, source, ids, values, *, dataset_id=None, go_training=
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(hashtext('ml-dataset-import'))")
         cursor.execute("SELECT pg_advisory_xact_lock(hashtext('ml-message-label'))")
+    if operation_id and Audit.objects.filter(pk=operation_id).exists():
+        raise ValueError("Эта операция уже выполнена. Вернитесь к списку.")
     valid = set(Category.objects.filter(active=True).values_list("pk", flat=True))
     labels = values.get("labels", [])
     replace = values["label_mode"] == "replace"
@@ -246,7 +249,7 @@ def apply_selection(actor, source, ids, values, *, dataset_id=None, go_training=
         # No empty dataset or partial membership operation.
         raise ValueError(f"Ничего не добавлено: дубликатов {stats['duplicates']}, без текста {stats['unavailable']}, слишком длинных {stats['oversized']}.")
     refresh_datasets(affected)
-    Audit.objects.create(actor=actor.pk, action="ml_bulk_selection", target=target.pk if target else source,
+    Audit.objects.create(pk=operation_id or str(uuid4()), actor=actor.pk, action="ml_bulk_selection", target=target.pk if target else source,
                          details={**stats, "source": source, "destination": destination})
     return target, stats
 
@@ -280,7 +283,7 @@ def bulk_training(request, source):
         if form.is_valid():
             try:
                 target, stats = apply_selection(request.user, source, ids, form.cleaned_data,
-                    dataset_id=dataset_id, go_training=action in {"train", "finetune"})
+                    dataset_id=dataset_id, go_training=action in {"train", "finetune"}, operation_id=snapshot["operation_id"])
             except PermissionError:
                 return HttpResponseForbidden("Недостаточно прав")
             except ValueError as exc:
@@ -305,7 +308,7 @@ def bulk_training(request, source):
         except ValueError as exc:
             return HttpResponseBadRequest(str(exc))
         snapshot = {"source": source, "actor": str(request.user.pk), "ids": ids,
-                    "dataset_id": dataset_id, "return": close}
+                    "dataset_id": dataset_id, "return": close, "operation_id": str(uuid4())}
         token = signing.dumps(snapshot, salt=SALT, compress=True)
         form = BulkTrainingForm(source=source, initial={"label_mode": "replace" if source == "messages" else "keep",
             "approval": "unapprove" if source == "messages" else "keep", "destination": "keep", "purpose": "training"})
