@@ -61,11 +61,8 @@ def message_statuses(request):
     } for row in rows}})
 
 
-@require_GET
-def messages(request):
-    error = access(request)
-    if error is not None:
-        return error
+def filtered_messages(request):
+    """Shared list query for display and explicitly selected filter scope."""
     resolve_period(request)
     rows = filter_dates(Message.objects.defer("headers", "error"), list_period(request.GET))
     rows = with_incident_risk(rows).annotate(is_read=Exists(
@@ -120,6 +117,15 @@ def messages(request):
     column = F(sort)
     order = column.asc(nulls_last=True) if request.GET.get("order") == "asc" else column.desc(nulls_last=True)
     rows = rows.order_by(order, "pk")
+    return rows, query, status
+
+
+@require_GET
+def messages(request):
+    error = access(request)
+    if error is not None:
+        return error
+    rows, query, status = filtered_messages(request)
     params = request.GET.copy()
     params["view"] = "messages"
     messages_url = "?" + params.urlencode()
