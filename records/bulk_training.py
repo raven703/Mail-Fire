@@ -244,7 +244,7 @@ def apply_selection(actor, source, ids, values, *, dataset_id=None, go_training=
         Audit.objects.bulk_create(audits, batch_size=100)
     if not stats["created"] and not stats["updated"]:
         # No empty dataset or partial membership operation.
-        raise ValueError(f"Ничего не добавлено: дубликатов {stats['duplicates']}, без текста {stats['unavailable']}, слишком длинных {stats['oversized']}."
+        raise ValueError(f"Ничего не добавлено: дубликатов {stats['duplicates']}, без текста {stats['unavailable']}, слишком длинных {stats['oversized']}.")
     refresh_datasets(affected)
     Audit.objects.create(actor=actor.pk, action="ml_bulk_selection", target=target.pk if target else source,
                          details={**stats, "source": source, "destination": destination})
@@ -286,7 +286,7 @@ def bulk_training(request, source):
             except ValueError as exc:
                 form.add_error(None, str(exc))
             else:
-                request.session["bulk_training_notice"] = f"Выбрано {stats['selected']}; создано {stats['created']}; обработано существующих {stats['updated']}; дубликатов {stats['duplicates']}; без текста {stats['unavailable']}; слишком длинных {stats['oversized']}.")
+                request.session["bulk_training_notice"] = f"Выбрано {stats['selected']}; создано {stats['created']}; обработано существующих {stats['updated']}; дубликатов {stats['duplicates']}; без текста {stats['unavailable']}; слишком длинных {stats['oversized']}."
                 if action in {"train", "finetune"}:
                     return redirect(reverse("models-page") + "?tab=training&new=1&mode=" +
                                     ("finetune" if action == "finetune" else "new") + "&dataset=" + target.pk)
