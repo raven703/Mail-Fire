@@ -19,11 +19,16 @@ HERE = Path(__file__).resolve().parents[1]
 CORE_SECRETS = ('DJANGO_SECRET_KEY', 'MICE_DB_PASSWORD', 'MICE_RABBIT_PASSWORD', 'ADMIN_PASSWORD')
 LANDLOCK_ENV = 'MICE_LANDLOCK_ALLOW_FALLBACK'
 LANDLOCK_SERVICES = ('parser', 'ocr-parser', 'ocr-surya')
+# Global deployment switches, not database detector preferences. Keep these
+# editable on installed/offline hosts instead of freezing Compose config output.
+DETECTOR_ENV = ('MICE_SEMANTIC_INFERENCE_ENABLED', 'MICE_HORIZON_INFERENCE_ENABLED',
+                'MICE_ML_INFERENCE_ENABLED', 'MICE_LLM_INFERENCE_ENABLED',
+                'MICE_SEMANTIC_AUTO_INDEX')
 PRODUCTION_OVERRIDES = ('DJANGO_ALLOWED_HOSTS', 'MICE_COOKIE_SECURE',
                         'MICE_WEB_MEMORY', 'MICE_UNIFIED_ANALYSIS_ENABLED',
                         'MICE_ANALYSIS_CONCURRENCY', 'MICE_PARSER_CONCURRENCY', 'MICE_SANDBOX_ADDRESS_LIMIT_MIB',
                         'MICE_FRONTEND_HOST', 'MICE_FRONTEND_PORT',
-                        'MICE_SMTP_PUBLISHED_HOST', 'MICE_SMTP_PUBLISHED_PORT')
+                        'MICE_SMTP_PUBLISHED_HOST', 'MICE_SMTP_PUBLISHED_PORT') + DETECTOR_ENV
 
 
 def run(args, **kwargs):
@@ -351,9 +356,24 @@ def plan_export_assets(config, active, with_images):
     return planned, empty_mounts
 
 
+def parameterize_detector_flags(config, normalized, changes):
+    """Preserve the resolved source setting once, then use the target dotenv."""
+    for key in DETECTOR_ENV:
+        names = [name for name, service in config['services'].items()
+                 if key in service.get('environment', {})]
+        if not names:
+            continue
+        values = {str(config['services'][name]['environment'][key]).lower() for name in names}
+        if len(values) != 1 or not values <= {'true', 'false'}:
+            raise ValueError(f'{key}: ожидается одинаковое true/false у всех сервисов. Проверьте Compose.')
+        changes[key] = values.pop()
+        for name in names:
+            normalized['services'][name]['environment'][key] = '${' + key + ':-false}'
+
+
 def portable_export_config(config, environment, with_images):
     # Compose JSON is standard Compose YAML. Escape literal dollars first,
-    # then reintroduce ONLY explicit secret/project substitutions.
+    # then reintroduce explicit secret/project and approved setting substitutions.
     secret_values = {k: v for k, v in environment.items()
                      if re.search(r'PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY', k) and v}
     for key in CORE_SECRETS:
@@ -399,7 +419,7 @@ def portable_export_config(config, environment, with_images):
                     if original[key] != secret_values[source_key]:
                         raise ValueError(f'Значение {key} у сервиса {name} расходится с {source_key} в исходном окружении.')
                     env_values[key] = '${' + source_key + ':?required}'
-                elif key in PRODUCTION_OVERRIDES:
+                elif key in PRODUCTION_OVERRIDES and key not in DETECTOR_ENV:
                     env_changes[key] = str(original[key])
                     env_values[key] = '${' + key + '}'
             if 'MICE_BROKER_URL' in original:
@@ -419,6 +439,7 @@ def portable_export_config(config, environment, with_images):
                     env_changes[port_key] = str(port['published'])
                     port['host_ip'], port['published'] = '${' + host_key + '}', '${' + port_key + '}'
         parameterize_landlock(normalized, env_changes)
+    parameterize_detector_flags(config, normalized, env_changes)
     return normalized, env_changes, secret_values
 
 
@@ -559,6 +580,7 @@ def export(args, report):
             # Never ship source credentials. Installation rotates these again.
             for key in secret_values:
                 env_changes[key] = secrets.token_hex(32) if key in CORE_SECRETS else ''
+        if env_changes:
             update_env(stage / '.env', env_changes)
         private_json(stage / 'compose.yaml', normalized)
         export_step(report, 'Снимок конфигурации БД',

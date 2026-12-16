@@ -20,6 +20,9 @@ import time
 
 COMPONENTS = ("runtime", "nginx", "parser", "ocr", "surya", "semantic", "neural", "training")
 PROTECTED = {"db", "rabbitmq", "converter"}
+DETECTOR_ENV = ("MICE_SEMANTIC_INFERENCE_ENABLED", "MICE_HORIZON_INFERENCE_ENABLED",
+                "MICE_ML_INFERENCE_ENABLED", "MICE_LLM_INFERENCE_ENABLED",
+                "MICE_SEMANTIC_AUTO_INDEX")
 ID = re.compile(r"sha256:[0-9a-f]{64}")
 REV = re.compile(r"[0-9a-f]{12}")
 FILES = {"manifest.json", "images.tar"}
@@ -451,18 +454,65 @@ def component(image):
     match = re.fullmatch(r"mice-([a-z]+):[0-9a-f]{12}", image)
     return match[1] if match and match[1] in COMPONENTS else None
 
+def migrate_detector_env(old, source, doc, env_source):
+    """Make legacy global switches editable without changing effective settings.
+
+    Do not copy deployment settings from the update archive. Custom divergent
+    per-service settings and explicit override files remain under local control.
+    The existing exact resolved-config proof is mandatory before stopping services.
+    """
+    override = Path("compose.override.yaml")
+    override_source = override.read_bytes() if override.is_file() else b""
+    changes = {}
+    for key in DETECTOR_ENV:
+        encoded = key.encode()
+        # Support the historical JSON exporter and literal YAML mapping entries.
+        # Leave source expressions, comments, anchors and other fields untouched.
+        literal = re.compile(rb"(?im)^([ \t]+)(?:\"?" + encoded + rb"\"?|'"
+                             + encoded + rb"')([ \t]*:[ \t]*)(?:\"(?:true|false)\"|'(?:true|false)'|true|false)([ \t]*(?:#[^\r\n]*)?)(\r?$)")
+        if doc is None:
+            present = bool(literal.search(source))
+        else:
+            present = any(str(spec.get("environment", {}).get(key, "")).lower() in {"true", "false"}
+                          for spec in doc["services"].values() if isinstance(spec.get("environment", {}), dict))
+        if not present:
+            continue
+        values = {str(spec["environment"][key]).lower() for spec in old["services"].values()
+                  if key in spec.get("environment", {})}
+        if len(values) != 1 or not values <= {"true", "false"} or re.search(rb"\b" + encoded + rb"\b", override_source):
+            print(f"{key}: нестандартная конфигурация; оставлена без изменений.", flush=True)
+            continue
+        current = values.pop()
+        if key in os.environ and os.environ[key] != current:
+            raise ValueError(f"{key}: переменная оболочки перекрывает .env; выполните unset {key} перед обновлением.")
+        if doc is None:
+            expression = b'"${' + encoded + b':-false}"'
+            source = literal.sub(lambda m: m[1] + encoded + m[2] + expression + m[3] + m[4], source)
+        else:
+            for spec in doc["services"].values():
+                environment = spec.get("environment", {})
+                if isinstance(environment, dict) and str(environment.get(key, "")).lower() in {"true", "false"}:
+                    environment[key] = "${" + key + ":-false}"
+        # The previous effective Compose setting wins over any stale dotenv
+        # entry. An update must not unexpectedly enable or disable a detector.
+        changes[encoded] = current.encode()
+        print(f"{key}: текущее значение {current} переносится в .env; "
+              "после обновления меняйте его в .env.", flush=True)
+    return source, update_revisions(env_source, changes) if changes else env_source, bool(changes)
+
+
 def candidate_files(old, rows, directory):
-    # The production exporter writes Compose JSON; retain every non-image field.
+    # Retain effective deployment settings while restoring dotenv switches.
     source = Path("compose.yaml").read_bytes()
     env_source = Path(".env").read_bytes()
     try:
         doc = json.loads(source)
     except ValueError:
-        # Source checkout YAML uses revision variables. Do not rewrite YAML
-        # or guess its syntax: the effective-config check below is mandatory.
+        # Source checkout YAML uses revision variables; only the narrow
+        # legacy detector-literal migration above is allowed to edit YAML.
         doc = None
+    source, env_source, changed = migrate_detector_env(old, source, doc, env_source)
     if doc is not None:
-        changed = False
         for name, spec in doc["services"].items():
             c = component(old["services"][name]["image"])
             if c and name not in PROTECTED and component(spec.get("image", "")) == c:
