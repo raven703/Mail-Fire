@@ -6,7 +6,7 @@ from django.template.loader import get_template
 from pgvector.django import CosineDistance
 
 from pipeline.visual_detection import analyze_message, needed
-from records.models import Attachment, Blob, Message, Reference, VisualIndex, VisualRegion
+from records.models import Attachment, Blob, Content, Message, Reference, VisualIndex, VisualRegion
 from records.references import prepare_reference
 from app.document_templates import TEMPLATES
 from app.visual_vectors import MODEL
@@ -49,3 +49,69 @@ class VisualReferenceTests(TestCase):
     def test_templates_compile(self):
         for name in ("records/references.html", "records/visual_references.html", "records/_visual_sample_preview.html", "records/_evidence_category_body.html"):
             get_template(name)
+
+    def test_match_and_failure_do_not_skip_remaining_attachments(self):
+        blob = Blob.objects.create(sha="c"*64, data=b"x", size=1)
+        message = Message.objects.create(original_sha_ref=blob, format="eml")
+        for name in ("first.pdf", "second.png"):
+            Attachment.objects.create(message=message, blob_sha_ref=blob, name=name)
+        with patch("pipeline.visual_detection.ensure_index", return_value=SimpleNamespace(errors=[])), patch(
+                "pipeline.visual_detection.compare_attachment", side_effect=[([{"source":"visual-reference"}], []), ([], [])]) as compare:
+            hits, errors, count = analyze_message(message, {})
+        self.assertEqual((len(hits), len(errors), count, compare.call_count), (1, 0, 2, 2))
+        with patch("pipeline.visual_detection.ensure_index", side_effect=[ValueError("bad image"), SimpleNamespace(errors=[])]) as ensure:
+            hits, errors, count = analyze_message(message, {})
+        self.assertEqual((len(errors), count, ensure.call_count), (1, 1, 2))
+
+    def test_visual_failure_preserves_text_evidence_and_routes_onward(self):
+        from pipeline.visual_detection import persist
+        blob = Blob.objects.create(sha="d"*64, data=b"x", size=1)
+        content = Content.objects.create(normalized_sha="e"*64, text="OCR text retained", analysis={
+            "analysis_generation":"visual-test", "configuration_snapshot":{},
+            "findings":[{"source":"keywords"}], "attachment_ocr":{"retained":True}})
+        message = Message.objects.create(original_sha_ref=blob, content=content, format="eml", status="ANALYZED")
+        job = SimpleNamespace(pk="visual-test", payload={"message_id":message.pk,"content_id":content.pk})
+        with patch("pipeline.inference.route") as route:
+            persist(job, [], [{"engine":"visual","error":"failed"}], 0, terminal=True)
+        message.refresh_from_db()
+        self.assertEqual(message.status, "PARTIAL")
+        self.assertEqual(message.content.text, content.text)
+        self.assertEqual(message.content.analysis["findings"], content.analysis["findings"])
+        self.assertEqual(message.content.analysis["attachment_ocr"], {"retained":True})
+        self.assertTrue(route.call_args.kwargs["after_visual"])
+
+    def test_visual_route_then_other_detectors(self):
+        from pipeline.inference import route
+        message = SimpleNamespace(pk="mail", content_id="content", content=SimpleNamespace(analysis={
+            "configuration_snapshot":{"groups":[{}]}}))
+        with patch("pipeline.visual_detection.schedule", return_value="visual-job") as visual, patch(
+                "pipeline.inference.enabled", return_value=False), patch("app.rule_groups.grouped", return_value=True), patch(
+                "pipeline.grouped_detection.worker_kind", return_value="neural.grouped"), patch(
+                "pipeline.inference.enqueue") as enqueue, patch("policy_engine.service.request_evaluation") as evaluate:
+            self.assertEqual(route(message, "start"), "visual-job")
+            enqueue.assert_not_called()
+            route(message, "next", after_visual=True)
+            self.assertEqual(visual.call_count, 1)
+            self.assertEqual(enqueue.call_args.args[0], "neural.grouped")
+            evaluate.assert_called_once()
+
+    def test_images_and_search_results_require_originals_and_ownership(self):
+        from django.urls import reverse
+        from identity.models import User
+        from pipeline.models import WorkItem
+        actor = User.objects.create_user("visual-reader", role="admin", originals=True)
+        other = User.objects.create_user("visual-other", role="admin", originals=True)
+        self.client.force_login(actor)
+        session = self.client.session
+        session["mice_access_version"] = actor.access_version
+        session.save()
+        job = WorkItem.objects.create(kind="visual.search", queue="semantic", status="DONE",
+            deduplication_key="visual-private", payload={"actor":str(other.pk)}, output={"items":[]})
+        response = self.client.get(reverse("visual-references") + "?tab=search&job=" + str(job.pk))
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context["job"])
+        actor.originals = False
+        actor.save()
+        self.assertEqual(self.client.get(reverse("visual-references")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("visual-reference-image", args=["missing"])).status_code, 403)
+        self.assertEqual(self.client.post(reverse("visual-preview")).status_code, 403)
