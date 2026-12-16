@@ -56,6 +56,8 @@ def _validate_config(kind, config):
         exclusion_mode = config.get("ml_exclusion_mode", "off")
         if exclusion_mode not in ("off", "input", "evidence"):
             raise ValueError("Неизвестный способ исключения ML")
+        if exclusion_mode == "evidence" and not config.get("model_sha256"):
+            raise ValueError("Исключение доказательств требует конкретной модели 2HEAD")
         if exclusion_mode != "off":
             result["ml_exclusion_mode"] = exclusion_mode
         if 'allow_experimental' in config:
