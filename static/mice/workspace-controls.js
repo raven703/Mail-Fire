@@ -406,6 +406,11 @@
           toggle.disabled = items.length === 0;
         }
         form.querySelectorAll('[data-bulk-training-selected]').forEach(button => button.disabled = count === 0);
+        const reanalysis = form.querySelector('[data-reanalysis-selected]');
+        if (reanalysis) {
+          reanalysis.disabled = count === 0 || count > 50;
+          reanalysis.title = count > 50 ? 'Для переанализа выберите не более 50 писем; массовая разметка доступна.' : '';
+        }
         const approvalActions = form.querySelectorAll('[data-example-approval]');
         if (approvalActions.length) {
           toggle.disabled = items.length === 0;
