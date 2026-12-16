@@ -32,7 +32,7 @@ def references(snapshot):
 
 def needed(snapshot):
     opts = config(snapshot)
-    return opts["enabled"] and (opts["index_all"] or bool(references(snapshot)))
+    return opts["index_all"] or (opts["enabled"] and bool(references(snapshot)))
 
 
 def page_batches(raw, name, *, start=0, count=8, crop=None):
@@ -169,7 +169,7 @@ def compare_attachment(source, index, ref_configs, ref_indexes):
 
 def analyze_message(message, snapshot, *, archive_only=False):
     opts = config(snapshot)
-    refs = {} if archive_only else references(snapshot)
+    refs = {} if archive_only or not opts["enabled"] else references(snapshot)
     errors, hits, indexed = [], [], 0
     ref_indexes = {}
     for ref_id, spec in refs.items():
@@ -200,7 +200,18 @@ def analyze_message(message, snapshot, *, archive_only=False):
 
 def schedule(message, key):
     snapshot = message.content.analysis.get("configuration_snapshot", {})
-    if not needed(snapshot):
+    if not needed(snapshot) or not any(supported(name,mime) for name,mime in Attachment.objects.filter(message=message).values_list("name","mime")):
+        return None
+    from pipeline.inference import enabled
+    if not enabled("semantic"):
+        current = message.content
+        analysis = dict(current.analysis)
+        analysis["engine_errors"] = analysis.get("engine_errors", []) + [{"engine":"visual","error":"semantic_worker_disabled"}]
+        analysis["visual_detection"] = {"status":"PARTIAL","indexed":0,"matches":0}
+        content,_ = Content.objects.get_or_create(normalized_sha=hashlib.sha256(("visual-disabled:"+key+":"+current.pk).encode()).hexdigest(), defaults={"text":current.text,"analysis":analysis,"version":current.version})
+        message.content = content
+        message.status = "PARTIAL"
+        message.save(update_fields=["content","status"])
         return None
     return enqueue("visual.detect", {"message_id":message.pk,"content_id":message.content_id},
                    "visual-detect:"+key, max_attempts=1)
@@ -274,6 +285,10 @@ def index_archive(job):
 
 def search(job):
     authorized(job)
+    from django.utils import timezone
+    from datetime import timedelta
+    if job.created_at < timezone.now()-timedelta(minutes=30):
+        raise ValueError("Visual query expired")
     image = decode(base64.b64decode(job.payload["upload"],validate=True))
     threshold = float(job.payload["threshold"])
     target = job.payload.get("reference_id")
