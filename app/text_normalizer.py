@@ -18,7 +18,7 @@ SEPARATED = re.compile(r"(?<!\w)(?:[А-Яа-яЁё]\s*[.·_\-]\s*){2,}[А-Яа-�
 # Protect structured technical fields, not every word containing one digit.
 PROTECTED = re.compile(
     r"(?i)(?:https?://|www\.)[^\s<>]+|"
-    r"[\w.+-]+@[\w.-]+\.[\w-]+|"
+    r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.[\w-]+|"
     r"\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b|"
     r"\b(?![А-Яа-яЁё](?:_[А-Яа-яЁё]){2,}\b)[\w]+(?:[_/\\][\w]+)+\b|"
     r"\b(?:[A-ZА-Я]+-?\d{2,}[\w-]*|\d{2,}-?[A-ZА-Я][\w-]*)\b|"
