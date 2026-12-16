@@ -53,6 +53,11 @@ def _validate_config(kind, config):
         return {"reference_ids": sorted(ids), "min_similarity": number("min_similarity", 0.8, 0.5, 1), "exclude_phrases": excludes}
     if kind == "ml":
         result = {"exclude_phrases": excludes}
+        exclusion_mode = config.get("ml_exclusion_mode", "off")
+        if exclusion_mode not in ("off", "input", "evidence"):
+            raise ValueError("Неизвестный способ исключения ML")
+        if exclusion_mode != "off":
+            result["ml_exclusion_mode"] = exclusion_mode
         if 'allow_experimental' in config:
             if type(config['allow_experimental']) is not bool:
                 raise ValueError('allow_experimental должен быть логическим')
