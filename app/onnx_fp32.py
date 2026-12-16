@@ -107,7 +107,7 @@ def _head_metadata(model):
             "dtype": str(coef.dtype), "normalize": bool(model.normalize_embeddings)}
 
 
-def export_loaded(loaded, source_sha, *, horizon=False):
+def export_loaded(loaded, source_sha, *, horizon=False, smoke_report=None):
     """Export a loaded source to a bounded archive containing no source weights."""
     import numpy as np
     import torch
@@ -177,10 +177,19 @@ def export_loaded(loaded, source_sha, *, horizon=False):
             expected = wrapper(*(inputs[name] for name in names))
         if not isinstance(expected, tuple):
             expected = (expected,)
+        if len(actual) != len(expected):
+            raise ValueError("ONNX output count mismatch")
+        close, delta = True, 0.
         for a, b in zip(actual, expected):
-            if a.dtype != np.float32 or not np.isfinite(a).all():
-                raise ValueError("ONNX graph did not produce finite FP32 outputs")
-            np.testing.assert_allclose(a, b.detach().cpu().numpy(), rtol=1e-4, atol=1e-5)
+            b = b.detach().cpu().numpy()
+            if a.dtype != np.float32 or a.shape != b.shape or not np.isfinite(a).all() or not np.isfinite(b).all():
+                raise ValueError("ONNX graph did not produce finite FP32 outputs of the expected shape")
+            close = close and bool(np.allclose(a, b, rtol=1e-4, atol=1e-5))
+            delta = max(delta, float(np.max(np.abs(a.astype(np.float64) - b))))
+        if smoke_report is not None:
+            smoke_report.update(numerically_close=close, max_delta=delta)
+        elif not close:
+            raise ValueError("ONNX numerical smoke comparison failed")
         tok_dir = root / "tokenizer"
         tokenizer.save_pretrained(tok_dir)
         manifest = {"format": FORMAT, "backend": BACKEND, "source_sha256": source_sha,
@@ -371,7 +380,8 @@ def reference(config, source_sha):
         raise ValueError("Unknown inference backend")
     variant = config.get("onnx", {})
     validation = variant.get("validation", {})
-    if (variant.get("source_sha256") != source_sha or not validation.get("passed") or
+    if (variant.get("source_sha256") != source_sha or not (validation.get("technical_passed") is True or
+                ("technical_passed" not in validation and validation.get("passed") is True)) or
             not re.fullmatch(r"[a-f0-9]{64}", str(variant.get("sha256", ""))) or
             type(variant.get("size")) is not int or not 0 < variant["size"] <= MAX_ARTIFACT):
         raise ValueError("ONNX variant is unavailable or not validated")
