@@ -63,7 +63,7 @@ def status(actor, job_id):
 @transaction.atomic
 def purge_expired():
     from pipeline.services import cancel
-    expired = WorkItem.objects.filter(kind=KIND, created_at__lt=timezone.now()-TTL).exclude(payload={}, output={})
+    expired = WorkItem.objects.filter(queue="neural", kind=KIND, created_at__lt=timezone.now()-TTL).exclude(payload={}, output={})
     # Fence expired waiting/running previews through the ordinary cancellation
     # service. Late deliveries cannot regain ownership.
     pending = list(expired.filter(status__in=["PENDING", "RUNNING"])
