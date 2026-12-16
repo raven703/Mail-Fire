@@ -2,7 +2,7 @@
 from math import isfinite
 
 OFFICE_CATEGORY = "pack-ru2-explosive-threat"
-CONTEXT_KINDS = {"keywords", "regex", "reference"}
+CONTEXT_KINDS = {"keywords", "regex", "reference", "native"}
 NEURAL_KINDS = {"ml", "horizon", "llm"}
 ACTIONS = {"incident", "review", "diagnostic"}
 DEFAULT_THREAT_CRITERION = "Определить наличие угрозы взрыва или минирования с учётом контекста."
