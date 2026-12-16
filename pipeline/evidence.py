@@ -5,7 +5,7 @@ from app.rule_groups import effective_groups
 
 
 def configuration():
-    settings = {row.pk: row.value for row in Setting.objects.filter(pk__in=["normalizer", "detectors", "semantic_detection", "horizon_detection"])}
+    settings = {row.pk: row.value for row in Setting.objects.filter(pk__in=["normalizer", "detectors", "semantic_detection", "horizon_detection", "visual_detection"])}
     groups = {}
     all_rows = {}
     for rule in CategoryRule.objects.filter(category__active=True).select_related("category").order_by(
