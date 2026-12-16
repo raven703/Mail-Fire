@@ -532,7 +532,7 @@ def models(request):
         rename_form = ModelRenameForm(initial={"name": rename_row.name})
     active = MLModel.objects.filter(active=True)
     rows = MLModel.objects.select_related("category").defer("artifact").order_by("-created_at", "-pk")
-    context = {"tab": tab, "admin": admin, "can_label": can_label, "train_form": train_form,
+    context = {"bulk_training_notice": request.session.pop("bulk_training_notice", ""), "tab": tab, "admin": admin, "can_label": can_label, "train_form": train_form,
                "example_form": example_form, "error": error, "active_count": active.count(), "ml_status": ml_status()}
     context.update(rename_form=rename_form, rename_row=rename_row)
     if tab == "label":
@@ -551,7 +551,7 @@ def models(request):
         for sample in page:
             sample.label_names = [names.get(label, label) for label in sample.labels]
         context.update(examples=page, example_counts=counts, example_filters=filters,
-                       selectable_examples=any(not sample.dataset_id for sample in page),
+                       selectable_examples=bool(page.object_list),
                        example_categories=list(names.items()),
                        example_sources=TrainingExample.objects.order_by("source").values_list("source", flat=True).distinct(),
                        examples_url=examples_url(request), review_form=review_form, review_row=review_row,
