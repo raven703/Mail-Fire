@@ -151,8 +151,12 @@ def page(request):
         form=VisualReferenceForm()
     elif tab=="search":
         form=SearchForm(initial={"reference":request.GET.get("reference")})
+    from pipeline.inference import enabled
+    worker_gate=enabled("semantic")
     if request.method=="POST":
         action=request.POST.get("action")
+        if action in {"create","search","reindex","index_archive"} and not worker_gate:
+            return HttpResponseBadRequest("Включите существующий semantic worker (MICE_SEMANTIC_INFERENCE_ENABLED).")
         if action in {"create","edit","delete","reindex","index_archive"}:
             denied=access(request,write=True)
             if denied is not None:
@@ -227,10 +231,10 @@ def page(request):
             else:
                 from django.db.models import Exists, OuterRef
                 pending=Attachment.objects.filter(message_id=OuterRef("pk")).exclude(
-                    visual_index__model=MODEL,visual_index__complete=True)
+                    visual_index__model=MODEL)
                 # Unsupported text attachments must not starve the next batch.
                 from django.db.models import Q
-                pending=pending.filter(Q(name__iregex=r"\.(pdf|png|jpe?g|tiff?|webp|bmp|gif|docx|xlsx|pptx|odt|ods|odp|zip|eml|msg)$")|
+                pending=pending.filter(Q(name__iregex=r"\.(pdf|png|jpe?g|tiff?|webp|bmp|gif|docx|xlsx|pptx|odt|ods|odp|zip|eml|msg|doc|xls|ppt|rar|7z)$")|
                                        Q(mime__startswith="image/")|Q(mime="application/pdf"))
                 ids=list(Message.objects.annotate(need_visual=Exists(pending)).filter(need_visual=True)
                          .order_by("created_at","pk").values_list("pk",flat=True)[:100])
@@ -243,11 +247,13 @@ def page(request):
             return HttpResponseBadRequest("Неизвестное действие")
     from django.core.paginator import Paginator
     refs=Reference.objects.filter(fingerprint__has_key="visual_template").select_related("visual_index").defer("text").order_by("name","pk")
-    results=WorkItem.objects.filter(kind="visual.search",payload__actor=str(request.user.pk)).defer("payload").order_by("-created_at")
+    from django.utils import timezone
+    from datetime import timedelta
+    results=WorkItem.objects.filter(kind="visual.search",payload__actor=str(request.user.pk),created_at__gte=timezone.now()-timedelta(minutes=30)).defer("payload").order_by("-created_at")
     job=results.filter(pk=request.GET.get("job")).first() if request.GET.get("job") else results.first()
     return render(request,"records/visual_references.html",{"tab":tab,"refs":Paginator(refs,50).get_page(request.GET.get("page")),
         "form":form,"edit_row":edit_row,"job":job,"can_edit":can_edit,"admin":admin,"error":error,
-        "options":options,"settings_form":settings_form,"model":MODEL,
+        "options":options,"settings_form":settings_form,"model":MODEL,"worker_gate":worker_gate,
         "indexed":VisualIndex.objects.filter(attachment__isnull=False,model=MODEL,complete=True).count(),
         "partial":VisualIndex.objects.filter(attachment__isnull=False,model=MODEL,complete=False).count(),
         "archive_jobs":WorkItem.objects.filter(kind="visual.index").values("status").order_by("status").annotate(
