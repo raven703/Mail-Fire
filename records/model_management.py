@@ -68,7 +68,7 @@ class TrainingForm(forms.Form):
         if preview:
             self.fields["name"].required = False
             self.fields["min_f1"].required = False
-        self.fields["dataset"].queryset = MLDataset.objects.order_by("name", "-version")
+        self.fields["dataset"].queryset = MLDataset.objects.filter(purpose="training").order_by("name", "-version")
         self.fields["dataset"].label_from_instance = lambda row: f"{row.name} (v{row.version})"
         self.fields["category"].queryset = Category.objects.filter(active=True).exclude(mode="label").exclude(pk__in=LEGACY_ALIASES).order_by("name")
         self.fields["category"].label_from_instance = lambda row: row.name
@@ -100,7 +100,7 @@ class TrainingForm(forms.Form):
 
 
 def selected_examples(dataset_id, include_added=False):
-    rows = TrainingExample.objects.all()
+    rows = TrainingExample.objects.filter(Q(dataset__isnull=True) | Q(dataset__purpose="training"))
     if dataset_id:
         selection = Q(dataset_id=dataset_id)
         if include_added:
@@ -367,6 +367,17 @@ def example_filters(request):
             "approval": request.GET.get("approval", "")[:16]}
 
 
+def filtered_examples(filters):
+    samples = TrainingExample.objects.all()
+    if filters["category"]:
+        samples = samples.filter(labels__contains=[filters["category"]])
+    if filters["source"]:
+        samples = samples.filter(source=filters["source"])
+    if filters["approval"] in {"approved", "pending"}:
+        samples = samples.filter(approved=filters["approval"] == "approved")
+    return samples
+
+
 def examples_url(request, *, page=True):
     from urllib.parse import urlencode
     params = {"tab": "examples", **{k: v for k, v in example_filters(request).items() if v}}
@@ -503,6 +514,8 @@ def models(request):
         mode = "finetune" if request.GET.get("mode") == "finetune" else "new"
         if train_form is None:
             initial = {"mode": mode, "parent_model": request.GET.get("parent")}
+            if request.GET.get("dataset") and MLDataset.objects.filter(pk=request.GET["dataset"], purpose="training").exists():
+                initial.update(dataset=request.GET["dataset"], include_added=False)
             if mode == "finetune" and initial["parent_model"]:
                 parent = MLModel.objects.filter(pk=initial["parent_model"]).only("name").first()
                 if parent:
@@ -531,13 +544,7 @@ def models(request):
             review_form = ReviewExampleForm(initial={"labels": review_row.labels, "approved": review_row.approved})
         names = dict(Category.objects.order_by("name").values_list("pk", "name"))
         filters = example_filters(request)
-        samples = TrainingExample.objects.all()
-        if filters["category"]:
-            samples = samples.filter(labels__contains=[filters["category"]])
-        if filters["source"]:
-            samples = samples.filter(source=filters["source"])
-        if filters["approval"] in {"approved", "pending"}:
-            samples = samples.filter(approved=filters["approval"] == "approved")
+        samples = filtered_examples(filters)
         counts = samples.aggregate(total=Count("pk"), approved=Count("pk", filter=Q(approved=True)))
         counts["pending"] = counts["total"] - counts["approved"]
         page = Paginator(samples.defer("text").annotate(preview=Left("text", 281)).order_by("-created_at", "-pk"), 50).get_page(request.GET.get("page"))
@@ -550,8 +557,8 @@ def models(request):
                        examples_url=examples_url(request), review_form=review_form, review_row=review_row,
                        pagination_query=examples_url(request, page=False).split("?", 1)[1])
     elif tab == "training":
-        context["approved_count"] = TrainingExample.objects.filter(approved=True).count()
-        context["pending_count"] = TrainingExample.objects.filter(approved=False).count()
+        context["approved_count"] = selected_examples(None).filter(approved=True).count()
+        context["pending_count"] = selected_examples(None).filter(approved=False).count()
         context["preview_stats"] = preview_stats
         context["jobs"] = WorkItem.objects.filter(kind__in=["training.model", "training.neural"]).order_by("-created_at")[:30]
     elif tab == "quality":
