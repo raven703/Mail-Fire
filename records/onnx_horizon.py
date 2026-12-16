@@ -84,7 +84,11 @@ def run_validation(job):
                 output, errors = analyze_document(text, [rule], scorer=partial(
                     score_pairs, device="cpu", backend=backend, validation=validation))
                 if errors or rule.pk not in output:
-                    raise ValueError("Incomplete Horizon validation inference")
+                    limits = {"document_character_limit", "message_window_limit", "message_pair_limit"}
+                    if not errors or any(e.get("error") not in limits for e in errors):
+                        raise ValueError("Horizon inference failed on a comparison example")
+                    values.append((label, None))
+                    continue
                 values.append((label, output[rule.pk]))
             predictions[rule.pk] = values
         return predictions, time.monotonic() - started, smoke[0]
@@ -105,14 +109,18 @@ def run_validation(job):
         max_delta = 0.
         disagreements = 0
         for (_, before), (_, after) in zip(a, b):
+            if before is None or after is None:
+                disagreements += 1
+                continue
             delta = abs(before["confidence"] - after["confidence"])
             max_delta = max(max_delta, delta)
             if (not math.isfinite(delta) or delta > SCORE_TOLERANCE or
                     before["matched"] != after["matched"] or
                     (before["start"], before["end"]) != (after["start"], after["end"])):
                 disagreements += 1
-        before_metrics = _metrics([label for label, _ in a], [p["matched"] for _, p in a]) if a else None
-        after_metrics = _metrics([label for label, _ in b], [p["matched"] for _, p in b]) if b else None
+        paired = [(label, before, after) for (label, before), (_, after) in zip(a, b) if before is not None and after is not None]
+        before_metrics = _metrics([label for label, _, _ in paired], [p["matched"] for _, p, _ in paired]) if paired else None
+        after_metrics = _metrics([label for label, _, _ in paired], [p["matched"] for _, _, p in paired]) if paired else None
         if disagreements:
             warnings.append(f"{rule.title or rule.pk}: расхождений {disagreements}.")
         reports[rule.pk] = {"examples": len(a), "disagreements": disagreements,
