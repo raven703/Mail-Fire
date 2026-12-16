@@ -125,3 +125,46 @@ class DiagnosticReasonTests(SimpleTestCase):
         self.assertEqual((result["state"], result["label"]), ("PARTIAL", "Требуется проверка"))
         meta["analysis__engine_errors"].append({"engine": "ml", "error": "RuntimeError"})
         self.assertEqual(classify_cycle("PARTIAL", meta, [], None, None)["label"], "Неполный анализ")
+
+
+    def test_ocr_quality_only_requires_usable_text_and_no_other_failure(self):
+        from unittest.mock import patch
+        from app.check_diagnostics import ocr_quality_summary
+        from pipeline.grouped_detection import analyze
+        from pipeline.parser_errors import ParserError
+
+        rules = [{"id": "kw", "title": "Keywords", "kind": "keywords", "risk": 70,
+                  "config": {"phrases": ["secret"]}},
+                 {"id": "rx", "title": "Regex", "kind": "regex", "risk": 70,
+                  "config": {"pattern": "absent"}}]
+        blocks = [{"text": "secret", "confidence": .95}, {"text": "noise", "confidence": .3}]
+        config = {"settings": {}, "attachment_ocr": {"doc": {"ocr": [
+            {"page": 1, "engine": "rapidocr", "blocks": blocks}]}}, "groups": [
+            {"category": {"id": "test", "name": "Test", "base_risk": 70,
+                "combination": {"groups": [{"title": "Exact", "role": "context",
+                    "context_only": False, "mode": "any", "rules": ["kw", "rx"]}]}},
+             "rules": rules}]}
+        parts = [("doc", "scan.png", "secret\nnoise")]
+        with patch("pipeline.grouped_detection.ml_models", return_value={}), patch(
+                "pipeline.grouped_detection.regex_spans", return_value=[]):
+            result = analyze(parts, config)
+        self.assertTrue(result["findings"])
+        self.assertEqual(result["trace"][0]["coverage"], "incomplete")
+        summary = {"documents": 1, "accepted": 1, "skipped": 1}
+        self.assertEqual(ocr_quality_summary(result["trace"], result["rule_checks"]), summary)
+        self.assertEqual(ocr_quality_summary(result["trace"] * 2), summary)
+        issue = analysis_issues({"grouped_detection": {"trace": result["trace"]}})[0]
+        self.assertEqual(issue["kind"], "Ограничение OCR")
+        self.assertEqual(issue["document"], "scan.png")
+        self.assertIn("исключено: 1", issue["error"])
+        old = [{k: v for k, v in step.items() if k != "ocr_quality_limited"} for step in result["trace"]]
+        self.assertIsNone(ocr_quality_summary(old))
+        with patch("pipeline.grouped_detection.ml_models", return_value={}), patch(
+                "pipeline.grouped_detection.regex_spans", side_effect=ParserError("regex", "parser", "timeout")):
+            failed = analyze(parts, config)
+        self.assertIsNone(ocr_quality_summary(failed["trace"], failed["rule_checks"]))
+        blocks[0]["confidence"] = .2
+        with patch("pipeline.grouped_detection.ml_models", return_value={}), patch(
+                "pipeline.grouped_detection.regex_spans", return_value=[]):
+            empty = analyze(parts, config)
+        self.assertIsNone(ocr_quality_summary(empty["trace"], empty["rule_checks"]))

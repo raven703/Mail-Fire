@@ -35,6 +35,31 @@ class CycleStateTests(SimpleTestCase):
         self.assertEqual(result["state"], "PROCESSING")
         self.assertFalse(result["previous_evidence"])
 
+    def test_quality_limit_is_presentation_only_and_requires_saved_policy(self):
+        from copy import deepcopy
+        meta = {"analysis__core_analysis_status": "ANALYZED",
+                "analysis__grouped_detection__ocr_quality": {"documents": 1, "accepted": 95, "skipped": 5},
+                "analysis__grouped_detection__needs_review": True,
+                "analysis__engine_errors": [{"engine": "grouped", "error": "incomplete_detection"}]}
+        policy = {"pk": "p", "status": "DONE"}
+        evaluation = {"job_id": "p", "decisions_present": True, "incomplete": True}
+        result = classify_cycle("PARTIAL", meta, [], policy, evaluation)
+        self.assertEqual((result["state"], result["label"]), ("PARTIAL", "Проверено с ограничениями"))
+        self.assertIn("95 из 100", result["reason"])
+        self.assertEqual(classify_cycle("PARTIAL", meta, [], policy, None)["label"], "Неполный анализ")
+        for engine in ("visual", "ml", "ocr"):
+            failed = deepcopy(meta)
+            failed["analysis__engine_errors"].append({"engine": engine, "error": "RuntimeError"})
+            self.assertEqual(classify_cycle("PARTIAL", failed, [], policy, evaluation)["label"], "Неполный анализ")
+        self.assertEqual(classify_cycle("PARTIAL", meta, [{"kind": "visual.detect", "status": "DEAD"}],
+                                        policy, evaluation)["label"], "Неполный анализ")
+        self.assertEqual(classify_cycle("PARTIAL", meta, [{"kind": "visual.detect", "status": "RUNNING"}],
+                                        policy, evaluation)["state"], "PROCESSING")
+        self.assertEqual(classify_cycle("PARTIAL", meta, [], {"pk": "p", "status": "DEAD"},
+                                        evaluation)["label"], "Ошибка оценки политик")
+        meta["analysis__core_analysis_status"] = "PARTIAL"
+        self.assertEqual(classify_cycle("PARTIAL", meta, [], policy, evaluation)["label"], "Неполный анализ")
+
 
 class CycleDatabaseTests(TestCase):
     def setUp(self):
