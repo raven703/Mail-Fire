@@ -19,8 +19,7 @@ def evidence(details, status, *, required=None, enabled=None, attempted=False):
     engines = sorted({p.get("engine") or p.get("backend") for p in records
                       if isinstance(p.get("engine") or p.get("backend"), str)
                       and (p.get("engine") or p.get("backend"))})
-    if (attempted or records) and (status in {"FAILED", "ENCRYPTED", "UNSUPPORTED"}
-                                    or status == "PARTIAL" and details.get("error")):
+    if details.get("ocr_failed") is True or ((attempted or records) and status in {"FAILED", "ENCRYPTED", "UNSUPPORTED"}):
         state = "error"
     elif records:
         state = "done" if any(str(b.get("text", "")).strip()

@@ -37,7 +37,8 @@ def analyze_message(payload, ocr):
                 # A rejected OCR object must not erase already extracted native
                 # text. Transport failures still follow the broker retry path.
                 status = "PARTIAL"
-                details = {**details, "error": result["details"].get("error") or "OCR extraction failed"}
+                details = {**details, "ocr_failed": True,
+                           "error": result["details"].get("error") or "OCR extraction failed"}
             else:
                 text, status, details = result["text"], result["status"], result["details"]
         details = {**details, **evidence(details, status, required=required,

@@ -209,6 +209,8 @@ def filter_provenance_text(text, details, records):
         cursor = b
     pieces.append("".join(c if c.isspace() else " " for c in text[cursor:]))
     filtered = "".join(pieces)
+    if details.get("ocr_state") == "error" or details.get("ocr_failed") is True:
+        return filtered, stats("ocr_failed", accepted, skipped)
     if unknown:
         return filtered, stats("ocr_alignment_unknown", accepted, skipped)
     if not records:
