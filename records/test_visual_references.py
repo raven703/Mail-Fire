@@ -58,6 +58,24 @@ class VisualReferenceTests(TestCase):
         self.assertEqual(len(policy_matches(evidence, {"categories": ["RU_PASSPORT"]})), 3)
         self.assertFalse(policy_matches(evidence, {"categories": ["RU_PASSPORT"], "min_count": 2}))
 
+        from pipeline.services import claim
+        from policy_engine.service import evaluate, request_evaluation
+        from records.models import Incident, MailEvent, Policy
+        message.content = Content.objects.create(normalized_sha="2"*64, text="passport",
+                                                  analysis={"findings": evidence})
+        message.status = "ANALYZED"
+        message.save(update_fields=["content", "status"])
+        MailEvent.objects.create(message=message, source="test", source_key="visual-passport")
+        Policy.objects.create(name="Passport policy", conditions={"categories": ["RU_PASSPORT"]})
+        for request_id in ("visual-passport-initial", "visual-passport-repeat"):
+            job = request_evaluation(message.pk, request_id)
+            evaluate(claim(job.pk, "test"))
+            self.assertEqual(Incident.objects.filter(message=message).count(), 1)
+            incident = Incident.objects.get(message=message)
+            self.assertEqual(len(incident.findings), 3)
+            self.assertEqual({hit["category"] for hit in incident.findings}, {"RU_PASSPORT"})
+            self.assertEqual(evidence_count(incident.findings), 1)
+
     def test_reference_form_requires_explicit_type(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
         from records.visual_references import VisualReferenceForm
