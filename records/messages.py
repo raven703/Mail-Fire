@@ -141,7 +141,8 @@ def messages(request):
             "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"), "messages_url": messages_url, "threads_url": threads_url,
             "sources": MailEvent.objects.values_list("source", flat=True).distinct().order_by("source"),
         })
-    page = Paginator(rows, 50).get_page(request.GET.get("page"))
+    page_size = 100 if request.GET.get("page_size") == "100" else 50
+    page = Paginator(rows, page_size).get_page(request.GET.get("page"))
     identifiers = [row.pk for row in page]
     deliveries = {}
     for event in MailEvent.objects.filter(message_id__in=identifiers).order_by("created_at", "pk"):
@@ -150,7 +151,7 @@ def messages(request):
     for row in page:
         row.delivery = deliveries.get(row.pk)
     return render(request, "records/messages.html", {
-        "bulk_training_notice": request.session.pop("bulk_training_notice", ""),
+        "bulk_training_notice": getattr(request, "session", {}).pop("bulk_training_notice", ""),
         "page": page, "query": query, "status": status, "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"),
         "request_token": uuid4().hex,
         "messages_url": messages_url, "threads_url": threads_url,
