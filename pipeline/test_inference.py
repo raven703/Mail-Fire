@@ -24,6 +24,9 @@ class InferenceRoutingTests(SimpleTestCase):
         from pipeline.inference import run
         source = SimpleNamespace(pk='source', text='body', analysis={}, version='1')
         message = MagicMock(pk='message', content_id='source')
+        message.subject = ''
+        message.content = source
+        source.analysis['body_representations'] = [{'kind': 'plain', 'text': 'body'}]
         job = SimpleNamespace(pk='job', token='token', kind='neural.infer', payload={
             'message_id': 'message', 'content_id': 'source',
             'snapshot': {'models': [], 'categories': []}})
@@ -36,6 +39,7 @@ class InferenceRoutingTests(SimpleTestCase):
             contents.get_or_create.return_value = (SimpleNamespace(pk='new'), True)
             messages = stack.enter_context(patch('pipeline.inference.Message.objects'))
             messages.select_for_update.return_value.get.return_value = message
+            messages.get.return_value = message
             stack.enter_context(patch('pipeline.semantic_detection.documents', return_value=[('image', 'logo.png', '  ')]))
             infer = stack.enter_context(patch('app.ml_runtime.infer_models'))
             stack.enter_context(patch('policy_engine.service.request_evaluation'))
@@ -86,4 +90,4 @@ class InferenceRoutingTests(SimpleTestCase):
         route(message, "key")
         enqueue.assert_called_once_with("neural.grouped", {"message_id": "message", "content_id": "content"},
                                         "grouped:key", max_attempts=1)
-        evaluate.assert_called_once_with("message", "key")
+        evaluate.assert_not_called()  # Wait for the grouped decision; no raw candidate bypass.

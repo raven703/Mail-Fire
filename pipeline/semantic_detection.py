@@ -28,7 +28,8 @@ def schedule(message, key):
     config = analysis.get("configuration_snapshot", {})
     if not config.get("settings", {}).get("detectors", {}).get("semantic", True):
         return None
-    if "SEMANTIC_REFERENCE" in config.get("inactive_categories", []):
+    semantic_rules = [r for b in config.get('groups', []) for r in b['rules'] if r['kind'] == 'semantic']
+    if "SEMANTIC_REFERENCE" in config.get("inactive_categories", []) and not semantic_rules:
         return None
     # Keep only references present at deterministic-analysis time.
     refs = sorted(str(row["id"]) for row in config.get("references", [])
@@ -37,6 +38,10 @@ def schedule(message, key):
         return None
     try:
         minimum = threshold(config.get("settings", {}).get("semantic_detection", {}))
+        rule_thresholds = [r['config'].get('min_similarity', .8) for b in config.get('groups', [])
+                           for r in b['rules'] if r['kind'] == 'semantic']
+        if rule_thresholds:
+            minimum = min(minimum, *rule_thresholds)
     except (ValueError, TypeError):
         minimum = None  # worker records a configuration error, not a clean result
     return enqueue("semantic.detect", {"message_id": message.pk, "content_id": message.content_id,
@@ -123,8 +128,12 @@ def persist(job, findings, errors, state):
             return {'superseded':True}
     source = message.content
     analysis = dict(source.analysis)
-    analysis["findings"] = [f for f in analysis.get("findings", [])
-                            if f.get("source") != "semantic-reference"] + findings
+    if analysis.get('configuration_snapshot', {}).get('explicit_native_rules'):
+        analysis['semantic_candidates'] = findings
+        analysis['findings'] = [f for f in analysis.get('findings', []) if f.get('source') != 'semantic-reference']
+    else:
+        analysis["findings"] = [f for f in analysis.get("findings", [])
+                                if f.get("source") != "semantic-reference"] + findings
     analysis["engine_errors"] = list(analysis.get("engine_errors", [])) + errors
     skipped = set(analysis.get("skipped_checks", []))
     if state in {"OK", "PARTIAL"}:

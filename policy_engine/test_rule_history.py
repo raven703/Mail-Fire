@@ -61,10 +61,11 @@ class RuleHistoryTests(TestCase):
 
     def test_any_all_use_only_live_rules_and_empty_active_category_rejected(self):
         def hits():
-            groups = [{'category': SimpleNamespace(**g['category']),
-                       'rules': [SimpleNamespace(**r) for r in g['rules']]}
-                      for g in configuration()['groups']]
-            return evaluate_groups(groups, 'secret')
+            from pipeline.grouped_detection import analyze
+            from unittest.mock import patch
+            with patch('pipeline.grouped_detection.ml_models', return_value={}):
+                return [h for h in analyze([('body', '', 'secret')], configuration())['findings']
+                        if h['category'] == self.category.pk]
         self.assertFalse(hits())
         self.category.match_mode = 'any'
         self.category.save()
@@ -72,8 +73,7 @@ class RuleHistoryTests(TestCase):
         self.category.match_mode = 'all'
         self.category.save()
         form, rules = self.forms(delete=[self.first.pk, self.second.pk])
-        self.assertFalse(rules.is_valid())
-        self.assertIn('включённое правило', str(rules.non_form_errors()))
+        self.assertTrue(rules.is_valid())  # Empty categories are explicitly supported.
         form, rules = self.forms(delete=[self.second.pk])
         self.assertTrue(form.is_valid())
         self.assertTrue(rules.is_valid())

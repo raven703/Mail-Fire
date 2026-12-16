@@ -255,20 +255,31 @@
       const update = () => {
         const independent = editor.querySelector('[data-independent-detection]');
         if (independent) {
-          independent.hidden = !['keywords', 'regex', 'reference'].includes(kind.value);
+          independent.hidden = !['keywords', 'regex', 'reference', 'native', 'semantic'].includes(kind.value);
           independent.querySelector('input').disabled = independent.hidden;
         }
         editor.querySelectorAll('[data-rule-kind]').forEach(panel => {
-          panel.hidden = panel.dataset.ruleKind !== kind.value;
+          panel.hidden = !panel.dataset.ruleKind.split(' ').includes(kind.value);
           // Hidden controls still participate in native constraint validation.
           // Only the selected detector's settings belong in the submitted form.
           panel.querySelectorAll('input, select, textarea').forEach(field => field.disabled = panel.hidden);
         });
+        const detector = editor.querySelector('[name$="detector"]');
+        editor.querySelectorAll('[data-native-code]').forEach(panel => {
+          panel.hidden = kind.value !== 'native' || panel.dataset.nativeCode !== detector?.value;
+          panel.querySelectorAll('input, select, textarea').forEach(field => field.disabled = panel.hidden);
+        });
+        const formats = editor.querySelector('[data-native-formats]');
+        if (formats) {
+          formats.hidden = !['INN', 'PHONE', 'RU_SNILS', 'RU_PASSPORT'].includes(detector?.value);
+          formats.querySelectorAll('select').forEach(field => field.disabled = kind.value !== 'native' || formats.hidden);
+        }
         updateML();
         editor.querySelector('[data-flexible-terms]').hidden = mode.value !== 'flexible';
         const phrases = editor.querySelector('[data-rule-phrases]');
         phrases.hidden = mode.value === 'flexible' && !phrases.querySelector('textarea').value.trim() && !phrases.querySelector('.errorlist');
       };
+      editor.querySelector('[name$="detector"]')?.addEventListener('change', update);
       kind.addEventListener('change', update); mode.addEventListener('change', update); update();
     });
     document.querySelectorAll('[data-rule-formset]').forEach(group => {

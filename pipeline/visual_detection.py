@@ -8,6 +8,7 @@ from django.db import transaction
 from pgvector.django import CosineDistance
 
 from app.visual_pages import supported
+from app.evidence import box_overlap
 from app.visual_vectors import MODEL, decode, embeddings, regions, verify
 from pipeline.parser_client import call
 from pipeline.services import enqueue, finish, locked_current
@@ -32,16 +33,20 @@ def visual_category(spec):
 
 def references(snapshot):
     result = {}
-    inactive = set(snapshot.get("inactive_categories", []))
     flags = snapshot.get("settings", {}).get("detectors", {})
+    rules = [r for b in snapshot.get('groups', []) for r in b['rules']
+             if r['kind'] == 'visual' and r.get('enabled', True)
+             and b['category']['id'] not in snapshot.get('inactive_categories', [])]
+    if not flags.get('visual', True) or not flags.get('reference', True):
+        return result
     for row in snapshot.get("references", []):
         spec = (row.get("fingerprint") or {}).get("visual_template")
         if not isinstance(spec, dict) or not spec.get("enabled", True):
             continue
-        category = visual_category(spec)
-        if category == "RU_PASSPORT" and (category in inactive or not flags.get("pii", True)):
-            continue
-        result[row["id"]] = spec
+        selected = [r for r in rules if row['id'] in r['config'].get('reference_ids', [])]
+        if selected:
+            result[row['id']] = {**spec, 'threshold': min(r['config'].get('min_similarity', .85) for r in selected),
+                                 'method': 'vector', 'rules': selected, 'original': spec}
     return result
 
 
@@ -163,17 +168,34 @@ def compare_attachment(source, index, ref_configs, ref_indexes):
     pages, samples = {}, {}
     for ref_id, pool in candidates.items():
         spec = ref_configs[ref_id]
+        accepted_regions = []
         for score, region in pool:
+            if any(existing.page_index == region.page_index and existing.part == region.part
+                   and box_overlap(existing.box, region.box) >= .5 for existing in accepted_regions):
+                continue
             result = None
-            if spec["method"] == "combined":
+            checks = spec.get('rules', [])
+            needs_cv = spec["method"] == "combined" or any(r['config'].get('method', 'combined') == 'combined' for r in checks)
+            if needs_cv:
                 if ref_id not in samples:
                     samples[ref_id] = decode(bytes(ref_indexes[ref_id].reference.blob_sha_ref.data))
                 if region.page_index not in pages:
                     pages[region.page_index] = load_page(source, region.page_index)
                 result = verify(samples[ref_id], crop_image(pages[region.page_index], region.box))
-                if not result["confirmed"]:
+            accepted = []
+            for rule in checks:
+                options = rule['config']
+                if score < options.get('min_similarity', .85):
                     continue
-            hits.append({"category": visual_category(spec), "source": "visual-reference",
+                if options.get('method', 'combined') == 'combined' and (not result or not result['confirmed'] or
+                        result.get('inliers', 0) < options.get('min_inliers', 8) or
+                        result.get('inlier_ratio', 0) < options.get('min_inlier_ratio', .35)):
+                    continue
+                accepted.append(rule['id'])
+            if not accepted:
+                continue
+            hits.append({"category": "VISUAL_CANDIDATE", "source": "visual-reference",
+                         'visual_rule_ids': accepted,
                          "rule_id": ref_id, "reference_id": ref_id, "document_id": source.pk,
                          "filename": source.name, "confidence": score, "threshold": spec["threshold"], "risk": 75,
                          "reference_name": ref_indexes[ref_id].reference.name,
@@ -183,7 +205,7 @@ def compare_attachment(source, index, ref_configs, ref_indexes):
                          "visual": {"page": region.page, "page_index": region.page_index,
                                     "part": region.part, "box": region.box, "opencv": result,
                                     "reference_id": ref_id}})
-            break
+            accepted_regions.append(region)
     return hits, sorted(set(errors))
 
 
@@ -195,7 +217,7 @@ def analyze_message(message, snapshot, *, archive_only=False, job=None):
     for ref_id, spec in refs.items():
         try:
             ref = Reference.objects.get(pk=ref_id)
-            if ref.fingerprint.get("visual_template") != spec:
+            if ref.fingerprint.get("visual_template") != spec.get('original', spec):
                 raise ValueError("Reference changed")
             idx = ensure_index(ref, reference=True, job=job)
             if not idx.complete:
@@ -251,7 +273,8 @@ def persist(job, hits, errors, indexed, *, terminal=False):
         return
     current = message.content
     analysis = dict(current.analysis)
-    analysis["findings"] = [f for f in analysis.get("findings",[]) if f.get("source")!="visual-reference"] + hits
+    analysis['visual_candidates'] = hits
+    analysis["findings"] = [f for f in analysis.get("findings",[]) if f.get("source")!="visual-reference"]
     analysis["engine_errors"] = [e for e in analysis.get("engine_errors",[]) if e.get("engine")!="visual"] + errors
     analysis["visual_detection"] = {"status":"PARTIAL" if errors else "OK","indexed":indexed,"matches":len(hits)}
     content,_ = Content.objects.get_or_create(normalized_sha=hashlib.sha256(

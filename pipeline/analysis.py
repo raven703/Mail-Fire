@@ -76,7 +76,8 @@ def analyze(job):
             try:
                 av = scan(data, name, config=av_config)
                 av_states.append(av["status"])
-                findings.extend(av["findings"])
+                document_id = next((r['id'] for r in rows if r['name'] == name and r['raw'] == data), 'body')
+                findings.extend({**h, 'document_id': document_id} for h in av['findings'])
             except Exception as exc:
                 av_states.append("FAILED")
                 errors.append({"engine": "antivirus", "error": type(exc).__name__})
@@ -88,6 +89,9 @@ def analyze(job):
     disabled = {category for key, value in DETECTORS.items() if not enabled.get(key, True) for category in value[2]}
     disabled.update(config.get("inactive_categories", []))
     findings = unique_findings(hit for hit in findings if hit["category"] not in disabled)
+    from app.native_rules import DETECTOR_CODES
+    candidates = [h for h in findings if config.get('explicit_native_rules') and h['category'] in DETECTOR_CODES]
+    findings = [h for h in findings if h not in candidates]
     config_sha = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
     rules = {rule["id"] for group in config.get("groups", []) for rule in group["rules"]}
     for finding in findings:
@@ -100,7 +104,7 @@ def analyze(job):
     )
     if errors:
         status = "PARTIAL"
-    analysis = {"findings": findings, "engine_errors": errors, 'analysis_generation':str(job.pk),
+    analysis = {"findings": findings, 'detector_candidates': candidates, "engine_errors": errors, 'analysis_generation':str(job.pk),
                 "skipped_checks": sorted(skipped | set(status_skipped)),
                 "normalization": evidence.get("normalization", {}),
                 "rule_checks": evidence.get("rule_checks", []),

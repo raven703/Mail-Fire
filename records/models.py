@@ -309,6 +309,7 @@ class Category(models.Model):
     keywords = models.JSONField(default=list)
     base_risk = models.IntegerField(default=70, validators=[MinValueValidator(0), MaxValueValidator(100)])
     override_builtin_risk = models.BooleanField(default=False)
+    unified_rules = models.BooleanField(default=False, editable=False)
     reference = models.ForeignKey(
         "Reference", on_delete=models.SET_NULL, db_column="reference_id", related_name="+", null=True
     )

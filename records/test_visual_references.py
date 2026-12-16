@@ -36,14 +36,23 @@ class VisualReferenceTests(TestCase):
         vector = [1.] + [0.]*383
         for item in (index, ref_index):
             VisualRegion.objects.create(index=item, page=1, page_index=0, box=[0,0,1,1], embedding=vector)
-        snapshot = {"references": [{"id": ref.pk, "fingerprint": ref.fingerprint}]}
+        rule = {'id': 'visual-rule', 'kind': 'visual', 'title': 'Passport', 'risk': 75,
+                'config': {'reference_ids': [ref.pk], 'min_similarity': .85, 'method': 'vector'}}
+        snapshot = {'settings': {}, 'groups': [{'category': {'id': 'RU_PASSPORT', 'name': 'Паспорт',
+                    'mode': 'builtin', 'unified_rules': True, 'combination': {'groups': [
+                        {'title': 'Обнаружение', 'role': 'neural', 'mode': 'any', 'scope': 'document', 'rules': ['visual-rule']}] }},
+                    'rules': [rule]}], "references": [{"id": ref.pk, "fingerprint": ref.fingerprint}]}
         self.assertTrue(needed(snapshot))
         self.assertFalse(needed({**snapshot, "inactive_categories": ["RU_PASSPORT"]}))
-        self.assertFalse(needed({**snapshot, "settings": {"detectors": {"pii": False}}}))
+        self.assertFalse(needed({**snapshot, "settings": {"detectors": {"visual": False}}}))
         self.assertFalse(needed({**snapshot, "settings": {"visual_detection": {"enabled": False}}}))
         hits, errors = compare_attachment(attachment, index, references(snapshot), {ref.pk: ref_index})
         self.assertEqual(errors, [])
         self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]['category'], 'VISUAL_CANDIDATE')
+        from pipeline.grouped_detection import analyze
+        with patch('pipeline.grouped_detection.ml_models', return_value={}):
+            hits = analyze([(attachment.pk, attachment.name, '')], snapshot, hits)['findings']
         self.assertEqual((hits[0]["category"], hits[0]["source"]), ("RU_PASSPORT", "visual-reference"))
         self.assertEqual(visual_category({"kind": "document"}), "REFERENCE_DOCUMENT")
         self.assertIn("visual", hits[0])
@@ -158,7 +167,7 @@ class VisualReferenceTests(TestCase):
             route(message, "next", after_visual=True)
             self.assertEqual(visual.call_count, 1)
             self.assertEqual(enqueue.call_args.args[0], "neural.grouped")
-            evaluate.assert_called_once()
+            evaluate.assert_not_called()  # Group decision must precede policy evaluation.
 
     def test_images_and_search_results_require_originals_and_ownership(self):
         from django.urls import reverse

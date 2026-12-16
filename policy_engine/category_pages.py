@@ -44,7 +44,7 @@ class CategoryForm(forms.ModelForm):
 
     class Meta:
         model = Category
-        fields = ["name", "group_name", "description", "active", "base_risk"]
+        fields = ["name", "group_name", "description", "active", "base_risk", 'override_builtin_risk']
 
     def clean_base_risk(self):
         value = self.cleaned_data["base_risk"]
@@ -58,9 +58,7 @@ class CategoryRuleSet(BaseModelFormSet):
         super().clean()
         if any(self.errors):
             return
-        live = [form for form in self.forms if form.cleaned_data and not form.cleaned_data.get("DELETE")]
-        if self.require_enabled and not any(form.cleaned_data.get("enabled") for form in live):
-            raise forms.ValidationError("Активной категории нужно хотя бы одно включённое правило. Включите правило или отключите категорию на вкладке «Основное».")
+        # Empty/disabled rule sets are legitimate: detection must really stop.
 
 
 class BuiltinRiskForm(forms.ModelForm):
@@ -88,7 +86,7 @@ def save_category(actor, form, rules, groups=None):
     creating = not row.pk
     if not creating:
         current = Category.objects.select_for_update().get(pk=row.pk)
-        if current.mode in {"builtin", "label"}:
+        if current.mode == 'label' or (current.mode == 'builtin' and not current.unified_rules):
             raise ValueError("Системные категории нельзя изменять")
         row.mode = current.mode
         row.combination = current.combination
@@ -107,6 +105,10 @@ def save_category(actor, form, rules, groups=None):
                                  details={"category_id": row.pk, "title": deleted.title})
         for rule in instances:
             rule.category = row
+            previous = CategoryRule.objects.filter(pk=rule.pk).first()
+            fields = ('title', 'kind', 'risk', 'inherit_risk', 'priority', 'enabled', 'config')
+            if previous and all(getattr(previous, key) == getattr(rule, key) for key in fields):
+                continue
             rule.created_at = timezone.now()
             rule.save()
     if form.cleaned_data.get('inherit_all'):
@@ -173,8 +175,8 @@ def categories(request, category_id=None, rule_id=None):
     category_list_url = filtered_url("categories-page")
     category = get_object_or_404(Category, pk=category_id) if category_id else None
     rule = get_object_or_404(CategoryRule, pk=rule_id, category=category) if rule_id else None
-    system = category and category.mode in {"builtin", "label"}
-    context_allowed = bool(category and category.mode == "builtin" and category.pk in CONTEXT_CATEGORIES)
+    system = category and (category.mode == 'label' or category.mode == 'builtin' and not category.unified_rules)
+    context_allowed = bool(category and category.mode == "builtin" and not category.unified_rules and category.pk in CONTEXT_CATEGORIES)
     if category and category.pk in LEGACY_ALIASES and request.method == "GET":
         return redirect(filtered_url("category-detail", category_id=LEGACY_ALIASES[category.pk]))
     data = request.POST if request.method == "POST" else None
@@ -196,7 +198,7 @@ def categories(request, category_id=None, rule_id=None):
     form = rules_form = None
     groups_context = {}
     group_error = ""
-    builtin_risk_edit = bool(category and category.mode == 'builtin' and not editing_rule and editing)
+    builtin_risk_edit = bool(category and category.mode == 'builtin' and not category.unified_rules and not editing_rule and editing)
     if request.method == "POST" and system and not builtin_risk_edit and not (context_allowed and editing_rule and action in {"save", "delete_context"}):
         return HttpResponseForbidden("Встроенный детектор и метки обучения нельзя менять здесь")
     if action == "delete_context" and context_allowed:
@@ -247,7 +249,7 @@ def categories(request, category_id=None, rule_id=None):
                             return HttpResponseForbidden('Категория изменилась')
                         if not rule and CategoryRule.objects.filter(category=current, config__builtin_context=True).count() >= 30:
                             return HttpResponse('Не более 30 правил контекста', status=400)
-                    elif current.mode in {"builtin", "label"}:
+                    elif current.mode == 'label' or current.mode == 'builtin' and not current.unified_rules:
                         return HttpResponseForbidden("Категория изменилась")
                     item = form.save(commit=False)
                     groups = None

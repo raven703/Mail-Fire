@@ -19,6 +19,10 @@ def analyze(payload):
     enabled = config["settings"].get("detectors", {})
     disabled = {category for key, value in DETECTORS.items() if not enabled.get(key, True) for category in value[2]}
     disabled.update(config.get("inactive_categories", []))
+    legacy_disabled = set(disabled)
+    if config.get('explicit_native_rules'):
+        from app.native_rules import TEXT_CODES
+        legacy_disabled.update(TEXT_CODES)
     normalization = {"enabled": bool(options["enabled"] and options.get("apply_keywords", True) and enabled.get("normalizer", True)), "transforms": []}
     # Never combine context from different MIME documents. Older callers without
     # documents retain the single-source API, but the mail pipeline supplies them.
@@ -36,9 +40,9 @@ def analyze(payload):
         normalized = normalized_variant(source_text, options["sensitivity"]) if normalization["enabled"] else None
         if normalized:
             normalization["transforms"] = sorted(set(normalization["transforms"]) | set(normalized[2]))
-        local = detect(source_text, disabled=disabled)
+        local = detect(source_text, disabled=legacy_disabled)
         if enabled.get("pii", True):
-            local.extend(pii(source_text, disabled=disabled))
+            local.extend(pii(source_text, disabled=legacy_disabled))
         prepared = PreparedDocument(source_text)
         start = len(checks)
         annotate_builtin_context(groups, source_text, local, prepared=prepared, compiled=compiled, normalized=normalized,
@@ -72,6 +76,8 @@ def analyze(payload):
                     continue
                 hit = finding_for_template(attachment["text"], template, reference["id"], attachment["name"])
                 if hit:
+                    if config.get('explicit_native_rules'):
+                        hit['category'] = 'REFERENCE_DOCUMENT'
                     hit["document_id"] = attachment.get("id", attachment["name"])
                     hit["reference_id"] = reference["id"]
                     findings.append(hit)

@@ -7,6 +7,27 @@ from records.models import CategoryRule, MLModel, Reference
 
 
 class StructuredRuleForm(forms.ModelForm):
+    detector = forms.ChoiceField(required=False, label='Встроенный детектор')
+    reset_native = forms.BooleanField(required=False, label='Восстановить параметры детектора по умолчанию')
+    native_risk = forms.BooleanField(required=False, label='Использовать штатный риск детектора')
+    inn_lengths = forms.TypedMultipleChoiceField(required=False, coerce=int, initial=[10, 12], choices=[(10, '10 цифр'), (12, '12 цифр')], label='Форматы ИНН')
+    checksum = forms.BooleanField(required=False, initial=True, label='Проверять контрольную сумму ИНН', help_text='Предупреждение: отключение допускает некорректные ИНН и повышает число ложных срабатываний.')
+    confirmed_only = forms.BooleanField(required=False, label='Только СНИЛС с верной контрольной суммой')
+    phone_prefixes = forms.MultipleChoiceField(required=False, initial=['+7', '8'], choices=[('+7', '+7'), ('8', '8')], label='Префиксы телефона')
+    email_scope = forms.ChoiceField(required=False, initial='all', choices=[('all', 'Все адреса'), ('internal', 'Корпоративные адреса'), ('external', 'Внешние адреса')], label='Область email', help_text='Используется существующий список корпоративных доменов SMTP.')
+    email_domains = forms.CharField(required=False, label='Разрешённые домены — по одному на строку', widget=forms.Textarea(attrs={'rows': 2}))
+    exclude_domains = forms.CharField(required=False, label='Исключённые домены — по одному на строку', widget=forms.Textarea(attrs={'rows': 2}))
+    formats = forms.MultipleChoiceField(required=False, initial=['compact', 'separated'], choices=[('compact', 'Без разделителей'), ('separated', 'С разделителями')], label='Разделители реквизитов')
+    required_context = forms.CharField(required=False, label='Требуемый контекст — по одной фразе на строку', widget=forms.Textarea(attrs={'rows': 2}))
+    context_window = forms.IntegerField(required=False, initial=160, min_value=20, max_value=2000, label='Окно контекста детектора, символов')
+    evidence_role = forms.ChoiceField(required=False, initial='detection', label='Роль правила', choices=[('detection', 'Самостоятельное обнаружение в группе'), ('context', 'Дополнительный контекст'), ('confirmation', 'Подтверждение'), ('required', 'Обязательное условие')])
+    context_scope = forms.ChoiceField(required=False, initial='attachment', label='Область сопоставления контекста', choices=[('fragment', 'Фрагмент'), ('window', 'Окно вокруг совпадения'), ('page', 'Страница'), ('attachment', 'Вложение / тело'), ('message', 'Письмо')])
+    context_distance = forms.IntegerField(required=False, initial=500, min_value=20, max_value=10000, label='Размер окна сопоставления, символов')
+    visual_reference_ids = forms.MultipleChoiceField(required=False, label='Визуальные эталоны', widget=forms.CheckboxSelectMultiple)
+    visual_similarity = forms.FloatField(required=False, initial=.85, min_value=.5, max_value=1, label='Порог визуального сходства')
+    method = forms.ChoiceField(required=False, initial='combined', label='Проверка OpenCV', choices=[('combined', 'Векторы + OpenCV'), ('vector', 'Только векторы')])
+    min_inliers = forms.IntegerField(required=False, initial=8, min_value=8, max_value=100, label='Минимум согласованных точек OpenCV')
+    min_inlier_ratio = forms.FloatField(required=False, initial=.35, min_value=.1, max_value=1, label='Минимальная доля согласованных точек')
     risk = forms.IntegerField(required=False, min_value=0, max_value=100, initial=70)
     independent_detection = forms.BooleanField(required=False, label='Самостоятельное обнаружение')
 
@@ -65,6 +86,9 @@ class StructuredRuleForm(forms.ModelForm):
 
     def __init__(self, *args, category_id=None, **kwargs):
         super().__init__(*args, **kwargs)
+        from app.native_rules import DETECTOR_CODES, validate
+        self.fields['detector'].choices = [(code, code) for code in sorted(DETECTOR_CODES)]
+        self.fields['kind'].widget.choices = list(self.fields['kind'].widget.choices) + [('native', 'Встроенный детектор'), ('visual', 'Визуальный детектор'), ('semantic', 'Семантический поиск')]
         # Formsets construct new/empty rules without a category FK. The view
         # supplies the trusted category ID, never a hidden or posted value.
         self.category_id = category_id or self.instance.category_id
@@ -72,8 +96,18 @@ class StructuredRuleForm(forms.ModelForm):
         self.fields['inherit_risk'].widget.attrs['data-inherit-risk'] = ''
         if self.is_bound and self.data.get(self.add_prefix('risk')) in (None, ''):
             self.initial['risk'] = self.instance.risk
-        self.fields["reference_ids"].choices = [(row.pk, ("[Визуальный] " if row.fingerprint.get("visual_template") else "[Шаблон] " if row.fingerprint.get("document_template") else "[Отпечаток] ") + row.name) for row in Reference.objects.order_by("name").only("name", "fingerprint")]
+        self.fields["reference_ids"].choices = list(Reference.objects.order_by('name').values_list('pk', 'name'))
         config = self.instance.config or {}
+        self.fields['visual_reference_ids'].choices = [(r.pk, r.name) for r in Reference.objects.order_by('name') if r.fingerprint.get('visual_template')]
+        if self.instance.kind == 'native':
+            self.initial.update(validate({'detector': config['detector']}))
+        for key in ('detector', 'native_risk', 'inn_lengths', 'checksum', 'confirmed_only', 'phone_prefixes', 'email_scope', 'formats', 'context_window', 'evidence_role', 'context_scope', 'context_distance', 'method', 'min_inliers', 'min_inlier_ratio'):
+            if key in config:
+                self.initial[key] = config[key]
+        for key in ('email_domains', 'exclude_domains', 'required_context'):
+            self.initial[key] = '\n'.join(config.get(key, []))
+        self.initial['visual_reference_ids'] = config.get('reference_ids', []) if self.instance.kind == 'visual' else []
+        self.initial['visual_similarity'] = config.get('min_similarity', .85)
         self.initial['independent_detection'] = config.get('independent_detection') is True
         self._models = {}
         self._compatible_models = {}
@@ -162,11 +196,43 @@ class StructuredRuleForm(forms.ModelForm):
         values = super().clean()
         if values.get('risk') is None:
             values['risk'] = self.instance.risk
+        if self.instance.config.get('builtin_context') and not self.data.get(self.add_prefix('evidence_role')):
+            values['evidence_role'] = 'context'
         if self.errors:
             return values
         kind = values.get("kind")
         config = {"exclude_phrases": [line.strip() for line in values.get("exclude_phrases", "").splitlines() if line.strip()]}
-        if kind == "keywords":
+        if kind == 'native':
+            from app.native_rules import validate
+            code = values.get('detector')
+            from app.native_rules import TEXT_CODES
+            config.update(detector=code, native_risk=values.get('native_risk', False))
+            if code in TEXT_CODES:
+                config.update(required_context=[p.strip() for p in values.get('required_context', '').splitlines() if p.strip()],
+                              context_window=values.get('context_window') or 160)
+            if code in {'INN', 'PHONE', 'RU_SNILS', 'RU_PASSPORT'}:
+                config['formats'] = values.get('formats') or ['compact', 'separated']
+            if code == 'INN':
+                config.update(inn_lengths=values.get('inn_lengths') or [10, 12], checksum=values.get('checksum', True))
+            elif code == 'RU_SNILS':
+                config['confirmed_only'] = values.get('confirmed_only', False)
+            elif code == 'PHONE':
+                config['phone_prefixes'] = values.get('phone_prefixes') or ['+7', '8']
+            elif code == 'EMAIL':
+                config['email_scope'] = values.get('email_scope') or 'all'
+                for key in ('email_domains', 'exclude_domains'):
+                    config[key] = [p.strip() for p in values.get(key, '').splitlines() if p.strip()]
+            if values.get('reset_native'):
+                try:
+                    config = validate({'detector': code, 'native_risk': values.get('native_risk', False)})
+                except ValueError as exc:
+                    raise forms.ValidationError(str(exc)) from exc
+        elif kind == 'visual':
+            config.update(reference_ids=values.get('visual_reference_ids', []),
+                min_similarity=values.get('visual_similarity') if values.get('visual_similarity') is not None else .85,
+                method=values.get('method') or 'combined', min_inliers=values.get('min_inliers') or 8,
+                min_inlier_ratio=values.get('min_inlier_ratio') if values.get('min_inlier_ratio') is not None else .35)
+        elif kind == "keywords":
             config.update({"phrases": [line.strip() for line in values.get("phrases", "").splitlines() if line.strip()],
                            "match_type": values.get("match_type") or "substring", "min_score": values.get("min_score") or 1,
                            "window": values.get("window") or 12, "ordered": values.get("ordered", False),
@@ -174,7 +240,7 @@ class StructuredRuleForm(forms.ModelForm):
                                       "required": values.get(f"term_{i}_required", False)} for i in range(30) if values.get(f"term_{i}_text")]})
         elif kind == "regex":
             config["pattern"] = values.get("pattern", "")
-        elif kind == "reference":
+        elif kind in {"reference", 'semantic'}:
             config.update(reference_ids=values.get("reference_ids", []), min_similarity=values.get("min_similarity") if values.get("min_similarity") is not None else .8)
         elif kind == "ml":
             sha = values.get('model_sha256')
@@ -229,6 +295,10 @@ class StructuredRuleForm(forms.ModelForm):
             config.update(threshold=values.get('horizon_threshold') if values.get('horizon_threshold') is not None else .5,
                           combine=values.get('combine') or 'mean', aggregation=values.get('aggregation') or 'max')
         try:
+            for key, default in [('evidence_role', 'detection'), ('context_scope', 'attachment'), ('context_distance', 500)]:
+                value = values.get(key) or default
+                if key in (self.instance.config or {}) or value != default:
+                    config[key] = value
             if values.get('independent_detection') and kind in INDEPENDENT_KINDS:
                 config['independent_detection'] = True
             validated = validate_config(kind, config)
@@ -249,6 +319,9 @@ class StructuredRuleForm(forms.ModelForm):
                     for key in ('model_sha256', 'context', 'min_confidence', 'model_thresholds', 'allow_experimental', 'dual_threshold', 'ml_exclusion_mode'):
                         if key not in validated:
                             updated.pop(key, None)
+                if kind == 'native':
+                    # Switching detector or resetting must remove obsolete options.
+                    updated = validated
                 self.instance.config = updated
             else:
                 self.instance.config = validated

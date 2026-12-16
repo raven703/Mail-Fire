@@ -7,16 +7,16 @@ from policy_engine.rules import policy_matches
 def risk_snapshot():
     from records.models import Category, CategoryRule
     categories = {r['id']: r for r in Category.objects.values(
-        'id', 'mode', 'base_risk', 'override_builtin_risk', 'active', 'match_mode', 'combination')}
+        'id', 'mode', 'base_risk', 'override_builtin_risk', 'active', 'match_mode', 'combination', 'unified_rules')}
     rules = {r.pk: {'category_id': r.category_id, 'risk': r.risk, 'inherit_risk': r.inherit_risk,
                    'active': r.enabled and r.deleted_at is None,
-                   'context': r.config.get('builtin_context', False), 'kind': r.kind, 'config': r.config}
+                    'context': r.config.get('builtin_context', False) or r.config.get('evidence_role', 'detection') != 'detection', 'kind': r.kind, 'config': r.config}
              for r in CategoryRule.all_objects.all()}
     live = {}
     for r in CategoryRule.objects.order_by("priority", "created_at", "id").values("id", "category_id", "kind", "enabled"):
         live.setdefault(r["category_id"], []).append(r)
     for cid, category in categories.items():
-        if category["mode"] in {"custom", "rules", "ml"}:
+        if category["mode"] in {"custom", "rules", "ml"} or category.get('unified_rules'):
             category["combination"] = {"groups": effective_groups(category, live.get(cid, []))}
             category["match_mode"] = "any"
     return {'categories': categories, 'rules': rules}

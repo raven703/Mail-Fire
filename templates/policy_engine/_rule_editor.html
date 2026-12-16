@@ -2,9 +2,21 @@
 <div class="ui-form-grid ui-form-grid-four">{% include 'ui/field.html' with field=rule.title label='Название правила' %}{% include 'ui/field.html' with field=rule.kind label='Тип обнаружения' %}{% include 'ui/field.html' with field=rule.priority label='Приоритет' %}</div><div class="rule-detection-options"><label>{{ rule.enabled }} Правило включено</label>
 {% if not rule.independent_detection.is_hidden %}<div data-independent-detection><label>{{ rule.independent_detection }} Самостоятельное обнаружение</label>{{ rule.independent_detection.errors }}<p class="muted">При срабатывании правила нейросетевое подтверждение не требуется. Создание инцидента определяется политикой безопасности.</p></div>{% endif %}</div>
 {% if not rule.risk.is_hidden %}<fieldset class="rule-risk-settings"><legend>Настройка риска правила</legend><label>{{ rule.inherit_risk }} {{ rule.inherit_risk.label }}</label><p data-inherited-risk>Наследуемый риск: {{ risk_category.base_risk|default_if_none:70 }} / 100 · Категория</p><div data-individual-risk>{% include 'ui/risk_slider.html' with name=rule.risk.html_name control_id=rule.risk.auto_id value=rule.risk.value label='Индивидуальный риск' %}{{ rule.risk.errors }}</div></fieldset>{% endif %}
+{% include 'ui/field.html' with field=rule.evidence_role %}{% include 'ui/field.html' with field=rule.context_scope %}{% include 'ui/field.html' with field=rule.context_distance %}
+<div data-rule-kind="native">
+{% include 'ui/field.html' with field=rule.detector %}{% include 'ui/field.html' with field=rule.native_risk %}
+<div data-native-code="INN">{% include 'ui/field.html' with field=rule.inn_lengths %}{% include 'ui/field.html' with field=rule.checksum %}</div>
+<div data-native-code="RU_SNILS">{% include 'ui/field.html' with field=rule.confirmed_only %}<p class="muted">Без этой настройки сохраняются подозрительные номера с риском 40; подтверждённые имеют риск 60.</p></div>
+<div data-native-code="PHONE">{% include 'ui/field.html' with field=rule.phone_prefixes %}</div>
+<div data-native-code="EMAIL">{% include 'ui/field.html' with field=rule.email_scope %}{% include 'ui/field.html' with field=rule.email_domains %}{% include 'ui/field.html' with field=rule.exclude_domains %}</div>
+<div data-native-formats>{% include 'ui/field.html' with field=rule.formats %}</div>
+{% include 'ui/field.html' with field=rule.required_context %}{% include 'ui/field.html' with field=rule.context_window %}{% include 'ui/field.html' with field=rule.reset_native %}
+<p class="muted">Паспорт требует паспортного контекста по штатному алгоритму. Внешние детекторы используют результат существующего движка; его глобальное отключение сохраняет силу.</p>
+</div>
+<div data-rule-kind="visual">{% include 'ui/field.html' with field=rule.visual_reference_ids %}{% include 'ui/field.html' with field=rule.visual_similarity %}{% include 'ui/field.html' with field=rule.method %}{% include 'ui/field.html' with field=rule.min_inliers %}{% include 'ui/field.html' with field=rule.min_inlier_ratio %}<p class="muted">Индексы DINOv2 общие для всех правил. Визуальный результат проходит логику группы и обязательные условия; текстовые координаты OCR не используются для привязки к изображению.</p></div>
 <div data-rule-kind="keywords"><label>Режим сопоставления{{ rule.match_type }}</label><label data-rule-phrases>{{ rule.phrases.label }}{{ rule.phrases }}{{ rule.phrases.errors }}</label>{% include 'policy_engine/_weighted_terms.html' %}</div>
 <div data-rule-kind="regex"><label>{{ rule.pattern.label }}{{ rule.pattern }}{{ rule.pattern.errors }}</label><p class="muted">Без групп, альтернатив и неограниченных повторов. Ограниченные повторы — до 32.</p></div>
-<div data-rule-kind="reference"><fieldset><legend>Эталонные документы</legend>{{ rule.reference_ids }}{{ rule.reference_ids.errors }}</fieldset><label>{{ rule.min_similarity.label }}{{ rule.min_similarity }}{{ rule.min_similarity.errors }}</label></div>
+<div data-rule-kind="reference semantic"><fieldset><legend>Эталонные документы</legend>{{ rule.reference_ids }}{{ rule.reference_ids.errors }}</fieldset><label>{{ rule.min_similarity.label }}{{ rule.min_similarity }}{{ rule.min_similarity.errors }}</label></div>
 <div data-rule-kind="ml">
 {% include 'ui/field.html' with field=rule.ml_exclusion_mode %}<p class="muted">Список фраз ниже. Старые исключения ML не активируются автоматически. Для режима доказательств срабатывание классификации не отменяется.</p>
 {% include 'ui/field.html' with field=rule.model_sha256 %}

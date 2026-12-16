@@ -18,9 +18,9 @@
   const root = board.querySelector('[data-groups]');
   if (!embedded) for (const group of groups) group.rules = group.rules.filter(id => rules.some(rule => rule.id === id));
   const status = board.querySelector('[data-group-status]');
-  const kinds = {keywords: 'Ключевые слова', regex: 'Regex', reference: 'Эталоны', ml: 'ML', horizon: 'Horizon', llm: 'LLM'};
+  const kinds = {keywords: 'Ключевые слова', regex: 'Regex', reference: 'Эталоны', native: 'Встроенный детектор', visual: 'Визуальный детектор', semantic: 'Семантический поиск', ml: 'ML', horizon: 'Horizon', llm: 'LLM'};
   let drag = null;
-  const independentKinds = new Set(['keywords', 'regex', 'reference']);
+  const independentKinds = new Set(['keywords', 'regex', 'reference', 'native', 'semantic']);
 
   function independentField(row) {
     const field = row.querySelector('[data-independent-detection] input[type="checkbox"]');

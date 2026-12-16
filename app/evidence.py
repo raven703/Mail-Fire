@@ -45,6 +45,9 @@ def unique_findings(findings):
         else:
             key = (hit.get("document_id", "message"), hit["category"], hit.get("source"),
                    hit.get("rule_id"), hit.get("filename"), hit.get("excerpt"))
+            if hit.get('visual'):
+                visual = hit['visual']
+                key += (visual.get('page_index'), visual.get('part'), tuple(visual.get('box', [])))
             if hit.get("source") in predictions:
                 key += (start, end, hit.get("model_id"))
         if key not in indexed:
@@ -66,9 +69,9 @@ def unique_findings(findings):
                 continue
         prior = indexed[key]
         evidence = prior.setdefault("supporting_rules", [
-            {k: prior[k] for k in ("rule_id", "risk", "match_score", "source", "normalization", 'ml_engine', 'model_id', 'confidence', 'historical_rule', 'rule_version', 'risk_source', 'category_risk', 'threshold') if k in prior}
+            {k: prior[k] for k in ("rule_id", "risk", 'original_risk', "match_score", "source", "normalization", 'ml_engine', 'model_id', 'confidence', 'historical_rule', 'rule_version', 'risk_source', 'category_risk', 'threshold') if k in prior}
         ])
-        detail = {k: hit[k] for k in ("rule_id", "risk", "match_score", "source", "normalization", 'ml_engine', 'model_id', 'confidence', 'historical_rule', 'rule_version', 'risk_source', 'category_risk', 'threshold') if k in hit}
+        detail = {k: hit[k] for k in ("rule_id", "risk", 'original_risk', "match_score", "source", "normalization", 'ml_engine', 'model_id', 'confidence', 'historical_rule', 'rule_version', 'risk_source', 'category_risk', 'threshold') if k in hit}
         if detail not in evidence:
             evidence.append(detail)
         for support in hit.get('supporting_rules', []):
@@ -97,13 +100,35 @@ def evidence_count(findings):
                 and f.get("source") == "visual-reference")]
     covered_passports = {f.get("document_id", "message") for f in findings
                          if f.get("category") == "RU_PASSPORT"}
-    visual_only = {f.get("document_id", "message") for f in visual_passports} - covered_passports
+    # Do not collapse different visual objects into an attachment-wide singleton.
+    # Text + visual can corroborate one object only when there is one text
+    # occurrence and one visual region. Ambiguous multi-object documents keep
+    # their distinct occurrences, without inventing OCR/image associations.
+    visual_objects = {}
+    for hit in visual_passports:
+        visual = hit.get('visual', {})
+        doc = hit.get('document_id', 'message')
+        key = (visual.get('page_index'), visual.get('part'), tuple(visual.get('box', [])))
+        objects = visual_objects.setdefault(doc, set())
+        if key[2] and any(k[0:2] == key[0:2] and k[2] and box_overlap(k[2], key[2]) >= .5 for k in objects):
+            continue
+        objects.add(key)
+    text_counts = {doc: len({(h.get('start'), h.get('end'), h.get('excerpt')) for h in findings
+                            if h.get('category') == 'RU_PASSPORT' and h.get('document_id', 'message') == doc})
+                   for doc in covered_passports}
+    visual_count = sum(max(0, len(objects) - text_counts.get(doc, 0)) for doc, objects in visual_objects.items())
     confirmations = {'custom-horizon', 'custom-ml', 'supervised-ml', 'custom-llm'}
     non_horizon = [f for f in findings if f.get('source') not in confirmations]
     covered = {(f.get('document_id', 'message'), f['category']) for f in non_horizon}
     horizon = {(f.get('document_id', 'message'), f['category']) for f in findings if f.get('source') in confirmations} - covered
     findings = non_horizon
-    return len(visual_only) + len(horizon) + len({(f.get("document_id", "message"), f["start"], f["end"])
+    return visual_count + len(horizon) + len({(f.get("document_id", "message"), f["start"], f["end"])
                 if f.get("end", 0) > f.get("start", 0) else
                 (f.get("document_id", "message"), f["category"], f.get("source"),
                  f.get("rule_id"), f.get("filename"), f.get("excerpt")) for f in findings})
+
+
+def box_overlap(a, b):
+    intersection = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - intersection
+    return intersection / union if union > 0 else 0

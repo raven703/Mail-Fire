@@ -218,6 +218,7 @@ handlers = {
     "neural.grouped": ("neural", detect_grouped),
     "llm.grouped": ("llm", adjudicate_grouped),
     "analysis.group_trial": ("analysis", prepare_grouped_trial),
+    'semantic.group_trial': ('semantic', prepare_grouped_trial),
     'models.import': ('neural', import_models),
     'models.onnx_export': ('neural', export_onnx_model),
     'models.horizon_onnx_validate': ('neural', validate_horizon_onnx),
