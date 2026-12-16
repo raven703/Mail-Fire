@@ -98,6 +98,14 @@ class BulkTrainingTests(TestCase):
         self.assertEqual(self.client.post(url, {"selection": token, "action": "apply"}).status_code, 400)
         self.assertFalse(TrainingExample.objects.exists())
 
+    def test_messages_offer_only_explicit_training_selection(self):
+        self.mail(43)
+        response = self.client.get(reverse("messages-page") + "?view=messages")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Добавить выбранные в обучающие примеры")
+        self.assertNotContains(response, "Разметить все письма по фильтру")
+        self.assertContains(response, 'data-bulk-training-selected')
+
     def test_templates_compile(self):
         for name in ("records/bulk_training.html", "records/messages.html", "records/models.html", "records/datasets.html"):
             get_template(name)

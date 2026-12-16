@@ -1,11 +1,54 @@
 """Read-only explanation of current or explicitly selected saved analysis."""
+from uuid import UUID
+
 from app.check_diagnostics import reason_label
+
+OCR_REASONS = {"ocr_unavailable", "ocr_alignment_unknown", "ocr_low_confidence", "ocr_failed"}
 
 
 def analysis_issues(analysis, processing=None):
     analysis, processing = analysis or {}, processing or {}
     issues = {}
     grouped = analysis.get("grouped_detection", {})
+    trace = grouped.get("trace", [])
+    categories = {}
+    for bucket in analysis.get("configuration_snapshot", {}).get("groups", []):
+        category = bucket.get("category") or {}
+        if category.get("id") and category.get("name"):
+            categories[category["id"]] = category["name"]
+    documents = {"subject": "Тема письма", "body": "Тело письма"}
+    for row in analysis.get("attachment_snapshot", []):
+        if row.get("id") and row.get("name"):
+            documents[str(row["id"])] = row["name"]
+    for step in trace:
+        if step.get("category") and step.get("category_name"):
+            categories[step["category"]] = step["category_name"]
+        if step.get("document_id") and step.get("document"):
+            documents.setdefault(str(step["document_id"]), step["document"])
+
+    def document_label(identifier):
+        identifier = str(identifier or "")
+        if identifier in documents:
+            return documents[identifier]
+        try:
+            UUID(identifier)
+        except ValueError:
+            return identifier
+        return "Вложение (название не сохранено)"
+
+    ocr_issues = {}
+    ocr_pairs = set()
+
+    def add_ocr(kind, category, identifier, code, error=""):
+        # One cause per attachment, even if it blocked multiple groups/rules.
+        key = (str(identifier or ""), code)
+        ocr_pairs.add((str(identifier or ""), category))
+        if key not in ocr_issues:
+            ocr_issues[key] = {"kind": kind, "category": "", "document": document_label(identifier),
+                               "rule": "OCR", "reason": reason_label(code), "error": error, "_categories": []}
+        item = ocr_issues[key]
+        if category and category not in item["_categories"]:
+            item["_categories"].append(category)
 
     def add(kind, category="", document="", rule="", code="", error=""):
         key = (kind, category, document, rule, code, error)
@@ -13,9 +56,12 @@ def analysis_issues(analysis, processing=None):
             issues[key] = {"kind": kind, "category": category, "document": document,
                            "rule": rule, "reason": reason_label(code), "error": error if error != code else ""}
 
-    for step in grouped.get("trace", []):
-        category = step.get("category_name") or step.get("category") or ""
-        document = step.get("document") or step.get("document_id") or ""
+    for step in trace:
+        category = categories.get(step.get("category"), step.get("category_name") or step.get("category") or "")
+        identifier = step.get("document_id") or step.get("document") or ""
+        document = document_label(identifier)
+        ocr = step.get("ocr") or {}
+        has_ocr_issue = ocr.get("reason") not in (None, "", "ocr_empty")
         issue_count = len(issues)
         for window in step.get("windows", []):
             rules = window.get("rules", [])
@@ -45,26 +91,34 @@ def analysis_issues(analysis, processing=None):
                 add("Требуется проверка", category, document, code="manual_review")
         if step.get("reason_code"):
             add("Неполная проверка", category, document, code=step["reason_code"])
-        ocr = step.get("ocr") or {}
         if ocr.get("reason") == "ocr_low_confidence":
             accepted, skipped = ocr.get("accepted"), ocr.get("skipped")
             detail = (f"Принято блоков: {accepted}; исключено: {skipped}"
                       if type(accepted) is int and type(skipped) is int else "")
-            add("Ограничение OCR" if type(accepted) is int and accepted > 0 else "Неполная проверка",
-                category, document, "OCR", "ocr_low_confidence", detail)
-        elif ocr.get("reason") not in (None, "", "ocr_empty"):
-            add("Неполная проверка", category, document, "OCR", "ocr_unavailable", ocr["reason"])
-        if step.get("coverage") == "incomplete" and len(issues) == issue_count:
+            add_ocr("Ограничение OCR" if type(accepted) is int and accepted > 0 else "Неполная проверка",
+                    category, identifier, "ocr_low_confidence", detail)
+        elif has_ocr_issue:
+            add_ocr("Неполная проверка", category, identifier, ocr["reason"])
+        if step.get("coverage") == "incomplete" and not has_ocr_issue and len(issues) == issue_count:
             add("Неполная проверка", category, document, code="coverage_incomplete")
     for row in analysis.get("rule_checks", []) + grouped.get("rule_checks", []):
         if row.get("status") in {"error", "incomplete", "unavailable"}:
+            category = categories.get(row.get("category"), row.get("category", ""))
+            identifier = row.get("document_id", "")
+            code = row.get("reason_code") or "no_score"
+            if code in OCR_REASONS and row["status"] != "error" and not row.get("error"):
+                if (str(identifier or ""), category) not in ocr_pairs:
+                    add_ocr("Неполная проверка", category, identifier, code)
+                continue
             add("Ошибка" if row["status"] == "error" else "Неполная проверка",
-                row.get("category", ""), row.get("document_id", ""), row.get("title", ""),
-                row.get("reason_code") or "no_score", row.get("error") or "")
+                category, document_label(identifier), row.get("title", ""), code, row.get("error") or "")
+    for key, item in ocr_issues.items():
+        item["category"] = ", ".join(item.pop("_categories"))
+        issues[("ocr", *key)] = item
     for error in analysis.get("engine_errors", []):
         if error.get("engine") == "grouped" and issues:
             continue
-        add("Ошибка проверки", document=error.get("document_id", ""), rule=error.get("engine", ""),
+        add("Ошибка проверки", document=document_label(error.get("document_id", "")), rule=error.get("engine", ""),
             code="terminal_failure" if error.get("engine") == "grouped" else "inference_error",
             error=error.get("error", ""))
     if not issues and processing.get("state") in {"PARTIAL", "UNKNOWN", "FAILED"}:

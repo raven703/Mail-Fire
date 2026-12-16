@@ -20,14 +20,29 @@ MAX_HITS = 100
 
 def config(snapshot):
     options = snapshot.get("settings", {}).get("visual_detection", {})
-    return {"enabled": options.get("enabled") is True,
+    return {"enabled": options.get("enabled", True) is True,
             "index_all": options.get("index_all") is True}
 
 
+def visual_category(spec):
+    # A specific built-in type is a native finding, not a second generic
+    # reference category. Legacy/other reference types keep their old route.
+    return "RU_PASSPORT" if spec.get("kind") == "passport_ru" else "REFERENCE_DOCUMENT"
+
+
 def references(snapshot):
-    return {r["id"]: r["fingerprint"]["visual_template"] for r in snapshot.get("references", [])
-            if (r.get("fingerprint") or {}).get("visual_template", {}).get("enabled", True)
-            and "visual_template" in (r.get("fingerprint") or {})}
+    result = {}
+    inactive = set(snapshot.get("inactive_categories", []))
+    flags = snapshot.get("settings", {}).get("detectors", {})
+    for row in snapshot.get("references", []):
+        spec = (row.get("fingerprint") or {}).get("visual_template")
+        if not isinstance(spec, dict) or not spec.get("enabled", True):
+            continue
+        category = visual_category(spec)
+        if category == "RU_PASSPORT" and (category in inactive or not flags.get("pii", True)):
+            continue
+        result[row["id"]] = spec
+    return result
 
 
 def needed(snapshot):
@@ -158,9 +173,10 @@ def compare_attachment(source, index, ref_configs, ref_indexes):
                 result = verify(samples[ref_id], crop_image(pages[region.page_index], region.box))
                 if not result["confirmed"]:
                     continue
-            hits.append({"category": "REFERENCE_DOCUMENT", "source": "visual-reference",
+            hits.append({"category": visual_category(spec), "source": "visual-reference",
                          "rule_id": ref_id, "reference_id": ref_id, "document_id": source.pk,
-                         "filename": source.name, "confidence": score, "risk": 75,
+                         "filename": source.name, "confidence": score, "threshold": spec["threshold"], "risk": 75,
+                         "reference_name": ref_indexes[ref_id].reference.name,
                          "excerpt": "Визуальное совпадение: " + ref_indexes[ref_id].reference.name,
                          "reason": "Визуальное сходство; не подтверждение подлинности",
                          "status": "ANALYZED", "start": 0, "end": 0, "version": MODEL,

@@ -10,6 +10,7 @@ from django.db import transaction
 from app.categories import _hits, _make_finding
 from app.check_diagnostics import unavailable, rule_record
 from app.horizon import analyze_document, chunks, score_pairs
+from app.ocr_evidence import filter_ocr_text
 from app.rule_groups import effective_groups, grouped
 from app.semantic_text import prepare
 from app.normalizer_pipeline import normalized_input, apply_input_exclusions, exclude_evidence, source_window
@@ -28,7 +29,6 @@ MAX_WINDOWS = 24
 MAX_DISPUTES = 8
 OFFICE_MIN_CHARS = 4000
 OFFICE_FALLBACK_WINDOWS = 2
-OCR_MIN_CONFIDENCE = .60
 EXACT = {"keywords", "regex", "reference"}
 
 
@@ -142,61 +142,6 @@ def local_prediction(rule, text, category, models, settings):
     return unavailable('no_score')
 
 
-def filter_ocr_text(text, details, filename=""):
-    """Mask unreliable OCR blocks without changing offsets or native PDF text."""
-    from app.ocr_evidence import pages
-    details = details if isinstance(details, dict) else {}
-    records = pages(details)
-    image = PurePath(filename.lower()).suffix in {".png", ".jpg", ".jpeg", ".gif", ".tif", ".tiff", ".bmp", ".webp"}
-    if not records:
-        ocr_used = details.get("ocr_state") in {"done", "error"} or (
-            details.get("ocr_state") == "unknown" and (details.get("ocr_engines") or details.get("ocr_required")))
-        if text.strip() and (image or ocr_used):
-            return "", {"reason": "ocr_alignment_unknown", "skipped": 0, "accepted": 0}
-        return text, None
-    cursor = 0
-    masked = []
-    skipped = accepted = 0
-    for page in records:
-        raw_blocks = page.get("blocks", [])
-        if not isinstance(raw_blocks, list) or any(
-                not isinstance(b, dict) or not isinstance(b.get("text"), str) for b in raw_blocks):
-            return "", {"reason": "ocr_alignment_unknown", "skipped": skipped, "accepted": 0}
-        blocks = raw_blocks
-        if not blocks or not any(b["text"].strip() for b in blocks):
-            continue
-        separator = " " if (page.get("engine") or page.get("backend")) == "tesseract" else "\n"
-        # Locate whole OCR page before masking individual blocks; never search
-        # and remove a single matching phrase from native text.
-        page_text = separator.join(b["text"] for b in blocks)
-        start = text.find(page_text, cursor)
-        if start < 0 or text.find(page_text, start + 1) >= 0:
-            # Extraction may have normalized the combined document. Do not send
-            # text with an unverified OCR/native boundary to the models.
-            return "", {"reason": "ocr_alignment_unknown", "skipped": skipped + len(blocks), "accepted": 0}
-        offset = start
-        for block in blocks:
-            value = block["text"]
-            confidence = block.get("confidence")
-            if type(confidence) not in (int, float) or not OCR_MIN_CONFIDENCE <= confidence <= 1:
-                masked.append((offset, offset + len(value)))
-                skipped += 1
-            else:
-                accepted += 1
-            offset += len(value) + len(separator)
-        cursor = start + len(page_text)
-    pieces, cursor = [], 0
-    for start, end in masked:
-        pieces.extend((text[cursor:start], " " * (end - start)))
-        cursor = end
-    pieces.append(text[cursor:])
-    filtered = "".join(pieces)
-    if image and text.strip() and not accepted and not skipped:
-        return "", {"reason": "ocr_alignment_unknown", "skipped": 0, "accepted": 0}
-    return filtered, {"reason": "ocr_low_confidence" if skipped else "ocr_empty" if not filtered.strip() else "",
-                      "skipped": skipped, "accepted": accepted}
-
-
 def regex_spans(text, pattern):
     return call("regex", text.encode(), pattern)["spans"]
 
@@ -247,9 +192,10 @@ def analyze(parts, config, references=()):
                         if not text.strip() and not local_refs:
                             rule_checks.extend(rule_record(category, rule, identifier,
                                 "incomplete" if ocr and ocr["reason"] != "ocr_empty" else "skipped",
-                                "ocr_unavailable" if ocr else "no_text") for rule in rules.values())
+                                (ocr["reason"] or "no_text") if ocr else "no_text") for rule in rules.values())
                             if ocr:
-                                trace.append({"category": category.id, "group": "Нейросетевое обнаружение", "role": "neural",
+                                trace.append({"category": category.id, "category_name": category.name,
+                                    "group": "Нейросетевое обнаружение", "role": "neural",
                                     "document_id": identifier, "document": filename or "Письмо",
                                     "coverage": "incomplete" if ocr["reason"] != "ocr_empty" else "targeted",
                                     "ocr": ocr, "chars": len(original), "windows": [],
