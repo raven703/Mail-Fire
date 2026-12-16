@@ -16,6 +16,28 @@ SPEC.loader.exec_module(bundle)
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_export_detector_flags_are_dotenv_settings_in_both_bundle_types(self):
+        key = 'MICE_SEMANTIC_INFERENCE_ENABLED'
+        secret_values = {name: name.lower() + '-secret-value' for name in bundle.CORE_SECRETS}
+        for with_images in (False, True):
+            with self.subTest(with_images=with_images):
+                config = {'services': {
+                    'web': {'environment': {key: 'true', 'OTHER': 'keep'}},
+                    'semantic': {'environment': {key: 'true'}},
+                    'neural': {'environment': {'MICE_HORIZON_INFERENCE_ENABLED': 'false'}},
+                }}
+                normalized, changes, _ = bundle.portable_export_config(config, secret_values, with_images)
+                self.assertEqual(changes[key], 'true')
+                self.assertEqual(changes['MICE_HORIZON_INFERENCE_ENABLED'], 'false')
+                for name in ('web', 'semantic'):
+                    self.assertEqual(normalized['services'][name]['environment'][key], '${' + key + ':-false}')
+                self.assertEqual(normalized['services']['web']['environment']['OTHER'], 'keep')
+                self.assertEqual(config['services']['web']['environment'][key], 'true')
+                self.assertIn(key, bundle.PRODUCTION_OVERRIDES)
+                config['services']['semantic']['environment'][key] = 'false'
+                with self.assertRaisesRegex(ValueError, key):
+                    bundle.portable_export_config(config, secret_values, with_images)
+
     def test_startup_plan_profiles_and_real_dependencies(self):
         config = {'services': {
             'db': {}, 'rabbitmq': {},
