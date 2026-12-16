@@ -36,6 +36,8 @@ def recover_deliveries(job):
     with transaction.atomic():
         locked_current(job.pk, job.token)
         count = recover()
+        from records.normalizer_preview import purge_expired
+        purge_expired()
         finish(job.pk, job.token, {"recovered": count})
 
 
@@ -183,7 +185,13 @@ def prepare_grouped_trial(job):
     prepare_trial(job)
 
 
+def preview_normalizer(job):
+    from records.normalizer_preview import run
+    run(job)
+
+
 handlers = {
+    "normalizer.preview": ("neural", preview_normalizer),
     "analysis.grouped": ("analysis", detect_grouped),
     "neural.grouped": ("neural", detect_grouped),
     "llm.grouped": ("llm", adjudicate_grouped),
