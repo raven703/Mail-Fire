@@ -101,3 +101,56 @@ class BulkTrainingTests(TestCase):
     def test_templates_compile(self):
         for name in ("records/bulk_training.html", "records/messages.html", "records/models.html", "records/datasets.html"):
             get_template(name)
+
+    def test_existing_dataset_unapprove_and_technical_not_trainable(self):
+        target = MLDataset.objects.create(name="Technical", purpose="technical")
+        sample = TrainingExample.objects.create(text="Previously approved text", labels=["NORMAL"],
+            approved=True, reviewed_by_ref_id=self.actor.pk, group_sha="d"*64)
+        values = {"label_mode": "keep", "approval": "unapprove", "destination": "existing",
+                  "target_dataset": target}
+        apply_selection(self.actor, "examples", [sample.pk], values)
+        sample.refresh_from_db()
+        self.assertFalse(sample.approved)
+        self.assertIsNone(sample.reviewed_by_ref_id)
+        self.assertEqual(sample.dataset_id, target.pk)
+        TrainingExample.objects.filter(pk=sample.pk).update(approved=True)
+        self.assertFalse(selected_examples(None).filter(pk=sample.pk).exists())
+        with self.assertRaises(ValueError):
+            apply_selection(self.actor, "examples", [sample.pk], values, go_training=True)
+
+    def test_unavailable_oversized_and_duplicate_text_are_skipped(self):
+        good = self.mail(301)
+        duplicate = self.mail(302)
+        Content.objects.filter(pk=duplicate.content_id).update(text=good.content.text)
+        missing = self.mail(303)
+        Message.objects.filter(pk=missing.pk).update(content=None)
+        oversized = self.mail(304)
+        Content.objects.filter(pk=oversized.content_id).update(text="x"*100001)
+        _, stats = apply_selection(self.actor, "messages", [good.pk, duplicate.pk, missing.pk, oversized.pk],
+            {"label_mode": "replace", "labels": ["NORMAL"], "approval": "approve", "destination": "keep"})
+        self.assertEqual((stats["created"], stats["duplicates"], stats["unavailable"], stats["oversized"]), (1, 1, 1, 1))
+
+    def test_bulk_requires_originals_and_investigation(self):
+        message = self.mail(401)
+        self.actor.originals = False
+        self.actor.save()
+        with self.assertRaises(PermissionError):
+            apply_selection(self.actor, "messages", [message.pk], {})
+        response = self.client.post(reverse("bulk-training", args=["messages"]),
+                                    {"scope": "selected", "message_ids": [message.pk]})
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(TrainingExample.objects.exists())
+
+    def test_finetune_opens_selected_dataset_without_starting_job(self):
+        message = self.mail(501)
+        url = reverse("bulk-training", args=["messages"])
+        response = self.client.post(url, {"scope": "selected", "message_ids": [message.pk]})
+        response = self.client.post(url, {"selection": response.context["selection"], "action": "finetune",
+            "label_mode": "replace", "labels": ["NORMAL"], "approval": "approve", "destination": "new",
+            "name": "Finetune selection", "purpose": "training"})
+        self.assertEqual(response.status_code, 302)
+        form = self.client.get(response["Location"]).context["train_form"]
+        self.assertEqual(form.initial["mode"], "finetune")
+        self.assertEqual(form.initial["dataset"], MLDataset.objects.get(name="Finetune selection").pk)
+        self.assertFalse(form.initial["include_added"])
+        self.assertFalse(WorkItem.objects.filter(kind__startswith="training.").exists())

@@ -100,3 +100,18 @@ class OnnxSelectionTests(TestCase):
             validate_selection("cpu", "onnx-fp32", current, acknowledge=True)
             with self.assertRaises(ValueError):
                 validate_selection("cuda", "onnx-fp32", current, acknowledge=True)
+
+    def test_corrupt_artifact_cannot_be_acknowledged(self):
+        sha, size = register(b"derived")
+        self.model.inference_config = {"backend": "pytorch", "onnx": {
+            "source_sha256": self.model.artifact_sha256, "sha256": sha, "size": size,
+            "validation": {"technical_passed": True, "warnings": ["Нет примеров"]}}}
+        self.model.save(update_fields=["inference_config"])
+        InferenceArtifact.objects.filter(pk=sha).update(data=b"corrupt")
+        with self.assertRaisesMessage(ValueError, "Контрольная сумма"):
+            select_backend(self.actor, self.model.pk, "onnx-fp32", acknowledge=True)
+        InferenceArtifact.objects.filter(pk=sha).update(data=b"short")
+        with self.assertRaisesMessage(ValueError, "Размер"):
+            select_backend(self.actor, self.model.pk, "onnx-fp32", acknowledge=True)
+        self.model.refresh_from_db()
+        self.assertEqual(self.model.inference_config["backend"], "pytorch")

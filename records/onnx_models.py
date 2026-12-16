@@ -9,7 +9,7 @@ import math
 import time
 from uuid import uuid4
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q
 
 from pipeline.models import WorkItem
@@ -277,8 +277,22 @@ def select_backend(actor, model_id, backend, *, acknowledge=False):
         warnings = selection_warnings(model)
         if warnings and (model.inference_config or {}).get("backend") != BACKEND and not acknowledge:
             raise ValueError("Подтвердите переключение ONNX с предупреждениями.")
-        if not InferenceArtifact.objects.filter(pk=ref.sha256).exists():
-            raise ValueError("Артефакт ONNX отсутствует.")
+        # Verify the stored bytes, not just the presence of the content-addressed
+        # row. Read bounded chunks so switching does not load a large graph in web.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT octet_length(data) FROM inference_artifacts WHERE sha256 = %s FOR SHARE", [ref.sha256])
+            row = cursor.fetchone()
+            if row is None:
+                raise ValueError("Артефакт ONNX отсутствует.")
+            if row[0] != ref.size:
+                raise ValueError("Размер артефакта ONNX не совпадает.")
+            checksum = hashlib.sha256()
+            for offset in range(1, ref.size + 1, 1024 * 1024):
+                cursor.execute("SELECT substring(data FROM %s FOR %s) FROM inference_artifacts WHERE sha256 = %s",
+                               [offset, 1024 * 1024, ref.sha256])
+                checksum.update(cursor.fetchone()[0])
+            if checksum.hexdigest() != ref.sha256:
+                raise ValueError("Контрольная сумма артефакта ONNX не совпадает.")
     model.inference_config = config
     model.save(update_fields=["inference_config"])
     Audit.objects.create(actor=actor.pk, action="model_inference_backend", target=model.pk,
