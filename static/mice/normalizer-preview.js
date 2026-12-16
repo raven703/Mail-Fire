@@ -71,6 +71,7 @@
       const url = new URL(form.action, location.href);
       url.search = '';
       const queued = await json(await fetch(url, {method:'POST', body:fields, credentials:'same-origin', cache:'no-store'}));
+      if (queued.status === 'DONE') { render(root, queued.result); return; }
       url.searchParams.set('preview_job', queued.id);
       // Stop polling on closing/replacing the editor. Job results expire server-side.
       for (let i=0; i<300 && root.isConnected; i++) {
