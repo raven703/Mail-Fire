@@ -201,7 +201,7 @@ def score_pairs(pairs, *, device="cpu", backend="pytorch", validation=None):
         if device != "cpu":
             raise ValueError("ONNX FP32 Horizon supports CPU only")
         source, identities = onnx_identity()
-        if not isinstance(validation, dict) or not validation.get("passed") or validation.get("source_sha256") != source:
+        if not isinstance(validation, dict) or not (validation.get("technical_passed") is True or ("technical_passed" not in validation and validation.get("passed") is True)) or validation.get("source_sha256") != source:
             raise ValueError("Horizon ONNX requires validated pinned artifact")
         encoder.cache_clear()
         tokenizer, model, weight_hash = onnx_encoder(str(model_directory()), identities)
