@@ -131,8 +131,6 @@ def local_prediction(rule, text, category, models, settings):
         if backend != "pytorch":
             from app.horizon import fingerprint
             validation = horizon.get("onnx_validation", {})
-            if validation.get("rule_hashes", {}).get(rule.id) != fingerprint(rule.config):
-                return unavailable("horizon_onnx_rule_not_validated")
             kwargs.update(backend=backend, validation=validation)
         predictions, errors = analyze_document(text, [rule], scorer=partial(score_pairs, **kwargs))
         if rule.id in predictions:
