@@ -60,9 +60,14 @@ def status(actor, job_id):
             "error": job.error if job.status == WorkItem.Status.DEAD else ""}
 
 
+@transaction.atomic
 def purge_expired():
-    # Pending expired jobs may still have a broker delivery. Do not delete
-    # nonterminal rows while a worker owns them. Scrub payload/result after
-    # terminal state, preserving queue history and preventing manual replay.
-    WorkItem.objects.filter(kind=KIND, created_at__lt=timezone.now()-TTL,
-                            status__in=["DONE", "DEAD", "CANCELLED"]).update(payload={}, output={})
+    from pipeline.services import cancel
+    expired = WorkItem.objects.filter(kind=KIND, created_at__lt=timezone.now()-TTL).exclude(payload={}, output={})
+    # Fence expired waiting/running previews through the ordinary cancellation
+    # service. Late deliveries cannot regain ownership.
+    pending = list(expired.filter(status__in=["PENDING", "RUNNING"])
+                   .select_for_update(skip_locked=True).order_by("created_at")[:100])
+    for job in pending:
+        cancel(job.pk)
+    expired.filter(status__in=["DONE", "DEAD", "CANCELLED"]).update(payload={}, output={})
