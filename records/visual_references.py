@@ -109,7 +109,7 @@ def error_message(exc):
     if isinstance(exc,ParserError):
         return "Parser недоступен или отклонил запрос: "+exc.reason
     if isinstance(exc,ValueError):
-        return str(exc)[:300]
+        return str(exc)[:300] if str(exc).startswith(("Не удалось","Некорректное")) else "Некорректный файл или параметры обработки."
     return "Изображение не обработано: "+type(exc).__name__
 
 
@@ -154,7 +154,7 @@ def page(request):
     if request.method=="POST":
         action=request.POST.get("action")
         if action in {"create","edit","delete","reindex","index_archive"}:
-            denied=access(request,write=True,originals=True)
+            denied=access(request,write=True)
             if denied is not None:
                 return denied
         if action=="settings":
@@ -288,9 +288,16 @@ def image(request,reference_id=None,attachment_id=None):
             page=int(request.GET.get("page","1"))
             if not 1<=page<=200:
                 raise ValueError("Некорректная страница")
-            raw,_=raster(bytes(row.blob_sha_ref.data),row.name,page)
+            box=request.GET.get("box")
+            crop=[float(v) for v in box.split(",")] if box else None
+            if crop is not None and (len(crop)!=4 or any(not 0<=v<=1 for v in crop) or crop[0]>=crop[2] or crop[1]>=crop[3]):
+                raise ValueError("Invalid crop")
+            raw,_=raster(bytes(row.blob_sha_ref.data),row.name,page,crop)
         except (ValueError,RuntimeError,KeyError,TypeError):
             return HttpResponse("Просмотр страницы недоступен",status=422)
     if not raw.startswith(b"\xff\xd8") or len(raw)>MAX_QUERY:
         return HttpResponse("Изображение недоступно",status=422)
-    return HttpResponse(raw,content_type="image/jpeg")
+    Audit.objects.create(actor=request.user.pk,action="visual_image_view",target=reference_id or attachment_id)
+    response=HttpResponse(raw,content_type="image/jpeg")
+    response["X-Content-Type-Options"]="nosniff"
+    return response
