@@ -221,7 +221,7 @@ def analyze(parts, config, references=()):
             normalized_subject = None
             normalizer = settings.get("normalizer", {})
             local_refs = [{**hit, "reference_id": hit.get("reference_id", hit.get("rule_id"))} for hit in references
-                          if hit.get("document_id") == identifier and hit.get("source") in {"fingerprint", "custom-reference"}]
+                          if hit.get("document_id") == identifier and hit.get("source") in {"fingerprint", "custom-reference", "document-template", "visual-reference"}]
             for bucket in buckets:
                 with observed_scope(bucket["category"]["name"], "category"):
                     text = original
@@ -244,7 +244,7 @@ def analyze(parts, config, references=()):
                         # normal input cap; preserve native text and original offsets.
                         filtered, ocr = filter_ocr_text(original, config.get("attachment_ocr", {}).get(identifier, {}), filename)
                         text = filtered
-                        if not text.strip():
+                        if not text.strip() and not local_refs:
                             rule_checks.extend(rule_record(category, rule, identifier,
                                 "incomplete" if ocr and ocr["reason"] != "ocr_empty" else "skipped",
                                 "ocr_unavailable" if ocr else "no_text") for rule in rules.values())
@@ -255,7 +255,7 @@ def analyze(parts, config, references=()):
                                     "ocr": ocr, "chars": len(original), "windows": [],
                                     "windows_total": 0, "windows_selected": 0})
                             continue
-                    elif not text.strip():
+                    elif not text.strip() and not local_refs:
                         rule_checks.extend(rule_record(category, rule, identifier, "skipped", "no_text")
                                            for rule in rules.values())
                         continue
@@ -370,7 +370,7 @@ def analyze(parts, config, references=()):
                             budget = budgets[category.id]
                             exact_only = all(rule.kind in EXACT for rule in members)
                             spans = [(0, text)] if exact_only or whole else list(candidates.items())
-                            coverage = "incomplete" if (not exact_only and not whole and (len(text) > MAX_TEXT or len(spans) > budget)) or (ocr and ocr["reason"] not in {"", "ocr_empty"}) else (
+                            coverage = "incomplete" if (not exact_only and not text.strip()) or (not exact_only and not whole and (len(text) > MAX_TEXT or len(spans) > budget)) or (ocr and ocr["reason"] not in {"", "ocr_empty"}) else (
                                 "targeted" if office and not exact_only and not whole and len(spans) < total_windows else "full")
                             step = {"category": category.id, "category_name": category.name, "group": group["title"],
                                     "document_id": identifier, "document": filename or ("Тема" if identifier == "subject" else "Тело письма"),
