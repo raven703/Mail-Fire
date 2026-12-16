@@ -76,7 +76,7 @@ def make_rows(raw, name, *, reference=False, mime=""):
     return rows, sorted(set(errors)), pages
 
 
-def ensure_index(source, *, reference=False):
+def ensure_index(source, *, reference=False, job=None):
     field = "reference" if reference else "attachment"
     lookup = {field + "_id": source.pk}
     sha = source.blob_sha_ref_id
@@ -97,6 +97,8 @@ def ensure_index(source, *, reference=False):
     else:
         rows, errors, pages = make_rows(bytes(source.blob_sha_ref.data), source.name, reference=reference, mime=getattr(source, "mime", ""))
     with transaction.atomic():
+        if job is not None:
+            locked_current(job.pk,job.token)
         parent = type(source).objects.select_for_update().get(pk=source.pk)
         if parent.blob_sha_ref_id != sha:
             raise ValueError("Visual source changed")
@@ -169,7 +171,7 @@ def compare_attachment(source, index, ref_configs, ref_indexes):
     return hits, sorted(set(errors))
 
 
-def analyze_message(message, snapshot, *, archive_only=False):
+def analyze_message(message, snapshot, *, archive_only=False, job=None):
     opts = config(snapshot)
     refs = {} if archive_only or not opts["enabled"] else references(snapshot)
     errors, hits, indexed = [], [], 0
@@ -179,7 +181,7 @@ def analyze_message(message, snapshot, *, archive_only=False):
             ref = Reference.objects.get(pk=ref_id)
             if ref.fingerprint.get("visual_template") != spec:
                 raise ValueError("Reference changed")
-            idx = ensure_index(ref, reference=True)
+            idx = ensure_index(ref, reference=True, job=job)
             if not idx.complete:
                 raise ValueError("Reference index incomplete")
             ref_indexes[ref_id] = idx
@@ -189,7 +191,7 @@ def analyze_message(message, snapshot, *, archive_only=False):
         if not supported(source.name, source.mime):
             continue
         try:
-            index = ensure_index(source)
+            index = ensure_index(source,job=job)
             indexed += 1
             errors.extend({"engine":"visual","document_id":source.pk,"error":e} for e in index.errors)
             local, warnings = compare_attachment(source,index,refs,ref_indexes)
@@ -256,7 +258,7 @@ def run(job):
     if not same_generation(message,source):
         finish(job.pk,job.token,{"superseded":True})
         return
-    hits, errors, count = analyze_message(message,source.analysis["configuration_snapshot"])
+    hits, errors, count = analyze_message(message,source.analysis["configuration_snapshot"],job=job)
     persist(job,hits,errors,count)
 
 
@@ -274,14 +276,14 @@ def index_reference(job):
     ref = Reference.objects.get(pk=job.payload["reference_id"])
     if not ref.fingerprint.get("visual_template"):
         raise ValueError("Not a visual reference")
-    idx = ensure_index(ref,reference=True)
+    idx = ensure_index(ref,reference=True,job=job)
     finish(job.pk,job.token,{"reference_id":ref.pk,"regions":idx.regions.count()})
 
 
 def index_archive(job):
     authorized(job,write=True)
     message = Message.objects.get(pk=job.payload["message_id"])
-    _, errors, count = analyze_message(message,{},archive_only=True)
+    _, errors, count = analyze_message(message,{},archive_only=True,job=job)
     finish(job.pk,job.token,{"indexed":count,"errors":errors})
 
 
