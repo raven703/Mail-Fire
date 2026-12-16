@@ -62,10 +62,10 @@ class VisualReferenceTests(TestCase):
                     "start": 0, "end": 0, "excerpt": "passport"}
         second = {**hits[0], "rule_id": "another-reference", "reference_id": "another-reference"}
         evidence = [text_hit, hits[0], second]
-        self.assertEqual(evidence_count(evidence), 1)
+        self.assertEqual(evidence_count(evidence), 2)
         self.assertEqual(evidence_count([hits[0], second]), 1)
         self.assertEqual(len(policy_matches(evidence, {"categories": ["RU_PASSPORT"]})), 3)
-        self.assertFalse(policy_matches(evidence, {"categories": ["RU_PASSPORT"], "min_count": 2}))
+        self.assertTrue(policy_matches(evidence, {"categories": ["RU_PASSPORT"], "min_count": 2}))
 
         from pipeline.services import claim
         from policy_engine.service import evaluate, request_evaluation
@@ -83,7 +83,8 @@ class VisualReferenceTests(TestCase):
             incident = Incident.objects.get(message=message)
             self.assertEqual(len(incident.findings), 3)
             self.assertEqual({hit["category"] for hit in incident.findings}, {"RU_PASSPORT"})
-            self.assertEqual(evidence_count(incident.findings), 1)
+            self.assertEqual(evidence_count(incident.findings), 2)
+            self.assertTrue(all(h['object_count_uncertain'] for h in incident.findings))
 
     def test_reference_form_requires_explicit_type(self):
         from django.core.files.uploadedfile import SimpleUploadedFile

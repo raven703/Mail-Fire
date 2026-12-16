@@ -83,6 +83,11 @@ def unique_findings(findings):
                 if context not in contexts and len(contexts) < 30:
                     contexts.append(context)
         prior["risk"] = max(prior["risk"], hit["risk"])
+    uncertain = {row['document_id'] for row in passport_count_details(result) if row['uncertain']}
+    for hit in result:
+        if hit['category'] == 'RU_PASSPORT' and hit.get('document_id', 'message') in uncertain:
+            hit['object_count_uncertain'] = True
+            hit['object_count_reason'] = 'Текстовые и визуальные свидетельства не сопоставлены с конкретными объектами.'
     return result
 
 
@@ -91,19 +96,12 @@ def evidence_count(findings):
     # because another method detected the same category. Legacy-only counting
     # stays unchanged, including multiple genuine regex occurrences.
     findings = list(findings)
-    # Visual passport evidence corroborates the document type, not a new
-    # occurrence for each reference image or each OCR/visual method. Preserve
-    # all evidence rows for the analyst and only deduplicate policy counts.
+    # Count distinct visual regions, not reference images. Never subtract text
+    # occurrences: attachment identity is not proof of the same physical object.
     visual_passports = [f for f in findings if f.get("category") == "RU_PASSPORT"
                         and f.get("source") == "visual-reference"]
     findings = [f for f in findings if not (f.get("category") == "RU_PASSPORT"
                 and f.get("source") == "visual-reference")]
-    covered_passports = {f.get("document_id", "message") for f in findings
-                         if f.get("category") == "RU_PASSPORT"}
-    # Do not collapse different visual objects into an attachment-wide singleton.
-    # Text + visual can corroborate one object only when there is one text
-    # occurrence and one visual region. Ambiguous multi-object documents keep
-    # their distinct occurrences, without inventing OCR/image associations.
     visual_objects = {}
     for hit in visual_passports:
         visual = hit.get('visual', {})
@@ -113,10 +111,7 @@ def evidence_count(findings):
         if key[2] and any(k[0:2] == key[0:2] and k[2] and box_overlap(k[2], key[2]) >= .5 for k in objects):
             continue
         objects.add(key)
-    text_counts = {doc: len({(h.get('start'), h.get('end'), h.get('excerpt')) for h in findings
-                            if h.get('category') == 'RU_PASSPORT' and h.get('document_id', 'message') == doc})
-                   for doc in covered_passports}
-    visual_count = sum(max(0, len(objects) - text_counts.get(doc, 0)) for doc, objects in visual_objects.items())
+    visual_count = sum(len(objects) for objects in visual_objects.values())
     confirmations = {'custom-horizon', 'custom-ml', 'supervised-ml', 'custom-llm'}
     non_horizon = [f for f in findings if f.get('source') not in confirmations]
     covered = {(f.get('document_id', 'message'), f['category']) for f in non_horizon}
@@ -126,6 +121,26 @@ def evidence_count(findings):
                 if f.get("end", 0) > f.get("start", 0) else
                 (f.get("document_id", "message"), f["category"], f.get("source"),
                  f.get("rule_id"), f.get("filename"), f.get("excerpt")) for f in findings})
+
+
+def passport_count_details(findings):
+    """Evidence counts are not a claim of exact physical-object cardinality."""
+    documents = {}
+    for hit in findings:
+        if hit.get('category') == 'RU_PASSPORT':
+            documents.setdefault(hit.get('document_id', 'message'), []).append(hit)
+    result = []
+    for doc, rows in documents.items():
+        visual = [h for h in rows if h.get('source') == 'visual-reference']
+        text = [h for h in rows if h.get('source') not in {
+            'visual-reference', 'custom-horizon', 'custom-ml', 'supervised-ml', 'custom-llm'}]
+        if not visual or not text:
+            continue
+        a, b = evidence_count(text), evidence_count(visual)
+        result.append({'document_id': doc, 'uncertain': True, 'text_count': a, 'visual_count': b,
+                       'min_objects': max(a, b), 'max_objects': a + b,
+                       'reason': 'Нет достоверного сопоставления текстовых и визуальных объектов; свидетельства считаются раздельно.'})
+    return result
 
 
 def box_overlap(a, b):

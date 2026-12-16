@@ -98,6 +98,12 @@ class StructuredRuleForm(forms.ModelForm):
             self.initial['risk'] = self.instance.risk
         self.fields["reference_ids"].choices = list(Reference.objects.order_by('name').values_list('pk', 'name'))
         config = self.instance.config or {}
+        if self.instance.kind == 'reference' and config.get('native_risk'):
+            self.fields['min_similarity'].min_value = 0
+            self.fields['min_similarity'].validators = [
+                validator for validator in self.fields['min_similarity'].validators
+                if getattr(validator, 'code', '') != 'min_value']
+            self.fields['min_similarity'].widget.attrs['min'] = 0
         self.fields['visual_reference_ids'].choices = [(r.pk, r.name) for r in Reference.objects.order_by('name') if r.fingerprint.get('visual_template')]
         if self.instance.kind == 'native':
             self.initial.update(validate({'detector': config['detector']}))
@@ -242,6 +248,8 @@ class StructuredRuleForm(forms.ModelForm):
             config["pattern"] = values.get("pattern", "")
         elif kind in {"reference", 'semantic'}:
             config.update(reference_ids=values.get("reference_ids", []), min_similarity=values.get("min_similarity") if values.get("min_similarity") is not None else .8)
+            if kind == 'reference' and self.instance.config.get('native_risk'):
+                config['native_risk'] = True
         elif kind == "ml":
             sha = values.get('model_sha256')
             mode = values.get('ml_exclusion_mode') or 'off'

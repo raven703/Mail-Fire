@@ -61,6 +61,8 @@ def context_related(primary, supporting, config):
     if b <= a or d <= c:
         return False
     distance = 0 if scope == 'fragment' else config.get('context_distance', 500)
+    if scope == 'fragment':
+        return max(a, c) < min(b, d)
     return a <= d + distance and c <= b + distance
 
 

@@ -44,7 +44,7 @@ def apply_risks(findings, snapshot):
             if rule is not None:
                 if not rule['active'] or rule.get('category_id') != hit['category'] or rule.get('context'):
                     continue
-                if rule.get('kind') == 'native' and rule.get('config', {}).get('native_risk'):
+                if rule.get('kind') in {'native', 'reference'} and rule.get('config', {}).get('native_risk'):
                     native_risk = detail.get('original_risk', detail.get('risk', hit['risk']))
                     risk = category['base_risk'] if category.get('override_builtin_risk') and native_risk > 0 else native_risk
                     source = 'category' if category.get('override_builtin_risk') else 'detector'

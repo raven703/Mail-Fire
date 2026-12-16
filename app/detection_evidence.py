@@ -76,8 +76,8 @@ def analyze(payload):
                     continue
                 hit = finding_for_template(attachment["text"], template, reference["id"], attachment["name"])
                 if hit:
-                    if config.get('explicit_native_rules'):
-                        hit['category'] = 'REFERENCE_DOCUMENT'
+                    from app.category_catalog import LEGACY_ALIASES
+                    hit['category'] = LEGACY_ALIASES.get(hit['category'], hit['category'])
                     hit["document_id"] = attachment.get("id", attachment["name"])
                     hit["reference_id"] = reference["id"]
                     findings.append(hit)

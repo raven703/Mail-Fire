@@ -1,5 +1,5 @@
 """Frozen risk settings and explanatory policy decisions (no inference)."""
-from app.evidence import ALIASES, evidence_count
+from app.evidence import ALIASES, evidence_count, passport_count_details
 from app.rule_groups import effective_groups
 from policy_engine.rules import policy_matches
 
@@ -53,7 +53,8 @@ def policy_decision(policy, findings, direction, sender):
         reason = 'Условия выполнены; находки приняты для регистрации инцидента.'
     return matches, {'policy_id': policy['id'], 'name': policy['name'], 'reason': reason,
                      'matched': bool(matches), 'risk_filter_enabled': filtered, 'min_risk': threshold,
-                     'categories': list(categories), 'finding_count': evidence_count(accepted)}
+                     'categories': list(categories), 'finding_count': evidence_count(accepted),
+                     'passport_object_counts': passport_count_details(accepted)}
 
 
 def configuration_warnings(conditions, snapshot=None):

@@ -178,6 +178,13 @@ def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=N
                 for key in ("visual", "reference_id", "filename", 'visual_rule_ids'):
                     if key in item:
                         result[-1][key] = item[key]
+                for key in ('verification', 'checksum_valid'):
+                    if key in item:
+                        result[-1][key] = item[key]
+                if rule.kind == 'reference' and config.get('native_risk') and item.get('source') == 'document-template':
+                    result[-1]['original_risk'] = item['risk']
+                    result[-1]['risk'] = category.base_risk if getattr(category, 'override_builtin_risk', False) else item['risk']
+                    result[-1]['risk_source'] = 'category' if getattr(category, 'override_builtin_risk', False) else 'detector'
                 result[-1]['threshold'] = threshold
         return result
     if rule.kind == "ml":

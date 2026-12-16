@@ -230,6 +230,11 @@ if [[ $NEEDS_MIGRATION -eq 1 && ${#SELECTED[@]} -gt 0 ]]; then
     exit 1
 fi
 
+# Read-only checks must fail while the original application is still running.
+docker compose --env-file "$BACKUP/candidate.env" \
+    run --rm --no-deps -T --pull never \
+    --entrypoint python web manage.py check_update_ready
+
 if [[ $NEEDS_MIGRATION -eq 0 && ${#SERVICES[@]} -eq 0 ]] && \
    cmp -s .env "$BACKUP/candidate.env"; then
     [[ ${#SELECTED[@]} -gt 0 && ! " ${SELECTED[*]} " =~ " web " ]] || [[ "$(docker compose exec -T web cat /app/VERSION)" == "$(git show HEAD:VERSION)" ]] || { echo "Версия Web не соответствует VERSION" >&2; exit 1; }
@@ -273,6 +278,17 @@ if [[ $NEEDS_MIGRATION -eq 1 ]]; then
     echo "Остановка прикладных сервисов..."
     if [[ ${#SERVICES[@]} -gt 0 ]]; then
         docker compose stop -t 60 "${SERVICES[@]}"
+    fi
+    # Close the race with producers before any DDL. Only this failure path
+    # can safely resume the old containers; migration has not started yet.
+    if ! docker compose --env-file "$BACKUP/candidate.env" \
+        run --rm --no-deps -T --pull never \
+        --entrypoint python web manage.py check_update_ready; then
+        if [[ ${#SERVICES[@]} -gt 0 ]]; then
+            docker compose start "${SERVICES[@]}"
+        fi
+        echo "Обновление отменено до миграций: завершите задания анализа и повторите." >&2
+        exit 1
     fi
     echo "Сохранение БД..."
     docker compose exec -T db sh -c \

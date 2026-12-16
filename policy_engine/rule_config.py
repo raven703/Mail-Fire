@@ -69,7 +69,15 @@ def _validate_config(kind, config):
         ids = config.get("reference_ids", [])
         if not isinstance(ids, list) or not 1 <= len(ids) <= 20 or any(not isinstance(value, str) for value in ids) or len(set(ids)) != len(ids):
             raise ValueError("Выберите уникальные эталоны (1–20)")
-        result = {"reference_ids": sorted(ids), "min_similarity": number("min_similarity", 0.8, 0.5, 1), "exclude_phrases": excludes}
+        # Typed templates historically accepted suspected SNILS at confidence
+        # .45. Their migrated threshold is explicit, editable and never bypassed.
+        minimum = 0 if kind == 'reference' and config.get('native_risk') is True else .5
+        result = {"reference_ids": sorted(ids), "min_similarity": number("min_similarity", 0.8, minimum, 1), "exclude_phrases": excludes}
+        if kind == 'reference' and 'native_risk' in config:
+            if type(config['native_risk']) is not bool:
+                raise ValueError('Некорректный режим штатного риска')
+            if config['native_risk']:
+                result['native_risk'] = True
         if kind == 'visual':
             method = config.get('method', 'combined')
             if method not in ('vector', 'combined'):
