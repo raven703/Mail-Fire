@@ -7,17 +7,19 @@ export/validation action. The selected graph is separate, content-addressed,
 bound to the source SHA-256, cached per worker, and never substituted for the
 source SHA used by existing rules. No FP16, INT8 or implicit fallback.
 
-The export job runs only on the neural worker. Choose a reviewed independent
-dataset containing at least six positive and six negative examples; up to 32
-per class are selected deterministically after excluding known train/validation
-hashes. The gate checks finite score drift (1e-4 maximum), identical decisions
-under current model/rule cutoffs and context configurations, complete coverage,
-fragment/span identity, and model F1/precision/recall. This bounded gate is not
-a substitute for a full independent quality benchmark. Unknown training history
-must be considered when choosing the dataset. Unsupported graphs, heads,
-missing artifacts, failed export or validation explicitly fail; do not activate
-ONNX until quality equivalence has been verified. New rule/threshold changes
-should be revalidated. Native training and model publication are not changed.
+The export job runs only on the neural worker. MICE automatically selects up
+to 32 approved examples per class from existing examples and datasets; training
+examples are allowed, because this is a comparison of execution backends, not
+an independent quality evaluation. Missing or sparse examples do not block
+technical export. Real CPU smoke verifies graph, source SHA, FP32 outputs,
+shape, finite scores and classifier adapter. Numerical drift, incomplete
+coverage and differences on samples are reported as warnings. An administrator
+may explicitly acknowledge warnings and select the technically working
+artifact. Unsupported graphs, heads, missing/corrupt artifacts and technical
+execution failure are never bypassed. Changes to model rules or thresholds
+make the old comparison stale and produce a warning, not a runtime shutdown.
+Training and publication are unchanged. Independent quality evaluation remains
+a separate task; F1 on automatic samples must not be presented as independent.
 
 Horizon is a shared detector, not a supervised MLModel. Its existing pinned
 checkpoint already includes an approximately 1.23 GB FP32 ONNX graph
@@ -26,8 +28,7 @@ checkpoint-manifest.json. The graph stays in the read-only local model
 directory, never in the 600 MiB ML artifact database. The existing detector
 settings provide PyTorch/ONNX FP32 plus validation against the enabled Horizon
 rules. The validation report binds the pinned weights, graph, tokenizer and
-rule configurations. ONNX uses CPU only. Changed Horizon rules require a new
-validation or an explicit return to PyTorch. The large models are validated
+rule configurations. ONNX uses CPU only. Changed Horizon rules make the comparison report stale; the pinned graph remains technically usable. No examples or enabled rules are required for a real technical CPU smoke. Warnings require administrator acknowledgement when switching. The large models are validated
 sequentially to avoid keeping both versions resident.
 
 ## Deployment
@@ -39,8 +40,7 @@ Prepare a compatible, verified **dependency seed** using the approved offline
 wheelhouse. Check imports, versions, pip check, actual CPUExecutionProvider,
 export and runtime smoke tests. Do not select an application image as seed,
 bypass the layer limit or download packages on the isolated Astra host.
-A dependency-seed rebuild is required: the source-only builder rejects changed
-locks with an old seed. Preserve the existing seed manifest and provenance
+The original ONNX feature required a dependency-seed rebuild; this workflow-only revision adds no packages. The source-only builder still rejects changed locks with an old seed. Preserve the existing seed manifest and provenance
 mechanism; do not bypass its checks. No change to the training algorithm.
 
 Existing deployment export copies only referenced, validated ONNX archives
@@ -68,4 +68,4 @@ exports on RuBERT, multi-task RuBERT, SetFit and Horizon. Verify no decision
 or evidence changes, including threshold-adjacent samples and long texts.
 Test full offline build/update/transfer, revert to PyTorch, missing/corrupt
 artifact, legacy saved requests and source/portable Compose. No GitHub Actions
-or live deployment until tests and quality comparisons are successful.
+or live deployment until required technical checks pass; comparison warnings remain visible and require explicit acceptance.
