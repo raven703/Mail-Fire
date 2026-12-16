@@ -1,0 +1,12 @@
+<span class="badge message-processing-badge {{ status.state }}" data-status-kind="{{ status.kind }}"{% if live %} data-live-status{% endif %}{% if status.reason and not live or status.kind == "limited" %} title="{{ status.reason }}"{% endif %}>
+  <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <g data-status-icon="complete"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></g>
+    <g data-status-icon="limited"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></g>
+    <g data-status-icon="review"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 5 3m1 3 2 2 4-4"/></g>
+    <g data-status-icon="partial"><path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4m0 4h.01"/></g>
+    <g data-status-icon="failed"><circle cx="12" cy="12" r="10"/><path d="m9 9 6 6m0-6-6 6"/></g>
+    <g data-status-icon="waiting"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></g>
+    <g data-status-icon="running"><path d="M21 12a9 9 0 1 1-9-9M21 3v6h-6"/></g>
+    <g data-status-icon="unknown"><circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 1 1 5 2.2c-1 .8-2 1.2-2 2.8m0 3h.01"/></g>
+  </svg><span data-status-label>{{ status.label }}</span>
+</span>

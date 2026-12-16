@@ -13,8 +13,9 @@
   };
   function update(row, data) {
     const status = row.querySelector('[data-live-status]');
-    setClass(status, 'badge ' + data.state);
-    setText(status, data.label);
+    setClass(status, 'badge message-processing-badge ' + data.state);
+    if (status && status.dataset.statusKind !== data.kind) status.dataset.statusKind = data.kind;
+    setText(status?.querySelector('[data-status-label]'), data.label);
     const tooltip = data.state === 'PARTIAL' ? (data.reason || '') : '';
     if (status && status.title !== tooltip) status.title = tooltip;
     const reason = row.querySelector('[data-live-reason]');

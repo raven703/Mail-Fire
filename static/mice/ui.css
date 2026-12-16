@@ -321,3 +321,23 @@ label :is(input, select, textarea) { color: var(--text); }
 
 
 /* Approved action-button visuals live in button_template_style.css. */
+
+/* Semantic mail status: same SVG and color in list, detail and live updates. */
+.badge.message-processing-badge::before { content: none; }
+.message-processing-badge { white-space: normal; }
+.message-processing-badge > svg { width: 16px; height: 16px; flex: 0 0 16px; }
+.message-processing-badge [data-status-icon] { display: none; }
+.message-processing-badge[data-status-kind="complete"] [data-status-icon="complete"],
+.message-processing-badge[data-status-kind="limited"] [data-status-icon="limited"],
+.message-processing-badge[data-status-kind="review"] [data-status-icon="review"],
+.message-processing-badge[data-status-kind="partial"] [data-status-icon="partial"],
+.message-processing-badge[data-status-kind="failed"] [data-status-icon="failed"],
+.message-processing-badge[data-status-kind="waiting"] [data-status-icon="waiting"],
+.message-processing-badge[data-status-kind="running"] [data-status-icon="running"],
+.message-processing-badge[data-status-kind="unknown"] [data-status-icon="unknown"] { display: inline; }
+.badge.message-processing-badge[data-status-kind="complete"] { color: #18764b; background: rgba(24,118,75,.09); }
+:root[data-theme=dark] .badge.message-processing-badge[data-status-kind="complete"] { color: #83d6ab; background: rgba(131,214,171,.09); }
+.badge.message-processing-badge[data-status-kind="review"] { color: var(--accent); background: var(--selected); }
+.badge.message-processing-badge[data-status-kind="limited"],
+.badge.message-processing-badge[data-status-kind="partial"] { color: var(--medium); background: var(--medium-bg); }
+.badge.message-processing-badge[data-status-kind="failed"] { color: var(--high); background: var(--high-bg); }
