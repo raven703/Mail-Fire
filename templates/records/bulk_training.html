@@ -3,7 +3,7 @@
 <main class="management">
   {% include 'ui/page_header.html' with title='Обучающие примеры' %}
   <dialog class="editor-dialog editor-dialog-wide" data-editor data-close-url="{{ close_url }}" aria-labelledby="bulk-training-title">
-    <form method="post" class="editor-dialog-layout" hx-boost="false" action="{% url 'bulk-training' source %}">
+    <form method="post" class="editor-dialog-layout" data-bulk-training-form hx-boost="false" action="{% url 'bulk-training' source %}">
       {% csrf_token %}<input type="hidden" name="selection" value="{{ selection }}">
       <header class="editor-dialog-header">
         <div class="editor-dialog-title"><h2 id="bulk-training-title">{% if source == 'messages' %}Добавить письма в обучающие примеры{% else %}Массовая разметка и наборы данных{% endif %}</h2><p>Выбрано: {{ selected_count }}</p></div>
@@ -13,17 +13,16 @@
         {{ form.non_field_errors }}
         {% if source == 'messages' %}<p class="muted">Категории задаются аналитиком, а не определяются по отсутствию инцидентов. Используется извлечённый текст; оригиналы писем не изменяются. Дубликаты и непригодные тексты пропускаются.</p>{% else %}<p class="muted">По умолчанию разметка и допуск сохраняются. Назначение новых категорий заменяет прежнюю разметку у всех выбранных примеров. Если выбран другой набор, записи перемещаются, а не дублируются.</p>{% endif %}
         {{ form.label_mode.as_field_group }}
-        {{ form.labels.as_field_group }}
+        <div data-bulk-labels>{{ form.labels.as_field_group }}</div>
         {{ form.approval.as_field_group }}
         {{ form.destination.as_field_group }}
-        {{ form.name.as_field_group }}
-        {{ form.purpose.as_field_group }}
-        {{ form.target_dataset.as_field_group }}
+        <div data-bulk-new>{{ form.name.as_field_group }}{{ form.purpose.as_field_group }}</div>
+        <div data-bulk-existing>{{ form.target_dataset.as_field_group }}</div>
         <p class="muted">Наборы «Контроль качества» и «Техническая проверка» не используются для обучения. При переходе к обучению создайте или выберите набор «Обучение». Откроется обычная форма с выбранным набором; запуск модели требует отдельного подтверждения.</p>
       </div>
       <footer class="editor-dialog-footer">
         <button type="button" data-dialog-close>Закрыть</button>
-        {% if can_train %}<button name="action" value="train">Добавить / изменить и перейти к обучению</button><button name="action" value="finetune">Перейти к дообучению</button>{% endif %}
+        {% if can_train %}<button name="action" value="train" data-bulk-go-training data-confirm="Сохранить разметку и открыть обучение на выбранном наборе?">Добавить / изменить и перейти к обучению</button><button name="action" value="finetune" data-bulk-go-training data-confirm="Сохранить разметку и открыть дообучение на выбранном наборе?">Перейти к дообучению</button>{% endif %}
         <button class="primary" name="action" value="apply" data-confirm="Применить указанные изменения ко всем выбранным записям?">Применить</button>
       </footer>
     </form>
