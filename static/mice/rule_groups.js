@@ -20,14 +20,28 @@
   const status = board.querySelector('[data-group-status]');
   const kinds = {keywords: 'Ключевые слова', regex: 'Regex', reference: 'Эталоны', ml: 'ML', horizon: 'Horizon', llm: 'LLM'};
   let drag = null;
+  const independentKinds = new Set(['keywords', 'regex', 'reference']);
+
+  function independentField(row) {
+    const field = row.querySelector('[data-independent-detection] input[type="checkbox"]');
+    const kind = row.querySelector('[name$="-kind"]');
+    return field && !field.disabled && independentKinds.has(kind?.value) ? field : null;
+  }
+  function draftId(row) {
+    const id = row.querySelector('[name$="-id"]');
+    const title = row.querySelector('[name$="-title"]');
+    return id?.value || (title ? 'draft:' + title.name.slice(0, -6) : '');
+  }
 
   function draftRows() {
     return [...form.querySelectorAll('[data-rule-formset] .category-rule-form')].flatMap(row => {
       const field = suffix => row.querySelector('[name$="-' + suffix + '"]');
       const id = field('id'), title = field('title'), kind = field('kind');
       if (!title || !kind || field('DELETE')?.checked || (!id?.value && !title.value.trim())) return [];
-      return [{id: id?.value || 'draft:' + title.name.slice(0, -6), title: title.value || kind.value,
-        kind: kind.value, enabled: Boolean(field('enabled')?.checked)}];
+      const independent = independentField(row);
+      return [{id: draftId(row), title: title.value || kind.value,
+        kind: kind.value, enabled: Boolean(field('enabled')?.checked),
+        independent_detection: Boolean(independent?.checked), independent_available: Boolean(independent)}];
     });
   }
   function syncRules(force = false) {
@@ -225,6 +239,37 @@
     return card;
   }
 
+  function independentSwitch(rule) {
+    const available = embedded && rule.independent_available && !layoutError;
+    const checked = rule.independent_detection === true && independentKinds.has(rule.kind);
+    const node = button('', () => {
+      if (!available) return;
+      const row = [...form.querySelectorAll('[data-rule-formset] .category-rule-form')]
+        .find(item => draftId(item) === rule.id);
+      const field = row && independentField(row);
+      if (!field || row.querySelector('[name$="-DELETE"]')?.checked ||
+          !row.querySelector('[name$="-enabled"]')?.checked) return;
+      const restoreFocus = document.activeElement === node;
+      field.checked = !field.checked;
+      // The formset is the only source of truth; normal change handlers mark
+      // the draft dirty, refresh the board and prevent a stale trial run.
+      field.dispatchEvent(new Event('change', {bubbles: true}));
+      if (restoreFocus) [...root.querySelectorAll('[data-independent-rule]')]
+        .find(item => item.dataset.independentRule === rule.id)?.focus();
+    });
+    node.className = 'group-independent-switch';
+    node.dataset.independentRule = rule.id;
+    node.setAttribute('role', 'switch');
+    node.setAttribute('aria-checked', String(checked));
+    node.setAttribute('aria-label', 'Самостоятельное обнаружение: ' + rule.title);
+    node.disabled = !available;
+    node.title = !independentKinds.has(rule.kind) ? 'Самостоятельное обнаружение недоступно для этого типа правила' :
+      checked ? 'Самостоятельное обнаружение включено. Нейросетевое подтверждение не требуется.' :
+        'Самостоятельное обнаружение выключено. Действует логика группы.';
+    node.append(stageIcon(true));
+    return node;
+  }
+
   function orderButtons(card, group, rule, move) {
     const controls = element('div', '', 'group-rule-order');
     const up = button('↑', () => move(-1));
@@ -236,6 +281,7 @@
     const active = group.rules.filter(id => rules.some(r => r.id === id && r.enabled));
     up.disabled = active[0] === rule.id;
     down.disabled = active[active.length - 1] === rule.id;
+    if (group.role === 'context' || independentKinds.has(rule.kind)) controls.append(independentSwitch(rule));
     controls.append(up, down);
     card.append(controls);
     return up.disabled ? down : up;
@@ -259,12 +305,21 @@
       column.dataset.stage = group.role;
       const heading = element('div', '', 'group-card-heading');
       heading.append(stageIcon(Boolean(i)), element('h2', i ? '2. Нейросетевое обнаружение' : '1. Подготовка контекста'));
-      column.append(heading, element('p', i ? 'Оценка содержания и подтверждение' :
+      const members = group.rules.map(id => rules.find(rule => rule.id === id)).filter(rule => rule?.enabled);
+      column.append(heading);
+      if (group.role === 'context') {
+        const count = members.filter(rule => independentKinds.has(rule.kind) && rule.independent_detection === true).length;
+        const summary = element('div', '', 'group-independent-summary');
+        summary.dataset.independentCount = '';
+        summary.title = 'Учитываются включённые правила с параметром самостоятельного обнаружения. Логика группы и политика безопасности действуют отдельно.';
+        summary.append(stageIcon(true), element('span', `Самостоятельное обнаружение: ${count} из ${members.length} правил`));
+        column.append(summary);
+      }
+      column.append(element('p', i ? 'Оценка содержания и подтверждение' :
         'Выбор контекста и самостоятельное обнаружение по настройкам правил', 'muted'));
       grid.append(column);
       const list = element('div', '', 'group-rule-list');
       column.append(list);
-      const members = group.rules.map(id => rules.find(rule => rule.id === id)).filter(rule => rule?.enabled);
       for (const rule of members) {
         const card = ruleCard(rule);
         const orderFocus = orderButtons(card, group, rule, delta => {
