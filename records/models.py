@@ -506,3 +506,34 @@ class TrainingExample(models.Model):
 
     class Meta:
         db_table = "training_examples"
+
+
+class VisualIndex(models.Model):
+    """Versioned, source-bound visual index; deleting source cascades to vectors."""
+    attachment = models.OneToOneField("Attachment", on_delete=models.CASCADE, null=True, related_name="visual_index")
+    reference = models.OneToOneField("Reference", on_delete=models.CASCADE, null=True, related_name="visual_index")
+    source_sha = models.CharField(max_length=64, db_index=True)
+    model = models.CharField(max_length=160)
+    complete = models.BooleanField(default=False)
+    errors = models.JSONField(default=list)
+    pages = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [models.CheckConstraint(
+            condition=(models.Q(attachment__isnull=False, reference__isnull=True) |
+                       models.Q(attachment__isnull=True, reference__isnull=False)),
+            name="visual_index_one_source")]
+
+
+class VisualRegion(models.Model):
+    index = models.ForeignKey(VisualIndex, on_delete=models.CASCADE, related_name="regions")
+    page = models.PositiveIntegerField()
+    page_index = models.PositiveIntegerField()
+    part = models.CharField(max_length=512, default="")
+    box = models.JSONField()
+    rotation = models.PositiveSmallIntegerField(default=0)
+    embedding = VectorField(dimensions=384)
+
+    class Meta:
+        indexes = [models.Index(fields=["index", "page_index"])]
