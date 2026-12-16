@@ -532,7 +532,7 @@ def models(request):
         rename_form = ModelRenameForm(initial={"name": rename_row.name})
     active = MLModel.objects.filter(active=True)
     rows = MLModel.objects.select_related("category").defer("artifact").order_by("-created_at", "-pk")
-    context = {"bulk_training_notice": request.session.pop("bulk_training_notice", ""), "tab": tab, "admin": admin, "can_label": can_label, "train_form": train_form,
+    context = {"bulk_training_notice": getattr(request, "session", {}).pop("bulk_training_notice", ""), "tab": tab, "admin": admin, "can_label": can_label, "train_form": train_form,
                "example_form": example_form, "error": error, "active_count": active.count(), "ml_status": ml_status()}
     context.update(rename_form=rename_form, rename_row=rename_row)
     if tab == "label":
