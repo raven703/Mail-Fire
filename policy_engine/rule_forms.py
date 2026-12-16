@@ -27,7 +27,7 @@ class StructuredRuleForm(forms.ModelForm):
     window = forms.IntegerField(required=False, initial=12, min_value=1, max_value=80, label="Окно слов")
     ordered = forms.BooleanField(required=False, label="Учитывать порядок терминов")
     pattern = forms.CharField(required=False, label="Безопасный Regex", max_length=120)
-    reference_ids = forms.MultipleChoiceField(required=False, label="Эталонные документы", widget=forms.CheckboxSelectMultiple)
+    reference_ids = forms.MultipleChoiceField(required=False, label="Эталонные документы (текстовые и визуальные)", widget=forms.CheckboxSelectMultiple)
     min_similarity = forms.FloatField(required=False, initial=.8, min_value=.5, max_value=1, label="Минимальное сходство")
     min_confidence = forms.FloatField(required=False, min_value=0, max_value=1, label="Индивидуальный порог правила")
     model_sha256 = forms.ChoiceField(required=False, label='Режим выбора ML-модели')
@@ -72,7 +72,7 @@ class StructuredRuleForm(forms.ModelForm):
         self.fields['inherit_risk'].widget.attrs['data-inherit-risk'] = ''
         if self.is_bound and self.data.get(self.add_prefix('risk')) in (None, ''):
             self.initial['risk'] = self.instance.risk
-        self.fields["reference_ids"].choices = list(Reference.objects.order_by("name").values_list("pk", "name"))
+        self.fields["reference_ids"].choices = [(row.pk, ("[Визуальный] " if row.fingerprint.get("visual_template") else "[Шаблон] " if row.fingerprint.get("document_template") else "[Отпечаток] ") + row.name) for row in Reference.objects.order_by("name").only("name", "fingerprint")]
         config = self.instance.config or {}
         self.initial['independent_detection'] = config.get('independent_detection') is True
         self._models = {}
