@@ -42,7 +42,7 @@ def load():
 def generate_batch(texts):
     import torch
     tokenizer, model = load()
-    outputs = list(texts)
+    outputs = [None] * len(texts)
     # Never silently truncate a sentence. Long sentences remain unchanged.
     selected = [(i, s) for i, s in enumerate(texts)
                 if len(tokenizer.encode(s, add_special_tokens=True)) <= MAX_TOKENS]
@@ -69,9 +69,10 @@ def safe_candidate(source, candidate):
     if [m.group().casefold() for m in WORDS.finditer(source)] != [
             m.group().casefold() for m in WORDS.finditer(candidate)]:
         return False
-    # Question/exclamation, operators, quotes and hyphens can change meaning.
+    # Interior punctuation can change meaning too. Permit only casing,
+    # whitespace and an optional final period in the production candidate.
     def structural(text):
-        return re.sub(r"[\w\s.,]", "", text)
+        return re.sub(r"\s+", "", text).casefold().removesuffix(".")
     return structural(source) == structural(candidate)
 
 
@@ -85,12 +86,15 @@ def restore(text, changed_ranges, scope="selective", generator=None):
     eligible = [(i, m) for i, m in enumerate(parts) if RUSSIAN.search(m.group())
                 and (scope == "all" or any(a < m.end() and b > m.start()
                                           for a, b in changed_ranges))]
-    accepted, candidates, replacements = 0, [], []
+    accepted, skipped, candidates, replacements = 0, 0, [], []
     # Batch and retain only bounded diagnostic counts during ordinary analysis.
     for offset in range(0, len(eligible), BATCH):
         batch = eligible[offset:offset+BATCH]
         values = generator([m.group().strip() for _, m in batch])
         for (_, match), candidate in zip(batch, values, strict=True):
+            if candidate is None:
+                skipped += 1
+                continue
             original = match.group()
             stripped = original.strip()
             ok = candidate != stripped and safe_candidate(stripped, candidate)
@@ -103,6 +107,6 @@ def restore(text, changed_ranges, scope="selective", generator=None):
                 replacements.append((match.start()+left, match.start()+right, candidate))
                 accepted += 1
     return replacements, {"attempted": len(eligible), "accepted": accepted,
-                          "rejected": len(candidates)-accepted,
+                          "rejected": len(candidates)-accepted, "skipped_long": skipped,
                           "duration_ms": round((monotonic()-tick)*1000, 3),
                           "candidates": candidates}
