@@ -93,7 +93,9 @@ def selection_query(request, source):
         return filtered_examples(example_filters(request))
     if source == "dataset":
         dataset = get_object_or_404(MLDataset, pk=request.GET.get("dataset"))
-        return TrainingExample.objects.filter(dataset=dataset)
+        rows = TrainingExample.objects.filter(dataset=dataset)
+        approval = request.GET.get("approval", "")
+        return rows.filter(approved=approval == "approved") if approval in {"approved", "pending"} else rows
     raise ValueError("Неизвестный источник")
 
 
@@ -116,8 +118,10 @@ def return_location(request, source):
         from records.model_management import examples_url
         return examples_url(request)
     location = reverse("dataset-detail", args=[request.GET["dataset"]])
-    if request.GET.get("page", "").isdecimal():
-        location += "?page=" + request.GET["page"]
+    from urllib.parse import urlencode
+    params = {k: request.GET[k] for k in ("page", "approval") if request.GET.get(k)}
+    if params:
+        location += "?" + urlencode(params)
     return location
 
 
