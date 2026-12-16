@@ -188,11 +188,17 @@ def datasets(request, dataset_id=None):
             if page.isdecimal():
                 location["Location"] += "?page=" + page
             return location
-    context = {"active_count": MLModel.objects.filter(active=True).count(), "datasets": MLDataset.objects.order_by("-created_at")[:100], "dataset": dataset,
+    context = {"bulk_training_notice": request.session.pop("bulk_training_notice", ""), "active_count": MLModel.objects.filter(active=True).count(), "datasets": MLDataset.objects.order_by("-created_at")[:100], "dataset": dataset,
                "import_form": import_form, "admin": admin, "review_form": review_form, "review_example": example}
     if dataset:
         examples = TrainingExample.objects.filter(dataset=dataset).defer("text").order_by("created_at", "pk")
         total, approved, labels = dataset_stats(examples)
-        page = Paginator(examples.annotate(preview=Left("text", 301)), 20).get_page(request.GET.get("page"))
+        approval_filter = request.GET.get("approval", "")
+        visible = examples.filter(approved=approval_filter == "approved") if approval_filter in {"approved", "pending"} else examples
+        page = Paginator(visible.annotate(preview=Left("text", 301)), 50).get_page(request.GET.get("page"))
+        names = dict(Category.objects.values_list("pk", "name"))
+        for row in page:
+            row.label_names = [names.get(label, label) for label in row.labels]
+        context["approval_filter"] = approval_filter
         context.update(examples=page, total=total, approved_count=approved, stats=labels)
     return render(request, "records/datasets.html", context, status=400 if request.method == "POST" else 200)
