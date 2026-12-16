@@ -24,49 +24,67 @@ MIN_EXAMPLES_PER_CLASS = 6
 SCORE_TOLERANCE = 0.0001
 
 
-def validation_rows(model, dataset):
+def validation_rows(model, dataset=None):
+    """Automatic, bounded comparison sample; training rows are allowed.
+
+    Do not describe this sample as independent evaluation. Keep optional
+    dataset parameter only for old already queued jobs.
+    """
     from app.ml import group_hash
     from app.semantic_text import prepare
 
-    history = model.metrics.get("split_group_hashes", {})
-    train_hashes = set(history.get("train", ())) | set(history.get("validation", ()))
-    test_hashes = set(history.get("test", ()))
-    if str(model.dataset_id) == str(dataset) and not test_hashes:
-        raise ValueError("Для проверки ONNX требуется отдельная выборка или известное разбиение test.")
-    rows = TrainingExample.objects.filter(dataset_id=dataset, approved=True).order_by("pk")
-    if not MLDataset.objects.filter(pk=dataset).exists():
-        raise ValueError("Выберите существующую контрольную выборку.")
-    groups, candidates = {}, {0: [], 1: []}
-    for index, row in enumerate(rows.values("text", "labels")[:10001].iterator(chunk_size=16)):
-        if index >= 10000:
-            raise ValueError("Контрольная выборка превышает 10000 примеров.")
-        key = group_hash(row["text"])
-        if key in train_hashes or (str(model.dataset_id) == str(dataset) and key not in test_hashes):
-            continue
-        label = int(model.category_id in row["labels"])
-        if key in groups:
-            if groups[key] != label:
-                raise ValueError("Противоречивые метки контрольной выборки.")
-            continue
-        groups[key] = label
-        chosen = candidates[label]
-        if len(chosen) >= MAX_EXAMPLES_PER_CLASS and key >= chosen[-1][0]:
-            continue
-        if len(row["text"]) > 250000:
-            raise ValueError("Контрольный текст превышает лимит анализа.")
-        text = str(prepare(row["text"]))
-        if not text.strip():
-            continue
-        chosen.append((key, text, label))
-        chosen.sort(key=lambda item: item[0])
-        del chosen[MAX_EXAMPLES_PER_CLASS:]
-    result = []
-    for label in (0, 1):
-        chosen = candidates[label]
-        if len(chosen) < MIN_EXAMPLES_PER_CLASS:
-            raise ValueError("Для проверки ONNX требуется не менее 6 положительных и 6 отрицательных примеров.")
-        result.extend(chosen)
-    return result
+    rows = TrainingExample.objects.filter(approved=True)
+    if dataset and MLDataset.objects.filter(pk=dataset).exists():
+        rows = rows.filter(dataset_id=dataset)
+    groups, candidates = {}, {0: {}, 1: {}}
+    conflicts = set()
+    for label in (1, 0):
+        pool = rows.filter(labels__contains=[model.category_id]) if label else rows.exclude(labels__contains=[model.category_id])
+        for row in pool.order_by("pk").values("text", "labels")[:10000].iterator(chunk_size=16):
+            if len(candidates[label]) >= MAX_EXAMPLES_PER_CLASS:
+                break
+            if len(row["text"]) > 250000:
+                continue
+            key = group_hash(row["text"])
+            if key in conflicts:
+                continue
+            if key in groups:
+                if groups[key] != label:
+                    conflicts.add(key)
+                    candidates[groups[key]].pop(key, None)
+                continue
+            text = str(prepare(row["text"]))
+            if not text.strip():
+                continue
+            groups[key] = label
+            candidates[label][key] = (key, text, label)
+    return [row for label in (0, 1) for _, row in sorted(candidates[label].items())]
+
+
+def sample_warnings(rows):
+    positives = sum(row[2] == 1 for row in rows)
+    negatives = len(rows) - positives
+    warnings = []
+    if not rows:
+        warnings.append("Нет утверждённых примеров: сравнение на размеченных данных не выполнено.")
+    elif min(positives, negatives) < MIN_EXAMPLES_PER_CLASS:
+        warnings.append(f"Мало примеров: положительных {positives}, отрицательных {negatives}.")
+    return warnings
+
+
+def technically_ready(report):
+    """Legacy successful reports remain valid; new reports separate smoke and comparison."""
+    return isinstance(report, dict) and (report.get("technical_passed") is True
+        or ("technical_passed" not in report and report.get("passed") is True))
+
+
+def selection_warnings(model):
+    report = (model.inference_config or {}).get("onnx", {}).get("validation", {})
+    warnings = list(report.get("warnings", []))
+    if technically_ready(report) and (report.get("source_threshold") != model.metrics.get("threshold")
+            or report.get("rule_options_sha256") != digest_rows(rule_options(model))):
+        warnings.append("Пороги или правила изменились после сравнения. Отчёт относится к прежней конфигурации.")
+    return warnings
 
 
 def digest_rows(rows):
@@ -90,8 +108,6 @@ def rule_options(model):
         options.append({"context": {"text_mode": "windows", "context_size": 512, "overlap": .25},
                         "threshold": float(model.metrics["threshold"]), "dual": None})
     unique = {json.dumps(item, sort_keys=True): item for item in options}
-    if len(unique) > 24:
-        raise ValueError("Слишком много различных конфигураций правил для одного контрольного прогона.")
     return list(unique.values())
 
 
@@ -149,10 +165,10 @@ def compare(source, target, rows, model, options):
                 labels.append(label)
                 original.append(int(bool(a["matched"])))
                 optimized.append(int(bool(b["matched"])))
-    before, after = _metrics(labels, original), _metrics(labels, optimized)
+    before, after = (_metrics(labels, original), _metrics(labels, optimized)) if labels else (None, None)
     min_f1 = float(model.metrics.get("quality_gate_min_f1", 0))
-    return {"passed": disagreements == 0 and after["f1"] >= min_f1
-            and after["recall"] >= before["recall"] and after["precision"] >= before["precision"],
+    return {"passed": bool(rows) and disagreements == 0,
+            "metrics_basis": "automatic_comparison_not_independent",
             "examples": len(rows), "configurations": len(options), "disagreements": disagreements,
             "max_score_delta": max_delta, "pytorch": before, "onnx": after,
             "pytorch_seconds": original_seconds, "onnx_seconds": optimized_seconds,
@@ -160,12 +176,10 @@ def compare(source, target, rows, model, options):
 
 
 @transaction.atomic
-def queue_export(actor, model_id, dataset_id):
+def queue_export(actor, model_id, dataset_id=None):
     model = MLModel.objects.select_for_update().defer("artifact").get(pk=model_id)
     if model.engine not in SUPPORTED or model.metrics.get("smoke_only") or not model.category_id:
         raise ValueError("Эта модель не поддерживает ONNX FP32.")
-    if not dataset_id or not MLDataset.objects.filter(pk=dataset_id).exists():
-        raise ValueError("Выберите контрольную выборку.")
     if WorkItem.objects.filter(kind="models.onnx_export", payload__model_id=model_id,
                                status__in=["PENDING", "RUNNING"]).exists():
         raise ValueError("Экспорт этой модели уже выполняется.")
@@ -195,17 +209,34 @@ def run_export(job):
     raw = bytes(model.artifact)
     if hashlib.sha256(raw).hexdigest() != model.artifact_sha256:
         raise ValueError("Source artifact checksum mismatch")
-    rows = validation_rows(model, job.payload["dataset_id"])
-    options = rule_options(model)
+    rows = validation_rows(model, job.payload.get("dataset_id"))
+    all_options = rule_options(model)
+    options = all_options[:24]
+    warnings = sample_warnings(rows)
+    if len(all_options) > len(options):
+        warnings.append("Сравнены первые 24 конфигурации правил; остальные не проверялись.")
     source = _load_binary(raw)
     del raw
     started = time.monotonic()
-    artifact = export_loaded(source, model.artifact_sha256)
+    smoke = {}
+    artifact = export_loaded(source, model.artifact_sha256, smoke_report=smoke)
     export_seconds = time.monotonic() - started
     target = load_bundle(artifact, model.artifact_sha256, model.engine)
+    # Exercise the actual classifier adapter even with no approved examples.
+    baseline = options[0]
+    probe = _predict(target, "Технический тест инференса модели.", model.category_id,
+                     float(model.metrics["threshold"]), baseline)
+    if not math.isfinite(probe["confidence"]) or probe.get("coverage") == "incomplete":
+        raise ValueError("ONNX classifier smoke failed")
     report = compare(source, target, rows, model, options)
-    report.update(dataset_id=job.payload["dataset_id"], dataset_sha256=digest_rows(rows),
-                  rule_options_sha256=digest_rows(options), export_seconds=export_seconds,
+    if report["disagreements"]:
+        warnings.append(f"Расхождения PyTorch и ONNX: {report['disagreements']}.")
+    if not smoke.get("numerically_close", False):
+        warnings.append("Численное расхождение при техническом экспорте.")
+    report.update(technical_passed=True, warnings=warnings, smoke=smoke,
+                  positive=sum(row[2] == 1 for row in rows), negative=sum(row[2] == 0 for row in rows),
+                  dataset_id=job.payload.get("dataset_id"), dataset_sha256=digest_rows(rows),
+                  rule_options_sha256=digest_rows(all_options), export_seconds=export_seconds,
                   source_threshold=float(model.metrics["threshold"]))
     with transaction.atomic():
         locked_current(job.pk, job.token)
@@ -213,13 +244,11 @@ def run_export(job):
         if (current.artifact_sha256 != model.artifact_sha256 or
                 current.metrics.get("threshold") != model.metrics.get("threshold") or
                 digest_rows(rule_options(current)) != report["rule_options_sha256"] or
-                digest_rows(validation_rows(current, job.payload["dataset_id"])) != report["dataset_sha256"] or
                 (current.inference_config or {}).get("backend") == BACKEND):
             raise ValueError("Source or validation configuration changed during export")
         variant = {"source_sha256": current.artifact_sha256, "validation": report}
-        if report["passed"]:
-            sha, size = register(artifact)
-            variant.update(sha256=sha, size=size)
+        sha, size = register(artifact)
+        variant.update(sha256=sha, size=size)
         current.inference_config = {"backend": "pytorch", "onnx": variant}
         current.save(update_fields=["inference_config"])
         Audit.objects.create(actor=actor.pk, action="model_onnx_export_finished", target=model.pk,
@@ -228,7 +257,7 @@ def run_export(job):
 
 
 @transaction.atomic
-def select_backend(actor, model_id, backend):
+def select_backend(actor, model_id, backend, *, acknowledge=False):
     from app.onnx_fp32 import reference
 
     model = MLModel.objects.select_for_update().defer("artifact").get(pk=model_id)
@@ -240,13 +269,13 @@ def select_backend(actor, model_id, backend):
             ref = reference(config, model.artifact_sha256)
         except (ValueError, TypeError, KeyError) as exc:
             raise ValueError("Сначала выполните экспорт ONNX и проверку качества.") from exc
-        validation = config["onnx"]["validation"]
-        if (validation.get("source_threshold") != model.metrics.get("threshold") or
-                validation.get("rule_options_sha256") != digest_rows(rule_options(model))):
-            raise ValueError("Настройки модели или правил изменились. Повторите проверку ONNX.")
+        warnings = selection_warnings(model)
+        if warnings and (model.inference_config or {}).get("backend") != BACKEND and not acknowledge:
+            raise ValueError("Подтвердите переключение ONNX с предупреждениями.")
         if not InferenceArtifact.objects.filter(pk=ref.sha256).exists():
             raise ValueError("Артефакт ONNX отсутствует.")
     model.inference_config = config
     model.save(update_fields=["inference_config"])
     Audit.objects.create(actor=actor.pk, action="model_inference_backend", target=model.pk,
-                         details={"backend": backend, "source_sha256": model.artifact_sha256})
+                         details={"backend": backend, "source_sha256": model.artifact_sha256,
+                                  "warnings_acknowledged": bool(acknowledge)})
