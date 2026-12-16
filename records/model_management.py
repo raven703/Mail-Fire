@@ -482,9 +482,10 @@ def models(request):
                     if action == "onnx_export":
                         if not request.user.has_perm("identity.view_originals"):
                             return HttpResponseForbidden("Требуется доступ к контрольным примерам")
-                        queue_export(request.user, model_id, request.POST.get("dataset_id"))
+                        queue_export(request.user, model_id)
                     else:
-                        select_backend(request.user, model_id, request.POST.get("backend"))
+                        select_backend(request.user, model_id, request.POST.get("backend"),
+                                       acknowledge=request.POST.get("acknowledge") == "1")
                 except ValueError as exc:
                     error = str(exc)
                 else:
@@ -562,14 +563,15 @@ def models(request):
         if metric_id:
             metric_model = get_object_or_404(rows, pk=metric_id)
             context["metric_model"] = metric_model
-            from records.onnx_models import SUPPORTED
+            from records.onnx_models import SUPPORTED, technically_ready, selection_warnings
             if metric_model.engine in SUPPORTED:
                 context["onnx_supported"] = not metric_model.metrics.get("smoke_only")
                 context["onnx_job"] = WorkItem.objects.filter(kind="models.onnx_export",
                     payload__model_id=metric_model.pk).order_by("-created_at").first()
-                if admin and request.user.has_perm("identity.view_originals"):
-                    context["onnx_datasets"] = MLDataset.objects.order_by("name", "pk").only("name")
-                    context["onnx_selected_dataset"] = request.POST.get("dataset_id", "")
+                variant = (metric_model.inference_config or {}).get("onnx", {})
+                context["onnx_ready"] = bool(variant.get("sha256") and technically_ready(variant.get("validation", {})))
+                if context["onnx_ready"]:
+                    context["onnx_warnings"] = selection_warnings(metric_model)
     # Training validation is an ordinary form response, not a failed navigation.
     # Keep the bound modal (including its input and all errors) visible.
     status = 400 if request.method == "POST" and action not in {"train", "preview_training"} else 200
