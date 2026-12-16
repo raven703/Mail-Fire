@@ -163,9 +163,17 @@ def detectors(request):
         if selected == "normalizer" and request.POST.get("action") == "normalizer_preview":
             if not form.is_valid():
                 return JsonResponse({"error": "Некорректные параметры", "fields": form.errors.get_json_data()}, status=400)
-            from records.normalizer_preview import queue
+            from records.normalizer_preview import queue, MAX_PREVIEW_CHARS
+            text = request.POST.get("preview_text", "")
+            if not text.strip() or len(text) > MAX_PREVIEW_CHARS:
+                return JsonResponse({"error": f"Введите текст (до {MAX_PREVIEW_CHARS} символов)."}, status=400)
+            if not form.cleaned_data["enabled"] or not form.cleaned_data["rut5_enabled"]:
+                from app.normalizer_pipeline import preview
+                response = JsonResponse({"status": "DONE", "result": preview(text, form.cleaned_data)})
+                response["Cache-Control"] = "no-store"
+                return response
             try:
-                job = queue(request.user, request.POST.get("preview_text", ""), form.cleaned_data)
+                job = queue(request.user, text, form.cleaned_data)
             except ValueError as exc:
                 return JsonResponse({"error": str(exc)}, status=400)
             response = JsonResponse({"id": str(job.pk), "status": job.status}, status=202)
