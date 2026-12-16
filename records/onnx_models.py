@@ -163,7 +163,7 @@ def compare(source, target, rows, model, options):
                     [(p["start"], p["end"]) for p in a.get("fragments", [])] !=
                     [(p["start"], p["end"]) for p in b.get("fragments", [])]):
                 disagreements += 1
-            if index == 0:
+            if index == 0 and a.get("coverage") != "incomplete" and b.get("coverage") != "incomplete":
                 labels.append(label)
                 original.append(int(bool(a["matched"])))
                 optimized.append(int(bool(b["matched"])))
@@ -228,14 +228,14 @@ def run_export(job):
     baseline = options[0]
     probe = _predict(target, "Технический тест инференса модели.", model.category_id,
                      float(model.metrics["threshold"]), baseline)
-    if not math.isfinite(probe["confidence"]) or probe.get("coverage") == "incomplete":
+    if not math.isfinite(probe["confidence"]) or not 0 <= probe["confidence"] <= 1 or probe.get("coverage") == "incomplete":
         raise ValueError("ONNX classifier smoke failed")
     report = compare(source, target, rows, model, options)
     if report["pytorch"] is not None and report["onnx"] is not None and any(
             report["onnx"][key] < report["pytorch"][key] for key in ("precision", "recall", "f1")):
         warnings.append("На автоматически подобранных примерах метрики ONNX ниже метрик PyTorch.")
     if report["disagreements"]:
-        warnings.append(f"Расхождения PyTorch и ONNX: {report['disagreements']}.")
+        warnings.append(f"Расхождения или неполные оценки PyTorch и ONNX: {report['disagreements']}.")
     if not smoke.get("numerically_close", False):
         warnings.append("Численное расхождение при техническом экспорте.")
     report.update(technical_passed=True, warnings=warnings, smoke=smoke,
@@ -273,7 +273,7 @@ def select_backend(actor, model_id, backend, *, acknowledge=False):
         try:
             ref = reference(config, model.artifact_sha256)
         except (ValueError, TypeError, KeyError) as exc:
-            raise ValueError("Сначала выполните экспорт ONNX и проверку качества.") from exc
+            raise ValueError("Сначала выполните экспорт ONNX и техническую проверку.") from exc
         warnings = selection_warnings(model)
         if warnings and (model.inference_config or {}).get("backend") != BACKEND and not acknowledge:
             raise ValueError("Подтвердите переключение ONNX с предупреждениями.")
