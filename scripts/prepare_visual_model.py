@@ -13,7 +13,10 @@ target.parent.mkdir(parents=True, exist_ok=True)
 
 def digest(path):
     with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+        h = hashlib.sha256()
+        for chunk in iter(lambda: f.read(1024*1024), b""):
+            h.update(chunk)
+        return h.hexdigest()
 
 if target.exists() and digest(target) == lock["sha256"]:
     print("Visual graph already verified")
