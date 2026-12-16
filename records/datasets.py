@@ -185,10 +185,12 @@ def datasets(request, dataset_id=None):
             update_dataset(request.user, dataset_id, action, example.pk, review_form.cleaned_data)
             location = redirect(*url)
             page = request.GET.get("page", "")
-            if page.isdecimal():
-                location["Location"] += "?page=" + page
+            from urllib.parse import urlencode
+            params = {k: request.GET[k] for k in ("page", "approval") if request.GET.get(k)}
+            if params:
+                location["Location"] += "?" + urlencode(params)
             return location
-    context = {"bulk_training_notice": request.session.pop("bulk_training_notice", ""), "active_count": MLModel.objects.filter(active=True).count(), "datasets": MLDataset.objects.order_by("-created_at")[:100], "dataset": dataset,
+    context = {"bulk_training_notice": getattr(request, "session", {}).pop("bulk_training_notice", ""), "active_count": MLModel.objects.filter(active=True).count(), "datasets": MLDataset.objects.order_by("-created_at")[:100], "dataset": dataset,
                "import_form": import_form, "admin": admin, "review_form": review_form, "review_example": example}
     if dataset:
         examples = TrainingExample.objects.filter(dataset=dataset).defer("text").order_by("created_at", "pk")
@@ -200,5 +202,5 @@ def datasets(request, dataset_id=None):
         for row in page:
             row.label_names = [names.get(label, label) for label in row.labels]
         context["approval_filter"] = approval_filter
-        context.update(examples=page, total=total, approved_count=approved, stats=labels)
+        context.update(examples=page, total=total, approved_count=approved, stats=[(names.get(label, label), count) for label, count in labels])
     return render(request, "records/datasets.html", context, status=400 if request.method == "POST" else 200)
