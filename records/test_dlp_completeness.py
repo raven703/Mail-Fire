@@ -60,6 +60,40 @@ class CycleStateTests(SimpleTestCase):
         meta["analysis__core_analysis_status"] = "PARTIAL"
         self.assertEqual(classify_cycle("PARTIAL", meta, [], policy, evaluation)["label"], "Неполный анализ")
 
+    def test_scope_limit_and_semantic_status_kinds(self):
+        from types import SimpleNamespace
+        from django.template.loader import render_to_string
+        from records.processing_status import status_kind
+        meta = {"analysis__core_analysis_status": "ANALYZED",
+                "analysis__grouped_detection__scope_limits": ["window_limit"],
+                "analysis__engine_errors": [{"engine": "grouped", "error": "incomplete_detection"}]}
+        policy = {"pk": "p", "status": "DONE"}
+        evaluation = {"job_id": "p", "decisions_present": True, "incomplete": True}
+        cycle = classify_cycle("PARTIAL", meta, [], policy, evaluation)
+        result = describe(SimpleNamespace(status="PARTIAL", content_id="current"), cycle=cycle)
+        self.assertEqual((result["state"], result["kind"]), ("PARTIAL", "limited"))
+        self.assertIn("лимит проверяемых фрагментов", result["reason"])
+        meta["analysis__grouped_detection__scope_limits"] = ["unknown"]
+        self.assertEqual(classify_cycle("PARTIAL", meta, [], policy, evaluation)["label"], "Неполный анализ")
+        for state, label, kind in (
+            ("ANALYZED", "Обработано", "complete"),
+            ("PARTIAL", "Проверено с ограничениями", "limited"),
+            ("PARTIAL", "Требуется проверка", "review"),
+            ("PARTIAL", "Неполный анализ", "partial"),
+            ("FAILED", "Ошибка анализа", "failed"),
+            ("PENDING", "Ожидает обработки", "waiting"),
+            ("PROCESSING", "Обрабатывается", "running"),
+            ("UNKNOWN", "Полнота не подтверждена", "unknown"),
+        ):
+            with self.subTest(kind=kind):
+                self.assertEqual(status_kind(state, label), kind)
+                html = render_to_string("records/_message_status_badge.html",
+                    {"status": {"state": state, "label": label, "kind": kind}, "live": True})
+                self.assertIn(f'data-status-kind="{kind}"', html)
+                self.assertIn(f'data-status-icon="{kind}"', html)
+                self.assertIn("data-status-label", html)
+                self.assertIn(label, html)
+
 
 class CycleDatabaseTests(TestCase):
     def setUp(self):

@@ -32,6 +32,7 @@ class LiveStatusAccessTests(SimpleTestCase):
     def test_templates_compile(self):
         for name in ("identity/base.html", "records/messages.html",
                      "records/incidents.html", "records/_message_tabs.html",
+                     "records/_message_status_badge.html",
                      "records/_message_card_header.html", "records/incident.html"):
             with self.subTest(template=name):
                 self.assertIsNotNone(get_template(name))
@@ -84,7 +85,7 @@ class LiveStatusDatabaseTests(TestCase):
         event = MailEvent.objects.create(message=self.mail, source="test", source_key="live-status")
         Incident.objects.create(message=self.mail, event=event, risk=90, findings=[])
         row = self.get_rows()[self.mail.pk]
-        self.assertEqual(row, {"state": "ANALYZED", "label": "Обработано", "reason": "",
+        self.assertEqual(row, {"state": "ANALYZED", "label": "Обработано", "kind": "complete", "reason": "",
             "severity": "HIGH", "risk": 90, "attachments": 0, "incidents": 1})
         self.assertNotIn(self.other.pk, self.get_rows())
 
@@ -118,6 +119,7 @@ class LiveStatusDatabaseTests(TestCase):
         Incident.objects.create(message=self.mail, event=event, risk=90, findings=[])
         row = self.get_rows()[self.mail.pk]
         self.assertEqual((row["state"], row["label"]), ("PARTIAL", "Проверено с ограничениями"))
+        self.assertEqual(row["kind"], "limited")
         self.assertIn("95 из 100", row["reason"])
         self.assertEqual((row["risk"], row["incidents"]), (90, 1))
         self.mail.refresh_from_db()

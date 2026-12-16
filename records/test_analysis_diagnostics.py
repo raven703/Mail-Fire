@@ -168,3 +168,27 @@ class DiagnosticReasonTests(SimpleTestCase):
                 "pipeline.grouped_detection.regex_spans", return_value=[]):
             empty = analyze(parts, config)
         self.assertIsNone(ocr_quality_summary(empty["trace"], empty["rule_checks"]))
+
+
+    def test_explicit_scope_limits_require_all_selected_windows_to_finish(self):
+        from copy import deepcopy
+        from app.check_diagnostics import analysis_limit_summary
+        step = {"document_id": "body", "coverage": "incomplete", "reason_code": "window_limit",
+                "scope_limited": True, "windows_selected": 1, "windows_total": 3,
+                "windows": [{"state": "review"}, {"state": "negative", "rules": [
+                    {"check_status": "not_matched", "score": .1}]}]}
+        self.assertEqual(analysis_limit_summary([step]), {"ocr": None, "scope": ["window_limit"]})
+        for change in ({"scope_limited": False}, {"windows_selected": 0},
+                       {"reason_code": "inference_error"}, {"windows": [{"state": "review"}]}):
+            self.assertIsNone(analysis_limit_summary([{**step, **change}]))
+        failed = deepcopy(step)
+        failed["windows"][1]["rules"][0]["error"] = "timeout"
+        self.assertIsNone(analysis_limit_summary([failed]))
+        self.assertIsNone(analysis_limit_summary([step], [{"status": "error"}]))
+        review = deepcopy(step)
+        review["windows"][1]["state"] = "review"
+        self.assertIsNone(analysis_limit_summary([review]))
+        combined = {**step, "document_id": "attachment", "ocr_quality_limited": True,
+                    "ocr": {"reason": "ocr_low_confidence", "accepted": 3, "skipped": 1}}
+        self.assertEqual(analysis_limit_summary([combined]), {
+            "ocr": {"documents": 1, "accepted": 3, "skipped": 1}, "scope": ["window_limit"]})
