@@ -35,9 +35,9 @@ def needed(snapshot):
     return opts["index_all"] or (opts["enabled"] and bool(references(snapshot)))
 
 
-def page_batches(raw, name, *, start=0, count=8, crop=None):
+def page_batches(raw, name, *, start=0, count=8, crop=None, mime=""):
     while start < MAX_PAGES:
-        options = {"name": name[:450], "start": start, "count": count}
+        options = {"name": name[:450], "start": start, "count": count, "mime": mime[:100]}
         if crop is not None:
             options["crop"] = crop
         value = call("visual_pages", raw, json.dumps(options, ensure_ascii=False))
@@ -51,7 +51,7 @@ def page_batches(raw, name, *, start=0, count=8, crop=None):
     yield {"pages": [], "errors": ["visual_page_limit"], "next": None}
 
 
-def make_rows(raw, name, *, reference=False):
+def make_rows(raw, name, *, reference=False, mime=""):
     rows, errors, pages = [], [], 0
     if reference:
         image = decode(raw)
@@ -60,7 +60,7 @@ def make_rows(raw, name, *, reference=False):
             rows.append({"page": 1, "page_index": 0, "part": "", "box": [0,0,1,1],
                          "rotation": angle, "embedding": next(embeddings([rotated]))})
         return rows, [], 1
-    for batch in page_batches(raw, name):
+    for batch in page_batches(raw, name, mime=mime):
         errors.extend(batch.get("errors", []))
         for page in batch["pages"]:
             image = decode(base64.b64decode(page["image"], validate=True))
@@ -95,7 +95,7 @@ def ensure_index(source, *, reference=False):
                 row["part"] = source.name + row["part"][len(old):]
         errors, pages = [], cached.pages
     else:
-        rows, errors, pages = make_rows(bytes(source.blob_sha_ref.data), source.name, reference=reference)
+        rows, errors, pages = make_rows(bytes(source.blob_sha_ref.data), source.name, reference=reference, mime=getattr(source, "mime", ""))
     with transaction.atomic():
         parent = type(source).objects.select_for_update().get(pk=source.pk)
         if parent.blob_sha_ref_id != sha:
@@ -113,7 +113,7 @@ def crop_image(image, box):
 
 
 def load_page(source, page_index):
-    result = next(page_batches(bytes(source.blob_sha_ref.data), source.name, start=page_index, count=1))
+    result = next(page_batches(bytes(source.blob_sha_ref.data), source.name, start=page_index, count=1, mime=source.mime))
     if not result["pages"] or result["pages"][0]["index"] != page_index:
         raise ValueError("Visual candidate page unavailable")
     return decode(base64.b64decode(result["pages"][0]["image"], validate=True))
@@ -138,6 +138,8 @@ def compare_attachment(source, index, ref_configs, ref_indexes):
             if score < ref_configs[ref_id]["threshold"]:
                 continue
             pool = candidates.setdefault(ref_id, [])
+            if any(existing.pk == region.pk for _, existing in pool):
+                continue
             pool.append((score, region))
             pool.sort(key=lambda x: -x[0])
             del pool[5:]
