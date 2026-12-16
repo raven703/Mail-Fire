@@ -12,7 +12,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
 from records.processing_status import describe, latest_jobs
-from records.dlp_completeness import cycle_states
+from records.dlp_completeness import OCR_LIMITED_LABEL, cycle_states
 from records.models import Attachment, Content, ImportRecord, Incident, MailEvent, Message, ReadReceipt
 from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period, date_sort, column_sort
 from records.workspace import HIGH_RISK, MEDIUM_RISK, access, severity
@@ -55,7 +55,8 @@ def message_statuses(request):
     populate_status(rows)
     return JsonResponse({"rows": {row.pk: {
         "state": row.processing["state"], "label": row.processing["label"],
-        "reason": row.processing["reason"] if row.processing["state"] != "PARTIAL" else "",
+        "reason": row.processing["reason"] if (row.processing["state"] != "PARTIAL"
+                                                or row.processing["label"] == OCR_LIMITED_LABEL) else "",
         "severity": row.severity, "risk": row.incident_risk,
         "attachments": row.attachment_count, "incidents": row.incident_count,
     } for row in rows}})

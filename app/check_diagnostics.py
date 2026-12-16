@@ -14,6 +14,8 @@ LABELS = {
     "ml_excluded_text": "Весь фрагмент исключён из входа модели",
     "rut5_normalization_unavailable": "RuT5 недоступна; использован детерминированный текст",
     "ocr_unavailable": "Нет пригодного текста OCR",
+    "ocr_low_confidence": "Низкая уверенность распознавания OCR",
+    "ocr_alignment_unknown": "Не удалось сопоставить блоки OCR с извлечённым текстом",
     "legacy_priority_unused": "Правило не входит в выбранную приоритетную пару",
     "no_native_match": "Нет исходной находки для контекстного уточнения",
     "not_routed": "Для правила не предусмотрен маршрут обнаружения",
@@ -70,3 +72,46 @@ def manual_review_only(trace):
             if window.get("state") in {"review", "disputed"}:
                 review = True
     return review
+
+
+def ocr_quality_summary(trace, rule_checks=()):
+    """Prove OCR quality is the sole incomplete coverage reason.
+
+    Old traces without explicit attribution remain incomplete. Never use a
+    finding or a policy match as evidence that the remaining checks ran.
+    Return small, non-sensitive counts once per attachment, not per category.
+    """
+    documents = {}
+    if any(row.get("status") in {"error", "incomplete", "unavailable", "pending"}
+           for row in rule_checks):
+        return None
+    for step in trace:
+        coverage = step.get("coverage")
+        ocr = step.get("ocr") or {}
+        if step.get("reason_code") or ocr.get("reason") not in (None, "", "ocr_empty", "ocr_low_confidence"):
+            return None
+        if coverage == "incomplete":
+            accepted, skipped = ocr.get("accepted"), ocr.get("skipped")
+            key = step.get("document_id")
+            if (step.get("ocr_quality_limited") is not True or ocr.get("reason") != "ocr_low_confidence"
+                    or type(accepted) is not int or accepted <= 0 or type(skipped) is not int or skipped <= 0
+                    or not key or key in {"subject", "body"} or not step.get("windows")):
+                return None
+            counts = (accepted, skipped)
+            if key in documents and documents[key] != counts:
+                return None
+            documents[key] = counts
+        elif coverage not in {"full", "targeted"} or ocr.get("reason") == "ocr_low_confidence":
+            return None
+        for window in step.get("windows", []):
+            rules = window.get("rules", [])
+            if (window.get("state") not in {"negative", "diagnostic", "detected", "confirmed",
+                                            "incident", "llm_confirmed", "llm_rejected"}
+                    or not rules or any(r.get("error") or r.get("check_status") not in {"matched", "not_matched"}
+                                        or (r.get("score") is None and r.get("match_count") is None) for r in rules)
+                    or (window.get("llm") or {}).get("status") not in {None, "llm_confirmed", "llm_rejected"}):
+                return None
+    if not documents:
+        return None
+    return {"documents": len(documents), "accepted": sum(a for a, _ in documents.values()),
+            "skipped": sum(b for _, b in documents.values())}

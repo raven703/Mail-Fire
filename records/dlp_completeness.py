@@ -17,6 +17,7 @@ OPTIONAL_KINDS = ("visual.detect", "semantic.detect", "ml.infer", "neural.infer"
 DETECTOR_KINDS = GROUP_KINDS + OPTIONAL_KINDS
 ACTIVE = ("PENDING", "RUNNING")
 FAILED = ("DEAD", "CANCELLED")
+OCR_LIMITED_LABEL = "Проверено с ограничениями"
 STAGE_NAMES = {
     "analysis.grouped": "Групповые детекторы", "neural.grouped": "Групповые детекторы / ML",
     "llm.grouped": "LLM-арбитраж", "semantic.detect": "Семантическая проверка",
@@ -31,6 +32,7 @@ def _content_meta(ids):
         "analysis__grouped_detection_pending", "analysis__grouped_detection__pending_llm",
         "analysis__grouped_detection__needs_review",
         "analysis__grouped_detection__review_only", "analysis__engine_errors",
+        "analysis__core_analysis_status", "analysis__grouped_detection__ocr_quality",
     )}
 
 
@@ -106,6 +108,17 @@ def classify_cycle(core_status, current, stages, policy, evaluation):
     if policy_state == "error":
         return result("PARTIAL", "Ошибка оценки политик", "Оценка политик завершилась ошибкой или отменена")
     if core_status == "PARTIAL" or current.get("analysis__grouped_detection__needs_review") is True:
+        quality = current.get("analysis__grouped_detection__ocr_quality")
+        errors = current.get("analysis__engine_errors")
+        if (core_status == "PARTIAL" and current.get("analysis__core_analysis_status") == "ANALYZED"
+                and policy_state == "saved" and evaluation.get("incomplete") is True
+                and errors == [{"engine": "grouped", "error": "incomplete_detection"}]
+                and isinstance(quality, dict)
+                and all(type(quality.get(k)) is int and quality[k] > 0 for k in ("documents", "accepted", "skipped"))):
+            accepted, skipped = quality["accepted"], quality["skipped"]
+            return result("PARTIAL", OCR_LIMITED_LABEL,
+                          f"OCR: принято {accepted} из {accepted + skipped} блоков; "
+                          f"исключено из-за низкой уверенности: {skipped}. Вложений: {quality['documents']}.")
         if (current.get("analysis__grouped_detection__review_only") is True
                 and all(e.get("engine") == "grouped" and e.get("error") == "incomplete_detection"
                         for e in current.get("analysis__engine_errors") or [])):

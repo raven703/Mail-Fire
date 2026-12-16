@@ -15,9 +15,11 @@
     const status = row.querySelector('[data-live-status]');
     setClass(status, 'badge ' + data.state);
     setText(status, data.label);
+    const tooltip = data.state === 'PARTIAL' ? (data.reason || '') : '';
+    if (status && status.title !== tooltip) status.title = tooltip;
     const reason = row.querySelector('[data-live-reason]');
-    setText(reason, data.reason || '');
-    setHidden(reason, !data.reason);
+    setText(reason, data.state === 'PARTIAL' ? '' : (data.reason || ''));
+    setHidden(reason, data.state === 'PARTIAL' || !data.reason);
     const severity = row.querySelector('[data-live-severity]');
     const risk = row.querySelector('[data-live-risk]');
     const hasRisk = data.risk !== null && Boolean(data.severity);

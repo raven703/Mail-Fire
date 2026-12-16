@@ -370,7 +370,9 @@ def analyze(parts, config, references=()):
                             budget = budgets[category.id]
                             exact_only = all(rule.kind in EXACT for rule in members)
                             spans = [(0, text)] if exact_only or whole else list(candidates.items())
-                            coverage = "incomplete" if (not exact_only and not text.strip()) or (not exact_only and not whole and (len(text) > MAX_TEXT or len(spans) > budget)) or (ocr and ocr["reason"] not in {"", "ocr_empty"}) else (
+                            other_incomplete = (not exact_only and not text.strip()) or (
+                                not exact_only and not whole and (len(text) > MAX_TEXT or len(spans) > budget))
+                            coverage = "incomplete" if other_incomplete or (ocr and ocr["reason"] not in {"", "ocr_empty"}) else (
                                 "targeted" if office and not exact_only and not whole and len(spans) < total_windows else "full")
                             step = {"category": category.id, "category_name": category.name, "group": group["title"],
                                     "document_id": identifier, "document": filename or ("Тема" if identifier == "subject" else "Тело письма"),
@@ -384,9 +386,13 @@ def analyze(parts, config, references=()):
                                 step["reason_code"] = "window_limit"
                             if ocr:
                                 step["ocr"] = ocr
+                                if (not other_incomplete and text.strip() and ocr["reason"] == "ocr_low_confidence"
+                                        and ocr["accepted"] > 0 and ocr["skipped"] > 0):
+                                    step["ocr_quality_limited"] = True
                             if semantic_group:
                                 if text.stats.get("normalization", {}).get("rut5", {}).get("error"):
                                     step["coverage"] = "incomplete"
+                                    step.pop("ocr_quality_limited", None)
                                     step["reason_code"] = "rut5_normalization_unavailable"
                                 step['text_preparation'] = text.stats
                                 step['coordinate_source'] = 'prepared_text'
@@ -426,6 +432,7 @@ def analyze(parts, config, references=()):
                                         details[rule.id] = {"check_status": "error", "reason_code": "exact_error",
                                                             "error": exact_errors.get(rule.id, "no_score")}
                                         step["coverage"] = "incomplete"
+                                        step.pop("ocr_quality_limited", None)
                                     elif rule.kind in {"ml", "horizon"}:
                                         multitask = rule.kind == 'ml' and getattr(models.get(rule.config.get('model_sha256')), 'engine', '') == 'rubert-multitask'
                                         model_input = text if multitask else fragment
@@ -486,7 +493,8 @@ def analyze(parts, config, references=()):
                                             details[rule.id].update(error=prediction.get('error', 'dual_context_incomplete'),
                                                 reason_code=prediction.get('reason_code', 'inference_error'),
                                                 check_status='disabled' if prediction.get('reason_code') == 'deployment_disabled' else 'error')
-                                            step['coverage'] = 'incomplete'
+                                            step["coverage"] = "incomplete"
+                                            step.pop("ocr_quality_limited", None)
                                             continue
                                         if prediction is not None:
                                             scores[rule.id] = prediction["confidence"]
@@ -548,6 +556,7 @@ def analyze(parts, config, references=()):
                                     matched = {group["leader"]}
                                 if not context_only and ((state == "incomplete" and not direct) or len(scores) + len(direct) != len(members)):
                                     step["coverage"] = "incomplete"
+                                    step.pop("ocr_quality_limited", None)
                                 observed = (next(iter(hit for key in matched for hit in evidence.get(key, [])), None)
                                             if exact_only else None)
                                 observation = {"start": observed["start"] if observed else start,
@@ -589,6 +598,7 @@ def analyze(parts, config, references=()):
                                     else:
                                         observation["state"] = "review"
                                         step["coverage"] = "incomplete"
+                                        step.pop("ocr_quality_limited", None)
                                 elif state in {"confirmed", "incident", "detected"}:
                                     findings.extend(accepted)
                                 elif state == "disputed":
@@ -612,6 +622,7 @@ def analyze(parts, config, references=()):
             step["windows"][b]["state"] = "diagnostic"
         elif tuple(dispute["trace"]) not in allowed:
             step["coverage"] = "incomplete"
+            step.pop("ocr_quality_limited", None)
             step["windows"][b]["state"] = "review"
     pending.extend(item for item in arbitration[:MAX_DISPUTES] if item["category"] not in decided)
     return {"trace": trace, "findings": findings, "rule_checks": rule_checks, "analysis_ms": round((monotonic() - started) * 1000, 2),
@@ -681,8 +692,12 @@ def persist(job, result, *, terminal=False):
         if not hit.get("detection_group") and not (hit.get("category") in checked and hit.get("source", "").startswith("custom-"))]
         + result["findings"])
     analysis.pop("grouped_detection_pending", None)
-    from app.check_diagnostics import manual_review_only
+    from app.check_diagnostics import manual_review_only, ocr_quality_summary
+    quality = (ocr_quality_summary(result["trace"], result.get("rule_checks", []))
+               if not terminal and not result["disputes"] and analysis.get("core_analysis_status") == "ANALYZED"
+               else None)
     analysis["grouped_detection"] = {"trace": result["trace"], "rule_checks": result.get("rule_checks", []),
+                                     "ocr_quality": quality,
                                      "review_only": (analysis.get("core_analysis_status") == "ANALYZED"
                                                      and manual_review_only(result["trace"])),
                                      "needs_review": review_needed(result),
@@ -766,6 +781,7 @@ def run(job):
             optional = not dispute.get("direct")
             step.setdefault("coverage_before_arbitration", step["coverage"])
             step["coverage"] = "incomplete"
+            step.pop("ocr_quality_limited", None)
             step["windows"][b].update(state="review", llm={"status": "skipped" if optional else "unavailable",
                 "reason_code": "llm_optional_skipped" if optional else "llm_unavailable"})
         persist(job, {**result, "disputes": []})
@@ -815,6 +831,7 @@ def adjudicate(job):
                 or fingerprint(options) != job.payload["configuration_fingerprint"] or not current_matches(options)
                 or ("trial" in job.payload and not job.payload["trial"]["allow_llm"])):
             result["trace"][a]["coverage"] = "incomplete"
+            result["trace"][a].pop("ocr_quality_limited", None)
             observation["llm"] = {"status": "unavailable"}
             continue
         if "trial" not in job.payload and read_inputs(job) is None:
@@ -829,6 +846,7 @@ def adjudicate(job):
         limit = options["max_chars"]
         if not fragment.strip() or (len(fragment) > limit and not dispute.get("direct")):
             result["trace"][a]["coverage"] = "incomplete"
+            result["trace"][a].pop("ocr_quality_limited", None)
             observation["llm"] = {"status": "unavailable"}
             continue
         before = text[max(0, llm_start - 200):llm_start]
@@ -839,6 +857,7 @@ def adjudicate(job):
         if dispute.get("direct"):
             if len(fragment) > limit:
                 result["trace"][a]["coverage"] = "incomplete"
+                result["trace"][a].pop("ocr_quality_limited", None)
             direct_rules = [r for r in bucket["rules"] if r["id"] in dispute["direct"]]
             specs = [{"id": r["id"], "category": category["name"], "criterion": r["config"]["criterion"]}
                      for r in direct_rules]
@@ -865,12 +884,14 @@ def adjudicate(job):
                 errors.extend(failures)
             if errors:
                 result["trace"][a]["coverage"] = "incomplete"
+                result["trace"][a].pop("ocr_quality_limited", None)
             scores, thresholds, evidence = dispute["scores"], dispute["thresholds"], dispute["evidence"]
             for row in direct_rules:
                 key = row["id"]
                 prediction = predictions.get(key)
                 if prediction is None:
                     result["trace"][a]["coverage"] = "incomplete"
+                    result["trace"][a].pop("ocr_quality_limited", None)
                     continue
                 scores[key] = prediction["confidence"]
                 thresholds[key] = row["config"].get("min_confidence", .75)
@@ -908,6 +929,7 @@ def adjudicate(job):
                 continue
         if arbitration_count >= MAX_DISPUTES or deadline - monotonic() < 2 or not current_matches(options):
             result["trace"][a]["coverage"] = "incomplete"
+            result["trace"][a].pop("ocr_quality_limited", None)
             observation["state"] = "review"
             observation["llm"] = {"status": "unavailable"}
             continue
@@ -920,6 +942,7 @@ def adjudicate(job):
         prediction = predictions.get(identifier)
         if errors or prediction is None:
             result["trace"][a]["coverage"] = "incomplete"
+            result["trace"][a].pop("ocr_quality_limited", None)
             observation["llm"] = {"status": "unavailable"}
             continue
         agreed = prediction["confidence"] >= group["llm_threshold"]
@@ -950,5 +973,6 @@ def terminal_failure(job):
     for item in result.pop("disputes", []):
         a, b = item["trace"]
         result["trace"][a]["coverage"] = "incomplete"
+        result["trace"][a].pop("ocr_quality_limited", None)
         result["trace"][a]["windows"][b].update(state="review", llm={"status": "unavailable"})
     persist(job, {**result, "disputes": []}, terminal=True)
