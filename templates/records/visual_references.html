@@ -4,6 +4,7 @@
 {% include 'ui/page_header.html' with title='Эталонные документы' %}
 {% include 'records/_reference_tabs.html' %}
 {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+{% if not worker_gate %}<p role="alert">Semantic-worker отключён в параметрах развёртывания. Для визуальных задач требуется MICE_SEMANTIC_INFERENCE_ENABLED.</p>{% endif %}
 {% if tab == 'visual' %}
 <section>
 <header><h2>Визуальные эталоны</h2>{% if can_edit %}<a class="action-button" href="?tab=visual&amp;new=1">Добавить образец</a>{% endif %}</header>
@@ -14,8 +15,8 @@
 <div class="table-scroll"><table class="ui-data-table"><thead><tr><th>Образец</th><th>Тип и название</th><th>Метод / порог</th><th>Индекс</th><th>Действия</th></tr></thead><tbody>
 {% for row in refs %}<tr>
 <td><img src="{% url 'visual-reference-image' row.pk %}" alt="Образец" loading="lazy" width="100"></td>
-<td>{{ row.name }}<br><small>{{ row.fingerprint.visual_template.kind }} · {{ row.fingerprint.visual_template.enabled|yesno:"включён,выключен" }}</small></td>
-<td>{{ row.fingerprint.visual_template.method }} · {{ row.fingerprint.visual_template.threshold }}</td>
+<td>{{ row.name }}<br><small>{% if row.fingerprint.visual_template.kind == "document" %}Тип документа{% elif row.fingerprint.visual_template.kind == "stamp" %}Печать / штамп{% elif row.fingerprint.visual_template.kind == "letterhead" %}Фирменный бланк{% elif row.fingerprint.visual_template.kind == "logo" %}Логотип{% else %}Изображение{% endif %} · {{ row.fingerprint.visual_template.enabled|yesno:"включён,выключен" }}</small></td>
+<td>{% if row.fingerprint.visual_template.method == "combined" %}Векторы + OpenCV{% else %}Визуальные векторы{% endif %} · {{ row.fingerprint.visual_template.threshold }}</td>
 <td>{% if row.visual_index.complete %}Готов{% elif row.visual_index %}Неполный{% else %}Ожидает индексации{% endif %}</td>
 <td><div class="actions"><a class="action-button" href="?tab=search&amp;reference={{ row.pk }}">Проверить</a>{% if can_edit %}<a class="action-button" href="?tab=visual&amp;edit={{ row.pk }}">Настройки</a>{% endif %}</div></td>
 </tr>{% empty %}<tr><td colspan="5">Нет визуальных эталонов.</td></tr>{% endfor %}
@@ -40,7 +41,7 @@
 {% if job %}<h3>Последний поиск · {{ job.status }}</h3>{% if job.status == 'PENDING' or job.status == 'RUNNING' %}<a class="action-button" href="?tab=search&amp;job={{ job.pk }}">Обновить результат</a>{% elif job.status == 'DONE' %}
 <p>Оценка сходства не является вероятностью утечки или проверкой подлинности.</p>
 <div class="table-scroll"><table class="ui-data-table"><thead><tr><th>Документ</th><th>Страница / область</th><th>Сходство</th><th>Результат</th></tr></thead><tbody>
-{% for item in job.output.items %}<tr><td>{% if item.message %}<a href="{% url 'message-detail' item.message %}">{{ item.filename }}</a>{% else %}Пробный прогон{% endif %}</td><td>{% if item.attachment %}<a href="{% url 'visual-attachment-image' item.attachment %}?page={{ item.page_index|add:1 }}&amp;box={{ item.box|join:',' }}">Страница {{ item.page }} · область</a>{% else %}{{ item.box }}{% endif %}</td><td>{{ item.score|floatformat:3 }}</td><td>{% if item.matched == False %}OpenCV не подтвердил{% elif item.matched == True %}Совпадение{% else %}Векторный кандидат{% endif %}</td></tr>{% empty %}<tr><td colspan="4">Совпадения не найдены.</td></tr>{% endfor %}
+{% for item in job.output.items %}<tr><td>{% if item.message %}<a href="{% url 'message-detail' item.message %}">{{ item.filename }}</a>{% else %}Пробный прогон{% endif %}</td><td>{% if item.attachment %}<a href="{% url 'visual-attachment-image' item.attachment %}?page={{ item.page_index|add:1 }}&amp;box={{ item.box|join:','|urlencode }}">Страница {{ item.page }} · область</a>{% else %}{{ item.box }}{% endif %}</td><td>{{ item.score|floatformat:3 }}</td><td>{% if item.matched == False %}OpenCV не подтвердил{% elif item.matched == True %}Совпадение{% else %}Векторный кандидат{% endif %}</td></tr>{% empty %}<tr><td colspan="4">Совпадения не найдены.</td></tr>{% endfor %}
 </tbody></table></div>
 {% else %}<p role="alert">Поиск не завершён: {{ job.error }}</p>{% endif %}{% endif %}
 </section>
