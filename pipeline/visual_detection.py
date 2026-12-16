@@ -276,7 +276,6 @@ def search(job):
     authorized(job)
     image = decode(base64.b64decode(job.payload["upload"],validate=True))
     threshold = float(job.payload["threshold"])
-    query = next(embeddings([image]))
     target = job.payload.get("reference_id")
     if target:
         # Trial: query whole image and local regions against one selected reference.
@@ -284,7 +283,8 @@ def search(job):
         idx = ensure_index(ref,reference=True)
         rows = []
         sample = decode(bytes(ref.blob_sha_ref.data))
-        for box, vector in zip(regions(image), embeddings(image.crop(b) for b in regions(image)), strict=True):
+        boxes = regions(image)
+        for box, vector in zip(boxes, embeddings(image.crop(b) for b in boxes), strict=True):
             hit = idx.regions.annotate(distance=CosineDistance("embedding",vector)).order_by("distance").first()
             if hit is None:
                 continue
@@ -295,6 +295,7 @@ def search(job):
                              "opencv":check,"matched":check is None or check["confirmed"]})
         results = sorted(rows,key=lambda x:(x["matched"],x["score"]),reverse=True)[:20]
     else:
+        query = next(embeddings([image]))
         rows = VisualRegion.objects.filter(index__attachment__isnull=False,index__model=MODEL)
         rows = rows.annotate(distance=CosineDistance("embedding",query)).filter(distance__lte=1-threshold)
         results = []
@@ -306,7 +307,7 @@ def search(job):
                 continue
             seen.add(key)
             results.append({"attachment":attachment.pk,"message":attachment.message_id,"filename":attachment.name,
-                            "page":row.page,"part":row.part,"box":row.box,"score":max(0.,min(1.,1-float(row.distance)))})
+                            "page":row.page,"page_index":row.page_index,"part":row.part,"box":row.box,"score":max(0.,min(1.,1-float(row.distance)))})
             if len(results)>=MAX_HITS:
                 break
     with transaction.atomic():
