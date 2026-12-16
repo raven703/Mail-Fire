@@ -37,3 +37,4 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p test_simple_offline_update.py
           python3 -m unittest discover -s tests -p test_deployment_serial_start.py
+          python3 -m unittest discover -s tests -p test_ocr_evidence.py

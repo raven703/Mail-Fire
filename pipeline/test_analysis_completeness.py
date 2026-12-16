@@ -42,17 +42,20 @@ class AnalysisCompletenessTests(SimpleTestCase):
         self.assertEqual(status, "FAILED")
         self.assertEqual(classify_analysis([(status, details)], [], [], [])[0], "PARTIAL")
 
-    def test_short_or_empty_pdf_after_successful_ocr_is_complete(self):
+    def test_blank_pdf_does_not_require_ocr(self):
         import pymupdf
 
         with pymupdf.open() as document:
             document.new_page()
             data = document.tobytes()
-        for text in ("", "OK"):
-            with self.subTest(text=text), patch("app.extraction.settings", return_value=SimpleNamespace(
-                    max_objects=10, max_expanded_bytes=100000, ocr_backend="tesseract")), patch(
-                    "app.ocr.recognize", return_value=(text, {"page": 1, "blocks": []})):
-                self.assertEqual(extract(data, "empty.pdf")[1], "ANALYZED")
+        with patch("app.extraction.settings", return_value=SimpleNamespace(
+                max_objects=10, max_expanded_bytes=100000, ocr_backend="tesseract")), patch(
+                "app.ocr.recognize") as recognize:
+            text, status, details = extract(data, "empty.pdf")
+        self.assertEqual(text, "")
+        self.assertEqual(status, "ANALYZED")
+        self.assertFalse(details["ocr_required"])
+        recognize.assert_not_called()
 
     def test_semantic_disabled_or_inapplicable_does_not_schedule(self):
         for config in ({"settings": {"detectors": {"semantic": False}}}, {}):
