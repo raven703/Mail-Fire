@@ -64,6 +64,70 @@ class OfflineUpdateTests(unittest.TestCase):
             finally:
                 os.chdir(str(previous))
 
+    def test_migrate_legacy_detector_flags_json_preserves_effective_config(self):
+        key = "MICE_SEMANTIC_INFERENCE_ENABLED"
+        other = "MICE_HORIZON_INFERENCE_ENABLED"
+        old = {"services": {
+            "web": {"image": "mice-runtime:111111111111", "environment": {
+                key: "true", other: "false", "MICE_DB_PASSWORD": "target-secret"}},
+            "semantic": {"image": "mice-semantic:111111111111",
+                         "environment": {key: "true", other: "false"}}}}
+        previous = Path.cwd()
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {}, clear=True):
+            os.chdir(temp)
+            try:
+                Path("compose.yaml").write_text(json.dumps(old))
+                # Stale dotenv must not disable the running detector during an update.
+                original = b"# keep\nMICE_SEMANTIC_INFERENCE_ENABLED='false' # local\nMICE_DB_PASSWORD='target-secret'\n"
+                Path(".env").write_bytes(original)
+                cfg, env = NS["candidate_files"](old, self.rows(), Path(temp))
+                candidate = json.loads(cfg.read_text())
+                for spec in candidate["services"].values():
+                    self.assertEqual(spec["environment"][key], "${" + key + ":-false}")
+                    self.assertEqual(spec["environment"][other], "${" + other + ":-false}")
+                    # Emulate only the two approved interpolations for the config proof.
+                    spec["environment"][key] = "true"
+                    spec["environment"][other] = "false"
+                NS["verify_config"](old, candidate, self.rows())
+                self.assertIn(b"MICE_SEMANTIC_INFERENCE_ENABLED='true' # local", env.read_bytes())
+                self.assertIn(b"MICE_HORIZON_INFERENCE_ENABLED=false\n", env.read_bytes())
+                self.assertIn(b"MICE_DB_PASSWORD='target-secret'\n", env.read_bytes())
+                self.assertEqual(Path(".env").read_bytes(), original)
+                self.assertEqual(json.loads(Path("compose.yaml").read_text()), old)
+                # Subsequent update must not reset an already parameterized setting.
+                Path("compose.yaml").write_bytes(cfg.read_bytes())
+                Path(".env").write_bytes(env.read_bytes())
+                again, again_env = NS["candidate_files"](candidate, self.rows(), Path(temp))
+                self.assertEqual(again.read_bytes(), Path("compose.yaml").read_bytes())
+                self.assertEqual(again_env.read_bytes(), Path(".env").read_bytes())
+            finally:
+                os.chdir(str(previous))
+
+    def test_migrate_literal_yaml_without_rewriting_unrelated_fields(self):
+        source = (b"services:\n  web:\n    image: mice-runtime:${MICE_RUNTIME_REVISION}\n"
+                  b"    environment:\n      MICE_SEMANTIC_INFERENCE_ENABLED: false # keep\n"
+                  b"      OTHER: unchanged\n")
+        expected = source.replace(b": false # keep", b': "${MICE_SEMANTIC_INFERENCE_ENABLED:-false}" # keep')
+        old = {"services": {"web": {"image": "mice-runtime:111111111111",
+                                    "environment": {"MICE_SEMANTIC_INFERENCE_ENABLED": "false"}}}}
+        previous = Path.cwd()
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {}, clear=True):
+            os.chdir(temp)
+            try:
+                Path("compose.yaml").write_bytes(source)
+                Path(".env").write_bytes(b"MICE_RUNTIME_REVISION=111111111111\n")
+                cfg, env = NS["candidate_files"](old, self.rows(), Path(temp))
+                self.assertEqual(cfg.read_bytes(), expected)
+                self.assertIn(b"MICE_SEMANTIC_INFERENCE_ENABLED=false\n", env.read_bytes())
+                self.assertIn(b"MICE_RUNTIME_REVISION=123456789abc\n", env.read_bytes())
+                self.assertEqual(Path("compose.yaml").read_bytes(), source)
+                Path("compose.override.yaml").write_text("services:\n  web:\n    environment:\n      MICE_SEMANTIC_INFERENCE_ENABLED: false\n")
+                cfg, env = NS["candidate_files"](old, self.rows(), Path(temp))
+                self.assertEqual(cfg.read_bytes(), source)
+                self.assertNotIn(b"MICE_SEMANTIC_INFERENCE_ENABLED=", env.read_bytes())
+            finally:
+                os.chdir(str(previous))
+
     def test_candidate_updates_referenced_revision_without_rewriting_yaml(self):
         previous = Path.cwd()
         with tempfile.TemporaryDirectory() as temp:
