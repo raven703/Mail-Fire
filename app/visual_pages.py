@@ -13,13 +13,12 @@ OFFICE_SUFFIXES = {".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"}
 
 def supported(name, mime=""):
     suffix = PurePosixPath(name.lower()).suffix
-    return suffix in IMAGE_SUFFIXES | OFFICE_SUFFIXES | {".pdf", ".zip", ".eml", ".msg"} or mime.startswith("image/") or mime in {"application/pdf", "message/rfc822"}
+    return suffix in IMAGE_SUFFIXES | OFFICE_SUFFIXES | {".pdf", ".zip", ".eml", ".msg", ".doc", ".xls", ".ppt", ".rar", ".7z"} or mime.startswith("image/") or mime in {"application/pdf", "message/rfc822"}
 
 
 def render(data, options):
     from PIL import Image, ImageOps
     from app.config import settings
-    from app.extraction import _archive_members
     import zipfile
     import pymupdf
 
@@ -96,7 +95,7 @@ def render(data, options):
                             if not emit(image, name, i+1):
                                 return False
                 return True
-            if suffix in IMAGE_SUFFIXES or raw.startswith((b"\x89PNG", b"\xff\xd8", b"GIF8")):
+            if suffix in IMAGE_SUFFIXES or raw.startswith((b"\x89PNG", b"\xff\xd8", b"GIF8", b"II*\x00", b"MM\x00*", b"BM")) or raw[:4]==b"RIFF" and raw[8:12]==b"WEBP":
                 with Image.open(io.BytesIO(raw)) as image:
                     frames = getattr(image, "n_frames", 1)
                     if frames > 200:
@@ -108,23 +107,27 @@ def render(data, options):
                 return True
             if suffix in {".eml", ".msg"}:
                 from app.mail import parse_mail
-                if suffix == ".msg":
-                    errors.append("unsupported_msg_visual")
-                    return True
                 for child, mime, value in parse_mail(raw)["attachments"]:
                     if supported(child, mime) and not walk(value, name + "/" + child, depth+1):
                         return False
                 return True
             if zipfile.is_zipfile(io.BytesIO(raw)):
                 with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-                    for child, _, value in _archive_members(archive, budget):
-                        if suffix in OFFICE_SUFFIXES and not ("/media/" in child or child.startswith("Pictures/")):
+                    for member in archive.infolist():
+                        child = member.filename
+                        path = PurePosixPath(child)
+                        if path.is_absolute() or ".." in path.parts or member.external_attr >> 16 & 0o170000 == 0o120000:
+                            errors.append("unsafe_archive_path")
                             continue
-                        if not supported(child):
+                        if member.is_dir() or (suffix in OFFICE_SUFFIXES and not ("/media/" in child or child.startswith("Pictures/"))) or not supported(child):
                             continue
-                        if value is None:
+                        if member.flag_bits & 1:
                             errors.append("encrypted")
-                        elif not walk(value, name + "/" + child, depth+1):
+                            continue
+                        if budget[0] >= limits.max_objects or member.file_size > limits.max_expanded_bytes-budget[1] or member.file_size > max(1,member.compress_size)*200:
+                            errors.append("archive_limit")
+                            break
+                        if not walk(archive.read(member), name + "/" + child, depth+1):
                             return False
                 return True
             if supported(name):
