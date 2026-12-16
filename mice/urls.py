@@ -28,6 +28,7 @@ from records.operations import audit, configuration
 from records.performance import performance, appearance
 from records.reanalysis import bulk_reanalyze
 from records.references import references
+from records import visual_references
 from records.retention import legal_hold, retention
 from records.semantic import page as semantic_page
 from records.trainer_views import trainer_import, trainer_import_status
@@ -55,6 +56,10 @@ urlpatterns = [
     path("addresses/", identity_catalog, {"kind": "addresses"}, name="addresses-page"),
     path("addresses/<str:object_id>/", identity_catalog, {"kind": "addresses"}, name="address-edit"),
     path("references/", references, name="references-page"),
+    path("visual-references/", visual_references.page, name="visual-references"),
+    path("visual-references/preview/", visual_references.preview, name="visual-preview"),
+    path("visual-references/image/<str:reference_id>/", visual_references.image, name="visual-reference-image"),
+    path("visual-attachment/<str:attachment_id>/", visual_references.image, name="visual-attachment-image"),
     path("references/<str:reference_id>/", references, name="reference-detail"),
     path("attachments/<str:attachment_id>/", attachment, name="attachment-detail"),
     path("attachments/<str:attachment_id>/page/", attachment, {"action": "page"}, name="attachment-page"),

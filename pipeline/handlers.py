@@ -38,6 +38,8 @@ def recover_deliveries(job):
         count = recover()
         from records.normalizer_preview import purge_expired
         purge_expired()
+        from records.visual_references import purge_searches
+        purge_searches()
         finish(job.pk, job.token, {"recovered": count})
 
 
@@ -125,6 +127,26 @@ def detect_semantic(job):
     run(job)
 
 
+def detect_visual(job):
+    from pipeline.visual_detection import run
+    run(job)
+
+
+def index_visual_reference(job):
+    from pipeline.visual_detection import index_reference
+    index_reference(job)
+
+
+def index_visual_archive(job):
+    from pipeline.visual_detection import index_archive
+    index_archive(job)
+
+
+def search_visual(job):
+    from pipeline.visual_detection import search
+    search(job)
+
+
 def search_semantic(job):
     from records.semantic import search_job
 
@@ -207,6 +229,10 @@ handlers = {
     "semantic.reindex": ("semantic", reindex_semantic),
     "semantic.detect": ("semantic", detect_semantic),
     "semantic.search": ("semantic", search_semantic),
+    "visual.detect": ("semantic", detect_visual),
+    "visual.reference": ("semantic", index_visual_reference),
+    "visual.index": ("semantic", index_visual_archive),
+    "visual.search": ("semantic", search_visual),
     "training.model": ("training", train_model),
     "training.neural": ("neural_training", train_model),
     "maintenance.retention": ("maintenance", cleanup_retention),

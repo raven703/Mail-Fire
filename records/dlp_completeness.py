@@ -13,13 +13,14 @@ from policy_engine.models import AnalysisRevision, Evaluation
 from records.models import Content
 
 GROUP_KINDS = ("analysis.grouped", "neural.grouped", "llm.grouped")
-OPTIONAL_KINDS = ("semantic.detect", "ml.infer", "neural.infer")
+OPTIONAL_KINDS = ("visual.detect", "semantic.detect", "ml.infer", "neural.infer")
 DETECTOR_KINDS = GROUP_KINDS + OPTIONAL_KINDS
 ACTIVE = ("PENDING", "RUNNING")
 FAILED = ("DEAD", "CANCELLED")
 STAGE_NAMES = {
     "analysis.grouped": "Групповые детекторы", "neural.grouped": "Групповые детекторы / ML",
     "llm.grouped": "LLM-арбитраж", "semantic.detect": "Семантическая проверка",
+    "visual.detect": "Визуальная проверка",
     "ml.infer": "ML", "neural.infer": "Нейросетевые детекторы",
 }
 

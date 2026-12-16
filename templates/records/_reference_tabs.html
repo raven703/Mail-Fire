@@ -1,0 +1,7 @@
+<nav class="tabs" aria-label="Эталонные документы">
+<a href="{% url 'references-page' %}?tab=templates"{% if tab == 'templates' %} aria-current="page"{% endif %}>Текстовые шаблоны</a>
+<a href="{% url 'references-page' %}?tab=fingerprint"{% if tab == 'fingerprint' %} aria-current="page"{% endif %}>Отпечатки</a>
+<a href="{% url 'references-page' %}?tab=semantic"{% if tab == 'semantic' %} aria-current="page"{% endif %}>Семантические эталоны</a>
+<a href="{% url 'visual-references' %}?tab=visual"{% if tab == 'visual' %} aria-current="page"{% endif %}>Визуальные эталоны</a>
+<a href="{% url 'visual-references' %}?tab=search"{% if tab == 'search' %} aria-current="page"{% endif %}>Визуальный поиск</a>
+</nav>

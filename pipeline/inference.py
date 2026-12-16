@@ -16,11 +16,16 @@ def enabled(engine):
     return os.environ.get("MICE_" + engine.upper() + "_INFERENCE_ENABLED", "false").lower() == "true"
 
 
-def route(message, key, *, after_semantic=False):
+def route(message, key, *, after_semantic=False, after_visual=False):
     from app.rule_groups import grouped
     from policy_engine.service import request_evaluation
 
     config = message.content.analysis.get("configuration_snapshot", {}) if message.content_id else {}
+    if not after_semantic and not after_visual:
+        from pipeline.visual_detection import schedule as schedule_visual
+        job = schedule_visual(message, key)
+        if job is not None:
+            return job
     if not after_semantic and any(grouped(bucket) for bucket in config.get("groups", [])):
         from pipeline.grouped_detection import worker_kind
         enqueue(worker_kind(config), {"message_id": message.pk, "content_id": message.content_id},

@@ -50,7 +50,7 @@ def reindex(job):
     for kind, identifier in job.payload["items"][completed:]:
         model = Reference if kind == "reference" else Content
         source = model.objects.filter(pk=identifier).first()
-        parts = chunks(source.text) if source and not (kind == "reference" and source.fingerprint.get("document_template")) else []
+        parts = chunks(source.text) if source and not (kind == "reference" and (source.fingerprint.get("document_template") or source.fingerprint.get("visual_template"))) else []
         if len(parts) > 5000:
             raise ValueError("Document chunk limit")
         embeddings = vectors(parts) if parts else []
@@ -61,7 +61,7 @@ def reindex(job):
             if row and source and row.text != source.text:
                 raise ValueError("Source changed during indexing")
             SemanticChunk.objects.filter(source_type=kind, source_id=identifier).delete()
-            if row and not (kind == "reference" and row.fingerprint.get("document_template")):
+            if row and not (kind == "reference" and (row.fingerprint.get("document_template") or row.fingerprint.get("visual_template"))):
                 SemanticChunk.objects.bulk_create([
                     SemanticChunk(source_type=kind, source_id=identifier, chunk_index=index,
                                   text=part, model=MODEL, embedding=embedding)

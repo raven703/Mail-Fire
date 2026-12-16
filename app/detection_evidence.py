@@ -63,6 +63,8 @@ def analyze(payload):
     for reference in config["references"]:
         if not enabled.get("reference", True) or "REFERENCE_DOCUMENT" in disabled:
             break
+        if (reference["fingerprint"] or {}).get("visual_template"):
+            continue
         template = (reference["fingerprint"] or {}).get("document_template")
         if template:
             for attachment in payload["attachments"]:
@@ -71,6 +73,7 @@ def analyze(payload):
                 hit = finding_for_template(attachment["text"], template, reference["id"], attachment["name"])
                 if hit:
                     hit["document_id"] = attachment.get("id", attachment["name"])
+                    hit["reference_id"] = reference["id"]
                     findings.append(hit)
             continue
         for document in documents:

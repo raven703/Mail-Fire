@@ -1,0 +1,6 @@
+{
+  "repository": "Xenova/dinov2-small",
+  "revision": "560a572cedd01ab59cf1a614c2d9673397b65ef2",
+  "file": "onnx/model.onnx",
+  "sha256": "83141175ec78b4ff9a2bb58a4c7c264ba0054d1c2e122e5a8114b79a8d4179ea"
+}

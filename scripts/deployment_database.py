@@ -28,7 +28,7 @@ from records.detection_settings import apply_settings, export_settings, parse
 
 SETTINGS = {
     'normalizer', 'detectors', 'integrations', 'semantic_detection',
-    'horizon_detection', 'ocr', 'retention', 'smtp_intake', 'llm_analyzer',
+    'horizon_detection', 'visual_detection', 'ocr', 'retention', 'smtp_intake', 'llm_analyzer',
     'performance_deployment', 'dlp_rulepack', 'dlp_ru4_managed', 'technical_retention',
 }
 EPHEMERAL_SETTINGS = {'smtp_intake_status', 'dlp_ru2_history', 'technical_retention_result'}

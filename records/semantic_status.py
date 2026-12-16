@@ -10,7 +10,7 @@ from pipeline.models import WorkItem
 
 
 def semantic_status(flags, options=None):
-    ordinary = Reference.objects.exclude(fingerprint__has_key="document_template")
+    ordinary = Reference.objects.exclude(fingerprint__has_key="document_template").exclude(fingerprint__has_key="visual_template")
     total = ordinary.count()
     indexed = SemanticChunk.objects.filter(source_type="reference", model=MODEL,
                                          source_id__in=ordinary.values("pk")).values("source_id").distinct().count()

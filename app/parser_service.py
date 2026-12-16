@@ -187,6 +187,7 @@ class Handler(BaseHTTPRequestHandler):
                 "scan",
                 "scan_configured",
                 "preview",
+                "visual_pages",
             }:
                 raise ValueError("Unsupported operation")
             data = base64.b64decode(request["data"], validate=True)

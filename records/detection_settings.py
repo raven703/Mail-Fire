@@ -18,7 +18,7 @@ from records.models import Audit, Category, CategoryRule, MLModel, Policy, Refer
 from records.operations import admin_access
 
 LIMIT = 4 * 1024 * 1024
-SETTING_KEYS = {'normalizer', 'detectors', 'semantic_detection', 'horizon_detection'}
+SETTING_KEYS = {'normalizer', 'detectors', 'semantic_detection', 'horizon_detection', 'visual_detection'}
 CATEGORY_FIELDS = ('id', 'name', 'group_name', 'description', 'mode', 'match_mode', 'active', 'combination', 'keywords', 'base_risk', 'override_builtin_risk')
 RULE_FIELDS = ('id', 'category_id', 'kind', 'title', 'enabled', 'risk', 'priority', 'config', 'inherit_risk')
 POLICY_FIELDS = ('id', 'name', 'enabled', 'shadow', 'archived', 'priority', 'conditions')
@@ -79,6 +79,10 @@ def parse(raw):
         raise ValueError('Detection settings must be objects')
     if 'detectors' in pack['settings'] and any(type(v) is not bool for v in pack['settings']['detectors'].values()):
         raise ValueError('Detector flags must be boolean')
+    if 'visual_detection' in pack['settings']:
+        visual = pack['settings']['visual_detection']
+        if set(visual) - {'enabled', 'index_all'} or any(type(v) is not bool for v in visual.values()):
+            raise ValueError('Invalid visual detector configuration')
     if 'normalizer' in pack['settings']:
         from app.text_normalizer import configuration
         normalizer = configuration(pack['settings']['normalizer'])

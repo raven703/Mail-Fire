@@ -68,6 +68,14 @@ def sync_terminal_analysis(job):
         from pipeline.grouped_detection import terminal_failure
         terminal_failure(job)
         return
+    if job.kind == "visual.search":
+        job.payload = {k:v for k,v in job.payload.items() if k != "upload"}
+        job.save(update_fields=["payload"])
+        return
+    if job.kind == "visual.detect":
+        from pipeline.visual_detection import persist
+        persist(job, [], [{"engine":"visual","error":"worker_terminal_failure"}], 0, terminal=True)
+        return
     if job.kind == "semantic.detect":
         from pipeline.semantic_detection import persist
         persist(job, [], [{"engine": "semantic", "error": "worker_terminal_failure"}], "PARTIAL")

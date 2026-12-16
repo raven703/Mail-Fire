@@ -1,8 +1,10 @@
 {% extends 'identity/base.html' %}
 {% block body %}
 <main class="management">
-  <header><h1>Эталонные документы</h1>{% if can_edit %}<a class="action-button primary" href="{% url 'references-page' %}?new=1">＋ Добавить документ</a>{% endif %}</header>
-  <p class="muted">Fingerprint сравнивает содержимое загруженных обычных эталонов. Для семантического сравнения дополнительно требуется индекс текущей модели. Шаблоны типов документов используются отдельно.</p>
+  {% include 'ui/page_header.html' with title='Эталонные документы' %}
+  {% include 'records/_reference_tabs.html' %}
+  <header><h2>{% if tab == "templates" %}Текстовые шаблоны{% elif tab == "semantic" %}Семантические эталоны{% else %}Отпечатки документов{% endif %}</h2>{% if can_edit %}<a class="action-button" href="{% url 'references-page' %}?tab={{ tab }}&amp;new=1">Добавить {% if tab == "templates" %}шаблон{% else %}документ{% endif %}</a>{% endif %}</header>
+  {% if tab == "templates" %}<p>Встроенные признаки паспорта, СНИЛС и ИНН. Для включения шаблона образец не обязателен. Можно загрузить образец для проверки, в том числе с принудительным OCR.</p>{% if can_edit %}<div class="actions">{% for key, spec in template_types.items %}<a class="action-button" href="?tab=templates&amp;new=1&amp;kind={{ key }}">{{ spec.label }}</a>{% endfor %}</div>{% endif %}{% elif tab == "semantic" %}<p>Семантическое сходство текста. Обычные эталоны общие с отпечатками; для поиска по смыслу нужен индекс.</p>{% else %}<p>Поиск копий и фрагментов защищаемого текста. Для изображений используйте визуальные эталоны.</p>{% endif %}
   <div class="actions"><a class="action-button" href="{% url 'semantic-page' %}">Семантический поиск и индексация</a></div>
   <div class="cards management-stats">
     <article><span>Документов в базе</span><strong>{{ stats.total }}</strong><small>По текущему поиску</small></article>
@@ -10,12 +12,12 @@
     <article><span>Объём библиотеки</span><strong>{{ stats.bytes|filesizeformat }}</strong><small>Хранение PostgreSQL</small></article>
   </div>
   <section>
-    <header><h2>Библиотека эталонов</h2><form data-live-filter="references" method="get" action="{% url 'references-page' %}" class="inline"><label>Поиск по эталонам<input name="q" maxlength="200" value="{{ query }}" placeholder="Название документа"></label><button data-live-submit>Найти</button></form></header>
+    <header><h2>Библиотека эталонов</h2><form data-live-filter="references" method="get" action="{% url 'references-page' %}" class="inline"><input type="hidden" name="tab" value="{{ tab }}"><label>Поиск по эталонам<input name="q" maxlength="200" value="{{ query }}" placeholder="Название документа"></label><button data-live-submit>Найти</button></form></header>
     {% for row in page %}
     <div class="policy-row"><span class="policy-icon" aria-hidden="true">▤</span>
       <div class="policy-info"><strong>{{ row.name }}</strong><p>{% if row.fingerprint.document_template %}Шаблон типа документа{% else %}{{ row.blob_sha_ref.size|filesizeformat }} · {{ row.chunk_count|default:0 }} фрагментов{% endif %} · {{ row.created_at }}</p></div>
       <div><p>Fingerprint: {% if row.fingerprint.document_template %}Не применяется{% elif row.fingerprint.sha256 %}Готов{% else %}Нет отпечатка{% endif %}</p><p>Semantic: {% if row.fingerprint.document_template %}Не применяется{% elif row.chunk_count %}Индекс есть{% else %}Не индексирован{% endif %}</p></div>
-      <div class="actions"><a class="action-button" href="{% url 'reference-detail' row.pk %}?{{ pagination_query }}">Просмотр и совпадения</a><a class="action-button" href="{% url 'reference-detail' row.pk %}?settings=1">Настройки</a></div>
+      <div class="actions"><a class="action-button" href="{% url 'reference-detail' row.pk %}?{{ pagination_query }}">Просмотр и совпадения</a><a class="action-button" href="{% url 'reference-detail' row.pk %}?tab={{ tab }}&amp;settings=1">Настройки</a></div>
     </div>
     {% empty %}<p class="empty">{% if query %}Документы не найдены{% else %}Пока нет эталонных документов{% endif %}</p>{% endfor %}
     {% include 'records/_pagination.html' %}
@@ -29,7 +31,7 @@
     </tbody></table></div></div>
   </section>{% endif %}
   {% if settings_row %}
-  <dialog class="editor-dialog" data-editor data-close-url="{% url 'references-page' %}" aria-labelledby="reference-settings-title">
+  <dialog class="editor-dialog" data-editor data-close-url="{% url 'references-page' %}?tab={{ tab }}" aria-labelledby="reference-settings-title">
     <form class="editor-dialog-layout" method="post">{% csrf_token %}
       <header class="editor-dialog-header"><h2 id="reference-settings-title">Настройки эталонного документа</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
       <div class="editor-dialog-body">
@@ -47,9 +49,9 @@
   {% endif %}
   {% if form %}
   <dialog class="editor-dialog" data-editor data-close-url="{% url 'references-page' %}" aria-labelledby="reference-upload-title">
-    <form class="editor-dialog-layout" method="post" enctype="multipart/form-data" action="{% url 'references-page' %}">{% csrf_token %}
+    <form class="editor-dialog-layout" method="post" enctype="multipart/form-data" action="{% url 'references-page' %}?tab={{ tab }}">{% csrf_token %}
       <header class="editor-dialog-header"><h2 id="reference-upload-title">Добавить эталонный документ</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
-      <div class="editor-dialog-body">{{ form.as_p }}<p class="muted">Для шаблона сохраняются постоянные реквизиты бланка.</p></div>
+      <div class="editor-dialog-body">{{ form.as_p }}<p class="muted">Для встроенного шаблона файл необязателен. Если файл выбран, он проверяется, но персональные данные образца не сохраняются.</p></div>
       <footer class="editor-dialog-footer"><button type="button" data-dialog-close>Отмена</button><button class="primary" name="action" value="upload">Загрузить документ</button></footer>
     </form>
   </dialog>

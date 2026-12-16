@@ -32,7 +32,7 @@ PERIODIC = {
 # transaction that finishes the parent. UI and import request keys stay intact.
 INTERNAL_STAGES = {
     "extraction.extract": "extract:", "ocr.complete": "ocr:", "detection.detect": "detect:",
-    "semantic.detect": "semantic-detect:", "horizon.infer": "horizon:", "ml.infer": "inference:",
+    "visual.detect": "visual-detect:", "semantic.detect": "semantic-detect:", "horizon.infer": "horizon:", "ml.infer": "inference:",
     "neural.infer": "inference:", "llm.infer": ("inference:", "llm:"),
 }
 TYPES = (

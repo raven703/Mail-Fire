@@ -43,3 +43,5 @@ test-data/results-benchmark300-20261120/results.csv
 # Materialized pinned RuT5 files for dependency seed preparation.
 neural/rut5-model/
 neural/.rut5-*/
+
+/semantic/visual-model/

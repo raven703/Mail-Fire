@@ -11,6 +11,7 @@ from django.db import connection, transaction
 from django.db.models import Count, OuterRef, Q, Subquery, Sum
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
 from app.document_templates import TEMPLATES, match_document, template_config
@@ -24,31 +25,42 @@ from records.workspace import access
 
 
 class ReferenceForm(forms.Form):
-    file = forms.FileField(label="Документ")
+    file = forms.FileField(label="Документ", required=False)
+    force_ocr = forms.BooleanField(required=False, label="Принудительный OCR (для проверки образца PDF)")
     template_type = forms.ChoiceField(required=False, label="Тип эталона", choices=[
         ("", "Содержимое документа"), *[(key, value["label"]) for key, value in TEMPLATES.items()],
     ])
 
     def clean_file(self):
         value = self.cleaned_data["file"]
-        if not 0 < value.size <= settings.MICE_MAX_MESSAGE_BYTES:
+        if value is not None and not 0 < value.size <= settings.MICE_MAX_MESSAGE_BYTES:
             raise forms.ValidationError("Неверный размер документа")
         return value
 
+    def clean(self):
+        values = super().clean()
+        if not values.get("template_type") and not values.get("file"):
+            self.add_error("file", "Выберите документ.")
+        return values
+
 
 def prepare_reference(data, name, kind, extracted):
-    if not isinstance(extracted.get("text"), str) or not extracted["text"].strip() or extracted.get("status") not in {"ANALYZED", "PARTIAL"}:
-        raise ValueError("Текст не извлечён; документ не проиндексирован")
-    text = extracted["text"]
     if kind:
         spec = template_config(kind)
-        if not match_document(text, spec):
-            raise ValueError("Образец не подтверждает тип документа")
+        if extracted is not None:
+            if extracted.get("status") not in {"ANALYZED", "PARTIAL"} or not extracted.get("text"):
+                raise ValueError("Текст не извлечён; состояние: " + str(extracted.get("status", "UNKNOWN")))
+            if not match_document(extracted["text"], spec):
+                raise ValueError("Образец не подтверждает тип документа")
         return {
             "name": TEMPLATES[kind]["label"] + " — шаблон",
             "data": ("document-template:" + kind).encode(),
             "text": " ".join(spec["anchors"]), "fingerprint": {"document_template": spec},
         }
+    if not isinstance(extracted.get("text"), str) or not extracted["text"].strip() or extracted.get("status") not in {"ANALYZED", "PARTIAL"}:
+        status = extracted.get("status", "UNKNOWN")
+        raise ValueError("Текст не извлечён; состояние: " + str(status))
+    text = extracted["text"]
     return {"name": name[:1024], "data": data, "text": text, "fingerprint": fingerprint(text)}
 
 
@@ -57,6 +69,10 @@ def save_reference(actor, prepared):
     data = prepared["data"]
     digest = hashlib.sha256(data).hexdigest()
     Blob.objects.get_or_create(sha=digest, defaults={"data": data, "size": len(data)})
+    if prepared["fingerprint"].get("document_template"):
+        existing = Reference.objects.filter(fingerprint__document_template__kind=prepared["fingerprint"]["document_template"]["kind"]).first()
+        if existing:
+            return existing
     row = Reference.objects.create(
         name=prepared["name"], blob_sha_ref_id=digest, text=prepared["text"], fingerprint=prepared["fingerprint"],
     )
@@ -81,7 +97,7 @@ def reference_matches(identifier):
         cursor.execute("""SELECT i.id, m.subject, i.created_at, f->>'confidence', f->>'excerpt'
                        FROM incidents i JOIN messages m ON m.id=i.message_id
                        CROSS JOIN LATERAL jsonb_array_elements(i.findings) AS f
-                       WHERE f->>'rule_id'=%s ORDER BY i.created_at DESC LIMIT 100""", [identifier])
+                       WHERE f->>'rule_id' IN (%s,%s) OR f->>'reference_id'=%s ORDER BY i.created_at DESC LIMIT 100""", [identifier, "document-template:"+identifier, identifier])
         return [dict(zip(("id", "subject", "at", "confidence", "excerpt"), row, strict=True))
                 for row in cursor.fetchall()]
 
@@ -109,6 +125,9 @@ def references(request, reference_id=None):
         return denied
     can_edit = request.user.has_perm("identity.investigate")
     admin = request.user.has_perm("identity.administer")
+    tab = request.GET.get("tab", "fingerprint")
+    if tab not in {"templates", "fingerprint", "semantic"}:
+        return HttpResponseBadRequest("Неизвестная вкладка")
     form = None
     error = ""
     action = request.POST.get("action", "upload")
@@ -130,24 +149,27 @@ def references(request, reference_id=None):
             form = ReferenceForm(request.POST, request.FILES)
             if form.is_valid():
                 upload = form.cleaned_data["file"]
-                data = upload.read(settings.MICE_MAX_MESSAGE_BYTES + 1)
                 try:
-                    if not 0 < len(data) <= settings.MICE_MAX_MESSAGE_BYTES:
+                    kind = form.cleaned_data["template_type"]
+                    data = upload.read(settings.MICE_MAX_MESSAGE_BYTES + 1) if upload else b""
+                    if upload and not 0 < len(data) <= settings.MICE_MAX_MESSAGE_BYTES:
                         raise ValueError("Неверный размер документа")
-                    extracted = call("extract", data, upload.name, ocr=True)
-                    prepared = prepare_reference(data, upload.name, form.cleaned_data["template_type"], extracted)
-                except (ValueError, KeyError, TypeError, RuntimeError, httpx.HTTPError):
-                    form.add_error(None, "Документ не принят. Проверьте текст, тип образца и доступность Parser/OCR.")
+                    extracted = call("extract", data, upload.name, ocr=True, force_ocr=form.cleaned_data["force_ocr"]) if upload else None
+                    prepared = prepare_reference(data, upload.name if upload else "", kind, extracted)
+                except (ValueError, KeyError, TypeError, RuntimeError, httpx.HTTPError) as exc:
+                    from pipeline.parser_errors import ParserError
+                    reason = exc.reason if isinstance(exc, ParserError) else str(exc) if isinstance(exc, ValueError) and str(exc).startswith(("Текст не извлечён", "Образец не подтверждает", "Неверный размер")) else type(exc).__name__
+                    form.add_error(None, "Документ не принят: " + reason)
                 else:
                     save_reference(request.user, prepared)
-                    return redirect("references-page")
+                    return redirect(reverse("references-page") + "?tab=" + tab)
         else:
             return HttpResponseBadRequest("Неизвестное действие")
     elif can_edit and request.GET.get("new"):
-        form = ReferenceForm()
-    context = {"form": form, "error": error, "can_edit": can_edit, "admin": admin}
+        form = ReferenceForm(initial={"template_type": request.GET.get("kind", "")})
+    context = {"tab": tab, "form": form, "template_types": TEMPLATES, "error": error, "can_edit": can_edit, "admin": admin}
     if reference_id:
-        details = indexed_references().select_related("blob_sha_ref").defer("blob_sha_ref__data")
+        details = indexed_references().exclude(fingerprint__has_key="visual_template").select_related("blob_sha_ref").defer("blob_sha_ref__data")
         if request.GET.get("settings") or request.method == "POST":
             context["settings_row"] = get_object_or_404(details.defer("text"), pk=reference_id)
         else:
@@ -155,7 +177,9 @@ def references(request, reference_id=None):
             Audit.objects.create(actor=request.user.pk, action="reference_view", target=row.pk)
             context.update(view_row=row, matches=reference_matches(row.pk))
     query = request.GET.get("q", "").strip()[:200]
-    rows = indexed_references().filter(name__unicode_icontains=query).order_by("-created_at", "-pk")
+    rows = indexed_references().exclude(fingerprint__has_key="visual_template").filter(name__unicode_icontains=query)
+    rows = rows.filter(fingerprint__has_key="document_template") if tab == "templates" else rows.exclude(fingerprint__has_key="document_template")
+    rows = rows.order_by("-created_at", "-pk")
     stats = rows.aggregate(total=Count("pk"), indexed=Count("pk", filter=Q(chunk_count__gt=0)),
                            bytes=Sum("blob_sha_ref__size", default=0))
     page = Paginator(rows.select_related("blob_sha_ref").defer("text", "blob_sha_ref__data"), 50).get_page(request.GET.get("page"))

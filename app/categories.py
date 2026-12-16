@@ -135,6 +135,9 @@ def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=N
                         category, rule, item["excerpt"], "custom-reference", confidence=item["confidence"]
                     )
                 )
+                for key in ("visual", "reference_id", "filename"):
+                    if key in item:
+                        result[-1][key] = item[key]
         return result
     if rule.kind == "ml":
         from app.ml_thresholds import effective_threshold
