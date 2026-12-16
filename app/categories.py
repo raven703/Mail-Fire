@@ -74,8 +74,21 @@ def _make_finding(category, rule, text, source, *, confidence=None):
     return found
 
 
-def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=None, regex_search=None, check_errors=None):
+def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=None, regex_search=None, check_errors=None, native_cache=None):
     config = rule.config or {}
+    if rule.kind == 'native':
+        from app.native_rules import matches as native_matches
+        output = []
+        for hit in native_matches(text, config, cache=native_cache):
+            found = _make_finding(category, rule, hit['excerpt'], 'custom-native', confidence=hit['confidence'])
+            found.update(start=hit['start'], end=hit['end'], original_excerpt=hit['excerpt'],
+                         native_detector=hit['category'], native_source=hit['source'],
+                         native_version=hit['version'], reason=hit['reason'])
+            for key in ('checksum_valid', 'verification'):
+                if key in hit:
+                    found[key] = hit[key]
+            output.append(found)
+        return output
     if rule.kind == "keywords":
         from app.text_match import search
 
