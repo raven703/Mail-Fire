@@ -6,6 +6,7 @@
 <div data-rule-kind="regex"><label>{{ rule.pattern.label }}{{ rule.pattern }}{{ rule.pattern.errors }}</label><p class="muted">Без групп, альтернатив и неограниченных повторов. Ограниченные повторы — до 32.</p></div>
 <div data-rule-kind="reference"><fieldset><legend>Эталонные документы</legend>{{ rule.reference_ids }}{{ rule.reference_ids.errors }}</fieldset><label>{{ rule.min_similarity.label }}{{ rule.min_similarity }}{{ rule.min_similarity.errors }}</label></div>
 <div data-rule-kind="ml">
+{% include 'ui/field.html' with field=rule.ml_exclusion_mode %}<p class="muted">Список фраз ниже. Старые исключения ML не активируются автоматически. Для режима доказательств срабатывание классификации не отменяется.</p>
 {% include 'ui/field.html' with field=rule.model_sha256 %}
 {% if rule.model_binding_warning %}<p class="warning" role="status"><strong>Сохранённая привязка несовместима.</strong> {{ rule.model_binding_warning }} Выберите совместимую модель или отключите правило. При сохранении выключенного правила с прежней несовместимой моделью её настройки сохраняются без изменений.</p>{% endif %}
 {% if rule.no_compatible_models %}<p class="muted">{% if not rule.category_id %}Сначала сохраните категорию, затем выберите конкретную обученную модель.{% else %}Для этой категории нет совместимых обученных моделей.{% endif %}</p>{% elif rule.no_active_compatible_models %}<p class="muted">Нет совместимых активных моделей для автоматического режима. Можно явно выбрать совместимую неактивную модель.</p>{% endif %}
