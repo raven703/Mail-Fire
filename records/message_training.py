@@ -1,7 +1,7 @@
 """Explicit, permission-checked labeling of messages without requiring incidents."""
 import hashlib
 
-from django.db import transaction
+from django.db import connection, transaction
 
 from records.models import Audit, Category, Message, TrainingExample
 
@@ -10,6 +10,8 @@ from records.models import Audit, Category, Message, TrainingExample
 def save_message_example(actor, message_id, labels, approved=False):
     if not actor.has_perm("identity.investigate") or not actor.has_perm("identity.view_originals"):
         raise PermissionError("Нет доступа к содержимому письма")
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtext('ml-message-label'))")
     message = Message.objects.select_for_update(of=("self",)).select_related("content").get(pk=message_id)
     if not message.content or len(message.content.text.strip()) < 10:
         raise ValueError("Содержимое письма ещё не извлечено")
