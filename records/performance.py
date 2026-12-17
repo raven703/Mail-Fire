@@ -269,6 +269,12 @@ def performance(request):
     if error is not None:
         return error
     from records.workspace_options import KEY as WORKSPACE_KEY, WorkspaceOptionsForm, options
+    if request.method == "POST" and request.POST.get("action") == "workspace-clear":
+        from records.workspace_cache import clear_cache
+        available = clear_cache()
+        Audit.objects.create(actor=request.user.pk, action="workspace_cache_clear",
+                             target=WORKSPACE_KEY, details={"redis_available": available})
+        return redirect("performance-page")
     workspace_post = request.method == "POST" and request.POST.get("action") == "workspace"
     workspace_form = WorkspaceOptionsForm(request.POST if workspace_post else None, initial=options())
     if workspace_post and workspace_form.is_valid():

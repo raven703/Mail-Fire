@@ -4,8 +4,25 @@
   const memory = new Map();
   const maxBytes = 2 * 1024 * 1024, lifetime = 15000;
   let controller, timer, generation = 0, bytes = 0, paused = false, activeRequest = null;
+  let navigation = 0;
   function clear() { memory.clear(); bytes = 0; }
   function stop() { generation++; clearTimeout(timer); controller?.abort(); controller = null; }
+  function invalidate() {
+    navigation++;
+    activeRequest?.abort();
+    activeRequest = null;
+    paused = false;
+    stop();
+  }
+  function requestURL(config) {
+    const url = new URL(config.path || location.href, location.href);
+    const params = new URLSearchParams();
+    for (const [name, value] of Object.entries(config.parameters || {})) {
+      for (const item of Array.isArray(value) ? value : [value]) params.append(name, item);
+    }
+    if ([...params].length) url.search = params.toString();
+    return url;
+  }
   function key(value) {
     const url = new URL(value, location.href);
     url.searchParams.delete('cursor');
@@ -110,24 +127,30 @@
   document.addEventListener('htmx:configRequest', e => {
     const d = e.detail;
     if (d.target?.id !== 'record-results' || d.verb !== 'get') return;
-    if (!d.elt.closest('[data-record-pagination]')) return;
-    const entry = get(d.elt.href);
+    const entry = get(requestURL(d));
     if (entry) d.headers['X-MICE-List-Token'] = entry.token;
   });
   document.addEventListener('htmx:beforeRequest', e => {
     const d = e.detail;
     if (d.target?.id === 'record-results') {
       stop(); paused = true; activeRequest = d.xhr;
+      d.xhr.miceListNavigation = ++navigation;
+      d.xhr.miceListURL = requestURL(d.requestConfig);
       status(d.elt.matches('form') ? 'Поиск…' : 'Загрузка…');
-      d.xhr.miceListEntry = d.elt.closest('[data-record-pagination]') ? get(d.elt.href) : null;
-      if (d.elt.matches('form')) clear();
+      d.xhr.miceListEntry = get(d.xhr.miceListURL);
     } else if (d.target?.id === 'mice-content' || d.requestConfig?.verb !== 'get') {
-      stop(); clear(); paused = false; activeRequest = null;
+      invalidate(); clear();
     }
   });
   document.addEventListener('htmx:beforeSwap', e => {
     const d = e.detail;
     if (d.target?.id !== 'record-results' || e.defaultPrevented) return;
+    if (d.xhr !== activeRequest || d.xhr.miceListNavigation !== navigation) {
+      d.shouldSwap = false; e.preventDefault(); return;
+    }
+    if (d.xhr.status === 200 && !d.xhr.getResponseHeader('HX-Redirect')) {
+      put(d.xhr.miceListURL, d.serverResponse, d.xhr.getResponseHeader('X-MICE-List-Token'));
+    }
     if (d.xhr.status === 204 && d.xhr.getResponseHeader('X-MICE-List-Cache') === 'validated') {
       const entry = d.xhr.miceListEntry;
       if (!entry || entry.token !== d.xhr.getResponseHeader('X-MICE-List-Token')) {
@@ -144,17 +167,17 @@
   });
   document.addEventListener('input', e => {
     if (e.target.closest('form[data-live-filter]') && document.querySelector(selector)) {
-      stop(); clear(); status('Поиск…');
+      invalidate(); status('Поиск…');
     }
   });
   document.addEventListener('change', e => {
-    if (e.target.closest('form[data-live-filter]') && document.querySelector(selector)) { stop(); clear(); }
+    if (e.target.closest('form[data-live-filter]') && document.querySelector(selector)) invalidate();
   });
   document.addEventListener('htmx:afterSettle', () => { setup(); if (!paused) schedule(); });
   document.addEventListener('DOMContentLoaded', () => { setup(); schedule(); });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { stop(); clear(); } else schedule();
+    if (document.hidden) { invalidate(); clear(); } else schedule();
   });
-  window.addEventListener('pagehide', () => { stop(); clear(); });
-  window.addEventListener('popstate', () => { stop(); clear(); });
+  window.addEventListener('pagehide', () => { invalidate(); clear(); });
+  window.addEventListener('popstate', () => { invalidate(); clear(); });
 })();

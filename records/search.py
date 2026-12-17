@@ -18,4 +18,12 @@ class UnicodeIContains(Contains):
         fold = lambda expression: "UPPER(TRANSLATE(CAST(%s AS text), '%s', '%s'))" % (expression, upper, lower)
         # Fixed, developer-owned literals match the functional trigram indexes.
         # All user input stays in bound parameters.
-        return fold(lhs) + ' LIKE ' + fold(rhs), [*lhs_params, *rhs_params]
+        # pg_trgm uses database LC_CTYPE for word extraction: under C it
+        # generates no Cyrillic trigrams. An ASCII projection supplies an
+        # indexable necessary condition. Collisions with Latin text are removed
+        # by the original exact predicate; search semantics remain unchanged.
+        ascii_letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456'
+        project = lambda expression: "TRANSLATE(%s, '%s', '%s')" % (fold(expression), lower, ascii_letters)
+        return ('(' + fold(lhs) + ' LIKE ' + fold(rhs) + ' AND '
+                + project(lhs) + ' LIKE ' + project(rhs) + ')'), [
+                    *lhs_params, *rhs_params, *lhs_params, *rhs_params]

@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -56,9 +57,36 @@ def private_json(path, value):
     path.chmod(0o600)
 
 
+def workspace_overlay(directory, env=None):
+    """Explicit optional Redis switch; never pull or edit the host configuration."""
+    directory = Path(directory)
+    enabled = os.environ.get('MICE_WORKSPACE_REDIS_ENABLED')
+    path = Path(env) if env else directory / '.env'
+    if enabled is None and path.is_file():
+        for line in path.read_text().splitlines():
+            match = re.match(r'^\s*(?:export\s+)?MICE_WORKSPACE_REDIS_ENABLED\s*=\s*(.*)$', line)
+            if match:
+                values = shlex.split(match[1], comments=True)
+                enabled = values[0] if len(values) == 1 else ''
+    if str(enabled).lower() != 'true':
+        return []
+    # Production bundles already contain the resolved topology, including Redis.
+    base = directory / 'compose.yaml'
+    try:
+        if 'workspace-cache' in json.loads(base.read_text()).get('services', {}):
+            return []
+    except (ValueError, OSError):
+        pass
+    overlay = directory / 'compose.workspace-cache.yaml'
+    if not overlay.is_file():
+        raise ValueError('Redis включён, но compose.workspace-cache.yaml отсутствует')
+    return ['-f', overlay]
+
+
 def compose(directory, project, env=None):
     return ['docker', 'compose', '--ansi', 'never', '--project-directory', directory,
-            '--env-file', env or directory / '.env', '-p', project, '-f', directory / 'compose.yaml']
+            '--env-file', env or directory / '.env', '-p', project,
+            '-f', directory / 'compose.yaml', *workspace_overlay(directory, env)]
 
 
 def is_relative_to(path, parent):

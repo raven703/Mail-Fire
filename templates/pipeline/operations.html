@@ -24,6 +24,7 @@
     {% elif tab == 'flow' %}{% include 'pipeline/_flow.html' %}
     {% elif tab == 'resources' %}{% include 'pipeline/_resource_history.html' %}
     {% elif tab == 'database' %}{% include 'pipeline/_database.html' %}{% if can_administer %}<section class="ui-panel"><h2>Кеш и сводные данные интерфейса</h2><p>Готовых сводных записей: {{ workspace_summary.ready }} / {{ workspace_summary.total }} · ожидают обновления: {{ workspace_summary.dirty }}</p><p>Redis: {% if workspace_redis.available %}доступен; память {{ workspace_redis.used_memory|filesizeformat }} / {{ workspace_redis.maxmemory|filesizeformat }}; hits {{ workspace_redis.keyspace_hits }}, misses {{ workspace_redis.keyspace_misses }}, evicted {{ workspace_redis.evicted_keys }}{% elif workspace_redis.configured %}недоступен (резервный локальный кеш){% else %}не настроен (локальный кеш){% endif %}</p><p class="muted">Неактуальные данные никогда не подменяют исходные результаты анализа.</p></section>{% endif %}
+    {% if can_administer and workspace_warm %}<section class="ui-panel"><h2>Последний цикл прогрева</h2><p>{{ workspace_warm.created_at|date:'d.m.Y H:i:s' }} · обновлено {{ workspace_warm.values.rows }} записей из {{ workspace_warm.values.limit }} · {{ workspace_warm.values.duration_ms }} мс · окно {{ workspace_warm.values.hours }} ч.</p></section>{% endif %}
     {% else %}{% include 'pipeline/_jobs.html' %}{% endif %}
   </div>
 </main>

@@ -31,6 +31,7 @@ def apply_status_filter(rows, states):
 def refresh_batch(*, hours=48, limit=50):
     from records.messages import populate_status, with_incident_risk
     from policy_engine.models import Evaluation
+    limit = max(1, min(100, int(limit)))
     dirty = MessageSummary.objects.filter(
         Q(valid=False) | ~Q(version=projection_version()))
     # Reserve some capacity for cold records. No full-table scan or loading

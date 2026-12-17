@@ -18,17 +18,29 @@ INDEXES = (
     ("mice_content_fts_idx", "contents", "USING gin (to_tsvector('simple'::regconfig, COALESCE(text, '')))"),
     ("mice_attachment_name_trgm", "attachments", "USING gin (UPPER(TRANSLATE(CAST(name AS text), 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ', 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя')) gin_trgm_ops)"),
     ("mice_attachment_mime_trgm", "attachments", "USING gin (UPPER(TRANSLATE(CAST(mime AS text), 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ', 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя')) gin_trgm_ops)"),
+    ("mice_attachment_text_trgm", "attachments", "USING gin (UPPER(TRANSLATE(CAST(text AS text), 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ', 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя')) gin_trgm_ops)"),
     ("mice_policy_name_trgm", "policies", "USING gin (UPPER(TRANSLATE(CAST(name AS text), 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ', 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя')) gin_trgm_ops)"),
     ("mice_inc_policy_hits_gin", "incidents", "USING gin (policy_hits jsonb_path_ops)"),
     ("mice_inc_findings_gin", "incidents", "USING gin (findings jsonb_path_ops)"),
 )
 
 
+def index_definition(definition):
+    # Frozen equivalent of UnicodeIContains' necessary ASCII condition. Keep
+    # the exact Unicode predicate in the lookup to reject transliteration
+    # collisions. This also indexes Cyrillic on existing LC_CTYPE=C databases.
+    if "gin_trgm_ops" not in definition:
+        return definition
+    return definition.replace("USING gin (", "USING gin (TRANSLATE(", 1).replace(
+        " gin_trgm_ops)",
+        ", 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456') gin_trgm_ops)")
+
+
 class Migration(migrations.Migration):
     dependencies = [("records", "0020_unified_detector_rules")]
     operations = [
         migrations.RunSQL(
-            sql=f"CREATE INDEX IF NOT EXISTS {name} ON {table} {definition}",
+            sql=f"CREATE INDEX IF NOT EXISTS {name} ON {table} {index_definition(definition)}",
             reverse_sql=f"DROP INDEX IF EXISTS {name}",
         )
         for name, table, definition in INDEXES

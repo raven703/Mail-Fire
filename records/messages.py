@@ -107,7 +107,9 @@ def filtered_messages(request):
             )
             criteria |= (Q(subject__unicode_icontains=query) | Q(sender__unicode_icontains=query) | Q(recipient_search__unicode_icontains=query)
                          | Q(header_search__unicode_icontains=query) | Q(content_id__in=content.values("pk"))
-                         | Q(pk__in=Attachment.objects.filter(name__unicode_icontains=query).values("message_id")))
+                         | Q(pk__in=Attachment.objects.filter(
+                             Q(name__unicode_icontains=query) | Q(text__unicode_icontains=query)
+                         ).values("message_id")))
         rows = rows.filter(criteria)
     for parameter, model in (("attachments", Attachment), ("incidents", Incident)):
         value = request.GET.get(parameter)

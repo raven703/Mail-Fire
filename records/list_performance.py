@@ -5,7 +5,6 @@ import logging
 from time import perf_counter
 from django.conf import settings
 from django.core import signing
-from django.db.models import Q
 from records.workspace_cursor import seek_plan
 from records.workspace_cache import get_count, set_count
 from django.core.paginator import Paginator
@@ -39,11 +38,12 @@ class WorkspacePaginator(Paginator):
         if not token:
             return super().count
         key = "workspace-count:" + token
-        found = get_count(key)
+        config = getattr(self.request, "mice_workspace_options", None)
+        found = get_count(key, config)
         if found is not None:
             return found
         result = super().count
-        set_count(key, result)
+        set_count(key, result, config)
         return result
 
     def get_page(self, number):
@@ -71,10 +71,14 @@ class WorkspacePaginator(Paginator):
                     date = datetime.fromisoformat(payload["date"])
                     pk = payload["pk"]
                     date_op, pk_op, date_sort, pk_sort = seek_plan(order, backwards)
-                    boundary = Q(**{"created_at__" + date_op: date}) | (
-                        Q(created_at=date) & Q(**{"pk__" + pk_op: pk}))
                     expected = min(self.per_page, self.count - (number - 1) * self.per_page)
-                    items = list(self.object_list.filter(boundary).order_by(date_sort, pk_sort)[:expected])
+                    # Two disjoint bounded ranges let the composite index seek
+                    # on both columns even when thousands of dates are equal.
+                    # A single OR can otherwise scan every preceding tie.
+                    ordered = self.object_list.order_by(date_sort, pk_sort)
+                    items = list(ordered.filter(created_at=date, **{"pk__" + pk_op: pk})[:expected])
+                    if len(items) < expected:
+                        items.extend(ordered.filter(**{"created_at__" + date_op: date})[:expected-len(items)])
                     if len(items) == expected:
                         if backwards:
                             items.reverse()

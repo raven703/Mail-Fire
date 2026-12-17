@@ -5,10 +5,12 @@ The isolated Redis overlay is disposable; local cache and PostgreSQL are fallbac
 """
 import socket
 import re
+from time import monotonic
 from urllib.parse import urlsplit
 
 MAX_REPLY = 65536
 KEY = re.compile(r"workspace-count:[0-9a-f]{64}\Z")
+_configured = None
 
 
 def encode_command(*parts):
@@ -53,7 +55,7 @@ def redis_request(url, *parts):
             return read_reply(stream)
 
 
-def get_count(key):
+def get_count(key, config=None):
     from django.conf import settings
     from django.core.cache import caches
     from django.core import signing
@@ -65,11 +67,13 @@ def get_count(key):
             return local
     except Exception:
         pass
-    if settings.MICE_WORKSPACE_REDIS_URL:
+    config = config or {}
+    ttl = max(1, min(15, config.get("cache_ttl", 15)))
+    if settings.MICE_WORKSPACE_REDIS_URL and config.get("redis_enabled", True):
         try:
             raw = redis_request(settings.MICE_WORKSPACE_REDIS_URL, "GET", key)
             if raw is not None:
-                value = signing.loads(raw.decode("ascii"), salt=key, max_age=15)
+                value = signing.loads(raw.decode("ascii"), salt=key, max_age=ttl)
                 if type(value) is int and value >= 0:
                     return value
         except Exception:
@@ -77,22 +81,51 @@ def get_count(key):
     return None
 
 
-def set_count(key, value):
+def set_count(key, value, config=None):
     from django.conf import settings
     from django.core.cache import caches
     from django.core import signing
     if not KEY.fullmatch(key) or type(value) is not int or value < 0:
         return
+    config = config or {}
+    ttl = max(1, min(15, config.get("cache_ttl", 15)))
     try:
-        caches["workspace"].set(key, value, timeout=15)
+        caches["workspace"].set(key, value, timeout=ttl)
     except Exception:
         pass
-    if settings.MICE_WORKSPACE_REDIS_URL:
+    if settings.MICE_WORKSPACE_REDIS_URL and config.get("redis_enabled", True):
         try:
+            configure(config)
             redis_request(settings.MICE_WORKSPACE_REDIS_URL, "SET", key,
-                          signing.dumps(value, salt=key), "EX", 15)
+                          signing.dumps(value, salt=key), "EX", ttl)
         except Exception:
             pass
+
+
+def configure(config):
+    """Reapply the bounded data budget after Redis restart; never change persistence."""
+    global _configured
+    from django.conf import settings
+    memory = max(32, min(256, config.get("redis_memory", 256)))
+    identity = (settings.MICE_WORKSPACE_REDIS_URL, memory)
+    now = monotonic()
+    if _configured and _configured[0] == identity and now - _configured[1] < 30:
+        return
+    redis_request(identity[0], "CONFIG", "SET", "maxmemory", f"{memory}mb")
+    _configured = (identity, now)
+
+
+def clear_cache():
+    from django.conf import settings
+    from django.core.cache import caches
+    caches["workspace"].clear()
+    if settings.MICE_WORKSPACE_REDIS_URL:
+        try:
+            # Dedicated disposable service, DB 0 only; never use the broker DB.
+            redis_request(settings.MICE_WORKSPACE_REDIS_URL, "FLUSHDB", "ASYNC")
+        except Exception:
+            return False
+    return True
 
 
 def redis_stats():

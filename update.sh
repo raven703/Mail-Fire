@@ -19,13 +19,14 @@ import tempfile
 import time
 
 COMPONENTS = ("runtime", "nginx", "parser", "ocr", "surya", "semantic", "neural", "training")
-PROTECTED = {"db", "rabbitmq", "converter"}
+PROTECTED = {"db", "rabbitmq", "converter", "workspace-cache"}
 DETECTOR_ENV = ("MICE_SEMANTIC_INFERENCE_ENABLED", "MICE_HORIZON_INFERENCE_ENABLED",
                 "MICE_ML_INFERENCE_ENABLED", "MICE_LLM_INFERENCE_ENABLED",
                 "MICE_SEMANTIC_AUTO_INDEX")
 ID = re.compile(r"sha256:[0-9a-f]{64}")
 REV = re.compile(r"[0-9a-f]{12}")
 FILES = {"manifest.json", "images.tar"}
+OPTIONAL_FILES = {"workspace-cache.tar", "compose.workspace-cache.yaml"}
 PAYLOAD_NAME = "update.tar.gz"
 # Fixed, non-configurable allowlist. No local settings, application data,
 # arbitrary paths, Git metadata or host-specific files enter an update.
@@ -279,6 +280,8 @@ def prepare(output):
     print("[1/5] Проверка образов", flush=True)
     for row in rows.values():
         verify_image(row)
+    cache = resolved(compose()).get("services", {}).get("workspace-cache")
+    cache_image = inspect(cache["image"]) if cache else None
     dest = Path(output or ("MICE-update-" + release + ".tar.gz")).resolve()
     if dest.exists():
         raise ValueError("Архив уже существует: " + str(dest))
@@ -296,12 +299,24 @@ def prepare(output):
                     "application_version": version, "release_version": release,
                     "tools_revision": tools_revision,
                     "tools": package_tools(tmp, tools_revision, version)}
+        optional = set()
+        if cache_image:
+            cache_tar = tmp / "workspace-cache.tar"
+            run("docker", "save", "-o", cache_tar, cache["image"])
+            manifest["workspace_cache"] = {"image": cache["image"], "id": cache_image["Id"],
+                                           "sha256": digest(cache_tar)}
+            optional.add("workspace-cache.tar")
+            overlay = Path("compose.workspace-cache.yaml")
+            if overlay.is_file():
+                shutil.copy2(overlay, tmp / overlay.name)
+                manifest["workspace_cache"]["overlay_sha256"] = digest(tmp / overlay.name)
+                optional.add(overlay.name)
         (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         payload = tmp / PAYLOAD_NAME
         part = tmp / "package.tar.gz"
         print("[4/5] Сжатие пакета обновления", flush=True)
         with tarfile.open(str(payload), "w:gz") as archive:
-            for name in sorted(FILES | TOOL_FILES):
+            for name in sorted(FILES | TOOL_FILES | optional):
                 archive.add(str(tmp / name), arcname=name, recursive=False)
         # Reclaim the large uncompressed image archive before wrapping.
         images.unlink()
@@ -324,9 +339,9 @@ def unpack(package, directory):
         for member in archive:
             if member.name == PAYLOAD_NAME:
                 raise ValueError("Это внешний архив. Распакуйте его в отдельный подкаталог установки и запустите bash update.sh.")
-            if member.name not in FILES | TOOL_FILES or member.name in seen or not member.isfile():
+            if member.name not in FILES | TOOL_FILES | OPTIONAL_FILES or member.name in seen or not member.isfile():
                 raise ValueError("Недопустимый файл в архиве: " + member.name)
-            if member.name != "images.tar" and not 0 < member.size <= TOOL_LIMIT:
+            if member.name not in {"images.tar", "workspace-cache.tar"} and not 0 < member.size <= TOOL_LIMIT:
                 raise ValueError("Недопустимый размер файла: " + member.name)
             seen.add(member.name)
             target = directory / member.name
@@ -336,6 +351,21 @@ def unpack(package, directory):
     if not FILES <= seen:
         raise ValueError("Неполный архив обновления")
     manifest = json.loads((directory / "manifest.json").read_text())
+    cache = manifest.get("workspace_cache")
+    expected_optional = set()
+    if cache:
+        if not isinstance(cache, dict) or not ID.fullmatch(cache.get("id", "")):
+            raise ValueError("Некорректный манифест Redis")
+        expected_optional.add("workspace-cache.tar")
+        if cache.get("overlay_sha256"):
+            expected_optional.add("compose.workspace-cache.yaml")
+        for name, checksum in (("workspace-cache.tar", cache.get("sha256")),
+                               ("compose.workspace-cache.yaml", cache.get("overlay_sha256"))):
+            if name in expected_optional and (name not in seen or digest(directory / name) != checksum):
+                raise ValueError("Повреждён файл Redis: " + name)
+    if seen & OPTIONAL_FILES != expected_optional:
+        raise ValueError("Несогласованные необязательные файлы Redis")
+    seen -= expected_optional
     if not REV.fullmatch(manifest["revision"]):
         raise ValueError("Некорректная ревизия обновления")
     if manifest["version"] == 1:
@@ -441,10 +471,14 @@ def publish_tools(directory, targets, backup, existing):
 
 
 def compose(config=None, env=None):
+    # The helper is included in current and legacy update tool payloads.
+    sys.path.insert(0, str(Path.cwd()))
+    from scripts.deployment_bundle import workspace_overlay
     base = ["docker", "compose", "--ansi", "never", "--project-directory", str(Path.cwd()),
             "--env-file", str(env or ".env"), "-f", str(config or "compose.yaml")]
     if Path("compose.override.yaml").is_file():
         base += ["-f", "compose.override.yaml"]
+    base += workspace_overlay(Path.cwd(), env)
     return base
 
 def resolved(base):
@@ -706,6 +740,15 @@ def apply(package, yes, bootstrap=None, skip_script_check=False):
             print(f"[2/7] Проверка установки {Path.cwd()}", flush=True)
             base = compose()
             old = resolved(base)
+            if "workspace-cache" in old["services"]:
+                cache = json.loads((directory / "manifest.json").read_text()).get("workspace_cache")
+                if cache:
+                    if cache["image"] != old["services"]["workspace-cache"]["image"]:
+                        raise ValueError("Образ Redis в пакете не соответствует локальной настройке")
+                    # Preserve existing verified infrastructure; never overwrite
+                    # its tag or restart Redis during an application update.
+                    if inspect(cache["image"])["Id"] != cache["id"]:
+                        raise ValueError("Локальный ID Redis отличается от пакета; автоматическая замена запрещена")
             cfg, env = candidate_files(old, rows, directory)
             candidate = compose(cfg, env)
             verify_config(old, resolved(candidate), rows)

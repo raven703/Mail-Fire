@@ -20,6 +20,19 @@ if [[ "$(git rev-parse HEAD)" != "$(git rev-parse FETCH_HEAD)" ]]; then
 fi
 echo "Версия MICE: $(git show HEAD:VERSION)"
 
+# Optional Redis is transferred as an existing image, never rebuilt or pulled.
+python3 - <<'PY'
+import json
+from pathlib import Path
+import subprocess
+from scripts.deployment_bundle import compose
+base = compose(Path.cwd(), 'mice-build-check')
+if 'compose.workspace-cache.yaml' in ' '.join(map(str, base)):
+    config = json.loads(subprocess.check_output([*map(str, base), 'config', '--format', 'json']))
+    subprocess.run(['docker', 'image', 'inspect', config['services']['workspace-cache']['image']],
+                   check=True, stdout=subprocess.DEVNULL)
+PY
+
 MANIFEST=".ml-performance/stable-seeds.json"
 REV=$(git rev-parse --short=12 HEAD)
 

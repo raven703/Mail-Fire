@@ -12,6 +12,11 @@ services:
     mem_limit: 384m
     cpu_shares: 512
     command: ["redis-server", "--bind", "0.0.0.0", "--protected-mode", "no", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 2s
+      retries: 3
     networks: [workspace-cache]
     tmpfs: ["/data:rw,noexec,nosuid,size=1m"]
   web:

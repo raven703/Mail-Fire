@@ -4,6 +4,20 @@ umask 077
 
 cd "$(dirname "$(readlink -f "$0")")"
 
+# Keep the optional cache outside the application rebuild/restart set.
+# No overlay is selected and no Redis image is required when disabled.
+WORKSPACE_OVERLAY=$(python3 - <<'PY'
+from pathlib import Path
+from scripts.deployment_bundle import workspace_overlay
+print('true' if workspace_overlay(Path.cwd()) else 'false')
+PY
+)
+if [[ "$WORKSPACE_OVERLAY" == true ]]; then
+    export COMPOSE_FILE="compose.yaml"
+    [[ ! -f compose.override.yaml ]] || COMPOSE_FILE+=":compose.override.yaml"
+    COMPOSE_FILE+=":compose.workspace-cache.yaml"
+fi
+
 REV=$(git rev-parse --short=12 HEAD)
 MANIFEST=".ml-performance/main-build-$REV/images.json"
 BUILD_REV="$REV"
@@ -165,7 +179,7 @@ after = json.loads((root / "after.json").read_text())
 running = (root / "running.txt").read_text().splitlines()
 
 for service in running:
-    if service in ("db", "rabbitmq", "converter"):
+    if service in ("db", "rabbitmq", "converter", "workspace-cache"):
         continue
 
     old = before["services"][service]
@@ -250,7 +264,7 @@ fi
 # При изменении схемы остановим все ранее работающие прикладные сервисы.
 # После миграции их нужно запустить, даже если их образы не изменились.
 if [[ $NEEDS_MIGRATION -eq 1 ]]; then
-    mapfile -t SERVICES < <(grep -vEx 'db|rabbitmq|converter|migrate' "$BACKUP/running.txt" || true)
+    mapfile -t SERVICES < <(grep -vEx 'db|rabbitmq|converter|workspace-cache|migrate' "$BACKUP/running.txt" || true)
     printf '%s\n' "${SERVICES[@]}" > "$BACKUP/affected.txt"
 fi
 

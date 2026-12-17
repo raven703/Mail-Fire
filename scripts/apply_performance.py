@@ -55,7 +55,7 @@ def manages_resources(name, values):
     return name in RESOURCE_SERVICES and all(key in values for key in RESOURCE_SERVICES[name])
 
 
-PROTECTED = {"db", "rabbitmq", "converter", "migrate", "frontend"}
+PROTECTED = {"db", "rabbitmq", "converter", "workspace-cache", "migrate", "frontend"}
 # Numerical settings are consumed only by the parser, analysis worker
 # command, and the admin UI. Keep the routing switch conservative: old
 # installations pass it to many Django processes and queue producers.
@@ -132,11 +132,16 @@ def run(*args, capture=False, input=None, timeout=None):
 
 
 def base(env=None, compose=None, override=None):
+    try:
+        from .deployment_bundle import workspace_overlay
+    except ImportError:
+        from deployment_bundle import workspace_overlay
     args = ["docker", "compose", "--ansi", "never", "--project-directory", ROOT,
             "--env-file", env or ENV, "-f", compose or COMPOSE]
     override = override or ROOT / "compose.override.yaml"
     if override.is_file():
         args.extend(("-f", override))
+    args.extend(workspace_overlay(ROOT, env or ENV))
     return args
 
 
