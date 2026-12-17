@@ -15,5 +15,7 @@ class UnicodeIContains(Contains):
         lower = 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя'
         # TRANSLATE handles Cyrillic explicitly; UPPER handles ASCII under C.
         # Contains.process_rhs retains Django's escaping of %, _ and backslash.
-        sql = 'UPPER(TRANSLATE(CAST(%s AS text), %%s, %%s)) LIKE UPPER(TRANSLATE(%s, %%s, %%s))' % (lhs, rhs)
-        return sql, [*lhs_params, upper, lower, *rhs_params, upper, lower]
+        fold = lambda expression: "UPPER(TRANSLATE(CAST(%s AS text), '%s', '%s'))" % (expression, upper, lower)
+        # Fixed, developer-owned literals match the functional trigram indexes.
+        # All user input stays in bound parameters.
+        return fold(lhs) + ' LIKE ' + fold(rhs), [*lhs_params, *rhs_params]

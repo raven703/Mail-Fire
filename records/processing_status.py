@@ -46,7 +46,7 @@ def latest_jobs(messages):
     if keys:
         for job in analysis_jobs().filter(message_key__in=keys).only(
             "kind", "status", "error", "attempts", "deferrals", "available_at", "created_at"
-        ).order_by("-created_at", "-pk"):
+        ).order_by("message_key", "-created_at", "-pk").distinct("message_key"):
             latest.setdefault(job.message_key, job)
     return latest
 

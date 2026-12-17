@@ -35,8 +35,8 @@ def list_period(params):
     return params if any(params.get(key) for key in ("range", "start", "end")) else {"range": "24"}
 
 
-def filter_dates(rows, params):
-    start, end = period_bounds(params)
+def filter_dates(rows, params, now=None):
+    start, end = period_bounds(params, now=now)
     if start:
         rows = rows.filter(created_at__gte=start)
     if end:

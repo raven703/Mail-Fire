@@ -15,6 +15,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from identity.models import User
 from policy_engine.service import EvidenceUnavailable, request_evaluation
+from records.list_performance import list_workspace, list_template, WorkspacePaginator
 from records.models import Attachment, Audit, Category, Comment, Incident, MailEvent, Message, Policy, ReadReceipt
 from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period, date_sort, column_sort
 
@@ -97,6 +98,7 @@ def update_investigation(actor, incident_id, *, status=None, assignee=KEEP_ASSIG
 
 
 @require_GET
+@list_workspace
 def incidents(request):
     error = access(request)
     if error is not None:
@@ -114,7 +116,7 @@ def incidents(request):
     if related_message_id:
         rows = rows.filter(message_id=related_message_id)
     elif not my_work:
-        rows = filter_dates(rows, list_period(request.GET))
+        rows = filter_dates(rows, list_period(request.GET), now=getattr(request, "mice_list_now", None))
     query, status, assignee = (request.GET.get(key, "").strip()[:500] for key in ("q", "status", "assignee"))
     bands = {"high": Q(risk__gte=HIGH_RISK), "medium": Q(risk__gte=MEDIUM_RISK, risk__lt=HIGH_RISK),
              "low": Q(risk__lt=MEDIUM_RISK)}
@@ -179,7 +181,7 @@ def incidents(request):
         user=request.user, incident_id=OuterRef("pk"))),
         assessment_incomplete=Subquery(latest.values("settings_snapshot__incident_assessment__incomplete")[:1], output_field=JSONField()))
     rows = rows.order_by(("" if request.GET.get("order") == "asc" else "-") + sort, "pk")
-    page = Paginator(rows, 50).get_page(request.GET.get("page"))
+    page = WorkspacePaginator(rows, 50, request=request).get_page(request.GET.get("page"))
     can_edit = request.user.has_perm("identity.investigate")
     for row in page:
         row.can_claim = can_edit and row.status in OPEN_STATUSES and row.assignee_ref_id in (None, request.user.pk) and not (row.assignee_ref_id == request.user.pk and row.status == "REVIEW")
@@ -188,10 +190,10 @@ def incidents(request):
         row.policy_label = policy_label(row)
         row.status_label = STATUS_LABELS.get(row.status, row.status)
         row.sender_name = row.message.sender.split("@", 1)[0]
-    return render(request, "records/incidents.html", {
+    return render(request, list_template(request, "records/incidents.html", "records/_incident_results.html"), {
         "page": page, "statuses": STATUS_LABELS.items(), "query": query, "my_work": my_work,
         "related_message_id": related_message_id,
-        "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"), "claim_notice": request.session.pop("incident_claim_notice", None),
+        "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"), "claim_notice": None if getattr(request, "mice_prefetch", False) else request.session.pop("incident_claim_notice", None),
         "claim_query": request.GET.urlencode(),
         "selected_status": status, "selected_assignee": assignee, "pagination_query": pagination_query(request.GET),
         "categories": Category.objects.filter(Q(active=True) | Q(pk__in=selected_categories)).exclude(mode="label").order_by("name"), "selected_categories": selected_categories,
