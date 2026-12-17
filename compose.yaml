@@ -1211,6 +1211,9 @@ services:
       - /run/mice-resource-probe.sh
       - store
       - semantic
+    networks:
+    - default
+    - parsing
     # Required worker for visual references and document classification.
     mem_limit: ${MICE_SEMANTIC_MEMORY:-2g}
     cpus: ${MICE_SEMANTIC_CPUS:-2}
