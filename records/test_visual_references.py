@@ -30,6 +30,29 @@ class VisualReferenceTests(TestCase):
         self.assertEqual((len(hits), len(errors), count, classifier.call_count), (3, 1, 2, 2))
         self.assertEqual(errors[0]['method'], 'russian_docs')
 
+    def test_trial_classifier_keeps_negative_diagnostics_separate_from_evidence(self):
+        from app.visual_trial_diagnostics import diagnostic
+        from pipeline.visual_detection import classify_attachment
+
+        rules = [{"id": "passport", "config": {"method": "russian_docs",
+                  "doc_types": ["passport_ru"], "min_similarity": .2}}]
+        diagnostics = {"passport": diagnostic(rules[0], "scan.png")}
+        pages = [{"pages": [{"image": "eA==", "page": 1, "index": 0, "part": ""}],
+                  "errors": []}]
+
+        def recognize(image, allowed, threshold, observe):
+            observe("SNILS_1996", "snils", .9)
+            return []
+
+        with patch("pipeline.visual_detection.page_batches", return_value=pages), patch(
+                "pipeline.visual_detection.decode", return_value=object()), patch(
+                "app.russian_docs.recognize", side_effect=recognize) as classifier:
+            hits, errors = classify_attachment(b"x", "scan.png", "image/png", "file",
+                                               rules, diagnostics=diagnostics)
+        self.assertEqual((hits, errors, classifier.call_count), ([], [], 1))
+        row = diagnostics["passport"]
+        self.assertEqual((row["pages"], row["areas"], row["other_class"], row["matches"]), (1, 1, 1, 0))
+
     def test_builtin_template_without_sample(self):
         kind = next(iter(TEMPLATES))
         prepared = prepare_reference(b"", "", kind, None)
@@ -187,7 +210,8 @@ class VisualReferenceTests(TestCase):
         self.assertEqual(errors, [])
 
     def test_templates_compile(self):
-        for name in ("records/references.html", "records/visual_references.html", "records/_visual_sample_preview.html", "records/_evidence_category_body.html", "records/_reference_tabs.html", "records/detectors.html"):
+        for name in ("records/references.html", "records/visual_references.html", "records/_visual_sample_preview.html", "records/_evidence_category_body.html", "records/_reference_tabs.html", "records/detectors.html",
+                     "policy_engine/_visual_trial_diagnostics.html", "policy_engine/group_trial.html", "policy_engine/_rule_summary.html"):
             get_template(name)
 
     def test_match_and_failure_do_not_skip_remaining_attachments(self):

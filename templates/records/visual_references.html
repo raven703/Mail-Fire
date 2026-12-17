@@ -1,6 +1,8 @@
 {% extends 'identity/base.html' %}
+{% load versioned_static %}
 {% block body %}
 <main class="management">
+{% if tab == "search" %}<link rel="stylesheet" href="{% versioned_static 'mice/diagnostic_cards.css' %}">{% endif %}
 {% include 'ui/page_header.html' with title='Эталонные документы' %}
 {% include 'records/_reference_tabs.html' %}
 {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
