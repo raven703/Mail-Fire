@@ -121,7 +121,8 @@ def classify_cycle(core_status, current, stages, policy, evaluation):
         return completed("PARTIAL", LIMITED_LABEL, diagnostics["scope"])
     if diagnostics.get("review"):
         return completed("REVIEW", "Требуется проверка", diagnostics["review"])
-    if not group_pending and not diagnostics.get("unknown") and policy_state == "saved":
+    if (not group_pending and not diagnostics.get("unknown") and policy_state == "saved"
+            and evaluation.get("incomplete") is False):
         return completed("ANALYZED", "Обработано", [])
     return result("UNKNOWN", "Полнота не подтверждена", "Нет актуальной подтверждённой оценки политик")
 
@@ -190,24 +191,33 @@ def cycle_states(messages):
                                  policies.get(m.pk), evaluations.get(m.pk)) for m in messages}
 
 
-def status_message_ids(rows, states):
-    """Use exactly the presentation state machine for filters and counters.
+def message_statuses(rows):
+    """Yield each message's presentation status in a single bounded pass.
 
     Process bounded batches without loading message bodies or current settings.
     """
     from records.processing_status import describe, latest_jobs
     batch = []
-    matched = []
-
     def collect():
         cycles, jobs = cycle_states(batch), latest_jobs(batch)
-        matched.extend(m.pk for m in batch if describe(m, jobs.get(m.pk), cycles.get(m.pk))["state"] in states)
+        return [(m.pk, describe(m, jobs.get(m.pk), cycles.get(m.pk))["state"]) for m in batch]
 
     for message in rows.only("pk", "status", "content_id").iterator(chunk_size=500):
         batch.append(message)
         if len(batch) == 500:
-            collect()
+            yield from collect()
             batch.clear()
     if batch:
-        collect()
-    return matched
+        yield from collect()
+
+
+def status_message_ids(rows, states):
+    return [pk for pk, state in message_statuses(rows) if state in states]
+
+
+def status_message_groups(rows):
+    """Classify a cohort once, sharing results between all counters."""
+    groups = defaultdict(list)
+    for pk, state in message_statuses(rows):
+        groups[state].append(pk)
+    return groups

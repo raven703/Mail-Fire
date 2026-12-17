@@ -111,10 +111,11 @@ def overview(request, analytics=False):
         row.policy_label = policy_label(row)
     policies = policy_counts(start, end)
     total = sum(row["total"] for row in timeline)
-    from records.dlp_completeness import status_message_ids
+    from records.dlp_completeness import status_message_groups
     period_messages = Message.objects.filter(created_at__gte=start, created_at__lt=end)
-    analyzed_count = len(status_message_ids(period_messages, {"ANALYZED"}))
-    incomplete_count = len(status_message_ids(period_messages, {"PARTIAL", "FAILED", "UNKNOWN", "REVIEW"}))
+    status_groups = status_message_groups(period_messages)
+    analyzed_count = len(status_groups["ANALYZED"])
+    incomplete_count = sum(len(status_groups[state]) for state in ("PARTIAL", "FAILED", "UNKNOWN", "REVIEW"))
     response = render(request, "records/overview.html", {
         "analytics": analytics, "date_query": dates.urlencode(),
         "timeline": series, "timeline_max": max((row["total"] for row in series), default=1),

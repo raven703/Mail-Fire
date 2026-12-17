@@ -111,7 +111,8 @@ def compare_documents(parts, references, minimum):
     hits = sorted(best.values(), key=lambda hit: (-hit["confidence"], hit["document_id"], hit["reference_id"]))
     if len(hits) > MAX_MATCHES:
         errors.append({"engine": "semantic", "error": "finding_limit"})
-    return hits[:MAX_MATCHES], errors, "PARTIAL" if errors else "OK"
+    from app.check_diagnostics import OUTPUT_REASONS
+    return hits[:MAX_MATCHES], errors, "PARTIAL" if any(e.get("error") not in OUTPUT_REASONS for e in errors) else "OK"
 
 
 def persist(job, findings, errors, state):
@@ -149,7 +150,8 @@ def persist(job, findings, errors, state):
         normalized_sha=hashlib.sha256(("semantic:" + str(job.pk) + "\\0" + source.pk).encode()).hexdigest(),
         defaults={"text": source.text, "analysis": analysis, "version": source.version})
     message.content = content
-    if errors:
+    from app.check_diagnostics import OUTPUT_REASONS
+    if any(e.get("error") not in OUTPUT_REASONS for e in errors):
         message.status = "PARTIAL"
         message.error = "Incomplete analysis; see engine_errors/attachments"
     message.save(update_fields=["content", "status", "error"])

@@ -50,7 +50,8 @@ def reason_label(code):
 # exception messages. Unknown/missing execution evidence remains unknown.
 SCOPE_REASONS = {"document_limit", "window_limit", "page_limit", "visual_page_limit",
                  "visual_region_limit", "visual_candidate_limit", "document_chunk_limit",
-                 "match_limit", "finding_limit"}
+                 "match_limit"}
+OUTPUT_REASONS = {"finding_limit"}
 QUALITY_REASONS = {"ocr_low_confidence", "low_quality", "low_confidence"}
 SUCCESS_STATUSES = {"matched", "not_matched", "done", "ok", "success", "negative"}
 OMISSION_STATUSES = {"skipped", "disabled", "not_applicable"}
@@ -91,6 +92,8 @@ def execution_diagnostics(analysis):
             result[bucket].append(code)
 
     def reason(code, *, fallback="unknown"):
+        if code in OUTPUT_REASONS:
+            return  # Result retention is not input coverage or execution failure.
         add("quality" if code in QUALITY_REASONS else "scope" if code in SCOPE_REASONS
             else "review" if code in {"manual_review", "llm_optional_skipped"} else fallback, code)
 

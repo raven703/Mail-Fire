@@ -38,10 +38,11 @@ def direction_rows(messages):
              sum(v for d, v in counts.items() if d not in DIRECTIONS[:3])} for k in DIRECTIONS]
 
 def flow_counts(messages):
-    from records.dlp_completeness import status_message_ids
-    analyzed = status_message_ids(messages, {"ANALYZED"})
-    pending = status_message_ids(messages, {"PENDING", "PROCESSING", "RETRYING"})
-    incomplete = status_message_ids(messages, {"PARTIAL", "FAILED", "UNKNOWN", "REVIEW"})
+    from records.dlp_completeness import status_message_groups
+    groups = status_message_groups(messages)
+    analyzed = groups["ANALYZED"]
+    pending = [pk for state in ("PENDING", "PROCESSING", "RETRYING") for pk in groups[state]]
+    incomplete = [pk for state in ("PARTIAL", "FAILED", "UNKNOWN", "REVIEW") for pk in groups[state]]
     return messages.aggregate(
         total=Count("pk"), analyzed=Count("pk", filter=Q(pk__in=analyzed)),
         pending=Count("pk", filter=Q(pk__in=pending)),
@@ -138,7 +139,10 @@ def live_completed(now, recent, minute_ago):
                 SELECT ar.message_id, w.finished_at, w.id,
                   date_trunc('minute', w.finished_at) AS bucket,
                   CASE
-                    WHEN e.settings_snapshot->>'dlp_status' IS DISTINCT FROM 'ANALYZED'
+                    WHEN COALESCE(e.settings_snapshot->>'dlp_status',
+                           CASE WHEN ar.message_status = 'ANALYZED'
+                             AND e.settings_snapshot #>> '{incident_assessment,incomplete}' = 'false'
+                             THEN 'ANALYZED' ELSE 'UNKNOWN' END) <> 'ANALYZED'
                       OR jsonb_typeof(e.settings_snapshot #> '{incident_assessment,risk}') IS DISTINCT FROM 'number'
                       THEN 'pending'
                     WHEN (e.settings_snapshot #>> '{incident_assessment,risk}')::numeric >= %s THEN 'high'
