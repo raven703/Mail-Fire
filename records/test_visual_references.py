@@ -13,6 +13,23 @@ from app.visual_vectors import MODEL
 
 
 class VisualReferenceTests(TestCase):
+    def test_classifier_error_does_not_discard_dino_or_next_attachment(self):
+        blob = Blob.objects.create(sha='9'*64, data=b'x', size=1)
+        message = Message.objects.create(original_sha_ref=blob, format='eml')
+        for name in ('first.png', 'second.png'):
+            Attachment.objects.create(message=message, blob_sha_ref=blob, name=name)
+        rule = {'id': 'doc', 'kind': 'visual', 'config': {'method': 'russian_docs',
+                'doc_types': ['passport_ru'], 'min_similarity': .2}}
+        snapshot = {'settings': {'visual_detection': {'index_all': True}},
+                    'groups': [{'category': {'id': 'RU_PASSPORT'}, 'rules': [rule]}]}
+        with patch('pipeline.visual_detection.ensure_index', return_value=SimpleNamespace(errors=[])), patch(
+                'pipeline.visual_detection.compare_attachment', return_value=([{'method': 'dino'}], [])), patch(
+                'pipeline.visual_detection.classify_attachment', side_effect=[ValueError('bad model'),
+                    ([{'method': 'russian_docs'}], [])]) as classifier:
+            hits, errors, count = analyze_message(message, snapshot)
+        self.assertEqual((len(hits), len(errors), count, classifier.call_count), (3, 1, 2, 2))
+        self.assertEqual(errors[0]['method'], 'russian_docs')
+
     def test_builtin_template_without_sample(self):
         kind = next(iter(TEMPLATES))
         prepared = prepare_reference(b"", "", kind, None)
@@ -56,13 +73,15 @@ class VisualReferenceTests(TestCase):
         self.assertFalse(needed({**snapshot, "settings": {"detectors": {"visual": False}}}))
 
     def test_russian_docs_and_dino_do_not_double_count_passport(self):
-        from app.evidence import evidence_count
+        from app.evidence import evidence_count, object_count
         base = {"category": "RU_PASSPORT", "source": "visual-reference", "document_id": "doc"}
         a = {**base, "visual": {"page_index": 0, "part": "", "box": [0., 0., 1., 1.], "method": "russian_docs"}}
         b = {**base, "visual": {"page_index": 0, "part": "", "box": [0., 0., .3, .3]}}
-        self.assertEqual(evidence_count([a, b]), 1)
+        self.assertEqual(evidence_count([a, b]), 2)
+        self.assertEqual(object_count([a, b]), 1)
         c = {**base, "visual": {"page_index": 0, "part": "", "box": [.6, .6, .9, .9]}}
-        self.assertEqual(evidence_count([a, b, c]), 2)
+        self.assertEqual(evidence_count([a, b, c]), 3)
+        self.assertEqual(object_count([a, b, c]), 2)
 
     def test_independent_archive_switch(self):
         self.assertTrue(needed({"settings": {"visual_detection": {"enabled": False, "index_all": True}}}))
@@ -111,7 +130,7 @@ class VisualReferenceTests(TestCase):
         self.assertEqual(evidence_count(evidence), 2)
         self.assertEqual(evidence_count([hits[0], second]), 1)
         self.assertEqual(len(policy_matches(evidence, {"categories": ["RU_PASSPORT"]})), 3)
-        self.assertTrue(policy_matches(evidence, {"categories": ["RU_PASSPORT"], "min_count": 2}))
+        self.assertFalse(policy_matches(evidence, {"categories": ["RU_PASSPORT"], "min_count": 2}))
 
         from pipeline.services import claim
         from policy_engine.service import evaluate, request_evaluation

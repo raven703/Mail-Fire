@@ -167,6 +167,16 @@
       if (input) input.focus();
       const summary = dialog.querySelector('[data-category-validation-summary]');
       if (summary) {
+        const error = [...dialog.querySelectorAll('.errorlist')].find(node =>
+          !summary.contains(node) && node !== summary && !node.closest('[data-deleted]'));
+        if (error) {
+          for (let parent = error.parentElement; parent && parent !== dialog; parent = parent.parentElement) {
+            if (parent.tagName === 'DETAILS') parent.open = true;
+          }
+          const panel = error.closest('[role="tabpanel"]');
+          if (panel) dialog.querySelector('[data-tab="' + panel.id + '"]')?.click();
+          error.closest('.ui-field, label')?.querySelector('input, select, textarea')?.focus();
+        }
         const message = [...summary.querySelectorAll('p')].map(p => p.textContent.trim()).join('\n');
         editorNotice('Не удалось сохранить', message);
       }

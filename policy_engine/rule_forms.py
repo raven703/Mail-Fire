@@ -108,6 +108,8 @@ class StructuredRuleForm(forms.ModelForm):
                 if getattr(validator, 'code', '') != 'min_value']
             self.fields['min_similarity'].widget.attrs['min'] = 0
         self.fields['visual_reference_ids'].choices = [(r.pk, r.name) for r in Reference.objects.order_by('name') if r.fingerprint.get('visual_template')]
+        if not self.fields['visual_reference_ids'].choices:
+            self.fields['visual_reference_ids'].help_text = 'Визуальных эталонов пока нет. Сначала добавьте их в разделе «Эталонные документы» → «Визуальные эталоны». RussianDocsOCR работает без эталона.'
         if self.instance.kind == 'native':
             self.initial.update(validate({'detector': config['detector']}))
         for key in ('detector', 'native_risk', 'inn_lengths', 'checksum', 'confirmed_only', 'phone_prefixes', 'email_scope', 'formats', 'context_window', 'evidence_role', 'context_scope', 'context_distance', 'method', 'min_inliers', 'min_inlier_ratio'):
@@ -335,7 +337,7 @@ class StructuredRuleForm(forms.ModelForm):
                 config['independent_detection'] = True
             validated = validate_config(kind, config)
             original = self.instance.config or {}
-            if self.instance.pk and self.instance.kind == kind:
+            if not self.instance._state.adding and self.instance.kind == kind:
                 previous = validate_config(kind, original)
                 # Editing one weight must not sort phrases or materialize absent
                 # defaults in an imported original configuration.

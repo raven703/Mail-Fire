@@ -36,6 +36,23 @@ class RussianDocsTests(unittest.TestCase):
         with patch("app.russian_docs.classify", return_value=("NONE", 0.)):
             self.assertEqual(recognize(im, threshold=0.), [])
 
+    def test_known_other_document_does_not_become_passport_crop(self):
+        from PIL import Image
+        with patch('app.russian_docs.classify', side_effect=[('BIRTHCERT_2018', .98),
+                ('INTPASSPORT_2011', .94)]) as classify:
+            self.assertEqual(recognize(Image.new('RGB', (400, 600)), allowed={'passport_ru'}), [])
+            self.assertEqual(classify.call_count, 1)
+
+    def test_evidence_and_objects_are_separate_for_three_methods(self):
+        from app.evidence import evidence_count, object_count
+        text = {'category': 'RU_PASSPORT', 'source': 'custom-native', 'document_id': 'file',
+                'start': 10, 'end': 20, 'risk': 75}
+        vector = {**text, 'source': 'visual-reference', 'start': 0, 'end': 0,
+                  'visual': {'page_index': 0, 'part': 'scan', 'box': [0, 0, 1, 1]}}
+        classifier = {**vector, 'visual': {**vector['visual'], 'method': 'russian_docs'}}
+        self.assertEqual(evidence_count([text, vector, classifier]), 3)
+        self.assertEqual(object_count([text, vector, classifier]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

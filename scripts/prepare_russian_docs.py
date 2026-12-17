@@ -37,6 +37,8 @@ def prepare(root):
                 temp.replace(target)
             finally:
                 temp.unlink(missing_ok=True)
+    for name in ('RussianDocsOCR-MIT.txt', 'RussianDocsOCR-NOTICE.txt'):
+        (root / name).write_bytes((ROOT / 'docs/licenses' / name).read_bytes())
     print("RussianDocsOCR artifacts verified:", root)
 
 

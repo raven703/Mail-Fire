@@ -19,7 +19,6 @@ DOC_TYPES = {
     "driver_license": ("DL_2011", "DL_2020", "DLBACK_ALL"),
     "snils": ("SNILS_1996", "SNILS_2019"),
     "birth_certificate": ("BIRTHCERT_1998", "BIRTHCERT_2018"),
-    "migration_card": ("MIGRATIONCARD_ALL",),
     "vehicle_registration": ("STS_1996", "STS_2019", "STSBACK_1996", "STSBACK_2019"),
 }
 DOC_TYPE_CHOICES = (
@@ -29,7 +28,6 @@ DOC_TYPE_CHOICES = (
     ("driver_license", "Водительское удостоверение"),
     ("snils", "СНИЛС"),
     ("birth_certificate", "Свидетельство о рождении"),
-    ("migration_card", "Миграционная карта"),
     ("vehicle_registration", "Свидетельство о регистрации ТС"),
 )
 DEFAULT_THRESHOLD = .2
@@ -90,7 +88,13 @@ def session():
     opts.intra_op_num_threads = max(1, int(os.environ.get("MICE_VISUAL_THREADS", "2")))
     opts.inter_op_num_threads = 1
     model = ort.InferenceSession(str(ROOT / "model.onnx"), sess_options=opts, providers=["CPUExecutionProvider"])
-    if len(model.get_inputs()) != 1 or len(model.get_outputs()) != 2:
+    model.disable_fallback()
+    inp, out = model.get_inputs(), model.get_outputs()
+    if (len(inp) != 1 or len(out) != 2 or inp[0].name != inputs[0]['Name']
+            or inp[0].shape != [1, *inputs[0]['Shape']] or inp[0].type != 'tensor(float)'
+            or [(o.name, o.shape) for o in out] != [(o['Name'], [1, *o['Shape']]) for o in outputs]
+            or set(labels) != {label for values in DOC_TYPES.values() for label in values}
+            or centers.shape != (len(labels), outputs[0]['Shape'][0])):
         raise ValueError("Unexpected RussianDocsOCR graph contract")
     return model, inputs[0], outputs[0]["Metric"].lower(), labels, centers, limits
 
@@ -132,12 +136,19 @@ def candidate_boxes(image):
 
 
 def recognize(image, allowed=None, threshold=DEFAULT_THRESHOLD):
-    """One best candidate per document type/page; this is not an object detector."""
+    """One best page candidate; this is not an object detector."""
     types = {label: kind for kind, labels in DOC_TYPES.items() for label in labels}
     candidates = []
-    for box in candidate_boxes(image):
+    for index, box in enumerate(candidate_boxes(image)):
         label, score = classify(image.crop(box))
         kind = types.get(label)
+        # A known full-page document wins, including a non-requested class.
+        # Cropping a birth certificate/SNILS into passport-like fragments caused
+        # real false positives. Crop fallback is only for an unknown full page.
+        if index == 0 and kind is not None:
+            if (allowed is None or kind in allowed) and score >= threshold:
+                candidates.append({'doc_type': kind, 'label': label, 'score': score, 'box': box})
+            break
         if kind is not None and (allowed is None or kind in allowed) and score >= threshold:
             candidates.append({"doc_type": kind, "label": label, "score": score, "box": box})
     result = []
@@ -145,6 +156,7 @@ def recognize(image, allowed=None, threshold=DEFAULT_THRESHOLD):
         if any(other["doc_type"] == hit["doc_type"] for other in result):
             continue
         result.append(hit)
+        break  # Page classification is not multi-object detection.
     w, h = image.size
     for hit in result:
         hit["box"] = [round(v/(w if i % 2 == 0 else h), 6) for i, v in enumerate(hit["box"])]

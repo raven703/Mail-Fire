@@ -839,7 +839,7 @@ def prepare_temporary_storage(root=Path('/var/tmp/mice')):
 def installation_plan(config, profiles):
     """Topological batches; preferred phases never override Compose dependencies."""
     services = {name: spec for name, spec in config['services'].items()
-                if not spec.get('profiles') or '*' in profiles
+                if name == 'semantic' or not spec.get('profiles') or '*' in profiles
                 or set(spec['profiles']) & set(profiles)}
     ranks = {'db': 0, 'rabbitmq': 0, 'migrate': 1,
              'parser': 2, 'ocr-parser': 2, 'ocr-surya': 2,
@@ -1040,6 +1040,9 @@ def install(args):
             profiles = [value.strip() for value in match[1].strip('\"\'').split(',') if value.strip()]
     if 'COMPOSE_PROFILES' in os.environ:
         profiles = os.environ['COMPOSE_PROFILES'].split(',')
+    required = config['services'].get('semantic', {}).get('profiles', [])
+    if required and '*' not in profiles and not set(required).intersection(profiles):
+        profiles = [*profiles, required[0]]
     services, batches = installation_plan(config, profiles)
     active_base = base + [part for profile in profiles for part in ('--profile', profile)]
     validate_production_secrets(config)

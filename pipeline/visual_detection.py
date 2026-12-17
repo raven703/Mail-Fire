@@ -69,8 +69,13 @@ def classify_attachment(raw, name, mime, document_id, rules):
     for batch in page_batches(raw, name, mime=mime):
         errors.extend(batch.get("errors", []))
         for page in batch["pages"]:
-            image = decode(base64.b64decode(page["image"], validate=True))
-            for hit in recognize(image, allowed=allowed, threshold=threshold):
+            try:
+                image = decode(base64.b64decode(page["image"], validate=True))
+                classified = recognize(image, allowed=allowed, threshold=threshold)
+            except Exception as exc:
+                errors.append('russian_docs_page_' + str(page['index']) + ':' + type(exc).__name__)
+                continue
+            for hit in classified:
                 accepted = [r["id"] for r in rules if rule_accepts(r["config"], hit)]
                 if not accepted:
                     continue
@@ -81,7 +86,8 @@ def classify_attachment(raw, name, mime, document_id, rules):
                              "status": "ANALYZED", "start": 0, "end": 0, "version": DOC_MODEL,
                              "visual": {"page": page["page"], "page_index": page["index"], "part": page["part"],
                                         "box": hit["box"], "method": "russian_docs", "doc_type": hit["doc_type"],
-                                        "label": hit["label"], "model": DOC_MODEL}})
+                                        "label": hit["label"], "model": DOC_MODEL,
+                                        "score_kind": "centroid_distance", "object_count_uncertain": True}})
     return hits, sorted(set(errors))
 
 
@@ -373,7 +379,10 @@ def search(job):
     if method == "russian_docs":
         from app.russian_docs import MODEL as DOC_MODEL, recognize
         result_model = DOC_MODEL
-        results = [{**hit, "matched": hit["score"] >= threshold} for hit in recognize(image, threshold=0.)][:20]
+        results = [{**hit, "matched": hit["score"] >= threshold,
+                    "method": "russian_docs", "threshold": threshold,
+                    "page": job.payload.get('page', 1), "part": job.payload.get('part', ''),
+                    "score_kind": "centroid_distance"} for hit in recognize(image, threshold=0.)][:20]
     elif target:
         # Trial: query whole image and local regions against one selected reference.
         ref = Reference.objects.get(pk=target)

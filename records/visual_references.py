@@ -240,14 +240,15 @@ def page(request):
                     form.add_error(None,"Предыдущий поиск ещё не завершён.")
                 else:
                     try:
-                        raw,_=sample(form.cleaned_data)
+                        raw,info=sample(form.cleaned_data)
                         ref=form.cleaned_data["reference"]
                         method = form.cleaned_data.get("method") or "auto"
                         threshold = form.cleaned_data.get("classifier_threshold") if method == "russian_docs" else form.cleaned_data["threshold"]
                         if threshold is None:
                             threshold = .2
                         job=enqueue("visual.search",{"actor":str(request.user.pk),"upload":base64.b64encode(raw).decode(),
-                                    "method":method,"threshold":threshold,"reference_id":ref.pk if ref and method != "russian_docs" else None},
+                                    "method":method,"threshold":threshold,"reference_id":ref.pk if ref and method != "russian_docs" else None,
+                                    "page":info['page'],"part":info['part']},
                                     "visual-search:"+uuid4().hex,max_attempts=1)
                     except (ValueError,RuntimeError,KeyError,TypeError) as exc:
                         form.add_error(None,error_message(exc))
@@ -282,7 +283,12 @@ def page(request):
     from datetime import timedelta
     results=WorkItem.objects.filter(kind="visual.search",payload__actor=str(request.user.pk),created_at__gte=timezone.now()-timedelta(minutes=30)).defer("payload").order_by("-created_at")
     job=results.filter(pk=request.GET.get("job")).first() if request.GET.get("job") else results.first()
+    from pipeline.resources import service_state
+    from records.models import Metric
+    sample_row = Metric.objects.filter(service='semantic', values__has_key='sample_at').order_by('-created_at', '-pk').first()
+    worker = service_state(sample_row, timezone.now())
     return render(request,"records/visual_references.html",{"tab":tab,"refs":Paginator(refs,50).get_page(request.GET.get("page")),
+        "visual_worker_ready": worker in {'ready', 'running'}, "visual_worker_state": worker,
         "form":form,"edit_row":edit_row,"job":job,"can_edit":can_edit,"admin":admin,"error":error,
         "options":options,"settings_form":settings_form,"model":MODEL,
         "show_settings": admin and tab == "visual" and (request.GET.get("settings") == "1" or request.POST.get("action") == "settings"),
