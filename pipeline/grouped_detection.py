@@ -270,13 +270,13 @@ def analyze(parts, config, references=()):
                         text = filtered
                         if not text.strip() and not local_refs:
                             rule_checks.extend(rule_record(category, rule, identifier,
-                                "incomplete" if ocr and ocr["reason"] != "ocr_empty" else "skipped",
+                                "incomplete" if ocr and ocr["reason"] not in {"", "ocr_empty", "ocr_low_confidence"} else "not_applicable",
                                 (ocr["reason"] or "no_text") if ocr else "no_text") for rule in rules.values())
                             if ocr:
                                 trace.append({"category": category.id, "category_name": category.name,
                                     "group": "Нейросетевое обнаружение", "role": "neural",
                                     "document_id": identifier, "document": filename or "Письмо",
-                                    "coverage": "incomplete" if ocr["reason"] != "ocr_empty" else "targeted",
+                                    "coverage": "incomplete" if ocr["reason"] not in {"", "ocr_empty", "ocr_low_confidence"} else "full",
                                     "ocr": ocr, "chars": len(original), "windows": [],
                                     "windows_total": 0, "windows_selected": 0})
                             continue
@@ -401,7 +401,7 @@ def analyze(parts, config, references=()):
                             spans = [(0, text)] if exact_only or whole else list(candidates.items())
                             other_incomplete = (not exact_only and not text.strip() and not local_refs) or (
                                 not exact_only and not whole and (len(text) > MAX_TEXT or len(spans) > budget))
-                            coverage = "incomplete" if other_incomplete or (ocr and ocr["reason"] not in {"", "ocr_empty"}) else (
+                            coverage = "incomplete" if other_incomplete or (ocr and ocr["reason"] not in {"", "ocr_empty", "ocr_low_confidence"}) else (
                                 "targeted" if office and not exact_only and not whole and len(spans) < total_windows else "full")
                             step = {"category": category.id, "category_name": category.name, "group": group["title"],
                                     "document_id": identifier, "document": filename or ("Тема" if identifier == "subject" else "Тело письма"),
@@ -779,6 +779,8 @@ def persist(job, result, *, terminal=False):
         errors.append({"engine": "grouped", "error": "incomplete_detection"})
         message.status = "PARTIAL"
     analysis["engine_errors"] = errors
+    from app.check_diagnostics import execution_diagnostics
+    analysis["execution_diagnostics"] = execution_diagnostics(analysis)
     content, _ = Content.objects.get_or_create(
         normalized_sha=hashlib.sha256(("grouped:" + str(job.pk) + ":" + current.pk).encode()).hexdigest(),
         defaults={"text": current.text, "analysis": analysis, "version": current.version})

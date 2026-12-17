@@ -143,6 +143,8 @@ def persist(job, findings, errors, state):
     analysis["skipped_checks"] = sorted(skipped)
     analysis["semantic_detection"] = {"status": state, "threshold": job.payload["threshold"],
                                       "reference_ids": job.payload["reference_ids"], "matches": len(findings)}
+    from app.check_diagnostics import execution_diagnostics
+    analysis["execution_diagnostics"] = execution_diagnostics(analysis)
     content, _ = Content.objects.get_or_create(
         normalized_sha=hashlib.sha256(("semantic:" + str(job.pk) + "\\0" + source.pk).encode()).hexdigest(),
         defaults={"text": source.text, "analysis": analysis, "version": source.version})

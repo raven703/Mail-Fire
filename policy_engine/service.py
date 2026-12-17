@@ -237,7 +237,11 @@ def evaluate(job):
     trace = saved_analysis.get("grouped_detection", {}).get("trace", [])
     from records.dlp_completeness import pending_current_checks
     pending = pending_current_checks(message)
+    from app.check_diagnostics import execution_diagnostics
+    execution = execution_diagnostics(saved_analysis)
+    config = {**config, "execution_diagnostics": execution}
     incomplete = (analysis.message_status != "ANALYZED" or pending or
+                  any(execution[key] for key in ("errors", "scope", "review", "unknown")) or
                   any(step.get("coverage") == "incomplete" for step in trace) or
                   bool(saved_analysis.get("grouped_detection", {}).get("needs_review")) or
                   bool(saved_analysis.get("grouped_detection", {}).get("pending_llm")))
@@ -268,7 +272,8 @@ def evaluate(job):
     calculated_risk = max((hit["risk"] for hit in matched), default=0)
     previous_risk = incident.risk if incident else None
     # Incomplete evidence must not lower a previously registered risk.
-    risk = max(calculated_risk, previous_risk or 0) if incomplete else calculated_risk
+    from app.check_diagnostics import retained_risk
+    risk = retained_risk(calculated_risk, previous_risk, incomplete)
     assessment = {
         "risk": risk, "calculated_risk": calculated_risk, "previous_risk": previous_risk,
         "incomplete": incomplete, "retained": incomplete and risk > calculated_risk,
@@ -307,6 +312,14 @@ def evaluate(job):
             )
             enqueue_notifications(incident)
     config["incident_assessment"] = assessment
+    from records.dlp_completeness import classify_cycle
+    config["dlp_status"] = classify_cycle(analysis.message_status, {
+        "analysis__execution_diagnostics": execution,
+        "analysis__grouped_detection_pending": saved_analysis.get("grouped_detection_pending"),
+        "analysis__grouped_detection__pending_llm": saved_analysis.get("grouped_detection", {}).get("pending_llm"),
+    }, [], {"pk": job.pk, "status": "DONE"}, {
+        "job_id": job.pk, "decisions_present": True, "incomplete": incomplete,
+    })["state"] if not pending else "PROCESSING"
     Evaluation.objects.create(
         job=job,
         analysis=analysis,

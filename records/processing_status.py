@@ -5,9 +5,10 @@ from pipeline.models import WorkItem
 
 
 LABELS = {
-    "PENDING": "Ожидает обработки", "PROCESSING": "Обрабатывается",
+    "PENDING": "Ожидает анализа", "PROCESSING": "Выполняется анализ",
     "RETRYING": "Ожидает повторной попытки", "ANALYZED": "Обработано",
-    "PARTIAL": "Неполный анализ", "FAILED": "Ошибка анализа",
+    "PARTIAL": "Частичный анализ", "FAILED": "Ошибка анализа",
+    "REVIEW": "Требуется проверка", "UNKNOWN": "Полнота не подтверждена",
 }
 
 REASONS = {
@@ -53,12 +54,14 @@ def latest_jobs(messages):
 def status_kind(state, label):
     """Stable presentation token; storage and filters keep their original state."""
     if state == "PARTIAL":
+        if label == "Частичный анализ":
+            return "limited"
         if label == "Проверено с ограничениями":
             return "limited"
         if label == "Требуется проверка":
             return "review"
         return "partial"
-    return {"ANALYZED": "complete", "FAILED": "failed", "PENDING": "waiting",
+    return {"ANALYZED": "complete", "FAILED": "failed", "PENDING": "waiting", "REVIEW": "review",
             "PROCESSING": "running", "RETRYING": "waiting", "UNKNOWN": "unknown"}.get(state, "unknown")
 
 

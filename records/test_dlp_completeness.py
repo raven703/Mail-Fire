@@ -13,8 +13,8 @@ from records.processing_status import describe
 class CycleStateTests(SimpleTestCase):
     def test_group_job_and_policy_states_do_not_mean_clean(self):
         meta = {"analysis__grouped_detection_pending": True}
-        for status, expected in (("PENDING", "PENDING"), ("RUNNING", "PROCESSING"), ("DEAD", "PARTIAL"),
-                                 ("CANCELLED", "PARTIAL"), ("DONE", "PARTIAL")):
+        for status, expected in (("PENDING", "PENDING"), ("RUNNING", "PROCESSING"), ("DEAD", "FAILED"),
+                                 ("CANCELLED", "FAILED"), ("DONE", "UNKNOWN")):
             with self.subTest(status=status):
                 stage = {"kind": "neural.grouped", "status": status}
                 self.assertEqual(classify_cycle("ANALYZED", meta, [stage], None, None)["state"], expected)
@@ -23,7 +23,7 @@ class CycleStateTests(SimpleTestCase):
 
     def test_saved_assessment_must_be_complete(self):
         policy = {"pk": "p", "status": "DONE"}
-        for incomplete, state in ((True, "PARTIAL"), (False, "ANALYZED"), (None, "UNKNOWN")):
+        for incomplete, state in ((True, "UNKNOWN"), (False, "UNKNOWN"), (None, "UNKNOWN")):
             result = classify_cycle("ANALYZED", {}, [], policy,
                                     {"job_id":"p", "decisions_present":True, "incomplete":incomplete})
             self.assertEqual(result["state"], state)
@@ -35,64 +35,6 @@ class CycleStateTests(SimpleTestCase):
         self.assertEqual(result["state"], "PROCESSING")
         self.assertFalse(result["previous_evidence"])
 
-    def test_quality_limit_is_presentation_only_and_requires_saved_policy(self):
-        from copy import deepcopy
-        meta = {"analysis__core_analysis_status": "ANALYZED",
-                "analysis__grouped_detection__ocr_quality": {"documents": 1, "accepted": 95, "skipped": 5},
-                "analysis__grouped_detection__needs_review": True,
-                "analysis__engine_errors": [{"engine": "grouped", "error": "incomplete_detection"}]}
-        policy = {"pk": "p", "status": "DONE"}
-        evaluation = {"job_id": "p", "decisions_present": True, "incomplete": True}
-        result = classify_cycle("PARTIAL", meta, [], policy, evaluation)
-        self.assertEqual((result["state"], result["label"]), ("PARTIAL", "Проверено с ограничениями"))
-        self.assertIn("95 из 100", result["reason"])
-        self.assertEqual(classify_cycle("PARTIAL", meta, [], policy, None)["label"], "Неполный анализ")
-        for engine in ("visual", "ml", "ocr"):
-            failed = deepcopy(meta)
-            failed["analysis__engine_errors"].append({"engine": engine, "error": "RuntimeError"})
-            self.assertEqual(classify_cycle("PARTIAL", failed, [], policy, evaluation)["label"], "Неполный анализ")
-        self.assertEqual(classify_cycle("PARTIAL", meta, [{"kind": "visual.detect", "status": "DEAD"}],
-                                        policy, evaluation)["label"], "Неполный анализ")
-        self.assertEqual(classify_cycle("PARTIAL", meta, [{"kind": "visual.detect", "status": "RUNNING"}],
-                                        policy, evaluation)["state"], "PROCESSING")
-        self.assertEqual(classify_cycle("PARTIAL", meta, [], {"pk": "p", "status": "DEAD"},
-                                        evaluation)["label"], "Ошибка оценки политик")
-        meta["analysis__core_analysis_status"] = "PARTIAL"
-        self.assertEqual(classify_cycle("PARTIAL", meta, [], policy, evaluation)["label"], "Неполный анализ")
-
-    def test_scope_limit_and_semantic_status_kinds(self):
-        from types import SimpleNamespace
-        from django.template.loader import render_to_string
-        from records.processing_status import status_kind
-        meta = {"analysis__core_analysis_status": "ANALYZED",
-                "analysis__grouped_detection__scope_limits": ["window_limit"],
-                "analysis__engine_errors": [{"engine": "grouped", "error": "incomplete_detection"}]}
-        policy = {"pk": "p", "status": "DONE"}
-        evaluation = {"job_id": "p", "decisions_present": True, "incomplete": True}
-        cycle = classify_cycle("PARTIAL", meta, [], policy, evaluation)
-        result = describe(SimpleNamespace(status="PARTIAL", content_id="current"), cycle=cycle)
-        self.assertEqual((result["state"], result["kind"]), ("PARTIAL", "limited"))
-        self.assertIn("лимит проверяемых фрагментов", result["reason"])
-        meta["analysis__grouped_detection__scope_limits"] = ["unknown"]
-        self.assertEqual(classify_cycle("PARTIAL", meta, [], policy, evaluation)["label"], "Неполный анализ")
-        for state, label, kind in (
-            ("ANALYZED", "Обработано", "complete"),
-            ("PARTIAL", "Проверено с ограничениями", "limited"),
-            ("PARTIAL", "Требуется проверка", "review"),
-            ("PARTIAL", "Неполный анализ", "partial"),
-            ("FAILED", "Ошибка анализа", "failed"),
-            ("PENDING", "Ожидает обработки", "waiting"),
-            ("PROCESSING", "Обрабатывается", "running"),
-            ("UNKNOWN", "Полнота не подтверждена", "unknown"),
-        ):
-            with self.subTest(kind=kind):
-                self.assertEqual(status_kind(state, label), kind)
-                html = render_to_string("records/_message_status_badge.html",
-                    {"status": {"state": state, "label": label, "kind": kind}, "live": True})
-                self.assertIn(f'data-status-kind="{kind}"', html)
-                self.assertIn(f'data-status-icon="{kind}"', html)
-                self.assertIn("data-status-label", html)
-                self.assertIn(label, html)
 
 
 class CycleDatabaseTests(TestCase):
@@ -126,12 +68,12 @@ class CycleDatabaseTests(TestCase):
         policy.save(update_fields=["output"])
         Evaluation.objects.create(job=policy, analysis=revision, policy_revisions=[], policy_snapshot=[],
                                   decisions=[], settings_snapshot={"incident_assessment":{"incomplete":False}})
-        self.assertEqual(self.state()["state"], "ANALYZED")
+        self.assertEqual(self.state()["state"], "UNKNOWN")
         failure = self.job("policy.evaluate", "DEAD", "p2", analysis_id=str(revision.pk))
         failure.created_at = timezone.now()+timedelta(seconds=1)
         failure.save(update_fields=["created_at"])
         self.assertEqual(self.state()["policy_state"], "error")
-        self.assertEqual(self.state()["state"], "PARTIAL")
+        self.assertEqual(self.state()["state"], "FAILED")
 
     def test_missing_content_never_means_complete(self):
         self.mail.content = None

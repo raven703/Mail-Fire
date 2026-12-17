@@ -325,6 +325,8 @@ def persist(job, hits, errors, indexed, *, terminal=False):
     analysis["findings"] = [f for f in analysis.get("findings",[]) if f.get("source")!="visual-reference"]
     analysis["engine_errors"] = [e for e in analysis.get("engine_errors",[]) if e.get("engine")!="visual"] + errors
     analysis["visual_detection"] = {"status":"PARTIAL" if errors else "OK","indexed":indexed,"matches":len(hits)}
+    from app.check_diagnostics import execution_diagnostics
+    analysis["execution_diagnostics"] = execution_diagnostics(analysis)
     content,_ = Content.objects.get_or_create(normalized_sha=hashlib.sha256(
         ("visual:"+str(job.pk)+":"+current.pk).encode()).hexdigest(),
         defaults={"text":current.text,"analysis":analysis,"version":current.version})

@@ -113,6 +113,12 @@ def analyze(job):
                 "semantic_body_length": len(parsed["text"]),
                 "body_representations": parsed.get("body_representations", []),
                 "grouped_detection_pending": len(without_grouped(config)["groups"]) != len(config["groups"])}
+    from app.check_diagnostics import execution_diagnostics, extraction_check
+    analysis["extraction_checks"] = [dict(extraction_check(r["status"], r["details"]), document_id=r["id"]) for r in rows]
+    # ClamAV can return an error state without raising an exception.
+    analysis["engine_errors"].extend({"engine": "antivirus", "error": state}
+                                    for state in av_states if state not in {"OK", "FOUND", "DISABLED"})
+    analysis["execution_diagnostics"] = execution_diagnostics(analysis)
     with transaction.atomic():
         locked_current(job.pk, job.token)
         message = Message.objects.select_for_update().get(pk=message.pk)

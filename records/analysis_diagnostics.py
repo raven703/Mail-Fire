@@ -8,6 +8,25 @@ OCR_REASONS = {"ocr_unavailable", "ocr_alignment_unknown", "ocr_low_confidence",
 
 def analysis_issues(analysis, processing=None):
     analysis, processing = analysis or {}, processing or {}
+    if isinstance(analysis.get("execution_diagnostics"), dict):
+        from app.check_diagnostics import execution_diagnostics
+        diagnostics = execution_diagnostics(analysis)
+        labels = {"errors": "Техническая ошибка", "scope": "Ограничение охвата",
+                  "review": "Требуется проверка", "quality": "Предупреждение о качестве",
+                  "unknown": "Полнота не подтверждена"}
+        rows = [{"kind": labels[key], "reason": reason_label(code)}
+                for key in labels for code in diagnostics[key]]
+        # Preserve per-document OCR counts independently of completion status.
+        seen = set()
+        for step in (analysis.get("grouped_detection") or {}).get("trace", []):
+            ocr = step.get("ocr") or {}
+            identifier = step.get("document_id")
+            if ocr.get("reason") == "ocr_low_confidence" and identifier not in seen:
+                seen.add(identifier)
+                rows.append({"kind": labels["quality"], "document": step.get("document", ""),
+                             "rule": "OCR", "reason": reason_label("ocr_low_confidence"),
+                             "error": f"Принято блоков: {ocr.get('accepted', 0)}; исключено: {ocr.get('skipped', 0)}"})
+        return rows
     issues = {}
     grouped = analysis.get("grouped_detection", {})
     trace = grouped.get("trace", [])
