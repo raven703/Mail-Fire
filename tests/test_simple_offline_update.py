@@ -64,6 +64,25 @@ class OfflineUpdateTests(unittest.TestCase):
             finally:
                 os.chdir(str(previous))
 
+    def test_activate_required_visual_worker_on_legacy_profile(self):
+        previous = Path.cwd()
+        old = {"services": {
+            "web": {"image": "mice-runtime:111111111111"},
+            "semantic": {"image": "mice-semantic:111111111111", "profiles": ["semantic"]}}}
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {}, clear=True):
+            os.chdir(temp)
+            try:
+                Path("compose.yaml").write_text(json.dumps(old))
+                Path(".env").write_text("COMPOSE_PROFILES=smtp\nMICE_SEMANTIC_INFERENCE_ENABLED=false\n")
+                with patch.dict(NS, {"capture": lambda *args: "COMPOSE_PROFILES=smtp\n"}):
+                    cfg, env = NS["candidate_files"](old, self.rows(), Path(temp))
+                self.assertIn("COMPOSE_PROFILES=smtp,semantic\n", env.read_text())
+                self.assertIn("MICE_SEMANTIC_INFERENCE_ENABLED=false\n", env.read_text())
+                NS["verify_config"](old, json.loads(cfg.read_text()), self.rows())
+                self.assertIn("COMPOSE_PROFILES=smtp\n", Path(".env").read_text())
+            finally:
+                os.chdir(str(previous))
+
     def test_migrate_legacy_detector_flags_json_preserves_effective_config(self):
         key = "MICE_SEMANTIC_INFERENCE_ENABLED"
         other = "MICE_HORIZON_INFERENCE_ENABLED"

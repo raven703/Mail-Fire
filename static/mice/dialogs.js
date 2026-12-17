@@ -23,6 +23,7 @@
     return new Promise(resolve => {
       const dialog = document.createElement('dialog');
       dialog.className = 'editor-dialog';
+      dialog.dataset.editorNotice = '';
       const layout = document.createElement('div');
       layout.className = 'editor-dialog-layout';
       const header = document.createElement('header');
@@ -34,6 +35,7 @@
       header.append(heading);
       const body = document.createElement('div');
       body.className = 'editor-dialog-body';
+      if (!confirm) body.setAttribute('role', 'alert');
       for (const line of message.split('\n').filter(Boolean)) {
         const p = document.createElement('p');
         p.textContent = line;

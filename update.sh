@@ -536,7 +536,7 @@ def candidate_files(old, rows, directory):
     # Older exported Compose files still profile the shared visual worker.
     # Enable that existing profile without rewriting the installed topology
     # or changing the optional text-semantic detector flag.
-    required = old["services"].get("semantic", {}).get("profiles", [])
+    required = old.get("services", {}).get("semantic", {}).get("profiles", [])
     if required:
         environment = dict(line.split("=", 1) for line in capture(*compose(), "config", "--environment").splitlines() if "=" in line)
         profiles = [p.strip() for p in environment.get("COMPOSE_PROFILES", "").split(",") if p.strip()]

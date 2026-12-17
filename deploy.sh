@@ -314,6 +314,15 @@ if [[ $NEEDS_MIGRATION -eq 1 ]]; then
         --entrypoint python web manage.py migrate --check
 fi
 
+# The migration branch restores the previously running services; also start
+# the newly mandatory worker, but never try to resume a nonexistent container
+# on the pre-migration abort path.
+if [[ ${#SELECTED[@]} -eq 0 ]] && ! grep -Fxq semantic "$BACKUP/affected.txt"; then
+    if ! grep -Fxq semantic "$BACKUP/running.txt"; then
+        printf '%s\n' semantic >> "$BACKUP/affected.txt"
+    fi
+fi
+
 # Применяем новые ревизии
 echo "Обновление ревизий в .env..."
 install -m 600 "$BACKUP/candidate.env" .env

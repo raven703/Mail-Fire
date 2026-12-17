@@ -18,6 +18,20 @@ class VisualReferenceTests(TestCase):
         prepared = prepare_reference(b"", "", kind, None)
         self.assertIn("document_template", prepared["fingerprint"])
 
+    def test_template_upload_close_retains_selected_tab(self):
+        from django.urls import reverse
+        from identity.models import User
+        actor = User.objects.create_user("template-tab-admin", role="admin", originals=True)
+        self.client.force_login(actor)
+        session = self.client.session
+        session["mice_access_version"] = actor.access_version
+        session.save()
+        url = reverse("references-page")
+        for tab in ("templates", "fingerprint", "semantic"):
+            with self.subTest(tab=tab):
+                response = self.client.get(url + "?tab=" + tab + "&new=1")
+                self.assertContains(response, 'data-close-url="' + url + '?tab=' + tab + '"')
+
     def test_visual_schedule_independent_of_text_semantic_gate(self):
         import os
         from pipeline.visual_detection import schedule
