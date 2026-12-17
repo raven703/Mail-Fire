@@ -123,6 +123,18 @@ def evidence_count(findings):
                  f.get("rule_id"), f.get("filename"), f.get("excerpt")) for f in findings})
 
 
+def object_count(findings):
+    """Conservative policy count, separate from the number of evidence items.
+
+    Unmatched passport text and visual evidence may describe the same objects.
+    Keep the established counting for other categories and single modalities.
+    """
+    findings = list(findings)
+    overlap = sum(row['text_count'] + row['visual_count'] - row['min_objects']
+                  for row in passport_count_details(findings))
+    return max(0, evidence_count(findings) - overlap)
+
+
 def passport_count_details(findings):
     """Evidence counts are not a claim of exact physical-object cardinality."""
     documents = {}

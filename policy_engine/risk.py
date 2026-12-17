@@ -1,5 +1,5 @@
 """Frozen risk settings and explanatory policy decisions (no inference)."""
-from app.evidence import ALIASES, evidence_count, passport_count_details
+from app.evidence import ALIASES, evidence_count, object_count, passport_count_details, unique_findings
 from app.rule_groups import effective_groups
 from policy_engine.rules import policy_matches
 
@@ -25,7 +25,7 @@ def risk_snapshot():
 def policy_decision(policy, findings, direction, sender):
     conditions = policy['conditions']
     categories = {ALIASES.get(c, c) for c in conditions.get('categories', [])}
-    relevant = [f for f in findings if not categories or f['category'] in categories]
+    relevant = [f for f in unique_findings(findings) if not categories or f['category'] in categories]
     threshold = conditions.get('min_risk', 0)
     filtered = conditions.get('risk_filter_enabled', True)
     accepted = [f for f in relevant if not filtered or f['risk'] >= threshold]
@@ -42,8 +42,10 @@ def policy_decision(policy, findings, direction, sender):
         reason = 'Нет действующих обнаружений выбранных категорий: проверьте активность категории, правила и детектора.'
     elif not accepted:
         reason = f"Риск находок {max(f['risk'] for f in relevant)} ниже минимального риска политики {threshold}."
-    elif evidence_count(accepted) < conditions.get('min_count', 1):
-        reason = f"Недостаточно находок после фильтрации: {evidence_count(accepted)}; требуется {conditions.get('min_count', 1)}."
+    elif object_count(accepted) < conditions.get('min_count', 1):
+        reason = (f"Недостаточно объектов после фильтрации: {object_count(accepted)} "
+                  f"(консервативная нижняя граница); доказательств: {evidence_count(accepted)}; "
+                  f"требуется {conditions.get('min_count', 1)}.")
     elif conditions.get('category_match') == 'all' and not categories.issubset({f['category'] for f in accepted}):
         reason = 'Не все выбранные категории имеют подходящие находки после фильтрации.'
     elif policy['shadow']:
@@ -54,6 +56,7 @@ def policy_decision(policy, findings, direction, sender):
     return matches, {'policy_id': policy['id'], 'name': policy['name'], 'reason': reason,
                      'matched': bool(matches), 'risk_filter_enabled': filtered, 'min_risk': threshold,
                      'categories': list(categories), 'finding_count': evidence_count(accepted),
+                      'object_count': object_count(accepted),
                      'passport_object_counts': passport_count_details(accepted)}
 
 

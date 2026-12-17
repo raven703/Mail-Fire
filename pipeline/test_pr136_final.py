@@ -9,7 +9,7 @@ from django.test import SimpleTestCase
 
 from app.detection_evidence import analyze as deterministic
 from app.document_templates import template_config
-from app.evidence import evidence_count, passport_count_details, unique_findings
+from app.evidence import evidence_count, object_count, passport_count_details, unique_findings
 from pipeline.grouped_detection import analyze, context_related
 
 
@@ -88,16 +88,53 @@ class FinalDetectorTests(SimpleTestCase):
         for texts in ([text], [text, {**text, 'start': 30, 'end': 40}]):
             hits = unique_findings([*texts, visual, second, {**visual, 'rule_id': 'another-reference'}])
             self.assertEqual(evidence_count(hits), len(texts) + 2)
+            self.assertEqual(object_count(hits), 2)
             self.assertTrue(all(h['object_count_uncertain'] for h in hits))
             detail = passport_count_details(hits)[0]
             self.assertEqual((detail['min_objects'], detail['max_objects']), (2, len(texts) + 2))
         unrelated = {**visual, 'document_id': 'other'}
         self.assertFalse(passport_count_details([text, unrelated]))
         from policy_engine.risk import policy_decision
-        _, decision = policy_decision({'id': 'p', 'name': 'Passports', 'conditions': {'min_count': 2},
+        matched, decision = policy_decision({'id': 'p', 'name': 'Passports', 'conditions': {'min_count': 2},
             'enabled': True, 'archived': False, 'shadow': False}, [text, visual], 'UNKNOWN', '')
         self.assertEqual(decision['finding_count'], 2)
+        self.assertEqual(decision['object_count'], 1)
+        self.assertFalse(matched)
+        self.assertFalse(decision['matched'])
         self.assertTrue(decision['passport_object_counts'][0]['uncertain'])
+
+    def test_passport_min_count_uses_lower_bound_after_filters(self):
+        from policy_engine.rules import policy_matches
+        from policy_engine.risk import policy_decision
+        text = {'category': 'RU_PASSPORT', 'source': 'custom-native', 'rule_id': 'n',
+                'document_id': 'file', 'start': 10, 'end': 20, 'excerpt': 'passport', 'risk': 75}
+        visual = {**text, 'source': 'visual-reference', 'rule_id': 'v', 'start': 0, 'end': 0,
+                  'visual': {'page_index': 0, 'box': [0, 0, .4, .4]}}
+        second = {**visual, 'visual': {'page_index': 1, 'box': [0, 0, .4, .4]}}
+        cases = [([text, visual], 1, 2),
+                 ([text, visual, second], 2, 3),
+                 ([text, {**text, 'start': 30, 'end': 40}, visual, second], 2, 4),
+                 ([text, {**visual, 'document_id': 'other'}], 2, 2),
+                 ([text, visual, {**text, 'category': 'EMAIL', 'document_id': 'other'}], 2, 3),
+                 ([text, visual, {**visual, 'rule_id': 'duplicate'}], 1, 2)]
+        for hits, lower, evidence in cases:
+            with self.subTest(lower=lower, evidence=evidence, hits=len(hits)):
+                self.assertEqual(object_count(hits), lower)
+                self.assertEqual(evidence_count(hits), evidence)
+                for minimum in (lower, lower + 1):
+                    conditions = {'min_count': minimum}
+                    expected = minimum <= lower
+                    self.assertEqual(bool(policy_matches(hits, conditions)), expected)
+                    matched, decision = policy_decision({'id': 'p', 'name': 'Passports',
+                        'conditions': conditions, 'enabled': True, 'archived': False, 'shadow': False},
+                        hits, 'UNKNOWN', '')
+                    self.assertEqual(bool(matched), expected)
+                    self.assertEqual(decision['object_count'], lower)
+                    self.assertEqual(decision['finding_count'], evidence)
+        self.assertFalse(policy_matches([text, {**visual, 'risk': 30}], {'min_count': 2, 'min_risk': 50}))
+        self.assertFalse(policy_matches([text, visual], {'min_count': 2, 'categories': ['RU_PASSPORT']}))
+        self.assertTrue(policy_matches([text, visual, {**text, 'category': 'EMAIL', 'document_id': 'other'}],
+            {'min_count': 2, 'categories': ['RU_PASSPORT', 'EMAIL'], 'category_match': 'all'}))
 
     def test_migrated_context_requires_strict_span_overlap(self):
         primary = {'document_id': 'file', 'start': 10, 'end': 20}
