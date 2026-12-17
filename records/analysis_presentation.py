@@ -6,6 +6,7 @@ from policy_engine.trial_presentation import STATES
 from app.check_diagnostics import reason_label
 
 CHECK_LABELS = {"matched": "Сработал", "not_matched": "Не сработал", "diagnostic": "Диагностический сигнал",
+                "not_applicable": "Не применяется",
                 "error": "Ошибка", "incomplete": "Неполная проверка", "disabled": "Отключён",
                 "skipped": "Пропущен", "unavailable": "Оценка не получена", "pending": "Ожидает проверки"}
 
@@ -87,6 +88,8 @@ def detector_summary(analysis, cycle=None):
                     reason(target, "llm_unavailable")
                 if rule.get("error"):
                     status = "Ошибка" if explicit != "disabled" else "Отключён"
+                elif explicit == 'not_applicable':
+                    status = 'Не применяется'
                 elif explicit in {"error", "disabled", "skipped", "unavailable", "pending", "incomplete"} and score is None:
                     status = CHECK_LABELS[explicit]
                 elif score is None and count is None:

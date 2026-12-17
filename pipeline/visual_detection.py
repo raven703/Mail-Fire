@@ -19,6 +19,15 @@ MAX_REGIONS = 10000
 MAX_HITS = 100
 
 
+def failure(exc):
+    """Keep parser dependency failures separate from visual model failures."""
+    from pipeline.parser_errors import ParserError
+    if isinstance(exc, ParserError):
+        return {'error': type(exc).__name__, 'reason': str(exc),
+                'component': exc.service, 'reason_code': 'parser_' + exc.reason}
+    return {'error': type(exc).__name__, 'component': 'visual'}
+
+
 def config(snapshot):
     options = snapshot.get("settings", {}).get("visual_detection", {})
     return {"enabled": options.get("enabled", True) is True,
@@ -266,7 +275,7 @@ def analyze_message(message, snapshot, *, archive_only=False, job=None):
                 raise ValueError("Reference index incomplete")
             ref_indexes[ref_id] = idx
         except Exception as exc:
-            errors.append({"engine":"visual","reference_id":ref_id,"error":type(exc).__name__})
+            errors.append({"engine":"visual","reference_id":ref_id, **failure(exc)})
     for source in Attachment.objects.filter(message=message).order_by("pk"):
         if not supported(source.name, source.mime):
             continue
@@ -279,14 +288,14 @@ def analyze_message(message, snapshot, *, archive_only=False, job=None):
                 hits.extend(local)
                 errors.extend({"engine":"visual","document_id":source.pk,"error":e} for e in warnings)
             except Exception as exc:
-                errors.append({"engine":"visual","document_id":source.pk,"error":type(exc).__name__})
+                errors.append({"engine":"visual","document_id":source.pk, **failure(exc)})
         if doc_rules:
             try:
                 local, warnings = classify_attachment(bytes(source.blob_sha_ref.data), source.name, source.mime, source.pk, doc_rules)
                 hits.extend(local)
                 errors.extend({"engine":"visual","method":"russian_docs","document_id":source.pk,"error":e} for e in warnings)
             except Exception as exc:
-                errors.append({"engine":"visual","method":"russian_docs","document_id":source.pk,"error":type(exc).__name__})
+                errors.append({"engine":"visual","method":"russian_docs","document_id":source.pk, **failure(exc)})
     return hits, errors, indexed
 
 

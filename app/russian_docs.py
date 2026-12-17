@@ -135,8 +135,23 @@ def candidate_boxes(image):
     return list(dict.fromkeys(boxes))
 
 
-def recognize(image, allowed=None, threshold=DEFAULT_THRESHOLD):
+def recognize(image, allowed=None, threshold=DEFAULT_THRESHOLD, *, _split=True):
     """One best page candidate; this is not an object detector."""
+    panels = separated_panels(image) if _split else []
+    if panels:
+        # Only whitespace-separated physical panels, never arbitrary crops of a
+        # recognized document. This preserves the SNILS/birth-certificate guard.
+        w, h = image.size
+        result = []
+        for left, top, right, bottom in panels:
+            for hit in recognize(image.crop((left, top, right, bottom)), allowed, threshold, _split=False):
+                a, b, c, d = hit['box']
+                hit['box'] = [round((left + a*(right-left))/w, 6),
+                              round((top + b*(bottom-top))/h, 6),
+                              round((left + c*(right-left))/w, 6),
+                              round((top + d*(bottom-top))/h, 6)]
+                result.append(hit)
+        return result
     types = {label: kind for kind, labels in DOC_TYPES.items() for label in labels}
     candidates = []
     for index, box in enumerate(candidate_boxes(image)):
@@ -161,6 +176,51 @@ def recognize(image, allowed=None, threshold=DEFAULT_THRESHOLD):
     for hit in result:
         hit["box"] = [round(v/(w if i % 2 == 0 else h), 6) for i, v in enumerate(hit["box"])]
     return result
+
+
+def separated_panels(image):
+    """At most four panels separated by broad blank gutters; no new model.
+
+    Narrow inter-line whitespace is deliberately insufficient. Overlapping,
+    touching or background-filled documents remain outside this heuristic.
+    """
+    import numpy as np
+    w, h = image.size
+    if min(w, h) < 160:
+        return []
+    small = image.convert('L')
+    small.thumbnail((800, 800))
+    dark = np.asarray(small) < 235
+    boxes = [(0, 0, dark.shape[1], dark.shape[0])]
+    for axis in (0, 1):
+        output = []
+        for l, t, r, b in boxes:
+            part = dark[t:b, l:r]
+            occupied = part.mean(axis=1 if axis == 0 else 0) > .005
+            n = len(occupied)
+            runs, start = [], None
+            for i, value in enumerate(list(occupied) + [True]):
+                if not value and start is None:
+                    start = i
+                elif value and start is not None:
+                    if i-start >= max(12, n*.06) and start >= n*.2 and i <= n*.8:
+                        runs.append((start, i))
+                    start = None
+            if not runs:
+                output.append((l, t, r, b))
+                continue
+            a, z = max(runs, key=lambda pair: pair[1]-pair[0])
+            pieces = ([(l, t, r, t+a), (l, t+z, r, b)] if axis == 0 else
+                      [(l, t, l+a, b), (l+z, t, r, b)])
+            if all(dark[y:v, x:u].mean() > .025 for x, y, u, v in pieces):
+                output.extend(pieces)
+            else:
+                output.append((l, t, r, b))
+        boxes = output
+    if len(boxes) == 1:
+        return []
+    return [(round(l*w/dark.shape[1]), round(t*h/dark.shape[0]),
+             round(r*w/dark.shape[1]), round(b*h/dark.shape[0])) for l, t, r, b in boxes]
 
 
 def rule_accepts(config, hit):

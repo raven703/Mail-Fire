@@ -1,0 +1,87 @@
+"""Targeted category compatibility, omission and dependency regressions."""
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.test import SimpleTestCase
+
+from pipeline.grouped_detection import analyze, local_prediction, review_needed
+from records.analysis_diagnostics import analysis_issues
+
+
+class CompletenessTests(SimpleTestCase):
+    def config(self, mode='any', role=None, disabled=False, bound=False):
+        ml = {'model_sha256': 'missing'} if bound else {}
+        if role:
+            ml['evidence_role'] = role
+        rules = [dict(id='e', title='Exact', kind='keywords', risk=50,
+                      config={'phrases': ['marker']}),
+                 dict(id='m', title='ML', kind='ml', risk=50, config=ml)]
+        return {'settings': {'detectors': {'ml': not disabled}}, 'groups': [{
+            'category': {'id': 'test', 'name': 'Test', 'base_risk': 50,
+                         'combination': {'groups': [dict(title='Detection', role='neural',
+                             mode=mode, scope='document', rules=['e', 'm'])]}}, 'rules': rules}]}
+
+    @patch('pipeline.grouped_detection.enabled', return_value=True)
+    @patch('pipeline.grouped_detection.ml_models', return_value={})
+    def test_optional_absence_disabled_and_required(self, *_):
+        for disabled in (False, True):
+            for text in ('marker present', 'nothing found'):
+                result = analyze([('body', '', text)], self.config(disabled=disabled))
+                self.assertFalse(review_needed(result), result)
+                self.assertFalse(analysis_issues({'grouped_detection': result}))
+            for config in (self.config(mode='all', disabled=disabled),
+                           self.config(role='required', disabled=disabled),
+                           self.config(bound=True, disabled=disabled)):
+                self.assertTrue(review_needed(analyze([('body', '', 'marker present')], config)))
+
+    @patch('pipeline.grouped_detection.enabled', return_value=True)
+    def test_unsupported_class_never_runs_inference(self, *_):
+        import pickle
+        artifact = {'labels':['other'], 'thresholds':[.5], 'pipeline': SimpleNamespace(
+            named_steps={'classifier':SimpleNamespace(estimators_=[None])})}
+        model = SimpleNamespace(engine='tfidf', category_id=None, active=True,
+                                metrics={'labels':['test']}, artifact=pickle.dumps(artifact))
+        rule = SimpleNamespace(kind='ml', config={}, id='m')
+        with patch('app.ml_runtime.infer_models') as infer:
+            prediction = local_prediction(rule, 'text', SimpleNamespace(id='test'), {'sha': model}, {})
+        infer.assert_not_called()
+        self.assertEqual(prediction['coverage'], 'not_applicable')
+
+    def test_parser_failure_keeps_dependency_reason(self):
+        from pipeline.parser_errors import ParserUnavailable, ParserRejected
+        from pipeline.visual_detection import failure
+        for cls, reason in ((ParserUnavailable, 'timeout'), (ParserUnavailable, 'transport'),
+                            (ParserUnavailable, 'unavailable'), (ParserRejected, 'input_rejected')):
+            result = failure(cls('visual_pages', 'parser', reason))
+            self.assertEqual(result['component'], 'parser')
+            self.assertIn('reason=' + reason, result['reason'])
+
+    @patch('pipeline.grouped_detection.enabled', return_value=True)
+    def test_assigned_model_execution_failure_remains_incomplete(self, *_):
+        import hashlib
+        model = SimpleNamespace(id='model', name='Model', engine='rubert', category_id='test',
+                                active=True, metrics={'threshold': .5}, artifact=b'trusted')
+        sha = hashlib.sha256(model.artifact).hexdigest()
+        config = self.config(bound=True)
+        config['groups'][0]['rules'][1]['config']['model_sha256'] = sha
+        with patch('pipeline.grouped_detection.ml_models', return_value={sha:model}), \
+             patch('app.ml_runtime.infer_models', return_value=([], [{'error':'RuntimeError'}])):
+            result = analyze([('body', '', 'marker present')], config)
+        self.assertTrue(review_needed(result))
+        self.assertTrue(analysis_issues({'grouped_detection':result}))
+
+    def test_native_text_does_not_require_ocr(self):
+        from app.ocr_evidence import filter_ocr_text
+        text, quality = filter_ocr_text('Extractable native text', {'ocr_state':'not_required'}, 'file.pdf')
+        self.assertEqual(text, 'Extractable native text')
+        self.assertIsNone(quality)
+
+    @patch('pipeline.grouped_detection.enabled', return_value=True)
+    @patch('pipeline.grouped_detection.ml_models', return_value={})
+    def test_inapplicable_office_macro_and_visual_body(self, *_):
+        config = self.config()
+        config['groups'][0]['rules'][1].update(kind='native', config={'detector': 'OFFICE_MACRO'})
+        result = analyze([('body', '', 'marker present'), ('pdf', 'sample.pdf', 'native text')], config)
+        self.assertFalse(review_needed(result), result)
+        self.assertTrue(all(w['rules'][1]['check_status'] == 'not_applicable'
+                            for s in result['trace'] for w in s['windows']))

@@ -1,11 +1,13 @@
 """Stable diagnostic codes; no detector or policy decisions."""
 LABELS = {
+    "parser_failure": "Не выполнена подготовка документа сервисом parser",
     "engine_disabled": "Детектор отключён в настройках",
     "deployment_disabled": "Детектор отключён в развёртывании",
     "no_active_model": "Нет подходящей активной модели",
     "model_not_found": "Привязанный артефакт модели недоступен",
     "model_category_mismatch": "Модель относится к другой категории",
     "category_not_in_model": "Модель не вернула оценку для этой категории",
+    "content_not_applicable": "Проверка неприменима к этому содержимому",
     "inference_error": "Ошибка выполнения модели",
     "no_score": "Оценка не получена; причина не сохранена",
     "exact_error": "Ошибка точного детектора",

@@ -41,6 +41,18 @@ def rule_enabled(rule, flags, settings):
     return flags.get(rule.kind, True)
 
 
+def rule_applicable(rule, identifier, filename):
+    # Macro scanning is a binary Office check, never a text/PDF check.
+    if rule.kind == 'native' and rule.config.get('detector') == 'OFFICE_MACRO':
+        return identifier not in {'body', 'subject'} and PurePath(filename.lower()).suffix in {
+            '.doc', '.docx', '.docm', '.dotm', '.xls', '.xlsx', '.xlsm', '.xlsb',
+            '.ppt', '.pptx', '.pptm', '.potm', '.odt', '.ods', '.odp', '.zip', '.eml', '.msg'}
+    if rule.kind == 'visual':
+        from app.visual_pages import supported
+        return identifier not in {'body', 'subject'} and supported(filename, '')
+    return True
+
+
 def context_related(primary, supporting, config):
     scope = config.get('context_scope', 'attachment')
     if scope == 'message':
@@ -136,6 +148,7 @@ def ml_models(buckets):
 
 def local_prediction(rule, text, category, models, settings):
     from app.ml_runtime import infer_models
+    from app.ml_compatibility import supports_category
     flags = settings.get("detectors", {})
     if not flags.get(rule.kind, True):
         return unavailable("engine_disabled")
@@ -148,11 +161,14 @@ def local_prediction(rule, text, category, models, settings):
         sha = config.get("model_sha256")
         if not sha:
             from app.ml_thresholds import effective_threshold
-            active_models = [model for model in models.values() if model.active
-                             and not model.metrics.get('smoke_only')
-                             and model.category_id in (None, category.id)]
+            try:
+                active_models = [model for model in models.values() if model.active
+                                 and not model.metrics.get('smoke_only')
+                                 and supports_category(model, category.id)]
+            except Exception as exc:
+                return unavailable('inference_error', [{'error': type(exc).__name__}])
             if not active_models:
-                return unavailable("no_active_model")
+                return {'coverage': 'not_applicable', 'reason_code': 'no_active_model'}
             predictions, errors = infer_models(active_models, text, subject=settings.get("_subject", ""))
             resolved = []
             for prediction in predictions:
@@ -167,6 +183,11 @@ def local_prediction(rule, text, category, models, settings):
             return unavailable("model_not_found")
         if model.category_id not in (None, category.id):
             return unavailable("model_category_mismatch")
+        try:
+            if not supports_category(model, category.id):
+                return unavailable('model_category_mismatch')
+        except Exception as exc:
+            return unavailable('inference_error', [{'error': type(exc).__name__}])
         if model and model.category_id in (None, category.id):
             if model.engine in {"rubert", "setfit"} and "context" not in config and settings.get("_group_scope") != "document":
                 config["context"] = {"text_mode": "windows", "context_size": 512, "overlap": .25}
@@ -269,7 +290,7 @@ def analyze(parts, config, references=()):
                     variant_prepared = PreparedDocument(variant[0]) if variant else None
                     exact, exact_times, exact_errors = {}, {}, {}
                     for rule in rules.values():
-                        if rule.kind not in EXACT or not rule_enabled(rule, flags, settings):
+                        if rule.kind not in EXACT or not rule_enabled(rule, flags, settings) or not rule_applicable(rule, identifier, filename):
                             continue
                         tick = monotonic()
                         try:
@@ -378,7 +399,7 @@ def analyze(parts, config, references=()):
                             budget = budgets[category.id]
                             exact_only = all(rule.kind in EXACT for rule in members)
                             spans = [(0, text)] if exact_only or whole else list(candidates.items())
-                            other_incomplete = (not exact_only and not text.strip()) or (
+                            other_incomplete = (not exact_only and not text.strip() and not local_refs) or (
                                 not exact_only and not whole and (len(text) > MAX_TEXT or len(spans) > budget))
                             coverage = "incomplete" if other_incomplete or (ocr and ocr["reason"] not in {"", "ocr_empty"}) else (
                                 "targeted" if office and not exact_only and not whole and len(spans) < total_windows else "full")
@@ -426,6 +447,9 @@ def analyze(parts, config, references=()):
                                 end = start + len(fragment)
                                 scores, evidence, thresholds, details = {}, {}, {}, {}
                                 for rule in members:
+                                    if not rule_applicable(rule, identifier, filename):
+                                        details[rule.id] = {'check_status': 'not_applicable', 'reason_code': 'content_not_applicable'}
+                                        continue
                                     if not rule_enabled(rule, flags, settings):
                                         details[rule.id] = {'check_status': 'disabled', 'reason_code': 'engine_disabled'}
                                         continue
@@ -466,6 +490,11 @@ def analyze(parts, config, references=()):
                                             model_subject = apply_input_exclusions(model_subject, rule.config)
                                         key = (rule.id, 0, len(original), True) if multitask else (rule.id, start, end, whole)
                                         if not model_input.strip():
+                                            if rule.kind == 'ml' and not rule.config.get('model_sha256'):
+                                                empty_prediction = local_prediction(rule, '', category, models, settings)
+                                                if empty_prediction.get('coverage') == 'not_applicable':
+                                                    details[rule.id] = {'check_status': 'not_applicable', 'reason_code': 'no_active_model'}
+                                                    continue
                                             details[rule.id] = {"check_status": "skipped", "reason_code": "ml_excluded_text",
                                                 "model_input_text": str(model_input), "ml_exclusions": model_input.stats.get("ml_exclusions", {})}
                                             continue
@@ -489,6 +518,10 @@ def analyze(parts, config, references=()):
                                                  "_context_spans": context_spans})
                                             prediction_times[key] = round((monotonic() - tick) * 1000, 2)
                                         prediction = predictions[key]
+                                        if prediction and prediction.get('coverage') == 'not_applicable':
+                                            details[rule.id] = {'check_status': 'not_applicable',
+                                                                'reason_code': prediction['reason_code']}
+                                            continue
                                         if rule.kind == "ml":
                                             prediction = exclude_evidence(prediction, model_input, rule.config)
                                         model = models.get(rule.config.get("model_sha256")) if rule.kind == "ml" else None
@@ -548,6 +581,16 @@ def analyze(parts, config, references=()):
                                         details.setdefault(rule.id, {})["check_status"] = "pending"
                                     elif "check_status" not in details.get(rule.id, {}):
                                         details.setdefault(rule.id, {}).update(check_status="unavailable", reason_code="no_score")
+                                # Only optional alternatives can be omitted. ALL,
+                                # priority and explicit confirmations still need proof.
+                                omitted = {r.id for r in members if
+                                    details.get(r.id, {}).get('check_status') in {'disabled', 'not_applicable'}
+                                    and group['mode'] == 'any'
+                                    and r.config.get('evidence_role') not in {'required', 'confirmation'}
+                                    and not r.config.get('model_sha256')}
+                                expected = {r.id for r in members} - omitted
+                                for key in omitted:
+                                    details[key]['optional_omission'] = True
                                 matched = {key for key, value in scores.items() if value >= thresholds[key]}
                                 for key in matched:
                                     if rules[key].config.get('evidence_role') in ('context', 'confirmation', 'required'):
@@ -570,10 +613,11 @@ def analyze(parts, config, references=()):
                                 elif matched and (group["mode"] == "any" or len(matched) == len(members)):
                                     state = "detected" if exact_only else "confirmed"
                                 else:
-                                    state = "incomplete" if len(scores) != len(members) else "negative"
+                                    state = ("not_applicable" if not expected else
+                                             "incomplete" if set(scores) != expected else "negative")
                                 if group.get("legacy_priority") and state == "confirmed" and scores.get(group["leader"], -1) >= group["upper"]:
                                     matched = {group["leader"]}
-                                if not context_only and ((state == "incomplete" and not direct) or len(scores) + len(direct) != len(members)):
+                                if not context_only and ((state == "incomplete" and not direct) or (set(scores) | set(direct)) != expected):
                                     step["coverage"] = "incomplete"
                                     step.pop("ocr_quality_limited", None)
                                     step.pop("scope_limited", None)

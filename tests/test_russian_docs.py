@@ -6,6 +6,17 @@ from app.russian_docs import candidate_boxes, nearest, recognize, rule_accepts
 
 
 class RussianDocsTests(unittest.TestCase):
+    def test_separated_documents_override_whole_page_class(self):
+        from PIL import Image, ImageDraw
+        image = Image.new('RGB', (500, 700), 'white')
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((30, 20, 470, 280), fill='gray')
+        draw.rectangle((30, 410, 470, 680), fill='gray')
+        with patch('app.russian_docs.classify', side_effect=[('INTPASSPORT_2011', .9), ('SNILS_1996', .8)]):
+            hits = recognize(image, allowed={'passport_ru', 'snils'})
+        self.assertEqual({h['doc_type'] for h in hits}, {'passport_ru', 'snils'})
+        self.assertLess(hits[0]['box'][3], hits[1]['box'][1])
+
     def test_metric_rejects_outside_center(self):
         import numpy as np
         c = np.array([[1., 0.], [0., 1.]])
