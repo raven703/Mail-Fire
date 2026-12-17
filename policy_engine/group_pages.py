@@ -57,55 +57,74 @@ def prepare_trial(job):
     # rows or update archive indexes merely to test a category.
     visual_rules = [r for b in config['groups'] for r in b['rules'] if r['kind'] == 'visual']
     flags = config.get('settings', {}).get('detectors', {})
+    visual_diagnostics = []
     if visual_rules and flags.get('visual', True) and flags.get('reference', True) and config.get('settings', {}).get('visual_detection', {}).get('enabled', True):
         from app.visual_vectors import decode, embeddings, regions, verify
+        from app.visual_trial_diagnostics import diagnostic, observe_vector
         from pipeline.visual_detection import references as visual_references, page_batches, russian_rules, classify_attachment
         from app.visual_pages import supported
         from records.models import Reference
         specs = visual_references(config)
-        samples, vectors = {}, {}
+        samples, vectors, names = {}, {}, {}
         for ref_id in specs:
             ref = Reference.objects.select_related('blob_sha_ref').get(pk=ref_id)
+            names[ref_id] = ref.name
             samples[ref_id] = decode(bytes(ref.blob_sha_ref.data))
             vectors[ref_id] = list(embeddings(samples[ref_id].rotate(angle, expand=True) for angle in (0, 90, 180, 270)))
         doc_rules = russian_rules(config)
         for row in rows:
-            if doc_rules and supported(row['name'], row['mime']):
-                local, errors = classify_attachment(row['raw'], row['name'], row['mime'], row['id'], doc_rules)
+            applicable = supported(row['name'], row['mime'])
+            classifiers = {rule['id']: diagnostic(rule, row['name'], reason='' if applicable else 'Тип вложения не поддерживается')
+                           for rule in doc_rules}
+            comparisons = {}
+            for rule in visual_rules:
+                if not rule.get('enabled', True) or rule['config'].get('method') == 'russian_docs':
+                    continue
+                for ref_id in rule['config'].get('reference_ids', []):
+                    active = any(r['id'] == rule['id'] for r in specs.get(ref_id, {}).get('rules', []))
+                    reason = ('Эталон отсутствует, отключён или не выбран для проверки' if not active else
+                              '' if applicable else 'Тип вложения не поддерживается')
+                    comparisons[rule['id'], ref_id] = diagnostic(rule, row['name'], names.get(ref_id), ref_id, reason)
+            visual_diagnostics.extend(classifiers.values())
+            visual_diagnostics.extend(comparisons.values())
+            if doc_rules and applicable:
+                local, errors = classify_attachment(row['raw'], row['name'], row['mime'], row['id'], doc_rules,
+                                                    diagnostics=classifiers)
                 if errors:
                     raise ValueError('Неполный прогон RussianDocsOCR: ' + ', '.join(errors))
                 reference_hits.extend(local)
-            if not specs or not supported(row['name'], row['mime']):
+            if not specs or not applicable:
                 continue
             for batch in page_batches(row['raw'], row['name'], mime=row['mime']):
                 if batch.get('errors'):
                     raise ValueError('Не удалось полностью подготовить страницы визуального прогона')
                 for page in batch['pages']:
+                    for entry in comparisons.values():
+                        if not entry['reason']:
+                            entry['pages'] += 1
                     image = decode(base64.b64decode(page['image'], validate=True))
                     boxes = regions(image)
                     for box, vector in zip(boxes, embeddings(image.crop(b) for b in boxes), strict=True):
                         for ref_id, spec in specs.items():
                             score = max(sum(a*b for a, b in zip(vector, target, strict=True)) for target in vectors[ref_id])
-                            if score < spec['threshold']:
-                                continue
                             cv = None
                             accepted = []
                             for rule in spec['rules']:
-                                options = rule['config']
-                                if score < options.get('min_similarity', .85):
-                                    continue
-                                if options.get('method', 'combined') == 'combined':
-                                    if cv is None:
-                                        cv = verify(samples[ref_id], image.crop(box))
-                                    if not cv['confirmed'] or cv.get('inliers', 0) < options.get('min_inliers', 8) or cv.get('inlier_ratio', 0) < options.get('min_inlier_ratio', .35):
-                                        continue
-                                accepted.append(rule['id'])
+                                entry = comparisons[rule['id'], ref_id]
+                                if score >= entry['threshold'] and entry['method'] == 'combined' and cv is None:
+                                    cv = verify(samples[ref_id], image.crop(box))
+                                if observe_vector(entry, score, page['page'], cv):
+                                    accepted.append(rule['id'])
                             if accepted:
                                 reference_hits.append({'category': 'VISUAL_CANDIDATE', 'source': 'visual-reference',
                                     'reference_id': ref_id, 'rule_id': ref_id, 'visual_rule_ids': accepted,
                                     'confidence': score, 'start': 0, 'end': 0, 'excerpt': 'Визуальное совпадение',
                                     'document_id': row['id'], 'visual': {'page': page['page'], 'page_index': page['index'],
                                         'part': page['part'], 'box': [v/(image.width if i % 2 == 0 else image.height) for i, v in enumerate(box)], 'opencv': cv}})
+    elif visual_rules:
+        from app.visual_trial_diagnostics import diagnostic
+        visual_diagnostics = [diagnostic(rule, row['name'], reason='Визуальная проверка отключена')
+                              for rule in visual_rules if rule.get('enabled', True) for row in rows]
     semantic_rules = [r for b in config['groups'] for r in b['rules'] if r['kind'] == 'semantic']
     if semantic_rules and flags.get('semantic', True):
         from pipeline.semantic_detection import compare_documents
@@ -117,7 +136,8 @@ def prepare_trial(job):
         reference_hits.extend(local)
     config = {**config, "attachment_ocr": {row["id"]: row["details"] for row in rows},
               "body_representations": parsed.get("body_representations", [])}
-    trial = {**job.payload["trial"], "sender": parsed["sender"], "recipients": parsed["recipients"],
+    trial = {**job.payload["trial"], "visual_diagnostics": visual_diagnostics,
+             "sender": parsed["sender"], "recipients": parsed["recipients"],
              "subject": parsed["subject"], "parse_ms": round((monotonic() - tick) * 1000, 2),
              "extraction": [{"document": row["name"], "status": row["status"], "chars": len(row["text"])} for row in rows]}
     parts = [["subject", "", parsed["subject"]], ["body", "", parsed["text"]]]

@@ -68,7 +68,7 @@ def russian_rules(snapshot):
             and r["config"].get("method") == "russian_docs"]
 
 
-def classify_attachment(raw, name, mime, document_id, rules):
+def classify_attachment(raw, name, mime, document_id, rules, *, diagnostics=None):
     from app.russian_docs import MODEL as DOC_MODEL, DEFAULT_THRESHOLD, recognize, rule_accepts
     if not rules or not supported(name, mime):
         return [], []
@@ -80,7 +80,19 @@ def classify_attachment(raw, name, mime, document_id, rules):
         for page in batch["pages"]:
             try:
                 image = decode(base64.b64decode(page["image"], validate=True))
-                classified = recognize(image, allowed=allowed, threshold=threshold)
+                if diagnostics is None:
+                    classified = recognize(image, allowed=allowed, threshold=threshold)
+                else:
+                    from app.visual_trial_diagnostics import observe_classifier
+                    for rule in rules:
+                        diagnostics[rule["id"]]["pages"] += 1
+
+                    def observe(label, kind, score):
+                        for rule in rules:
+                            observe_classifier(diagnostics[rule["id"]], rule["config"]["doc_types"],
+                                               label, kind, score, page["page"])
+
+                    classified = recognize(image, allowed=allowed, threshold=threshold, observe=observe)
             except Exception as exc:
                 errors.append('russian_docs_page_' + str(page['index']) + ':' + type(exc).__name__)
                 continue
@@ -88,6 +100,9 @@ def classify_attachment(raw, name, mime, document_id, rules):
                 accepted = [r["id"] for r in rules if rule_accepts(r["config"], hit)]
                 if not accepted:
                     continue
+                if diagnostics is not None:
+                    for rule_id in accepted:
+                        diagnostics[rule_id]['matches'] += 1
                 hits.append({"category": "VISUAL_CANDIDATE", "source": "visual-reference",
                              "visual_rule_ids": accepted, "rule_id": accepted[0], "document_id": document_id,
                              "filename": name, "confidence": hit["score"], "threshold": threshold, "risk": 75,

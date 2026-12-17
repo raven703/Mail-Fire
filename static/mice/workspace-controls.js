@@ -338,7 +338,7 @@
         let count = 0, active = 0;
         forms.forEach(details => {
           const editor = details.querySelector('[data-structured-rule]');
-          const value = suffix => editor.querySelector('[name$="' + suffix + '"]').value;
+          const value = suffix => editor.querySelector('[name$="-' + suffix + '"]')?.value ?? '';
           const title = value('title');
           const deleted = editor.querySelector('[name$="-DELETE"]');
           const enabled = editor.querySelector('[name$="-enabled"]');
@@ -360,11 +360,23 @@
             if (isActive) active++;
           }
           details.querySelector('[data-rule-title]').textContent = title || 'Новое правило';
-          const kinds = {keywords: 'Ключевые слова', regex: 'Регулярное выражение', reference: 'Эталонные документы', ml: 'Модель машинного обучения', horizon: 'Horizon Zero-shot', llm: 'Внешняя LLM'};
-          const terms = [...editor.querySelectorAll('[data-term-row] input[name$="_text"]')].filter(input => input.value.trim()).length;
-          details.querySelector('[data-rule-meta]').textContent = (kinds[value('kind')] || 'Тип не выбран') +
-            ' · Терминов: ' + terms + ' · Риск ' + (editor.dataset.effectiveRisk ?? value('risk')) + ' · ' + (editor.querySelector('[data-inherit-risk]')?.checked ? 'Категория' : 'Индивидуальный') +
-            (value('match_type') === 'flexible' ? ' · Порог: ' + value('min_score') + ' · Окно: ' + value('window') : '');
+          const kinds = {keywords: 'Ключевые слова', regex: 'Регулярное выражение', reference: 'Эталонные документы', ml: 'Модель машинного обучения', horizon: 'Horizon Zero-shot', llm: 'Внешняя LLM', native: 'Встроенный детектор', visual: 'Визуальный детектор', semantic: 'Семантический поиск'};
+          const kind = value('kind');
+          const summary = [kinds[kind] || 'Тип не выбран'];
+          if (kind === 'keywords' && value('match_type') === 'flexible') {
+            const terms = [...editor.querySelectorAll('[data-term-row] input[name$="_text"]')].filter(input => input.value.trim()).length;
+            summary.push('Терминов: ' + terms, 'Порог: ' + value('min_score'), 'Окно: ' + value('window'));
+          }
+          if (kind === 'visual') {
+            const method = value('method') || 'combined';
+            summary.push(({russian_docs: 'RussianDocsOCR', vector: 'DINOv2', combined: 'DINOv2 + OpenCV'})[method] || method,
+              'Порог: ' + (value(method === 'russian_docs' ? 'russian_docs_threshold' : 'visual_similarity') || '—'));
+          }
+          const inherited = editor.querySelector('[data-inherit-risk]')?.checked;
+          const base = editor.closest('form')?.querySelector('[data-category-risk] [data-risk-range]')?.value ?? editor.dataset.baseRisk;
+          const risk = inherited ? base : value('risk');
+          summary.push('Риск ' + (risk !== '' && Number.isFinite(Number(risk)) ? risk : '—'), inherited ? 'Категория' : 'Индивидуальный');
+          details.querySelector('[data-rule-meta]').textContent = summary.join(' · ');
         });
         const tabs = group.closest('[data-category-tabs]');
         const badge = tabs && tabs.querySelector('[data-rule-count]');

@@ -135,7 +135,7 @@ def candidate_boxes(image):
     return list(dict.fromkeys(boxes))
 
 
-def recognize(image, allowed=None, threshold=DEFAULT_THRESHOLD, *, _split=True):
+def recognize(image, allowed=None, threshold=DEFAULT_THRESHOLD, *, _split=True, observe=None):
     """One best page candidate; this is not an object detector."""
     panels = separated_panels(image) if _split else []
     if panels:
@@ -144,7 +144,7 @@ def recognize(image, allowed=None, threshold=DEFAULT_THRESHOLD, *, _split=True):
         w, h = image.size
         result = []
         for left, top, right, bottom in panels:
-            for hit in recognize(image.crop((left, top, right, bottom)), allowed, threshold, _split=False):
+            for hit in recognize(image.crop((left, top, right, bottom)), allowed, threshold, _split=False, observe=observe):
                 a, b, c, d = hit['box']
                 hit['box'] = [round((left + a*(right-left))/w, 6),
                               round((top + b*(bottom-top))/h, 6),
@@ -157,6 +157,8 @@ def recognize(image, allowed=None, threshold=DEFAULT_THRESHOLD, *, _split=True):
     for index, box in enumerate(candidate_boxes(image)):
         label, score = classify(image.crop(box))
         kind = types.get(label)
+        if observe is not None:
+            observe(label, kind, score)
         # A known full-page document wins, including a non-requested class.
         # Cropping a birth certificate/SNILS into passport-like fragments caused
         # real false positives. Crop fallback is only for an unknown full page.

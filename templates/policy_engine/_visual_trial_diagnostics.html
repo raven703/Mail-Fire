@@ -1,0 +1,28 @@
+{% if trial.visual_diagnostics %}
+<details class="dlp-disclosure diagnostic-card" open>
+  <summary class="diagnostic-heading"><span><strong>Диагностика визуального обнаружения</strong><small>Проверенные страницы, оценки и причины отклонения</small></span></summary>
+  <div class="diagnostic-content">
+    {% for row in trial.visual_diagnostics %}
+      <details class="diagnostic-source" open>
+        <summary>{{ row.title }} · {% if row.method == 'russian_docs' %}RussianDocsOCR{% elif row.method == 'combined' %}DINOv2 + OpenCV{% else %}DINOv2 — только векторы{% endif %} · {{ row.document }}{% if row.reference or row.reference_id %} · {{ row.reference|default:row.reference_id }}{% endif %}</summary>
+        {% if row.reason %}<p>{{ row.reason }}. Проверка не выполнялась.</p>{% else %}
+        <p>Страниц: {{ row.pages }} · Областей: {{ row.areas }} · Совпадений: {{ row.matches }}</p>
+        <p>Порог: {{ row.threshold|floatformat:3 }} · {% if row.best_score != None %}Максимальная оценка{% if row.method == 'russian_docs' %} выбранного типа{% endif %}: {{ row.best_score|floatformat:3 }} · стр. {{ row.best_page }}{% if row.best_label %} · {{ row.best_label }}{% endif %}{% else %}Оценка недоступна{% endif %}</p>
+        {% if row.method == 'russian_docs' %}
+          <p>Оценка расстояния до центра класса, не вероятность. Ниже порога: {{ row.below_threshold }} · Другой тип: {{ row.other_class }} · Неизвестный тип: {{ row.unknown_class }}</p>
+          {% if row.other_label %}<p>Лучший другой тип: {{ row.other_label }} · {{ row.other_score|floatformat:3 }} · стр. {{ row.other_page }}</p>{% endif %}
+          {% if not row.matches %}<p>Нет принятого кандидата выбранного типа.</p>{% endif %}
+        {% else %}
+          <p>Ниже порога DINOv2: {{ row.below_threshold }} из {{ row.areas }}.</p>
+          {% if row.method == 'combined' %}
+            <p>OpenCV: проверено {{ row.cv_checked }} · отклонено {{ row.cv_rejected }}. Требуется не менее {{ row.min_inliers }} точек и доля {{ row.min_inlier_ratio|floatformat:3 }}.</p>
+            {% if row.best_cv %}<p>OpenCV для кандидата с наибольшим сходством среди проверенных: стр. {{ row.best_cv.page }} · {{ row.best_cv.inliers }} точек · доля {% if row.best_cv.ratio != None %}{{ row.best_cv.ratio|floatformat:3 }}{% else %}—{% endif %} · геометрия {% if row.best_cv.confirmed %}подтверждена{% else %}не подтверждена{% endif %} · {% if row.best_cv.accepted %}принят{% else %}отклонён{% endif %}.</p>{% else %}<p>OpenCV не запускался.</p>{% endif %}
+          {% endif %}
+          {% if not row.areas %}<p>Области не подготовлены.</p>{% elif not row.matches and row.below_threshold == row.areas %}<p>Совпадение отклонено: сходство ниже порога.</p>{% elif not row.matches and row.cv_rejected %}<p>Совпадение отклонено проверкой OpenCV.</p>{% endif %}
+        {% endif %}
+        {% endif %}
+      </details>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}
