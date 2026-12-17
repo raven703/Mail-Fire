@@ -26,7 +26,7 @@ DETECTOR_ENV = ("MICE_SEMANTIC_INFERENCE_ENABLED", "MICE_HORIZON_INFERENCE_ENABL
 ID = re.compile(r"sha256:[0-9a-f]{64}")
 REV = re.compile(r"[0-9a-f]{12}")
 FILES = {"manifest.json", "images.tar"}
-OPTIONAL_FILES = {"workspace-cache.tar", "compose.workspace-cache.yaml"}
+OPTIONAL_FILES = {"workspace-cache.tar", "workspace-cache.json"}
 PAYLOAD_NAME = "update.tar.gz"
 # Fixed, non-configurable allowlist. No local settings, application data,
 # arbitrary paths, Git metadata or host-specific files enter an update.
@@ -34,10 +34,11 @@ TOOL_FILES = {
     "update.sh", "install.sh", "install-deployment.sh", "transfer-install",
     "prepare-update.sh", "export.sh", "export-deployment.sh",
     "scripts/deployment_bundle.py", "scripts/deployment_database.py",
-    "scripts/apply_import_update.py", "scripts/apply_performance.py", "apply-performance.sh", "VERSION",
+    "scripts/apply_import_update.py", "scripts/apply_performance.py", "scripts/native_resource_probe.sh", "apply-performance.sh", "VERSION",
 }
-PREVIOUS_TOOL_FILES = TOOL_FILES - {"apply-performance.sh"}
-LEGACY_TOOL_FILES = PREVIOUS_TOOL_FILES - {"scripts/apply_performance.py"}
+PREVIOUS_TOOL_FILES = TOOL_FILES - {"scripts/native_resource_probe.sh"}
+OLDER_TOOL_FILES = PREVIOUS_TOOL_FILES - {"apply-performance.sh"}
+LEGACY_TOOL_FILES = OLDER_TOOL_FILES - {"scripts/apply_performance.py"}
 TOOL_LIMIT = 16 * 1024 * 1024
 RELEASE_VERSION = re.compile(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+")
 FULL_REV = re.compile(r"[0-9a-f]{40}")
@@ -281,7 +282,9 @@ def prepare(output):
     for row in rows.values():
         verify_image(row)
     cache = resolved(compose()).get("services", {}).get("workspace-cache")
-    cache_image = inspect(cache["image"]) if cache else None
+    if not cache or cache['image'] != 'redis:7.4.12-alpine3.22':
+        raise ValueError('Штатный Redis отсутствует или версия образа не совпадает')
+    cache_image = inspect(cache["image"])
     dest = Path(output or ("MICE-update-" + release + ".tar.gz")).resolve()
     if dest.exists():
         raise ValueError("Архив уже существует: " + str(dest))
@@ -294,7 +297,7 @@ def prepare(output):
         verify_saved(images, rows)
         for row in rows.values():
             verify_image(row)
-        manifest = {"version": 2, "revision": rev, "images": list(rows.values()),
+        manifest = {"version": 3, "revision": rev, "images": list(rows.values()),
                     "images_sha256": digest(images),
                     "application_version": version, "release_version": release,
                     "tools_revision": tools_revision,
@@ -306,11 +309,10 @@ def prepare(output):
             manifest["workspace_cache"] = {"image": cache["image"], "id": cache_image["Id"],
                                            "sha256": digest(cache_tar)}
             optional.add("workspace-cache.tar")
-            overlay = Path("compose.workspace-cache.yaml")
-            if overlay.is_file():
-                shutil.copy2(overlay, tmp / overlay.name)
-                manifest["workspace_cache"]["overlay_sha256"] = digest(tmp / overlay.name)
-                optional.add(overlay.name)
+            topology = cache_topology(cache)
+            (tmp / 'workspace-cache.json').write_text(json.dumps(topology) + '\n')
+            manifest['workspace_cache']['topology_sha256'] = digest(tmp / 'workspace-cache.json')
+            optional.add('workspace-cache.json')
         (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         payload = tmp / PAYLOAD_NAME
         part = tmp / "package.tar.gz"
@@ -357,10 +359,10 @@ def unpack(package, directory):
         if not isinstance(cache, dict) or not ID.fullmatch(cache.get("id", "")):
             raise ValueError("Некорректный манифест Redis")
         expected_optional.add("workspace-cache.tar")
-        if cache.get("overlay_sha256"):
-            expected_optional.add("compose.workspace-cache.yaml")
+        if cache.get("topology_sha256"):
+            expected_optional.add("workspace-cache.json")
         for name, checksum in (("workspace-cache.tar", cache.get("sha256")),
-                               ("compose.workspace-cache.yaml", cache.get("overlay_sha256"))):
+                               ("workspace-cache.json", cache.get("topology_sha256"))):
             if name in expected_optional and (name not in seen or digest(directory / name) != checksum):
                 raise ValueError("Повреждён файл Redis: " + name)
     if seen & OPTIONAL_FILES != expected_optional:
@@ -371,9 +373,11 @@ def unpack(package, directory):
     if manifest["version"] == 1:
         if seen != FILES:
             raise ValueError("Лишние файлы в пакете старого формата")
-    elif manifest["version"] == 2:
+    elif manifest["version"] in (2, 3):
+        if manifest['version'] == 3 and (not cache or 'workspace-cache.json' not in seen | expected_optional):
+            raise ValueError('Неполный штатный Redis в пакете обновления')
         tools = manifest.get("tools")
-        if not isinstance(tools, dict) or set(tools) not in (TOOL_FILES, PREVIOUS_TOOL_FILES, LEGACY_TOOL_FILES) or seen != FILES | set(tools):
+        if not isinstance(tools, dict) or set(tools) not in (TOOL_FILES, PREVIOUS_TOOL_FILES, OLDER_TOOL_FILES, LEGACY_TOOL_FILES) or seen != FILES | set(tools):
             raise ValueError("Неполный набор служебных скриптов")
         if not FULL_REV.fullmatch(manifest["tools_revision"]) or not all(
                 RELEASE_VERSION.fullmatch(manifest[k]) for k in ("application_version", "release_version")):
@@ -389,6 +393,8 @@ def unpack(package, directory):
     if digest(directory / "images.tar") != manifest["images_sha256"]:
         raise ValueError("Повреждён images.tar")
     identities = verify_saved(directory / "images.tar", rows)
+    if cache:
+        verify_saved(directory / 'workspace-cache.tar', {'cache': {'tag': cache['image'], 'id': cache['id']}})
     return rows, identities
 
 
@@ -471,14 +477,10 @@ def publish_tools(directory, targets, backup, existing):
 
 
 def compose(config=None, env=None):
-    # The helper is included in current and legacy update tool payloads.
-    sys.path.insert(0, str(Path.cwd()))
-    from scripts.deployment_bundle import workspace_overlay
     base = ["docker", "compose", "--ansi", "never", "--project-directory", str(Path.cwd()),
             "--env-file", str(env or ".env"), "-f", str(config or "compose.yaml")]
     if Path("compose.override.yaml").is_file():
         base += ["-f", "compose.override.yaml"]
-    base += workspace_overlay(Path.cwd(), env)
     return base
 
 def resolved(base):
@@ -535,6 +537,79 @@ def migrate_detector_env(old, source, doc, env_source):
     return source, update_revisions(env_source, changes) if changes else env_source, bool(changes)
 
 
+def cache_topology(cache):
+    """Transfer only the fixed infrastructure addition, never source-host paths."""
+    spec = copy.deepcopy(cache)
+    for key in ('container_name', 'depends_on', 'profiles'):
+        spec.pop(key, None)
+    spec['networks'] = {'workspace-cache': None}
+    spec['volumes'] = [
+        {'type': 'volume', 'source': 'resources', 'target': '/mice-metrics'},
+        {'type': 'bind', 'source': './scripts/native_resource_probe.sh',
+         'target': '/run/mice-resource-probe.sh', 'read_only': True},
+    ]
+    return {'service': spec, 'network': {'internal': True}}
+
+
+def add_cache_config(config, topology):
+    """The only allowed topology migration: missing cache plus private Web network."""
+    if 'workspace-cache' in config['services']:
+        return config
+    result = copy.deepcopy(config)
+    result['services']['workspace-cache'] = copy.deepcopy(topology['service'])
+    result.setdefault('networks', {})['workspace-cache'] = copy.deepcopy(topology['network'])
+    web = result['services']['web']
+    networks = web.setdefault('networks', {'default': None})
+    if isinstance(networks, list):
+        networks.append('workspace-cache')
+    else:
+        networks['workspace-cache'] = None
+    web.setdefault('environment', {})['MICE_WORKSPACE_REDIS_URL'] = 'redis://workspace-cache:6379/0'
+    return result
+
+
+def add_cache_yaml(source, topology):
+    # Keep comments, anchors and all existing deployment fields byte-for-byte.
+    # JSON flow mappings are valid YAML; do not dump the installed Compose file.
+    text = source.decode()
+    newline = '\r\n' if '\r\n' in text else '\n'
+    service = json.dumps(topology['service'])
+    text, count = re.subn(r'(?m)^services:[ \t]*(?:#[^\r\n]*)?\r?$',
+                          lambda m: m[0] + newline + '  workspace-cache: ' + service, text, count=1)
+    if count != 1:
+        raise ValueError('Неподдерживаемая структура services: безопасное добавление Redis невозможно')
+    network = json.dumps(topology['network'])
+    if re.search(r'(?m)^networks:', text):
+        text = re.sub(r'(?m)^networks:[ \t]*(?:#[^\r\n]*)?\r?$',
+                      lambda m: m[0] + newline + '  workspace-cache: ' + network, text, count=1)
+    else:
+        text += newline + 'networks:' + newline + '  workspace-cache: ' + network + newline
+    match = re.search(r'(?ms)^  web:[^\r\n]*\r?\n.*?(?=^  [A-Za-z0-9_-]+:|^\S|\Z)', text)
+    if not match:
+        raise ValueError('Не найден штатный блок web')
+    block = match[0]
+    if re.search(r'(?m)^    networks:.*\S', block):
+        # Existing YAML anchors or flow mappings must not be rewritten blindly.
+        if not re.search(r'(?m)^    networks:[ \t]*\r?$', block):
+            raise ValueError('Нестандартные networks Web: безопасное добавление Redis невозможно')
+    if re.search(r'(?m)^    networks:[ \t]*\r?$', block):
+        network_block = re.search(r'(?ms)^    networks:[ \t]*\r?\n(.*?)(?=^    [A-Za-z_]|\Z)', block)
+        mapping = bool(re.search(r'^      [A-Za-z]', network_block[1], re.M))
+        entry_network = '      workspace-cache: {}' if mapping else '    - workspace-cache'
+        block = re.sub(r'(?m)^    networks:[ \t]*\r?$',
+                       lambda m: m[0] + newline + entry_network, block, count=1)
+    else:
+        block += '    networks: [default, workspace-cache]' + newline
+    entry = '      MICE_WORKSPACE_REDIS_URL: redis://workspace-cache:6379/0'
+    if re.search(r'(?m)^      MICE_WORKSPACE_REDIS_URL:', block):
+        block = re.sub(r'(?m)^      MICE_WORKSPACE_REDIS_URL:[^\r\n]*', entry, block)
+    elif re.search(r'(?m)^    environment:[ \t]*\r?$', block):
+        block = re.sub(r'(?m)^    environment:[ \t]*\r?$', lambda m: m[0] + newline + entry, block, count=1)
+    else:
+        raise ValueError('Нестандартный environment Web: безопасное добавление Redis невозможно')
+    return (text[:match.start()] + block + text[match.end():]).encode()
+
+
 def candidate_files(old, rows, directory):
     # Retain effective deployment settings while restoring dotenv switches.
     source = Path("compose.yaml").read_bytes()
@@ -546,9 +621,17 @@ def candidate_files(old, rows, directory):
         # legacy detector-literal migration above is allowed to edit YAML.
         doc = None
     source, env_source, changed = migrate_detector_env(old, source, doc, env_source)
+    topology_file = directory / 'workspace-cache.json'
+    if topology_file.is_file() and 'workspace-cache' not in old['services']:
+        topology = json.loads(topology_file.read_text())
+        if doc is None:
+            source = add_cache_yaml(source, topology)
+        else:
+            doc = add_cache_config(doc, topology)
+        changed = True
     if doc is not None:
         for name, spec in doc["services"].items():
-            c = component(old["services"][name]["image"])
+            c = component(old["services"].get(name, spec)["image"])
             if c and name not in PROTECTED and component(spec.get("image", "")) == c:
                 if spec["image"] != rows[c]["tag"]:
                     spec["image"] = rows[c]["tag"]
@@ -627,8 +710,31 @@ def update_revisions(source, updates):
     return b"".join(lines + extra)
 
 
-def verify_config(old, new, rows):
+def verify_config(old, new, rows, topology=None):
     expected = copy.deepcopy(old)
+    if topology is not None:
+        expected = add_cache_config(expected, topology)
+        # Compose resolves implicit network names and bind paths on the target.
+        added = new['services']['workspace-cache']
+        normalized = copy.deepcopy(topology['service'])
+        normalized['networks'] = added.get('networks')
+        if set(added.get('networks', {})) != {'workspace-cache'}:
+            raise ValueError('Недопустимая сеть Redis')
+        mounts = added.get('volumes', [])
+        if len(mounts) != 2 or mounts[0].get('target') != '/mice-metrics' or mounts[0].get('source') != 'resources':
+            raise ValueError('Недопустимый том Redis')
+        probe = next((v for v in mounts if v.get('target') == '/run/mice-resource-probe.sh'), {})
+        if (probe.get('source') != str(Path('scripts/native_resource_probe.sh').resolve())
+                or not probe.get('read_only') or probe.get('type') != 'bind'):
+            raise ValueError('Недопустимый probe Redis')
+        normalized['volumes'] = mounts
+        if normalized != added:
+            raise ValueError('Конфигурация Redis отличается от проверенного пакета')
+        expected['services']['workspace-cache'] = added
+        network = new.get('networks', {}).get('workspace-cache', {})
+        if not network.get('internal') or network.get('ipam') or set(network) - {'internal', 'name', 'ipam'}:
+            raise ValueError('Redis требует внутреннюю сеть')
+        expected['networks']['workspace-cache'] = network
     for name, spec in expected["services"].items():
         c = component(spec["image"])
         if c and name not in PROTECTED:
@@ -740,20 +846,22 @@ def apply(package, yes, bootstrap=None, skip_script_check=False):
             print(f"[2/7] Проверка установки {Path.cwd()}", flush=True)
             base = compose()
             old = resolved(base)
-            if "workspace-cache" in old["services"]:
-                cache = json.loads((directory / "manifest.json").read_text()).get("workspace_cache")
-                if cache:
-                    if cache["image"] != old["services"]["workspace-cache"]["image"]:
-                        raise ValueError("Образ Redis в пакете не соответствует локальной настройке")
-                    # Preserve existing verified infrastructure; never overwrite
-                    # its tag or restart Redis during an application update.
-                    if inspect(cache["image"])["Id"] != cache["id"]:
-                        raise ValueError("Локальный ID Redis отличается от пакета; автоматическая замена запрещена")
+            cache = json.loads((directory / "manifest.json").read_text()).get("workspace_cache")
+            cache_ids = (verify_saved(directory / 'workspace-cache.tar',
+                {'cache': {'tag': cache['image'], 'id': cache['id']}})[cache['image']] if cache else set())
+            topology_file = directory / 'workspace-cache.json'
+            topology = json.loads(topology_file.read_text()) if topology_file.is_file() and 'workspace-cache' not in old['services'] else None
+            if cache and cache['image'] != 'redis:7.4.12-alpine3.22':
+                raise ValueError('Неподдерживаемая версия Redis')
+            if 'workspace-cache' not in old['services'] and cache and topology is None:
+                raise ValueError('В пакете отсутствует конфигурация Redis')
             cfg, env = candidate_files(old, rows, directory)
             candidate = compose(cfg, env)
-            verify_config(old, resolved(candidate), rows)
+            verify_config(old, resolved(candidate), rows, topology)
             # Do not silently overwrite an existing image tag.
             local = set(capture("docker", "image", "ls", "--format", "{{.Repository}}:{{.Tag}}").splitlines())
+            if cache and cache['image'] in local and inspect(cache['image'])['Id'] not in cache_ids:
+                raise ValueError('Локальный тег Redis занят другим образом; перезапись запрещена')
             for row in rows.values():
                 if row["tag"] in local:
                     verify_image(row, identities[row["tag"]])
@@ -776,6 +884,10 @@ def apply(package, yes, bootstrap=None, skip_script_check=False):
                 return
             print("[3/7] Загрузка образов и проверка плана миграций", flush=True)
             run("docker", "load", "-i", directory / "images.tar")
+            if cache and cache['image'] not in local:
+                run('docker', 'load', '-i', directory / 'workspace-cache.tar')
+                if inspect(cache['image'])['Id'] not in cache_ids:
+                    raise ValueError('ID загруженного Redis не соответствует манифесту')
             for row in rows.values():
                 verify_image(row, identities[row["tag"]])
             check_migration_direction(candidate)
@@ -819,10 +931,19 @@ def apply(package, yes, bootstrap=None, skip_script_check=False):
                 if src.read_bytes() == dst.read_bytes():
                     continue
                 replace_file(src, dst, dst.stat().st_mode & 0o777)
-            verify_config(old, resolved(base), rows)
+            verify_config(old, resolved(base), rows, topology)
             if database_identity(base, old) != db_identity:
                 raise ValueError("Контейнер или том PostgreSQL изменился")
             print("[6/7] Запуск сервисов и проверка API", flush=True)
+            # Install the verified probe before first start; no running Redis is
+            # stopped or recreated by an ordinary application update.
+            if topology is not None:
+                probe = directory / 'scripts/native_resource_probe.sh'
+                if not probe.is_file():
+                    raise ValueError('В пакете отсутствует resource probe Redis')
+                replace_file(probe, Path('scripts/native_resource_probe.sh'), 0o755)
+            if cache and 'workspace-cache' not in running:
+                health(base, 'workspace-cache')
             # Start each service in dependency order, serially on Astra.
             waiting = set(app)
             if "semantic" in old["services"]:

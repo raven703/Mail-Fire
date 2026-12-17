@@ -59,6 +59,37 @@ class OfflineUpdateTests(unittest.TestCase):
             {"component": c, "tag": "mice-" + c + ":123456789abc",
              "id": "sha256:" + "a" * 64} for c in NS["COMPONENTS"]])
 
+    def test_cache_addition_preserves_yaml_anchors_comments(self):
+        topology = NS['cache_topology']({'image': 'redis:7.4.12-alpine3.22', 'pull_policy': 'never'})
+        source = (b'# deployment\nx-common: &common\n  restart: unless-stopped\nservices:\n'
+                  b'  web:\n    <<: *common\n    image: mice-runtime:${MICE_RUNTIME_REVISION}\n'
+                  b'    environment:\n      SECRET: local # keep\n    networks:\n    - default\n'
+                  b'  db:\n    image: postgres:17\nnetworks:\n  default: {}\n')
+        result = NS['add_cache_yaml'](source, topology)
+        self.assertIn(b'x-common: &common', result)
+        self.assertIn(b'    <<: *common', result)
+        self.assertIn(b'SECRET: local # keep', result)
+        self.assertIn(b'    - workspace-cache\n    - default', result)
+        self.assertIn(b'  db:\n    image: postgres:17', result)
+
+    def test_cache_topology_does_not_transfer_source_host_paths(self):
+        topology = NS['cache_topology']({'image': 'redis:7.4.12-alpine3.22',
+            'volumes': [{'source': '/source/private/path'}], 'networks': {'source': {}}})
+        self.assertNotIn('/source/', json.dumps(topology))
+        old = {'services': {'web': {'image': 'mice-runtime:111111111111',
+                                   'environment': {'SECRET': 'keep'}}}}
+        result = NS['add_cache_config'](old, topology)
+        self.assertEqual(result['services']['web']['environment']['SECRET'], 'keep')
+        self.assertNotIn('workspace-cache', old['services'])
+        self.assertEqual(NS['add_cache_config'](result, topology), result)
+
+    def test_cache_yaml_mapping_networks_preserved(self):
+        topology = NS['cache_topology']({'image': 'redis:7.4.12-alpine3.22'})
+        source = (b'services:\n  web:\n    environment:\n      SECRET: keep\n'
+                  b'    networks:\n      default: {}\n      private: {}\n')
+        result = NS['add_cache_yaml'](source, topology)
+        self.assertIn(b'      workspace-cache: {}\n      default: {}\n      private: {}', result)
+
     def test_incomplete_images(self):
         with self.assertRaises(ValueError):
             NS["check_rows"]([])
@@ -290,8 +321,11 @@ class OfflineUpdateTests(unittest.TestCase):
                         kwargs["stdout"].write(b"fake-dump")
                     if "--exit-code-from" in args and fail:
                         raise ValueError("migration failed")
+                def fake_unpack(package, directory):
+                    (directory / 'manifest.json').write_text('{}')
+                    return rows, identities
                 with patch.dict(NS, {
-                        "unpack": lambda *args: (rows, identities), "capture": fake_capture,
+                        "unpack": fake_unpack, "capture": fake_capture,
                         "resolved": fake_resolved, "run": fake_run,
                         "verify_image": lambda row, accepted: self.assertEqual(accepted, identities[row["tag"]]),
                         "inspect": lambda tag: self.assertEqual(tag, rows["runtime"]["tag"]),

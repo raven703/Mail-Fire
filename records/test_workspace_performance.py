@@ -157,6 +157,7 @@ class WorkspacePostgresTests(TransactionTestCase):
                 pass
             value.session = Session()
             value.session.session_key = session_key
+            value.META['CSRF_COOKIE'] = 'a' * 32
             return value
 
         view = list_workspace(lambda req: HttpResponse('fresh'))
@@ -168,6 +169,77 @@ class WorkspacePostgresTests(TransactionTestCase):
             self.assertEqual(view(request(token, allowed=False)).status_code, 403)
             row.delete()
             self.assertEqual(view(request(token)).status_code, 200)
+
+    def test_fragment_reuse_ignores_metrics_audit_and_other_users_reads(self):
+        from records.models import Audit, Metric, ReadReceipt, Setting
+        from identity.models import User
+        from records.workspace_options import DEFAULTS
+        from django.core.cache import caches
+        caches['workspace'].clear()
+        row = self.message()
+        other = User.objects.create(username='cache-other')
+        factory = RequestFactory()
+        calls = []
+
+        def request(token=''):
+            value = factory.get('/messages/', HTTP_HX_REQUEST='true',
+                                HTTP_HX_TARGET='record-results', HTTP_X_MICE_LIST_TOKEN=token)
+            value.user = SimpleNamespace(pk='analyst', access_version=1,
+                is_authenticated=True, has_perm=lambda p: True)
+            value.session = type('Session', (dict,), {'session_key': 'stable-session'})()
+            value.META['CSRF_COOKIE'] = 'b' * 32
+            return value
+
+        def messages(req):
+            calls.append(1)
+            return HttpResponse('<div id="record-results">cached</div>')
+
+        view = list_workspace(messages)
+        with patch('records.workspace_options.options', return_value=DEFAULTS.copy()), patch(
+                'records.workspace_cache.redis_request', side_effect=OSError('offline')):
+            first = view(request())
+            token = first['X-MICE-List-Token']
+            Metric.objects.create(service='test', values={})
+            Audit.objects.create(actor='test', action='test', target='test', details={})
+            ReadReceipt.objects.create(user=other, message=row)
+            WorkItem.objects.create(kind='maintenance.unrelated', queue='maintenance', deduplication_key='unrelated')
+            Setting.objects.create(key='unrelated-transport', value={'changed': True})
+            self.assertEqual(view(request(token)).status_code, 204)
+            hit = view(request())
+            self.assertEqual(hit['X-MICE-List-Cache'], 'hit')
+            self.assertEqual(hit.content, first.content)
+            self.assertEqual(len(calls), 1)
+            from records.workspace_cache import clear_cache
+            clear_cache()
+            self.assertEqual(view(request(token)).status_code, 200)
+            self.assertEqual(len(calls), 2)
+            token = view(request())['X-MICE-List-Token']
+            Message.objects.filter(pk=row.pk).update(subject='changed')
+            self.assertEqual(view(request(token)).status_code, 200)
+            self.assertEqual(len(calls), 3)
+            import time
+            current = view(request())['X-MICE-List-Token']
+            with patch('django.core.signing.time.time', return_value=time.time() + 16):
+                self.assertEqual(view(request(current)).status_code, 200)
+            self.assertEqual(len(calls), 4)
+
+    def test_dependency_revision_rolls_back_and_receipts_are_user_scoped(self):
+        from django.db import transaction
+        from identity.models import User
+        from records.models import ReadReceipt
+        from records.list_performance import dependency_revision
+        row = self.message()
+        user = User.objects.create(username='revision-reader')
+        request = SimpleNamespace(user=user)
+        with connection.cursor() as cursor:
+            initial = dependency_revision(cursor, request, 'messages')
+            with transaction.atomic():
+                Message.objects.filter(pk=row.pk).update(subject='uncommitted')
+                self.assertNotEqual(dependency_revision(cursor, request, 'messages'), initial)
+                transaction.set_rollback(True)
+            self.assertEqual(dependency_revision(cursor, request, 'messages'), initial)
+            ReadReceipt.objects.create(user=user, message=row)
+            self.assertNotEqual(dependency_revision(cursor, request, 'messages'), initial)
 
     def test_redis_failure_oom_and_restart_fall_back_to_local(self):
         from django.test import override_settings

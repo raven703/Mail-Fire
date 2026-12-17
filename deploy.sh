@@ -4,20 +4,6 @@ umask 077
 
 cd "$(dirname "$(readlink -f "$0")")"
 
-# Keep the optional cache outside the application rebuild/restart set.
-# No overlay is selected and no Redis image is required when disabled.
-WORKSPACE_OVERLAY=$(python3 - <<'PY'
-from pathlib import Path
-from scripts.deployment_bundle import workspace_overlay
-print('true' if workspace_overlay(Path.cwd()) else 'false')
-PY
-)
-if [[ "$WORKSPACE_OVERLAY" == true ]]; then
-    export COMPOSE_FILE="compose.yaml"
-    [[ ! -f compose.override.yaml ]] || COMPOSE_FILE+=":compose.override.yaml"
-    COMPOSE_FILE+=":compose.workspace-cache.yaml"
-fi
-
 REV=$(git rev-parse --short=12 HEAD)
 MANIFEST=".ml-performance/main-build-$REV/images.json"
 BUILD_REV="$REV"
@@ -250,6 +236,7 @@ if [[ $NEEDS_MIGRATION -eq 1 && ${#SELECTED[@]} -gt 0 ]]; then
 fi
 
 # Read-only checks must fail while the original application is still running.
+docker image inspect redis:7.4.12-alpine3.22 >/dev/null
 docker compose --env-file "$BACKUP/candidate.env" \
     run --rm --no-deps -T --pull never \
     --entrypoint python web manage.py check_update_ready
@@ -258,6 +245,9 @@ if [[ $NEEDS_MIGRATION -eq 0 && ${#SERVICES[@]} -eq 0 ]] && \
    cmp -s .env "$BACKUP/candidate.env"; then
     [[ ${#SELECTED[@]} -gt 0 && ! " ${SELECTED[*]} " =~ " web " ]] || [[ "$(docker compose exec -T web cat /app/VERSION)" == "$(git show HEAD:VERSION)" ]] || { echo "Версия Web не соответствует VERSION" >&2; exit 1; }
     echo "MICE уже использует актуальные образы."
+    if ! docker compose ps --status running --services | grep -Fxq workspace-cache; then
+        docker compose up -d --no-deps --no-build --pull never workspace-cache
+    fi
     exit 0
 fi
 
@@ -289,6 +279,9 @@ if [[ $ASSUME_YES -eq 0 ]]; then
     esac
 fi
 echo "Развёртывание подтверждено. Применение изменений..."
+if ! docker compose ps --status running --services | grep -Fxq workspace-cache; then
+    docker compose up -d --no-deps --no-build --pull never workspace-cache
+fi
 
 # Не запускаем автоматически старый код после неизвестного результата миграции.
 trap 'rc=$?; echo "Ошибка развёртывания: строка $LINENO, код $rc. Резервная копия: $BACKUP. Проверьте состояние сервисов и миграций; автоматический откат БД не выполняется." >&2; exit "$rc"' ERR

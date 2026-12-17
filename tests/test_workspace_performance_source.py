@@ -1,30 +1,21 @@
 """Isolated source checks, intentionally no Django, DB, Redis or model imports."""
 import io
 import unittest
-import os
 from pathlib import Path
-import tempfile
-from unittest.mock import patch
-from scripts.deployment_bundle import workspace_overlay
+from scripts.deployment_bundle import compose
 from records.workspace_cursor import seek_plan
 from records.workspace_cache import encode_command, read_reply, redis_request
 
 
 class WorkspaceSourceTests(unittest.TestCase):
-    def test_optional_overlay_explicit_opt_in(self):
-        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {}, clear=True):
-            root = Path(temp)
-            self.assertEqual(workspace_overlay(root), [])
-            (root / '.env').write_text('MICE_WORKSPACE_REDIS_ENABLED="false"\n')
-            self.assertEqual(workspace_overlay(root), [])
-            (root / '.env').write_text('MICE_WORKSPACE_REDIS_ENABLED="true" # optional\n')
-            with self.assertRaises(ValueError):
-                workspace_overlay(root)
-            overlay = root / 'compose.workspace-cache.yaml'
-            overlay.write_text('services: {}\n')
-            self.assertEqual(workspace_overlay(root), ['-f', overlay])
-            (root / 'compose.yaml').write_text('{"services":{"workspace-cache":{}}}')
-            self.assertEqual(workspace_overlay(root), [])
+    def test_cache_uses_primary_compose_only(self):
+        root = Path('/installation')
+        args = compose(root, 'mice')
+        self.assertEqual(args.count('-f'), 1)
+        self.assertEqual(args[-1], root / 'compose.yaml')
+        source = (Path(__file__).resolve().parents[1] / 'compose.yaml').read_text()
+        self.assertIn('image: redis:7.4.12-alpine3.22', source)
+        self.assertNotIn('MICE_WORKSPACE_REDIS_ENABLED', source)
 
     def test_seek_order(self):
         self.assertEqual(seek_plan("desc", False), ("lt", "gt", "-created_at", "pk"))

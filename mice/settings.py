@@ -126,7 +126,7 @@ MICE_ANALYSIS_WALL_TIMEOUT = int(os.environ.get("MICE_ANALYSIS_WALL_TIMEOUT", "6
 # Optional shared, non-authoritative cache. Never used for sessions or evidence.
 MICE_WORKSPACE_PREFETCH_ENABLED = os.getenv("MICE_WORKSPACE_PREFETCH_ENABLED", "true").lower() == "true"
 MICE_WORKSPACE_SQL_TIMING = os.getenv("MICE_WORKSPACE_SQL_TIMING", "false").lower() == "true"
-MICE_WORKSPACE_REDIS_URL = os.getenv("MICE_WORKSPACE_REDIS_URL", "")
+MICE_WORKSPACE_REDIS_URL = os.getenv("MICE_WORKSPACE_REDIS_URL", "redis://workspace-cache:6379/0")
 CACHES = {
     "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
     "workspace": {

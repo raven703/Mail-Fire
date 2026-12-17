@@ -132,16 +132,11 @@ def run(*args, capture=False, input=None, timeout=None):
 
 
 def base(env=None, compose=None, override=None):
-    try:
-        from .deployment_bundle import workspace_overlay
-    except ImportError:
-        from deployment_bundle import workspace_overlay
     args = ["docker", "compose", "--ansi", "never", "--project-directory", ROOT,
             "--env-file", env or ENV, "-f", compose or COMPOSE]
     override = override or ROOT / "compose.override.yaml"
     if override.is_file():
         args.extend(("-f", override))
-    args.extend(workspace_overlay(ROOT, env or ENV))
     return args
 
 

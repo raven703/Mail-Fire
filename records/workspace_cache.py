@@ -1,14 +1,14 @@
-"""Optional private Redis scalar cache, no application dependencies or pickle.
+"""Private disposable Redis cache, no application dependencies or pickle.
 
-Only signed exact-count values and opaque HMAC keys cross the network.
-The isolated Redis overlay is disposable; local cache and PostgreSQL are fallbacks.
+Only signed values and opaque HMAC keys cross the private network.
+Local cache and authoritative PostgreSQL queries are failure fallbacks.
 """
 import socket
 import re
 from time import monotonic
 from urllib.parse import urlsplit
 
-MAX_REPLY = 65536
+MAX_REPLY = 2 * 1024 * 1024
 KEY = re.compile(r"workspace-count:[0-9a-f]{64}\Z")
 _configured = None
 
@@ -69,7 +69,7 @@ def get_count(key, config=None):
         pass
     config = config or {}
     ttl = max(1, min(15, config.get("cache_ttl", 15)))
-    if settings.MICE_WORKSPACE_REDIS_URL and config.get("redis_enabled", True):
+    if settings.MICE_WORKSPACE_REDIS_URL:
         try:
             raw = redis_request(settings.MICE_WORKSPACE_REDIS_URL, "GET", key)
             if raw is not None:
@@ -93,7 +93,7 @@ def set_count(key, value, config=None):
         caches["workspace"].set(key, value, timeout=ttl)
     except Exception:
         pass
-    if settings.MICE_WORKSPACE_REDIS_URL and config.get("redis_enabled", True):
+    if settings.MICE_WORKSPACE_REDIS_URL:
         try:
             configure(config)
             redis_request(settings.MICE_WORKSPACE_REDIS_URL, "SET", key,
@@ -115,9 +115,53 @@ def configure(config):
     _configured = (identity, now)
 
 
+def get_fragment(token, config):
+    from django.conf import settings
+    from django.core import signing
+    from django.core.cache import caches
+    key = 'workspace-fragment:' + token
+    ttl = config['cache_ttl']
+    try:
+        raw = caches['workspace'].get(key)
+        if raw is None:
+            raw = redis_request(settings.MICE_WORKSPACE_REDIS_URL, 'GET', key)
+            if raw is not None:
+                raw = raw.decode('ascii')
+        if raw is not None:
+            value = signing.loads(raw, salt=key, max_age=ttl)
+            if isinstance(value, str):
+                return value
+    except Exception:
+        pass
+    return None
+
+
+def set_fragment(token, html, config):
+    from django.conf import settings
+    from django.core import signing
+    from django.core.cache import caches
+    key = 'workspace-fragment:' + token
+    raw = signing.dumps(html, salt=key, compress=True)
+    if len(raw) > MAX_REPLY:
+        return
+    try:
+        caches['workspace'].set(key, raw, timeout=config['cache_ttl'])
+    except Exception:
+        pass
+    try:
+        configure(config)
+        redis_request(settings.MICE_WORKSPACE_REDIS_URL, 'SET', key, raw, 'EX', config['cache_ttl'])
+    except Exception:
+        pass
+
+
 def clear_cache():
     from django.conf import settings
     from django.core.cache import caches
+    from django.db import connection
+    # Also invalidate already downloaded browser fragments in other workers.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT mice_workspace_bump('cache')")
     caches["workspace"].clear()
     if settings.MICE_WORKSPACE_REDIS_URL:
         try:

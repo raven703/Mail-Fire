@@ -11,6 +11,28 @@ x-logging: &mice-logging
     max-size: "10m"
     max-file: "3"
 services:
+  workspace-cache:
+    logging: *mice-logging
+    image: redis:7.4.12-alpine3.22
+    pull_policy: never
+    restart: unless-stopped
+    user: "999:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    cpu_shares: 512
+    command: ["redis-server", "--bind", "0.0.0.0", "--protected-mode", "no", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+    - resources:/mice-metrics
+    - ./scripts/native_resource_probe.sh:/run/mice-resource-probe.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG && state=ready || state=degraded; sh /run/mice-resource-probe.sh store workspace-cache $$state /data 2>/dev/null; test $$state = ready"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    networks: [workspace-cache]
+    tmpfs: ["/data:rw,noexec,nosuid,size=1m"]
   parser:
     cpu_shares: ${MICE_PARSER_CPU_SHARES:-512}
     logging: *mice-logging
@@ -415,7 +437,7 @@ services:
       MICE_DB_PORT: 5432
       MICE_WORKSPACE_PREFETCH_ENABLED: ${MICE_WORKSPACE_PREFETCH_ENABLED:-true}
       MICE_WORKSPACE_SQL_TIMING: ${MICE_WORKSPACE_SQL_TIMING:-false}
-      MICE_WORKSPACE_REDIS_URL: ${MICE_WORKSPACE_REDIS_URL:-}
+      MICE_WORKSPACE_REDIS_URL: redis://workspace-cache:6379/0
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       MICE_PARSER_URL: http://parser:8090
@@ -498,6 +520,7 @@ services:
     - parsing
     - ocr-parsing
     - conversion
+    - workspace-cache
     mem_limit: ${MICE_WEB_MEMORY:-2g}
     cpus: ${MICE_WEB_CPUS:-1}
     healthcheck:
@@ -1471,6 +1494,8 @@ volumes:
     external: true
     name: mice_beat
 networks:
+  workspace-cache:
+    internal: true
   parsing:
     internal: true
   ocr-parsing:
