@@ -65,6 +65,13 @@ def _validate_config(kind, config):
             raise ValueError("Ожидается строка Regex")
         safe_regex(pattern)
         return {"pattern": pattern, "exclude_phrases": excludes}
+    if kind == "visual" and config.get("method") == "russian_docs":
+        from app.russian_docs import DOC_TYPES, DEFAULT_THRESHOLD
+        types = config.get("doc_types", [])
+        if not isinstance(types, list) or not types or any(not isinstance(t, str) or t not in DOC_TYPES for t in types) or len(set(types)) != len(types):
+            raise ValueError("Выберите типы документов RussianDocsOCR")
+        return {"method": "russian_docs", "doc_types": sorted(types), "reference_ids": [],
+                "min_similarity": number("min_similarity", DEFAULT_THRESHOLD, 0, 1), "exclude_phrases": excludes}
     if kind in {"reference", "visual", "semantic"}:
         ids = config.get("reference_ids", [])
         if not isinstance(ids, list) or not 1 <= len(ids) <= 20 or any(not isinstance(value, str) for value in ids) or len(set(ids)) != len(ids):

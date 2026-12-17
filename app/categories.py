@@ -169,7 +169,11 @@ def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=N
                 continue
             if rule.kind == 'semantic' and item.get('source') != 'semantic-reference':
                 continue
-            if item["reference_id"] in ids and item["confidence"] >= threshold:
+            if rule.kind == 'visual' and config.get('method') == 'russian_docs':
+                matched = item.get('visual', {}).get('method') == 'russian_docs' and item['visual'].get('doc_type') in config.get('doc_types', [])
+            else:
+                matched = item.get("reference_id") in ids
+            if matched and item["confidence"] >= threshold:
                 result.append(
                     _make_finding(
                         category, rule, item["excerpt"], 'visual-reference' if rule.kind == 'visual' else 'custom-' + rule.kind, confidence=item["confidence"]

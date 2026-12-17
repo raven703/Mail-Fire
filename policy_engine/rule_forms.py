@@ -25,7 +25,10 @@ class StructuredRuleForm(forms.ModelForm):
     context_distance = forms.IntegerField(required=False, initial=500, min_value=20, max_value=10000, label='Размер окна сопоставления, символов')
     visual_reference_ids = forms.MultipleChoiceField(required=False, label='Визуальные эталоны', widget=forms.CheckboxSelectMultiple)
     visual_similarity = forms.FloatField(required=False, initial=.85, min_value=.5, max_value=1, label='Порог визуального сходства')
-    method = forms.ChoiceField(required=False, initial='combined', label='Проверка OpenCV', choices=[('combined', 'Векторы + OpenCV'), ('vector', 'Только векторы')])
+    from app.russian_docs import DOC_TYPE_CHOICES
+    method = forms.ChoiceField(required=False, initial='combined', label='Метод визуального обнаружения', choices=[('combined', 'DINOv2 + OpenCV'), ('vector', 'DINOv2 — только векторы'), ('russian_docs', 'RussianDocsOCR (тип документа)')])
+    russian_doc_types = forms.MultipleChoiceField(required=False, choices=DOC_TYPE_CHOICES, widget=forms.CheckboxSelectMultiple, label='Типы документов RussianDocsOCR')
+    russian_docs_threshold = forms.FloatField(required=False, initial=.2, min_value=0, max_value=1, label='Минимальная оценка RussianDocsOCR', help_text='Экспериментальный порог расстояния до центра класса, не вероятность. Эталон не нужен.')
     min_inliers = forms.IntegerField(required=False, initial=8, min_value=8, max_value=100, label='Минимум согласованных точек OpenCV')
     min_inlier_ratio = forms.FloatField(required=False, initial=.35, min_value=.1, max_value=1, label='Минимальная доля согласованных точек')
     risk = forms.IntegerField(required=False, min_value=0, max_value=100, initial=70)
@@ -113,7 +116,10 @@ class StructuredRuleForm(forms.ModelForm):
         for key in ('email_domains', 'exclude_domains', 'required_context'):
             self.initial[key] = '\n'.join(config.get(key, []))
         self.initial['visual_reference_ids'] = config.get('reference_ids', []) if self.instance.kind == 'visual' else []
-        self.initial['visual_similarity'] = config.get('min_similarity', .85)
+        russian = self.instance.kind == 'visual' and config.get('method') == 'russian_docs'
+        self.initial['visual_similarity'] = .85 if russian else config.get('min_similarity', .85)
+        self.initial['russian_doc_types'] = config.get('doc_types', []) if russian else []
+        self.initial['russian_docs_threshold'] = config.get('min_similarity', .2) if russian else .2
         self.initial['independent_detection'] = config.get('independent_detection') is True
         self._models = {}
         self._compatible_models = {}
@@ -234,10 +240,15 @@ class StructuredRuleForm(forms.ModelForm):
                 except ValueError as exc:
                     raise forms.ValidationError(str(exc)) from exc
         elif kind == 'visual':
-            config.update(reference_ids=values.get('visual_reference_ids', []),
-                min_similarity=values.get('visual_similarity') if values.get('visual_similarity') is not None else .85,
-                method=values.get('method') or 'combined', min_inliers=values.get('min_inliers') or 8,
-                min_inlier_ratio=values.get('min_inlier_ratio') if values.get('min_inlier_ratio') is not None else .35)
+            method = values.get('method') or 'combined'
+            if method == 'russian_docs':
+                config.update(method=method, doc_types=values.get('russian_doc_types', []),
+                              min_similarity=values['russian_docs_threshold'] if values.get('russian_docs_threshold') is not None else .2)
+            else:
+                config.update(reference_ids=values.get('visual_reference_ids', []),
+                    min_similarity=values.get('visual_similarity') if values.get('visual_similarity') is not None else .85,
+                    method=method, min_inliers=values.get('min_inliers') or 8,
+                    min_inlier_ratio=values.get('min_inlier_ratio') if values.get('min_inlier_ratio') is not None else .35)
         elif kind == "keywords":
             config.update({"phrases": [line.strip() for line in values.get("phrases", "").splitlines() if line.strip()],
                            "match_type": values.get("match_type") or "substring", "min_score": values.get("min_score") or 1,
@@ -327,6 +338,8 @@ class StructuredRuleForm(forms.ModelForm):
                     for key in ('model_sha256', 'context', 'min_confidence', 'model_thresholds', 'allow_experimental', 'dual_threshold', 'ml_exclusion_mode'):
                         if key not in validated:
                             updated.pop(key, None)
+                if kind == 'visual' and (validated.get('method') == 'russian_docs' or previous.get('method') == 'russian_docs'):
+                    updated = validated
                 if kind == 'native':
                     # Switching detector or resetting must remove obsolete options.
                     updated = validated

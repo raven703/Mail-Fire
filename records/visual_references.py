@@ -79,6 +79,11 @@ class VisualReferenceForm(SampleForm):
 
 
 class SearchForm(SampleForm):
+    method = forms.ChoiceField(required=False, initial="auto", label="Метод пробного прогона",
+        choices=[("auto", "Автоматически / поиск по архиву"), ("vector", "DINOv2 — только векторы"),
+                 ("combined", "DINOv2 + OpenCV"), ("russian_docs", "RussianDocsOCR (без эталона)")])
+    classifier_threshold = forms.FloatField(required=False, min_value=0, max_value=1, initial=.2,
+        label="Порог RussianDocsOCR", help_text="Экспериментальная оценка, не вероятность. Только для RussianDocsOCR.")
     threshold = forms.FloatField(min_value=.5,max_value=1,initial=.85,label="Минимальное сходство (0,5–1)",help_text=THRESHOLD_HELP)
     reference = forms.ModelChoiceField(queryset=Reference.objects.none(),required=False,
         label="Задача поиска",empty_label="Найти похожие изображения в письмах",
@@ -87,6 +92,13 @@ class SearchForm(SampleForm):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
         self.fields["reference"].queryset = Reference.objects.filter(fingerprint__has_key="visual_template").order_by("name","pk")
+
+    def clean(self):
+        values = super().clean()
+        method = values.get("method") or "auto"
+        if method in {"vector", "combined"} and not values.get("reference"):
+            self.add_error("reference", "Для прогона DINOv2 выберите эталон.")
+        return values
 
 
 class ReferenceSettingsForm(forms.Form):
@@ -230,8 +242,12 @@ def page(request):
                     try:
                         raw,_=sample(form.cleaned_data)
                         ref=form.cleaned_data["reference"]
+                        method = form.cleaned_data.get("method") or "auto"
+                        threshold = form.cleaned_data.get("classifier_threshold") if method == "russian_docs" else form.cleaned_data["threshold"]
+                        if threshold is None:
+                            threshold = .2
                         job=enqueue("visual.search",{"actor":str(request.user.pk),"upload":base64.b64encode(raw).decode(),
-                                    "threshold":form.cleaned_data["threshold"],"reference_id":ref.pk if ref else None},
+                                    "method":method,"threshold":threshold,"reference_id":ref.pk if ref and method != "russian_docs" else None},
                                     "visual-search:"+uuid4().hex,max_attempts=1)
                     except (ValueError,RuntimeError,KeyError,TypeError) as exc:
                         form.add_error(None,error_message(exc))

@@ -59,7 +59,8 @@ def prepare_trial(job):
     flags = config.get('settings', {}).get('detectors', {})
     if visual_rules and flags.get('visual', True) and flags.get('reference', True) and config.get('settings', {}).get('visual_detection', {}).get('enabled', True):
         from app.visual_vectors import decode, embeddings, regions, verify
-        from pipeline.visual_detection import references as visual_references, page_batches
+        from pipeline.visual_detection import references as visual_references, page_batches, russian_rules, classify_attachment
+        from app.visual_pages import supported
         from records.models import Reference
         specs = visual_references(config)
         samples, vectors = {}, {}
@@ -67,7 +68,15 @@ def prepare_trial(job):
             ref = Reference.objects.select_related('blob_sha_ref').get(pk=ref_id)
             samples[ref_id] = decode(bytes(ref.blob_sha_ref.data))
             vectors[ref_id] = list(embeddings(samples[ref_id].rotate(angle, expand=True) for angle in (0, 90, 180, 270)))
+        doc_rules = russian_rules(config)
         for row in rows:
+            if doc_rules and supported(row['name'], row['mime']):
+                local, errors = classify_attachment(row['raw'], row['name'], row['mime'], row['id'], doc_rules)
+                if errors:
+                    raise ValueError('Неполный прогон RussianDocsOCR: ' + ', '.join(errors))
+                reference_hits.extend(local)
+            if not specs or not supported(row['name'], row['mime']):
+                continue
             for batch in page_batches(row['raw'], row['name'], mime=row['mime']):
                 if batch.get('errors'):
                     raise ValueError('Не удалось полностью подготовить страницы визуального прогона')

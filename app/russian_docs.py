@@ -1,0 +1,161 @@
+"""Experimental offline RussianDocsOCR classifier, without OCR or ORB confirmation.
+
+Implements the upstream DocTypeAngles preprocessing and nearest-centroid
+decision contract; see docs/licenses/RussianDocsOCR-MIT.txt.
+No model data or personal images are sent over the network.
+"""
+import hashlib
+import json
+import os
+from functools import lru_cache
+from pathlib import Path
+
+from app.russian_docs_assets import ASSETS, MODEL
+
+DOC_TYPES = {
+    "passport_ru": ("INTPASSPORT_1997", "INTPASSPORT_2011"),
+    "passport_registration": ("INTPASSPORTADDR_ALL",),
+    "passport_international": ("EXTPASSPORT_2003", "EXTPASSPORTBIO_2007"),
+    "driver_license": ("DL_2011", "DL_2020", "DLBACK_ALL"),
+    "snils": ("SNILS_1996", "SNILS_2019"),
+    "birth_certificate": ("BIRTHCERT_1998", "BIRTHCERT_2018"),
+    "migration_card": ("MIGRATIONCARD_ALL",),
+    "vehicle_registration": ("STS_1996", "STS_2019", "STSBACK_1996", "STSBACK_2019"),
+}
+DOC_TYPE_CHOICES = (
+    ("passport_ru", "Паспорт РФ (основной разворот)"),
+    ("passport_registration", "Паспорт РФ (регистрация)"),
+    ("passport_international", "Заграничный паспорт"),
+    ("driver_license", "Водительское удостоверение"),
+    ("snils", "СНИЛС"),
+    ("birth_certificate", "Свидетельство о рождении"),
+    ("migration_card", "Миграционная карта"),
+    ("vehicle_registration", "Свидетельство о регистрации ТС"),
+)
+DEFAULT_THRESHOLD = .2
+ROOT = Path("/opt/embedding-models/russian-docs")
+
+
+def verify_assets(root):
+    for name, (_, _, size, sha) in ASSETS.items():
+        path = root / name
+        if not path.is_file() or path.stat().st_size != size:
+            raise ValueError("RussianDocsOCR asset missing or wrong size: " + name)
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != sha:
+                raise ValueError("RussianDocsOCR asset checksum mismatch: " + name)
+
+
+def nearest(vector, labels, centers, limits, metric):
+    """Match upstream nearest-center radius and strict per-center rejection."""
+    import numpy as np
+    x = np.asarray(vector, dtype=np.float64).reshape(-1)
+    c = np.asarray(centers, dtype=np.float64)
+    limits = np.asarray(limits, dtype=np.float64).reshape(-1)
+    if c.ndim != 2 or not len(c) or c.shape[1] != len(x) or len(labels) != len(c) or len(limits) != len(c):
+        raise ValueError("Invalid RussianDocsOCR center shape")
+    if not np.isfinite(x).all() or not np.isfinite(c).all() or not np.isfinite(limits).all():
+        raise ValueError("Non-finite RussianDocsOCR output")
+    if metric == "cosine":
+        norm = np.linalg.norm(x)
+        denominators = np.linalg.norm(c, axis=1) * norm
+        similarities = np.divide(c @ x, denominators, out=np.zeros(len(c)), where=denominators > 0)
+        distances = 1 - np.clip(similarities, -1, 1)
+        radius = 1.
+    elif metric == "euclidean":
+        distances = np.linalg.norm(c - x, axis=1)
+        radius = 10.
+    else:
+        raise ValueError("Unsupported RussianDocsOCR metric")
+    idx = int(np.argmin(distances))
+    distance, limit = float(distances[idx]), float(limits[idx])
+    if limit <= 0 or distance > radius or distance >= limit:
+        return "NONE", 0.
+    label = str(labels[idx])
+    return label, min(1., max(0., 1. - distance / limit)) if label != "NONE" else 0.
+
+
+@lru_cache(maxsize=1)
+def session():
+    import numpy as np
+    import onnxruntime as ort
+    verify_assets(ROOT)
+    config = json.loads((ROOT / "model.json").read_text())
+    inputs, outputs = config["Inputs"], config["Outputs"]
+    if len(inputs) != 1 or inputs[0]["Type"] != "Classification" or len(outputs) != 2 or outputs[0]["Type"] != "Metric":
+        raise ValueError("Unexpected RussianDocsOCR model contract")
+    with np.load(ROOT / "resources/centers.npz", allow_pickle=False) as data:
+        labels, centers, limits = data["labels"], data["centers"], data["max_distance"]
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = max(1, int(os.environ.get("MICE_VISUAL_THREADS", "2")))
+    opts.inter_op_num_threads = 1
+    model = ort.InferenceSession(str(ROOT / "model.onnx"), sess_options=opts, providers=["CPUExecutionProvider"])
+    if len(model.get_inputs()) != 1 or len(model.get_outputs()) != 2:
+        raise ValueError("Unexpected RussianDocsOCR graph contract")
+    return model, inputs[0], outputs[0]["Metric"].lower(), labels, centers, limits
+
+
+def classify(image):
+    import cv2
+    import numpy as np
+    model, spec, metric, labels, centers, limits = session()
+    inp = model.get_inputs()[0]
+    # The upstream classifier expects RGB NHWC, no additional normalization.
+    # OpenCV is only the exact upstream resize/padding implementation.
+    w, h = map(int, spec["Shape"][:2])
+    px, py = map(int, spec["PaddingSize"])
+    rgb = np.asarray(image.convert("RGB"))
+    rgb = cv2.copyMakeBorder(rgb, py//2, py//2, px//2, px//2, cv2.BORDER_CONSTANT,
+                             value=tuple(spec["PaddingColor"]))
+    value = cv2.resize(rgb, (w, h))[None, ...]
+    dtypes = {"tensor(float)": np.float32, "tensor(uint8)": np.uint8}
+    if inp.type not in dtypes:
+        raise ValueError("Unexpected RussianDocsOCR input dtype")
+    output = model.run(None, {inp.name: np.ascontiguousarray(value, dtype=dtypes[inp.type])})
+    return nearest(output[0], labels, centers, limits, metric)
+
+
+def candidate_boxes(image):
+    """Bounded whole-page and overlapping crops; no ORB or perspective verification."""
+    w, h = image.size
+    boxes = [(0, 0, w, h)]
+    for scale, steps in ((.65, 2), (.4, 3)):
+        cw, ch = max(32, round(w * scale)), max(32, round(h * scale))
+        if cw >= w or ch >= h:
+            continue
+        for y in range(steps):
+            for x in range(steps):
+                l = round((w-cw)*x/(steps-1))
+                t = round((h-ch)*y/(steps-1))
+                boxes.append((l, t, l+cw, t+ch))
+    return list(dict.fromkeys(boxes))
+
+
+def _overlap(a, b):
+    area = max(0, min(a[2], b[2])-max(a[0], b[0])) * max(0, min(a[3], b[3])-max(a[1], b[1]))
+    return area / max(1, min((a[2]-a[0])*(a[3]-a[1]), (b[2]-b[0])*(b[3]-b[1])))
+
+
+def recognize(image, allowed=None, threshold=DEFAULT_THRESHOLD):
+    """Return one candidate per conservatively overlapping recognized region."""
+    types = {label: kind for kind, labels in DOC_TYPES.items() for label in labels}
+    candidates = []
+    for box in candidate_boxes(image):
+        label, score = classify(image.crop(box))
+        kind = types.get(label)
+        if kind is not None and (allowed is None or kind in allowed) and score >= threshold:
+            candidates.append({"doc_type": kind, "label": label, "score": score, "box": box})
+    result = []
+    for hit in sorted(candidates, key=lambda x: -x["score"]):
+        if any(other["doc_type"] == hit["doc_type"] and _overlap(other["box"], hit["box"]) >= .5 for other in result):
+            continue
+        result.append(hit)
+    w, h = image.size
+    for hit in result:
+        hit["box"] = [round(v/(w if i % 2 == 0 else h), 6) for i, v in enumerate(hit["box"])]
+    return result
+
+
+def rule_accepts(config, hit):
+    return (config.get("method") == "russian_docs" and hit["doc_type"] in config.get("doc_types", [])
+            and hit["score"] >= config.get("min_similarity", DEFAULT_THRESHOLD))
