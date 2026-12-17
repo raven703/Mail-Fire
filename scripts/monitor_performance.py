@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SQL_FAST = """
 SELECT row_to_json(s) FROM (
  SELECT blks_hit,blks_read,xact_commit,xact_rollback,deadlocks,temp_files,temp_bytes,
- stats_reset::text, numbackends,
+ stats_reset::text, pg_postmaster_start_time()::text AS server_started, numbackends,
  (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()
     AND pid<>pg_backend_pid() AND state='active') AS active,
  (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()
@@ -52,8 +52,8 @@ SELECT row_to_json(s) FROM (
 ) s;
 """
 SQL_WARM = """
-SELECT json_build_object('at',created_at::text,'rows',values->'rows',
- 'duration_ms',values->'duration_ms','hours',values->'hours','limit',values->'limit')
+SELECT json_build_object('at',created_at::text,'rows',"values"->'rows',
+ 'duration_ms',"values"->'duration_ms','hours',"values"->'hours','limit',"values"->'limit')
 FROM metrics WHERE service='workspace-warm' ORDER BY created_at DESC LIMIT 1;
 """
 SQL_SCAN = """
@@ -68,10 +68,11 @@ FROM pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname=cu
 """
 
 
-def run(args, timeout=4):
+def run(args, timeout=4, merge_stderr=False):
     """Do not surface raw stderr, command arguments, or potentially sensitive output."""
     try:
-        p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        p = subprocess.run(args, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
                            timeout=timeout, universal_newlines=True, errors="replace")
         if p.returncode:
             return None, "exit {}".format(p.returncode)
@@ -132,7 +133,8 @@ def delta_rate(old, new, key, identity=None):
 
 
 def fmt(v, digits=1):
-    return "{:,.{}f}".format(v, digits) if number(v) is not None else "n/a"
+    n = number(v)
+    return "{:,.{}f}".format(n, digits) if n is not None else "n/a"
 
 
 def size(v):
@@ -232,6 +234,13 @@ def query(cid, sql, timeout_ms=700):
         return None, "invalid database response"
 
 
+def statement_stats(cid):
+    found, err = query(cid, "SELECT to_json(to_regclass('pg_stat_statements') IS NOT NULL);")
+    if not found:
+        return None, err or "pg_stat_statements not installed"
+    return query(cid, SQL_STMT)
+
+
 def docker_stats(rows):
     running = [r["id"] for r in rows if r["state"] == "running"]
     stats = {}
@@ -286,7 +295,7 @@ def rabbit_stats(cid):
 def web_stats(cid):
     if not cid:
         return None, "not running"
-    raw, err = run(["docker","logs","--since","60s","--tail","300",cid])
+    raw, err = run(["docker","logs","--since","60s","--tail","300",cid], merge_stderr=True)
     if raw is None:
         return None, err
     vals = []
@@ -311,6 +320,7 @@ class Collector:
         self.history = collections.deque(maxlen=1000)
         self.lock = threading.Lock()
         self.stop, self.wake = threading.Event(), threading.Event()
+        self.force = threading.Event()
         self.paused = False
         self.slow_at = self.docker_at = -1e20
         self.thread = None
@@ -321,12 +331,14 @@ class Collector:
 
     def loop(self):
         while not self.stop.is_set():
-            if not self.paused:
-                self.collect()
+            if not self.paused or self.force.is_set():
+                forced = self.force.is_set()
+                self.force.clear()
+                self.collect(forced)
             self.wake.wait(self.interval)
             self.wake.clear()
 
-    def collect(self):
+    def collect(self, forced=False):
         now = time.monotonic()
         old = self.snapshot
         sample = dict(old)
@@ -341,8 +353,8 @@ class Collector:
             sample["host"] = None
             errors["host"] = "unavailable"
 
-        docker_due = now-self.docker_at >= max(5,self.interval)
-        slow_due = now-self.slow_at >= max(20,self.interval)
+        docker_due = forced or now-self.docker_at >= max(5,self.interval)
+        slow_due = forced or now-self.slow_at >= max(20,self.interval)
         if docker_due or not self.rows:
             rows, err = discover(self.project)
             if rows is not None:
@@ -359,7 +371,7 @@ class Collector:
         if slow_due:
             self.slow_at = now
             jobs.update({"work":(query,(db,SQL_WORK)), "warm":(query,(db,SQL_WARM)),
-                         "scan":(query,(db,SQL_SCAN)), "statements":(query,(db,SQL_STMT)),
+                         "scan":(query,(db,SQL_SCAN)), "statements":(statement_stats,(db,)),
                          "rabbit":(rabbit_stats,(service(self.rows,"rabbitmq"),)),
                          "web":(web_stats,(service(self.rows,"web"),))})
             # Exact projection count is infrequent and bounded by statement_timeout.
@@ -417,12 +429,13 @@ def derived(s, history):
     h,m = number(r.get("keyspace_hits")),number(r.get("keyspace_misses"))
     bh,br = number(d.get("blks_hit")),number(d.get("blks_read"))
     old,new = recent_pair(history,"redis",60)
-    hr,mr = (delta_rate(old,new,k,"run_id") for k in ("keyspace_hits","keyspace_misses"))
+    hr,mr = (delta_rate(old,new,k,"run_id") if r else None for k in ("keyspace_hits","keyspace_misses"))
     olddb,newdb = recent_pair(history,"db",60)
-    tr,rb = (delta_rate(olddb,newdb,k,"stats_reset") for k in ("xact_commit","xact_rollback"))
+    tr,rb = (delta_rate(olddb,newdb,k,"stats_reset") if d and olddb and newdb and olddb.get("server_started")==newdb.get("server_started") else None
+             for k in ("xact_commit","xact_rollback"))
     a,b = recent_pair(history,"statements",60)
     # Optional extension counters can be reset independently, decreasing totals are rejected.
-    qr = delta_rate(a,b,"calls")
+    qr = delta_rate(a,b,"calls") if s.get("statements") and d and olddb and newdb and olddb.get("server_started")==newdb.get("server_started") else None
     return dict(redis_hit_pct=percentage(h,h+m) if h is not None and m is not None else None,
                 redis_recent_pct=percentage(hr,hr+mr) if hr is not None and mr is not None else None,
                 redis_hits_sec=hr,redis_misses_sec=mr,
@@ -470,11 +483,18 @@ def lines_for(tab,s,history,width,sort_mode=0,unicode_ok=True,window=60):
         docker=s.get("docker")
         if docker is not None:
             val("Containers running",str(sum(a["state"]=="running" for a in docker))+" / "+str(len(docker)))
-        for k in ("discovery","redis","db","work","docker"): source(k)
+        for k in ("host","discovery","redis","db","work","docker"): source(k)
     elif tab==1:
         section("REDIS / workspace-cache")
         val("Hit rate total",pct(x["redis_hit_pct"])+" "+bar(x["redis_hit_pct"]),2)
         val("Hit rate 60s",pct(x["redis_recent_pct"])+" "+bar(x["redis_recent_pct"]),2)
+        ratios=[]
+        for item in history:
+            rr=item.get("redis") or {}
+            if item["at"]>=s.get("at",0)-window and rr.get("run_id")==r.get("run_id"):
+                hh,mm=number(rr.get("keyspace_hits")),number(rr.get("keyspace_misses"))
+                ratios.append(percentage(hh,hh+mm) if hh is not None and mm is not None else None)
+        add(" "+spark(ratios,min(60,max(10,width-4)),unicode_ok),2)
         val("Hits / misses per sec",fmt(x["redis_hits_sec"])+" / "+fmt(x["redis_misses_sec"]))
         for key in ("keyspace_hits","keyspace_misses","keys","evicted_keys","expired_keys",
                     "instantaneous_ops_per_sec","connected_clients","rejected_connections"):
@@ -599,7 +619,7 @@ class UI:
         elif key in ("p","P"):
             self.c.paused=not self.c.paused;self.c.wake.set()
         elif key in ("r","R"):
-            self.c.wake.set()
+            self.c.force.set();self.c.wake.set()
         elif key=="+":
             self.c.interval=max(2,self.c.interval-1);self.c.wake.set()
         elif key=="-":
@@ -627,7 +647,7 @@ class UI:
         content=lines_for(self.tab,s,h,width,self.sort,unicode_ok,self.window) if s else [(" Collecting metrics...",4)]
         available=max(1,height-4)
         self.scroll=min(self.scroll,max(0,len(content)-available))
-        footer=" {}/{} | 1-5 Tab arrows | P pause R refresh H history S sort E export +/- Q".format(
+        footer=" Q quit | 1-5 Tab arrows | P R H S E +/- | {}/{}".format(
             min(len(content),self.scroll+available),len(content))
         body=content[self.scroll:self.scroll+available]
         return [(top,1),(tabs,2)]+body+[("",0)]*(available-len(body))+[(self.message,4),(footer,1)]
