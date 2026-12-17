@@ -54,6 +54,16 @@ class RussianDocsTests(unittest.TestCase):
             self.assertEqual(recognize(Image.new('RGB', (400, 600)), allowed={'passport_ru'}), [])
             self.assertEqual(classify.call_count, 1)
 
+    def test_diagnostics_observe_rejected_class_without_extra_inference(self):
+        from PIL import Image
+        im = Image.new("RGB", (400, 600))
+        seen = []
+        with patch("app.russian_docs.classify", return_value=("BIRTHCERT_2018", .98)) as classify:
+            hits = recognize(im, allowed={"passport_ru"}, observe=lambda *args: seen.append(args))
+        self.assertEqual(hits, [])
+        self.assertEqual(seen, [("BIRTHCERT_2018", "birth_certificate", .98)])
+        self.assertEqual(classify.call_count, 1)
+
     def test_evidence_and_objects_are_separate_for_three_methods(self):
         from app.evidence import evidence_count, object_count
         text = {'category': 'RU_PASSPORT', 'source': 'custom-native', 'document_id': 'file',

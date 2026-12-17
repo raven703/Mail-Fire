@@ -402,29 +402,49 @@ def search(job):
     target = job.payload.get("reference_id")
     method = job.payload.get("method", "auto")
     result_model = MODEL
+    diagnostics = []
+    from app.visual_trial_diagnostics import diagnostic, observe_vector, observe_classifier
+    page = job.payload.get('page', 1)
     if method == "russian_docs":
-        from app.russian_docs import MODEL as DOC_MODEL, recognize
+        from app.russian_docs import MODEL as DOC_MODEL, DOC_TYPES, recognize
         result_model = DOC_MODEL
+        entry = diagnostic({"id": "classifier", "title": "Проверка образца",
+                            "config": {"method": method, "min_similarity": threshold}}, "Загруженный образец")
+        entry["pages"] = 1
+
+        def observe(label, kind, score):
+            observe_classifier(entry, DOC_TYPES, label, kind, score, page)
+
+        candidates = recognize(image, threshold=0., observe=observe)
+        entry["matches"] = sum(hit["score"] >= threshold for hit in candidates)
+        diagnostics.append(entry)
         results = [{**hit, "matched": hit["score"] >= threshold,
                     "method": "russian_docs", "threshold": threshold,
-                    "page": job.payload.get('page', 1), "part": job.payload.get('part', ''),
-                    "score_kind": "centroid_distance"} for hit in recognize(image, threshold=0.)][:20]
+                    "page": page, "part": job.payload.get('part', ''),
+                    "score_kind": "centroid_distance"} for hit in candidates][:20]
     elif target:
         # Trial: query whole image and local regions against one selected reference.
         ref = Reference.objects.get(pk=target)
         idx = ensure_index(ref,reference=True)
         rows = []
         sample = decode(bytes(ref.blob_sha_ref.data))
+        effective_method = ref.fingerprint["visual_template"]["method"] if method == "auto" else method
+        entry = diagnostic({"id": "reference", "title": "Проверка образца",
+                            "config": {"method": effective_method, "min_similarity": threshold}},
+                           "Загруженный образец", ref.name, ref.pk)
+        entry["pages"] = 1
+        diagnostics.append(entry)
         boxes = regions(image)
         for box, vector in zip(boxes, embeddings(image.crop(b) for b in boxes), strict=True):
             hit = idx.regions.annotate(distance=CosineDistance("embedding",vector)).order_by("distance").first()
             if hit is None:
                 continue
             score = max(0.,min(1.,1-float(hit.distance)))
+            check = verify(sample, image.crop(box)) if score >= threshold and effective_method == "combined" else None
+            matched = observe_vector(entry, score, page, check)
             if score >= threshold:
-                check = verify(sample,image.crop(box)) if (ref.fingerprint["visual_template"]["method"] if method == "auto" else method)=="combined" else None
                 rows.append({"score":score,"box":[round(v/(image.width if i%2==0 else image.height),6) for i,v in enumerate(box)],
-                             "opencv":check,"matched":check is None or check["confirmed"]})
+                             "opencv":check,"matched":matched, "page":page})
         results = sorted(rows,key=lambda x:(x["matched"],x["score"]),reverse=True)[:20]
     else:
         query = next(embeddings([image]))
@@ -446,6 +466,6 @@ def search(job):
         current = locked_current(job.pk,job.token)
         current.payload = {k:v for k,v in current.payload.items() if k!="upload"}
         current.save(update_fields=["payload"])
-        finish(job.pk,job.token,{"items":results,"model":result_model,
+        finish(job.pk,job.token,{"items":results,"model":result_model,"visual_diagnostics":diagnostics,
             "indexed_attachments":VisualIndex.objects.filter(attachment__isnull=False,model=MODEL,complete=True).count(),
             "partial_indexes":VisualIndex.objects.filter(attachment__isnull=False,model=MODEL,complete=False).count()})

@@ -45,7 +45,7 @@
         {% for item in extraction %}<p><strong>{{ item.document }}</strong> · {{ item.status }}{% if item.chars != None %} · {{ item.chars }} символов{% endif %}</p>{% empty %}<p class="muted">Вложений нет.</p>{% endfor %}
       </div>
     </details>
-    {% include 'policy_engine/_visual_trial_diagnostics.html' %}
+    {% include 'policy_engine/_visual_trial_diagnostics.html' with visual_diagnostics=trial.visual_diagnostics %}
     {% include 'policy_engine/_diagnostic_cards.html' with sections=sections %}
     {% if output.analysis_ms != None %}<p class="muted">Групповой анализ: {{ output.analysis_ms|floatformat:2 }} мс{% if output.llm_ms != None %} · LLM: {{ output.llm_ms|floatformat:2 }} мс{% endif %}</p>{% endif %}
     <details class="dlp-disclosure diagnostic-card">

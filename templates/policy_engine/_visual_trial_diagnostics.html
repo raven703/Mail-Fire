@@ -1,8 +1,8 @@
-{% if trial.visual_diagnostics %}
+{% if visual_diagnostics %}
 <details class="dlp-disclosure diagnostic-card" open>
   <summary class="diagnostic-heading"><span><strong>Диагностика визуального обнаружения</strong><small>Проверенные страницы, оценки и причины отклонения</small></span></summary>
   <div class="diagnostic-content">
-    {% for row in trial.visual_diagnostics %}
+    {% for row in visual_diagnostics %}
       <details class="diagnostic-source" open>
         <summary>{{ row.title }} · {% if row.method == 'russian_docs' %}RussianDocsOCR{% elif row.method == 'combined' %}DINOv2 + OpenCV{% else %}DINOv2 — только векторы{% endif %} · {{ row.document }}{% if row.reference or row.reference_id %} · {{ row.reference|default:row.reference_id }}{% endif %}</summary>
         {% if row.reason %}<p>{{ row.reason }}. Проверка не выполнялась.</p>{% else %}
