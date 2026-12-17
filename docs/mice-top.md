@@ -33,13 +33,15 @@ are estimates except projection counters; queue counts are jobs, not distinct
 letters. PostgreSQL transaction and SQL rates include monitor/other clients,
 not only MICE Web. Redis counters exclude browser and Django local cache;
 60-second ratios use available counter samples and need two observations.
+Configured cache TTL is read from the workspace settings (default 15 seconds).
 PostgreSQL buffer hit rate is not the same as disk cache. Web timing uses at
 most 300 available log lines from the preceding minute, only fixed timing
 records from messages/incidents; if SQL timing is disabled or not logged,
 n/a is expected. pg_stat_statements is not enabled by this tool.
 
 E writes a new 0600 CSV (long format: time, section, metric, value) and JSON
-snapshot history in the current directory; no existing files overwritten.
+snapshot history in ~/.mice-top (outside the clean Git checkout); no existing
+files overwritten. Explicit CLI export paths are also supported.
 --csv records each sample during the session; --json exports the final rolling
 history. The rolling history is at most 15 minutes / 1000 samples. Reports
 contain operational metadata and should remain inside the trusted network.

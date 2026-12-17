@@ -56,7 +56,7 @@ class MonitorTests(unittest.TestCase):
         with patch.object(m,"run",return_value=(raw,"")) as run:
             data,err=m.web_stats("abc")
         self.assertEqual(data["p95_ms"],10)
-        self.assertTrue(run.call_args.kwargs["merge_stderr"])
+        self.assertTrue(run.call_args[1]["merge_stderr"])
         self.assertNotIn("confidential",json.dumps(data))
 
     def test_frame_resize_and_key_navigation(self):
@@ -88,6 +88,12 @@ class MonitorTests(unittest.TestCase):
             self.assertIn("redis_hit_pct,90.0",path.read_text())
             with self.assertRaises(FileExistsError):
                 m.export_history([sample],path,"csv")
+
+    def test_default_reports_outside_checkout(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(m.Path,"home",return_value=Path(temp)):
+            stem=Path(m.report_stem())
+            self.assertEqual(stem.parent,Path(temp)/".mice-top")
+            self.assertEqual(stem.parent.stat().st_mode & 0o777,0o700)
 
     def test_no_docker_gracefully(self):
         c=m.Collector("mice",2)
