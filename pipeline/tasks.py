@@ -20,6 +20,15 @@ def purge_ocr_tests():
     purge()
 
 
+@app.task(name="pipeline.warm_workspace", ignore_result=True, soft_time_limit=12, time_limit=15)
+def warm_workspace():
+    from records.workspace_options import options
+    from records.workspace_summary import refresh_batch
+    values = options()
+    if values["projection"]:
+        refresh_batch(hours=values["hot_hours"], limit=values["warm_batch"])
+
+
 @app.task(bind=True, name="pipeline.execute", ignore_result=True)
 def execute(self, job_id):
     job = None

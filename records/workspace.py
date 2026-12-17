@@ -6,7 +6,7 @@ from uuid import uuid4
 from django import forms
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import CharField, Exists, OuterRef, Q, Subquery, JSONField
+from django.db.models import Case, CharField, Exists, OuterRef, Q, Subquery, JSONField, When
 from django.db.models.functions import Cast
 from django.http import FileResponse, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
@@ -176,10 +176,16 @@ def incidents(request):
     if request.GET.get("sort") == "sender" and request.user.has_perm("identity.view_originals"):
         sort = "message__sender"
     from policy_engine.models import Evaluation
-    latest = Evaluation.objects.filter(analysis__message_id=OuterRef("message_id")).order_by("-job__created_at", "-created_at")
+    latest = Evaluation.objects.filter(analysis__message_id=OuterRef("message_id")).order_by("-job__created_at", "-created_at", "-pk")
+    assessment = Subquery(latest.values("settings_snapshot__incident_assessment__incomplete")[:1], output_field=JSONField())
+    if getattr(request, "mice_list_projection", False):
+        from records.workspace_summary import valid_summaries
+        summary = valid_summaries().filter(message_id=OuterRef("message_id"))
+        assessment = Case(
+            When(Exists(summary), then=Subquery(summary.values("assessment_incomplete")[:1])),
+            default=assessment, output_field=JSONField())
     rows = rows.annotate(is_read=Exists(ReadReceipt.objects.filter(
-        user=request.user, incident_id=OuterRef("pk"))),
-        assessment_incomplete=Subquery(latest.values("settings_snapshot__incident_assessment__incomplete")[:1], output_field=JSONField()))
+        user=request.user, incident_id=OuterRef("pk"))), assessment_incomplete=assessment)
     rows = rows.order_by(("" if request.GET.get("order") == "asc" else "-") + sort, "pk")
     page = WorkspacePaginator(rows, 50, request=request).get_page(request.GET.get("page"))
     can_edit = request.user.has_perm("identity.investigate")

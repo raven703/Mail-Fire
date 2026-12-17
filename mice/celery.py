@@ -65,6 +65,8 @@ app.conf.update(
     enable_utc=True,
     timezone="UTC",
     beat_schedule={
+        "workspace-hot-data": {"task": "pipeline.warm_workspace", "schedule": 20.0,
+                               "options": {"queue": "maintenance", "routing_key": "maintenance", "expires": 15}},
         "purge-ocr-tests": {
             "task": "pipeline.purge_ocr_tests", "schedule": 60.0,
             "options": {"queue": "maintenance", "routing_key": "maintenance"},

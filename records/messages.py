@@ -24,8 +24,26 @@ def with_incident_risk(rows):
     return rows.annotate(incident_risk=Subquery(risks[:1]))
 
 
-def populate_status(rows):
-    """Same bounded batch presentation for initial page and live status."""
+def populate_status(rows, *, use_summary=False):
+    """Same bounded batch presentation; dirty rows always use exact logic."""
+    rows = list(rows)
+    if use_summary:
+        from records.workspace_summary import valid_summaries
+        summaries = {item.message_id: item for item in valid_summaries().filter(
+            message_id__in=[row.pk for row in rows])}
+        pending = []
+        for row in rows:
+            summary = summaries.get(row.pk)
+            if summary is None:
+                pending.append(row)
+                continue
+            row.processing = summary.processing
+            row.attachment_count = summary.attachment_count
+            row.incident_count = summary.incident_count
+            row.severity = severity(row.incident_risk) if row.incident_risk is not None else ""
+        rows = pending
+    if not rows:
+        return
     identifiers = [row.pk for row in rows]
     counts = {}
     for model, key in ((Attachment, "attachment_count"), (Incident, "incident_count")):
@@ -109,7 +127,11 @@ def filtered_messages(request):
     if status in {"PENDING", "PROCESSING", "ANALYZED", "PARTIAL", "FAILED", "REVIEW", "UNKNOWN", "GROUP_REVIEW", "INCOMPLETE"}:
         from records.dlp_completeness import status_message_ids
         states = {"REVIEW"} if status == "GROUP_REVIEW" else {"PARTIAL", "FAILED", "UNKNOWN", "REVIEW"} if status == "INCOMPLETE" else {status}
-        rows = rows.filter(pk__in=status_message_ids(rows.order_by(), states))
+        if getattr(request, "mice_list_projection", False):
+            from records.workspace_summary import apply_status_filter
+            rows = apply_status_filter(rows, states)
+        else:
+            rows = rows.filter(pk__in=status_message_ids(rows.order_by(), states))
     sort = {"date": "created_at", "sender": "sender", "subject": "subject",
             "risk": "incident_risk"}.get(request.GET.get("sort"), "created_at")
     if sort in {"sender", "subject"} and not request.user.has_perm("identity.view_originals"):
@@ -148,7 +170,7 @@ def messages(request):
     deliveries = {}
     for event in MailEvent.objects.filter(message_id__in=identifiers).only("message_id", "direction", "created_at").order_by("message_id", "created_at", "pk").distinct("message_id"):
         deliveries.setdefault(event.message_id, event)
-    populate_status(page)
+    populate_status(page, use_summary=getattr(request, "mice_list_projection", False))
     for row in page:
         row.delivery = deliveries.get(row.pk)
     return render(request, list_template(request, "records/messages.html", "records/_message_results.html"), {
