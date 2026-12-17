@@ -91,7 +91,7 @@ def unique_findings(findings):
     return result
 
 
-def evidence_count(findings):
+def evidence_count(findings, *, physical=False):
     # ML/Horizon corroborate a category, never an extra occurrence solely
     # because another method detected the same category. Legacy-only counting
     # stays unchanged, including multiple genuine regex occurrences.
@@ -107,11 +107,32 @@ def evidence_count(findings):
         visual = hit.get('visual', {})
         doc = hit.get('document_id', 'message')
         key = (visual.get('page_index'), visual.get('part'), tuple(visual.get('box', [])))
+        if not physical:
+            key += (visual.get('method', 'vector'),)
         objects = visual_objects.setdefault(doc, set())
-        if key[2] and any(k[0:2] == key[0:2] and k[2] and box_overlap(k[2], key[2]) >= .5 for k in objects):
+        if key[2] and any(k[0:2] == key[0:2] and k[3:] == key[3:] and k[2] and box_overlap(k[2], key[2]) >= .5 for k in objects):
             continue
         objects.add(key)
-    visual_count = sum(len(objects) for objects in visual_objects.values())
+    # The classifier does not count individual objects. If the same page also
+    # has vector hits, take the larger lower bound, never add both methods.
+    classifier_pages = {(h.get("document_id", "message"), h["visual"].get("page_index"), h["visual"].get("part"))
+                        for h in visual_passports if h.get("visual", {}).get("method") == "russian_docs"}
+    if classifier_pages and physical:
+        vector_objects = {}
+        for hit in visual_passports:
+            visual = hit.get("visual", {})
+            if visual.get("method") == "russian_docs":
+                continue
+            key = (hit.get("document_id", "message"), visual.get("page_index"), visual.get("part"))
+            box = tuple(visual.get("box", []))
+            objects = vector_objects.setdefault(key, set())
+            if box and any(b and box_overlap(b, box) >= .5 for b in objects):
+                continue
+            objects.add(box)
+        visual_count = sum(max(len(vector_objects.get(key, ())), int(key in classifier_pages))
+                           for key in set(vector_objects) | classifier_pages)
+    else:
+        visual_count = sum(len(objects) for objects in visual_objects.values())
     confirmations = {'custom-horizon', 'custom-ml', 'supervised-ml', 'custom-llm'}
     non_horizon = [f for f in findings if f.get('source') not in confirmations]
     covered = {(f.get('document_id', 'message'), f['category']) for f in non_horizon}
@@ -132,7 +153,7 @@ def object_count(findings):
     findings = list(findings)
     overlap = sum(row['text_count'] + row['visual_count'] - row['min_objects']
                   for row in passport_count_details(findings))
-    return max(0, evidence_count(findings) - overlap)
+    return max(0, evidence_count(findings, physical=True) - overlap)
 
 
 def passport_count_details(findings):
@@ -148,7 +169,7 @@ def passport_count_details(findings):
             'visual-reference', 'custom-horizon', 'custom-ml', 'supervised-ml', 'custom-llm'}]
         if not visual or not text:
             continue
-        a, b = evidence_count(text), evidence_count(visual)
+        a, b = evidence_count(text), evidence_count(visual, physical=True)
         result.append({'document_id': doc, 'uncertain': True, 'text_count': a, 'visual_count': b,
                        'min_objects': max(a, b), 'max_objects': a + b,
                        'reason': 'Нет достоверного сопоставления текстовых и визуальных объектов; свидетельства считаются раздельно.'})

@@ -17,7 +17,7 @@ OPTIONAL_KINDS = ("visual.detect", "semantic.detect", "ml.infer", "neural.infer"
 DETECTOR_KINDS = GROUP_KINDS + OPTIONAL_KINDS
 ACTIVE = ("PENDING", "RUNNING")
 FAILED = ("DEAD", "CANCELLED")
-LIMITED_LABEL = "Проверено с ограничениями"
+LIMITED_LABEL = "Частичный анализ"
 STAGE_NAMES = {
     "analysis.grouped": "Групповые детекторы", "neural.grouped": "Групповые детекторы / ML",
     "llm.grouped": "LLM-арбитраж", "semantic.detect": "Семантическая проверка",
@@ -34,6 +34,7 @@ def _content_meta(ids):
         "analysis__grouped_detection__review_only", "analysis__engine_errors",
         "analysis__core_analysis_status", "analysis__grouped_detection__ocr_quality",
         "analysis__grouped_detection__scope_limits",
+        "analysis__execution_diagnostics",
     )}
 
 
@@ -92,53 +93,37 @@ def classify_cycle(core_status, current, stages, policy, evaluation):
 
     active = [j for j in stages if j["status"] in ACTIVE]
     if active:
-        running = any(j["status"] == "RUNNING" for j in active)
+        running = policy_state == "running" or any(j["status"] == "RUNNING" for j in active)
         names = ", ".join(dict.fromkeys(STAGE_NAMES[j["kind"]] for j in active))
         return result("PROCESSING" if running else "PENDING",
-                      "Проверки выполняются" if running else "Ожидает проверок",
+                      "Выполняется анализ" if running else "Ожидает анализа",
                       "Не завершены: " + names)
-    if any(j["status"] in FAILED for j in stages):
-        names = ", ".join(dict.fromkeys(STAGE_NAMES[j["kind"]] for j in stages if j["status"] in FAILED))
-        return result("PARTIAL", "Неполный анализ", "Ошибка или отмена проверки: " + names)
-    if group_pending:
-        return result("PARTIAL", "Неполный анализ", "Нет подтверждения завершения групповых детекторов")
     if policy_state in ("waiting", "running"):
         return result("PROCESSING" if policy_state == "running" else "PENDING",
-                      "Оценка политик" if policy_state == "running" else "Ожидает оценки политик",
+                      "Выполняется анализ" if policy_state == "running" else "Ожидает анализа",
                       "Решение политик ещё не сохранено")
-    if policy_state == "error":
-        return result("PARTIAL", "Ошибка оценки политик", "Оценка политик завершилась ошибкой или отменена")
-    if core_status == "PARTIAL" or current.get("analysis__grouped_detection__needs_review") is True:
-        quality = current.get("analysis__grouped_detection__ocr_quality")
-        scope = current.get("analysis__grouped_detection__scope_limits")
-        errors = current.get("analysis__engine_errors")
-        valid_ocr = (isinstance(quality, dict)
-                     and all(type(quality.get(k)) is int and quality[k] > 0 for k in ("documents", "accepted", "skipped")))
-        valid_scope = (isinstance(scope, list) and bool(scope)
-                       and all(code in ("document_limit", "window_limit") for code in scope))
-        if (core_status == "PARTIAL" and current.get("analysis__core_analysis_status") == "ANALYZED"
-                and policy_state == "saved" and evaluation.get("incomplete") is True
-                and errors == [{"engine": "grouped", "error": "incomplete_detection"}]
-                and (valid_ocr or valid_scope) and (quality is None or valid_ocr) and (scope is None or valid_scope)):
-            reasons = []
-            if valid_ocr:
-                accepted, skipped = quality["accepted"], quality["skipped"]
-                reasons.append(f"OCR: принято {accepted} из {accepted + skipped} блоков; "
-                               f"исключено из-за низкой уверенности: {skipped}. Вложений: {quality['documents']}.")
-            if valid_scope:
-                from app.check_diagnostics import reason_label
-                reasons.extend(reason_label(code) + "." for code in dict.fromkeys(scope))
-            return result("PARTIAL", LIMITED_LABEL, " ".join(reasons))
-        if (current.get("analysis__grouped_detection__review_only") is True
-                and all(e.get("engine") == "grouped" and e.get("error") == "incomplete_detection"
-                        for e in current.get("analysis__engine_errors") or [])):
-            # Presentation only: keep PARTIAL for filters, risk retention and policy semantics.
-            return result("PARTIAL", "Требуется проверка", "Проверки выполнены; требуется решение аналитика")
-        return result("PARTIAL", "Неполный анализ", "Часть проверок не завершена или требует проверки")
-    if policy_state == "saved" and evaluation.get("incomplete") is False:
-        return result("ANALYZED", "Обработано", "")
-    if policy_state == "saved" and evaluation.get("incomplete") is True:
-        return result("PARTIAL", "Неполный анализ", "Сохранённая оценка отмечена как неполная")
+    from app.check_diagnostics import execution_diagnostics, reason_label
+    diagnostics = current.get("analysis__execution_diagnostics")
+    if not isinstance(diagnostics, dict) or any(not isinstance(diagnostics.get(key), list)
+                                               for key in ("errors", "scope", "review", "quality", "unknown")):
+        # Legacy metadata can prove a failure, never complete execution.
+        diagnostics = execution_diagnostics({"engine_errors": current.get("analysis__engine_errors") or []})
+        diagnostics["unknown"].append("no_saved_result")
+
+    def completed(state, label, codes):
+        value = result(state, label, "; ".join(reason_label(code) for code in codes))
+        value["diagnostics"] = diagnostics
+        return value
+
+    if policy_state == "error" or any(j["status"] in FAILED for j in stages) or diagnostics.get("errors"):
+        return completed("FAILED", "Ошибка анализа", diagnostics.get("errors") or ["terminal_failure"])
+    if diagnostics.get("scope"):
+        return completed("PARTIAL", LIMITED_LABEL, diagnostics["scope"])
+    if diagnostics.get("review"):
+        return completed("REVIEW", "Требуется проверка", diagnostics["review"])
+    if (not group_pending and not diagnostics.get("unknown") and policy_state == "saved"
+            and evaluation.get("incomplete") is False):
+        return completed("ANALYZED", "Обработано", [])
     return result("UNKNOWN", "Полнота не подтверждена", "Нет актуальной подтверждённой оценки политик")
 
 
@@ -204,3 +189,35 @@ def cycle_states(messages):
             seen.add(key)
     return {m.pk: classify_cycle(m.status, meta.get(m.content_id), stage_jobs[m.pk],
                                  policies.get(m.pk), evaluations.get(m.pk)) for m in messages}
+
+
+def message_statuses(rows):
+    """Yield each message's presentation status in a single bounded pass.
+
+    Process bounded batches without loading message bodies or current settings.
+    """
+    from records.processing_status import describe, latest_jobs
+    batch = []
+    def collect():
+        cycles, jobs = cycle_states(batch), latest_jobs(batch)
+        return [(m.pk, describe(m, jobs.get(m.pk), cycles.get(m.pk))["state"]) for m in batch]
+
+    for message in rows.only("pk", "status", "content_id").iterator(chunk_size=500):
+        batch.append(message)
+        if len(batch) == 500:
+            yield from collect()
+            batch.clear()
+    if batch:
+        yield from collect()
+
+
+def status_message_ids(rows, states):
+    return [pk for pk, state in message_statuses(rows) if state in states]
+
+
+def status_message_groups(rows):
+    """Classify a cohort once, sharing results between all counters."""
+    groups = defaultdict(list)
+    for pk, state in message_statuses(rows):
+        groups[state].append(pk)
+    return groups

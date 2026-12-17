@@ -45,3 +45,5 @@ neural/rut5-model/
 neural/.rut5-*/
 
 /semantic/visual-model/
+
+/semantic/russian-docs-model/

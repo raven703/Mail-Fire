@@ -79,12 +79,10 @@ def filtered_messages(request):
     if direction or source and source not in {"eml", "msg"}:
         rows = rows.filter(pk__in=events.values("message_id"))
     query, status = request.GET.get("q", "").strip()[:500], request.GET.get("status", "")
-    if status == "GROUP_REVIEW":
-        rows = rows.filter(content__analysis__grouped_detection__needs_review=True)
-    elif status == "INCOMPLETE":
-        rows = rows.filter(status__in=["PARTIAL", "FAILED"])
-    elif status in {"PENDING", "ANALYZED", "PARTIAL", "FAILED"}:
-        rows = rows.filter(status=status)
+    if status in {"PENDING", "PROCESSING", "ANALYZED", "PARTIAL", "FAILED", "REVIEW", "UNKNOWN", "GROUP_REVIEW", "INCOMPLETE"}:
+        from records.dlp_completeness import status_message_ids
+        states = {"REVIEW"} if status == "GROUP_REVIEW" else {"PARTIAL", "FAILED", "UNKNOWN", "REVIEW"} if status == "INCOMPLETE" else {status}
+        rows = rows.filter(pk__in=status_message_ids(rows, states))
     if query:
         criteria = Q(pk=query)
         if request.user.has_perm("identity.view_originals"):

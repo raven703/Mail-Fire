@@ -1211,8 +1211,7 @@ services:
       - /run/mice-resource-probe.sh
       - store
       - semantic
-    profiles:
-    - semantic
+    # Required worker for visual references and document classification.
     mem_limit: ${MICE_SEMANTIC_MEMORY:-2g}
     cpus: ${MICE_SEMANTIC_CPUS:-2}
     pull_policy: never

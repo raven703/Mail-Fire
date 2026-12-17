@@ -68,9 +68,11 @@ def main():
             dialog = page.locator('dialog[open]')
             dialog.locator('[name=lower]').fill('.99')
             dialog.get_by_role('button', name='Сохранить', exact=True).click()
-            expect(page.get_by_role('alert')).to_contain_text('Изменения не сохранены')
-            expect(page.locator('.errorlist').filter(has_text='Lower threshold')).to_be_visible()
+            expect(page.get_by_role('dialog', name='Не удалось сохранить')).to_contain_text('Изменения не сохранены')
+            expect(page.get_by_role('dialog', name='Не удалось сохранить')).to_contain_text('Lower threshold')
+            page.get_by_role('dialog', name='Не удалось сохранить').get_by_role('button', name='Понятно').click()
             page.locator('dialog[open] [data-dialog-close]').first.click()
+            page.get_by_role('dialog', name='Несохранённые изменения').get_by_role('button', name='Закрыть без сохранения').click()
             page.wait_for_url('**/categories/')
         assert not errors, errors
         browser.close()

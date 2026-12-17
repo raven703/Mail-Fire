@@ -149,6 +149,8 @@ def run(job):
             analysis = {**current.analysis, **{k:v for k,v in analysis.items() if k in {'ml_predictions','inference_snapshot','ml_skipped_documents'}}}
             analysis['findings'] = list(current.analysis.get('findings', [])) + findings
             analysis['engine_errors'] = list(current.analysis.get('engine_errors', [])) + errors
+        from app.check_diagnostics import execution_diagnostics
+        analysis["execution_diagnostics"] = execution_diagnostics(analysis)
         content, _ = Content.objects.get_or_create(
             normalized_sha=hashlib.sha256((str(job.pk) + "\0" + source.pk).encode()).hexdigest(),
             defaults={"text": source.text, "analysis": analysis, "version": source.version},

@@ -94,6 +94,20 @@ class CategoryEditorTests(TestCase):
         self.assertTrue(response.context['form'].errors)
         self.assertTrue(response.context['rules_form'].errors[0])
         self.assertContains(response, 'Изменения не сохранены', status_code=400)
+        self.assertContains(response, 'data-category-validation-summary', status_code=400)
+        self.assertContains(response, 'data-unsaved-response', status_code=400)
+        self.assertEqual(response.context['category_initial_tab'], 'rules')
+
+    def test_successful_save_keeps_clean_editor_open(self):
+        data = self.payload()
+        data.update(keep_editor='1', editor_tab='rules')
+        response = self.client.post(self.url, data, follow=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-category-save-editor')
+        self.assertContains(response, 'Изменения сохранены')
+        self.assertNotContains(response, 'data-unsaved-response')
+        self.assertContains(response, 'novalidate')
+        self.assertEqual(response.context['category_initial_tab'], 'rules')
 
     def test_independent_detection_switch_uses_existing_formset(self):
         from policy_engine.group_pages import group_rows

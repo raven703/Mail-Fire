@@ -1,11 +1,13 @@
 """Stable diagnostic codes; no detector or policy decisions."""
 LABELS = {
+    "parser_failure": "Не выполнена подготовка документа сервисом parser",
     "engine_disabled": "Детектор отключён в настройках",
     "deployment_disabled": "Детектор отключён в развёртывании",
     "no_active_model": "Нет подходящей активной модели",
     "model_not_found": "Привязанный артефакт модели недоступен",
     "model_category_mismatch": "Модель относится к другой категории",
     "category_not_in_model": "Модель не вернула оценку для этой категории",
+    "content_not_applicable": "Проверка неприменима к этому содержимому",
     "inference_error": "Ошибка выполнения модели",
     "no_score": "Оценка не получена; причина не сохранена",
     "exact_error": "Ошибка точного детектора",
@@ -30,11 +32,130 @@ LABELS = {
     "coverage_incomplete": "Проверка неполная; точная причина не сохранена",
     "no_saved_result": "Нет сведений о выполнении в сохранённом анализе",
     "terminal_failure": "Задание групповой проверки завершилось ошибкой",
+    "page_limit": "Не все необходимые страницы обработаны из-за лимита",
+    "visual_page_limit": "Достигнут лимит визуально проверяемых страниц",
+    "visual_region_limit": "Достигнут лимит проверяемых областей изображения",
+    "visual_candidate_limit": "Достигнут лимит проверяемых визуальных кандидатов",
+    "document_chunk_limit": "Достигнут лимит проверяемых частей документа",
+    "match_limit": "Достигнут лимит семантических кандидатов",
+    "finding_limit": "Достигнут лимит сохраняемых семантических результатов",
 }
 
 
 def reason_label(code):
     return LABELS.get(code, code or LABELS["no_saved_result"])
+
+
+# These are explicit budgets, not guesses based on words such as "limit" in
+# exception messages. Unknown/missing execution evidence remains unknown.
+SCOPE_REASONS = {"document_limit", "window_limit", "page_limit", "visual_page_limit",
+                 "visual_region_limit", "visual_candidate_limit", "document_chunk_limit",
+                 "match_limit"}
+OUTPUT_REASONS = {"finding_limit"}
+QUALITY_REASONS = {"ocr_low_confidence", "low_quality", "low_confidence"}
+SUCCESS_STATUSES = {"matched", "not_matched", "done", "ok", "success", "negative"}
+OMISSION_STATUSES = {"skipped", "disabled", "not_applicable"}
+
+
+def extraction_check(status, details):
+    """Normalize parser/OCR execution without changing its technical status."""
+    details = details or {}
+    if details.get("ocr_failed") or details.get("ocr_state") == "error":
+        return {"status": "error", "reason_code": "ocr_failed"}
+    if status == "ANALYZED":
+        return {"status": "done"}
+    code = details.get("reason_code")
+    if code in SCOPE_REASONS or details.get("error") in {"page limit", "Page limit", "office media depth", "archive depth", "mail depth"}:
+        return {"status": "incomplete", "reason_code": code or "document_limit"}
+    if details.get("ocr_required") and not details.get("error"):
+        return {"status": "unavailable", "reason_code": "ocr_unavailable"}
+    if status in {"FAILED", "ENCRYPTED", "UNSUPPORTED"} or details.get("error"):
+        return {"status": "error", "reason_code": "parser_failure"}
+    return {"status": "incomplete", "reason_code": "no_saved_result"}
+
+
+def retained_risk(calculated, previous, incomplete):
+    """Execution uncertainty must never lower a previously confirmed risk."""
+    return max(calculated, previous or 0) if incomplete else calculated
+
+
+def execution_diagnostics(analysis):
+    """Interpret saved execution evidence, independently of findings and risk.
+
+    All engines use this vocabulary. No current settings or detection thresholds
+    are consulted, and an absent score alone is never a negative detection.
+    """
+    result = {key: [] for key in ("errors", "scope", "review", "quality", "unknown")}
+
+    def add(bucket, code):
+        if code and code not in result[bucket]:
+            result[bucket].append(code)
+
+    def reason(code, *, fallback="unknown"):
+        if code in OUTPUT_REASONS:
+            return  # Result retention is not input coverage or execution failure.
+        add("quality" if code in QUALITY_REASONS else "scope" if code in SCOPE_REASONS
+            else "review" if code in {"manual_review", "llm_optional_skipped"} else fallback, code)
+
+    def check(row):
+        if row.get("optional_omission"):
+            return
+        status = row.get("check_status", row.get("status"))
+        code = row.get("reason_code") or row.get("reason") or "no_saved_result"
+        if status in OMISSION_STATUSES:
+            if row.get("required") or row.get("required_omission"):
+                add("errors", code)
+            return
+        if row.get("error") or status in {"error", "unavailable", "failed"}:
+            reason(code if code != "no_saved_result" else "inference_error", fallback="errors")
+        elif status == "incomplete":
+            reason(code, fallback="errors" if code in {"ocr_failed", "ocr_unavailable", "model_not_found"} else "unknown")
+        elif status not in SUCCESS_STATUSES and row.get("score") is None and row.get("match_count") is None:
+            add("unknown", code)
+
+    grouped = analysis.get("grouped_detection") or {}
+    for row in analysis.get("rule_checks", []) + grouped.get("rule_checks", []):
+        check(row)
+    for row in analysis.get("extraction_checks", []):
+        check(row)
+    for error in analysis.get("engine_errors", []):
+        if error.get("engine") == "grouped" and error.get("error") == "incomplete_detection":
+            continue  # Explained by the saved per-rule trace below, never a technical error itself.
+        reason(error.get("reason_code") or error.get("error") or "inference_error", fallback="errors")
+    for step in grouped.get("trace", []):
+        code = step.get("reason_code")
+        ocr = step.get("ocr") or {}
+        ocr_code = ocr.get("reason")
+        if ocr_code not in {None, "", "ocr_empty"}:
+            reason(ocr_code, fallback="errors" if ocr_code in {"ocr_failed", "ocr_unavailable"} else "unknown")
+        if code:
+            reason(code, fallback="errors" if code == "invalid_priority" else "unknown")
+        explained = bool(code or ocr_code)
+        for window in step.get("windows", []):
+            rules = window.get("rules", [])
+            for row in rules:
+                # ANY can omit optional unavailable engines; ALL/Priority and
+                # explicit bindings keep their saved required omission.
+                if (step.get("coverage") == "incomplete" and row.get("check_status") in OMISSION_STATUSES
+                        and not row.get("optional_omission")):
+                    add("errors", row.get("reason_code") or "engine_disabled")
+                else:
+                    check(row)
+            llm = window.get("llm") or {}
+            if llm.get("status") in {"error", "unavailable"}:
+                add("errors", llm.get("reason_code") or "llm_unavailable")
+            if window.get("state") in {"review", "disputed"} or llm.get("status") == "skipped":
+                # A scope-budget placeholder is not a request for human arbitration.
+                if not (code in SCOPE_REASONS and not rules):
+                    add("review", "manual_review")
+            if window.get("state") == "incomplete" and not rules:
+                add("unknown", "no_saved_result")
+            explained |= bool(rules or llm)
+        if step.get("coverage") == "incomplete" and not explained:
+            add("unknown", "coverage_incomplete")
+    if grouped.get("needs_review") and not grouped.get("trace"):
+        add("review", "manual_review")
+    return result
 
 
 def unavailable(reason, errors=()):

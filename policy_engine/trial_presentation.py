@@ -9,6 +9,7 @@ LABELS = {
     "exact": ("Точные правила", "Совпадения правил"),
 }
 STATES = {
+    "not_applicable": "Не применяется",
     "detected": "Обнаружено", "incident": "Обнаружено", "confirmed": "Подтверждено",
     "llm_confirmed": "Подтверждено LLM", "llm_rejected": "Не подтверждено LLM",
     "negative": "Не обнаружено", "review": "Требуется проверка",
@@ -55,7 +56,7 @@ def trace_sections(trace, category_names=None):
                      for rule in window.get("rules", [])]
             window["rules"] = rules
             section["matches"] += sum(rule.get("match_count", 0) for rule in rules)
-            required = [rule for rule in rules if rule.get("check_status") not in {"skipped", "disabled"}]
+            required = [rule for rule in rules if rule.get("check_status") not in {"skipped", "disabled", "not_applicable"}]
             if required and all((rule.get("score") is not None or rule.get("match_count") is not None)
                                 and not rule.get("error") for rule in required):
                 section["completed"] += 1

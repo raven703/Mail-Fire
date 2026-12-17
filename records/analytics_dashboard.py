@@ -38,14 +38,19 @@ def direction_rows(messages):
              sum(v for d, v in counts.items() if d not in DIRECTIONS[:3])} for k in DIRECTIONS]
 
 def flow_counts(messages):
+    from records.dlp_completeness import status_message_groups
+    groups = status_message_groups(messages)
+    analyzed = groups["ANALYZED"]
+    pending = [pk for state in ("PENDING", "PROCESSING", "RETRYING") for pk in groups[state]]
+    incomplete = [pk for state in ("PARTIAL", "FAILED", "UNKNOWN", "REVIEW") for pk in groups[state]]
     return messages.aggregate(
-        total=Count("pk"), analyzed=Count("pk", filter=Q(status="ANALYZED")),
-        pending=Count("pk", filter=Q(status="PENDING")),
-        incomplete=Count("pk", filter=Q(status__in=("PARTIAL", "FAILED"))),
-        no_incident=Count("pk", filter=Q(status="ANALYZED", risk__isnull=True)),
-        high=Count("pk", filter=Q(status="ANALYZED", risk__gte=HIGH_RISK)),
-        medium=Count("pk", filter=Q(status="ANALYZED", risk__gte=MEDIUM_RISK, risk__lt=HIGH_RISK)),
-        low=Count("pk", filter=Q(status="ANALYZED", risk__lt=MEDIUM_RISK)),
+        total=Count("pk"), analyzed=Count("pk", filter=Q(pk__in=analyzed)),
+        pending=Count("pk", filter=Q(pk__in=pending)),
+        incomplete=Count("pk", filter=Q(pk__in=incomplete)),
+        no_incident=Count("pk", filter=Q(pk__in=analyzed, risk__isnull=True)),
+        high=Count("pk", filter=Q(risk__gte=HIGH_RISK)),
+        medium=Count("pk", filter=Q(risk__gte=MEDIUM_RISK, risk__lt=HIGH_RISK)),
+        low=Count("pk", filter=Q(risk__lt=MEDIUM_RISK)),
         with_incident=Count("pk", filter=Q(risk__isnull=False)),
     )
 
@@ -134,8 +139,10 @@ def live_completed(now, recent, minute_ago):
                 SELECT ar.message_id, w.finished_at, w.id,
                   date_trunc('minute', w.finished_at) AS bucket,
                   CASE
-                    WHEN ar.message_status <> 'ANALYZED'
-                      OR e.settings_snapshot #>> '{incident_assessment,incomplete}' IS DISTINCT FROM 'false'
+                    WHEN COALESCE(e.settings_snapshot->>'dlp_status',
+                           CASE WHEN ar.message_status = 'ANALYZED'
+                             AND e.settings_snapshot #>> '{incident_assessment,incomplete}' = 'false'
+                             THEN 'ANALYZED' ELSE 'UNKNOWN' END) <> 'ANALYZED'
                       OR jsonb_typeof(e.settings_snapshot #> '{incident_assessment,risk}') IS DISTINCT FROM 'number'
                       THEN 'pending'
                     WHEN (e.settings_snapshot #>> '{incident_assessment,risk}')::numeric >= %s THEN 'high'
@@ -202,9 +209,14 @@ def snapshot(now):
     incidents = Incident.objects.filter(created_at__gte=recent, created_at__lt=now)
     incident_series = time_series(incidents, TruncMinute)
     events = []
-    for row in Message.objects.filter(created_at__gte=recent, created_at__lt=now).order_by("-created_at", "-pk").values("pk", "created_at", "status")[:10]:
-        events.append({"id": "mail:" + row["pk"], "time": utc_stamp(row["created_at"]), "kind": "MAIL", "label": "Письмо принято",
-                       "detail": "Текущий статус: " + {"ANALYZED": "обработано", "PENDING": "в обработке", "PARTIAL": "неполный анализ", "FAILED": "ошибка"}.get(row["status"], "неизвестно")})
+    from records.dlp_completeness import cycle_states
+    from records.processing_status import describe, latest_jobs
+    recent_messages = list(Message.objects.filter(created_at__gte=recent, created_at__lt=now)
+                           .only("pk", "created_at", "status", "content_id").order_by("-created_at", "-pk")[:10])
+    cycles, jobs = cycle_states(recent_messages), latest_jobs(recent_messages)
+    for row in recent_messages:
+        events.append({"id": "mail:" + row.pk, "time": utc_stamp(row.created_at), "kind": "MAIL", "label": "Письмо принято",
+                       "detail": "Текущий статус: " + describe(row, jobs.get(row.pk), cycles.get(row.pk))["label"]})
     for row in incidents.order_by("-created_at", "-pk").values("pk", "created_at", "risk")[:10]:
         band = "HIGH" if row["risk"] >= HIGH_RISK else "MEDIUM" if row["risk"] >= MEDIUM_RISK else "LOW"
         events.append({"id": "incident:" + row["pk"], "time": utc_stamp(row["created_at"]), "kind": band, "label": "Инцидент создан",

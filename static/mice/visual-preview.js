@@ -1,6 +1,18 @@
 /* Protected parser preview; selection stays local until form submission. */
 (() => {
   function init(root) {
+    for (const form of root.querySelectorAll('#visual-search-form')) {
+      if (form.dataset.methodReady) continue;
+      form.dataset.methodReady = '1';
+      const method = form.elements.method;
+      const update = () => {
+        for (const panel of form.querySelectorAll('[data-visual-search-method]')) {
+          panel.hidden = !panel.dataset.visualSearchMethod.split(' ').includes(method.value);
+          panel.querySelectorAll('input, select, textarea').forEach(field => field.disabled = panel.hidden);
+        }
+      };
+      method.addEventListener('change', update); update();
+    }
     for (const panel of root.querySelectorAll('[data-visual-preview-url]')) {
       if (panel.dataset.ready) continue;
       panel.dataset.ready = '1';

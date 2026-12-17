@@ -16,6 +16,15 @@ SPEC.loader.exec_module(bundle)
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_legacy_semantic_worker_is_mandatory(self):
+        config = {'services': {'db': {}, 'semantic': {'profiles': ['semantic'],
+                  'depends_on': {'db': {}}}, 'optional': {'profiles': ['other']}}}
+        services, batches = bundle.installation_plan(config, [])
+        self.assertIn('semantic', services)
+        self.assertNotIn('optional', services)
+        self.assertLess(next(i for i, batch in enumerate(batches) if 'db' in batch),
+                        next(i for i, batch in enumerate(batches) if 'semantic' in batch))
+
     def test_export_detector_flags_are_dotenv_settings_in_both_bundle_types(self):
         key = 'MICE_SEMANTIC_INFERENCE_ENABLED'
         secret_values = {name: name.lower() + '-secret-value' for name in bundle.CORE_SECRETS}

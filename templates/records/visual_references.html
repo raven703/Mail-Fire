@@ -4,7 +4,7 @@
 {% include 'ui/page_header.html' with title='Эталонные документы' %}
 {% include 'records/_reference_tabs.html' %}
 {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
-{% if not worker_gate %}<p class="warning" role="alert">Служба поиска по изображениям отключена. Попросите администратора включить её в конфигурации сервера. {% if admin %}<a class="action-button" href="{% url 'detectors-page' %}?edit=semantic">Состояние службы и настройки</a>{% endif %}</p>{% endif %}
+
 {% if tab == 'visual' %}
 <section>
 <div class="detail-toolbar" role="group" aria-label="Действия с визуальными эталонами">
@@ -20,7 +20,7 @@
 <header class="editor-dialog-header"><h2 id="visual-settings-title">Настройки анализа изображений</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
 <div class="editor-dialog-body">{{ settings_form.as_p }}
 <p>Если проверка по эталонам включена и есть активные образцы, поддерживаемые вложения проверяются и индексируются. Дополнительная индексация нужна только для поиска по архиву без образцов.</p>
-<p class="muted">Существующие письма можно проиндексировать отдельно на вкладке «Визуальный поиск». Состояние службы: {% if worker_gate %}разрешена настройками развёртывания{% else %}отключена администратором сервера{% endif %}.</p>
+<p class="muted">Существующие письма можно проиндексировать отдельно на вкладке «Визуальный поиск». Визуальная служба входит в обязательный состав MICE и не зависит от переключателя текстового семантического анализа.</p>
 <details><summary>Технические сведения</summary><p>DINOv2-small, ONNX Runtime FP32 CPU, pgvector, OpenCV. Используется общий semantic worker. Нагрузка ограничена ресурсами сервиса.</p></details>
 </div>
 <footer class="editor-dialog-footer"><button class="primary" name="action" value="settings">Сохранить</button><button type="button" data-dialog-close>Закрыть</button></footer>
@@ -60,11 +60,12 @@
 </div>
 <p>Вложений, доступных для поиска: {{ indexed }} · Частично подготовленных: {{ partial }}. Поиск видит только подготовленные вложения; отсутствие совпадений не доказывает отсутствие документа в переписке. Подготовка архива выполняется порциями до 100 писем.</p>
 {% for row in archive_jobs %}<small>{{ row.status }}: {{ row.count }} · </small>{% endfor %}
-<form id="visual-search-form" method="post" enctype="multipart/form-data" action="?tab=search" hx-boost="false">{% csrf_token %}{{ form.non_field_errors }}{{ form.reference.as_field_group }}{{ form.file.as_field_group }}{{ form.page.as_field_group }}{{ form.crop.errors }}{{ form.crop }}{% include 'records/_visual_sample_preview.html' %}<details{% if form.threshold.errors %} open{% endif %}><summary>Дополнительные параметры сравнения</summary>{{ form.threshold.as_field_group }}</details></form>
+{% if not visual_worker_ready %}<p class="warning" role="status">Доступность визуального worker не подтверждена ({{ visual_worker_state }}). Проверьте semantic в состоянии системы; задания могут ожидать запуска службы. Переключатель текстового анализа не управляет визуальным поиском.</p>{% endif %}
+<form id="visual-search-form" method="post" enctype="multipart/form-data" action="?tab=search" hx-boost="false">{% csrf_token %}{{ form.non_field_errors }}{{ form.method.as_field_group }}<div data-visual-search-method="russian_docs">{{ form.classifier_threshold.as_field_group }}</div><div data-visual-search-method="auto vector combined">{{ form.reference.as_field_group }}</div>{{ form.file.as_field_group }}{{ form.page.as_field_group }}{{ form.crop.errors }}{{ form.crop }}{% include 'records/_visual_sample_preview.html' %}<details data-visual-search-method="auto vector combined"{% if form.threshold.errors %} open{% endif %}><summary>Дополнительные параметры сравнения</summary>{{ form.threshold.as_field_group }}</details></form>
 {% if job %}<h3>Последний поиск · {{ job.status }}</h3>{% if job.status == 'PENDING' or job.status == 'RUNNING' %}<p>Поиск выполняется. Обновите результат кнопкой на панели действий.</p>{% elif job.status == 'DONE' %}
-<p>Чем выше сходство, тем более похожи изображения. Совпадение не подтверждает подлинность документа или факт утечки.</p>
+{% if job.output.model|slice:":14" == "russiandocsocr:" %}<p>RussianDocsOCR: оценка расстояния до центра класса, не вероятность. Отсутствие результата не исключает документ. Порог {{ job.payload.threshold }}.</p>{% else %}<p>Чем выше сходство, тем более похожи изображения. Совпадение не подтверждает подлинность документа или факт утечки.</p>{% endif %}
 <div class="table-scroll"><table class="ui-data-table"><thead><tr><th>Документ</th><th>Страница / область</th><th>Сходство</th><th>Результат</th></tr></thead><tbody>
-{% for item in job.output.items %}<tr><td>{% if item.message %}<a href="{% url 'message-detail' item.message %}">{{ item.filename }}</a>{% else %}Пробный прогон{% endif %}</td><td>{% if item.attachment %}<a href="{% url 'visual-attachment-image' item.attachment %}?page={{ item.page_index|add:1 }}&amp;box={{ item.box|join:','|urlencode }}">Страница {{ item.page }} · область</a>{% else %}{{ item.box }}{% endif %}</td><td>{{ item.score|floatformat:3 }}</td><td>{% if item.matched == False %}Детали не совпали{% elif item.matched == True %}Совпадение{% else %}Похожее изображение{% endif %}</td></tr>{% empty %}<tr><td colspan="4">Совпадения не найдены.</td></tr>{% endfor %}
+{% for item in job.output.items %}<tr><td>{% if item.message %}<a href="{% url 'message-detail' item.message %}">{{ item.filename }}</a>{% else %}{% if item.label %}RussianDocsOCR: {{ item.label }}{% else %}Пробный прогон{% endif %}{% endif %}</td><td>{% if item.attachment %}<a href="{% url 'visual-attachment-image' item.attachment %}?page={{ item.page_index|add:1 }}&amp;box={{ item.box|join:','|urlencode }}">Страница {{ item.page }} · область</a>{% else %}Страница {{ item.page|default:1 }} · {{ item.box }}{% endif %}</td><td>{{ item.score|floatformat:3 }}{% if item.threshold != None %} · порог {{ item.threshold }}{% endif %}</td><td>{% if item.matched == False %}{% if item.label %}Ниже порога{% else %}Детали не совпали{% endif %}{% elif item.matched == True %}Совпадение{% else %}Похожее изображение{% endif %}</td></tr>{% empty %}<tr><td colspan="4">Совпадения не найдены.</td></tr>{% endfor %}
 </tbody></table></div>
 {% else %}<p role="alert">Поиск не завершён: {{ job.error }}</p>{% endif %}{% endif %}
 </section>

@@ -18,6 +18,54 @@
       event.target.closest('dialog').close();
     }
   });
+  // Use the common editor layout, rather than a browser-native alert/confirm.
+  function editorNotice(title, message, confirm = false) {
+    return new Promise(resolve => {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'editor-dialog';
+      dialog.dataset.editorNotice = '';
+      const layout = document.createElement('div');
+      layout.className = 'editor-dialog-layout';
+      const header = document.createElement('header');
+      header.className = 'editor-dialog-header';
+      const heading = document.createElement('h2');
+      heading.textContent = title;
+      heading.id = 'mice-editor-notice-title';
+      dialog.setAttribute('aria-labelledby', heading.id);
+      header.append(heading);
+      const body = document.createElement('div');
+      body.className = 'editor-dialog-body';
+      if (!confirm) body.setAttribute('role', 'alert');
+      for (const line of message.split('\n').filter(Boolean)) {
+        const p = document.createElement('p');
+        p.textContent = line;
+        body.append(p);
+      }
+      const footer = document.createElement('footer');
+      footer.className = 'editor-dialog-footer';
+      const button = (label, accepted, primary = false) => {
+        const node = document.createElement('button');
+        node.type = 'button';
+        node.textContent = label;
+        if (primary) node.className = 'primary';
+        node.addEventListener('click', () => dialog.close(accepted ? 'yes' : 'no'));
+        footer.append(node);
+        return node;
+      };
+      if (confirm) button('Закрыть без сохранения', true);
+      const safe = button(confirm ? 'Продолжить редактирование' : 'Понятно', false, true);
+      layout.append(header, body, footer);
+      dialog.append(layout);
+      document.body.append(dialog);
+      dialog.addEventListener('close', () => {
+        const accepted = dialog.returnValue === 'yes';
+        dialog.remove();
+        resolve(accepted);
+      }, {once: true});
+      dialog.showModal();
+      safe.focus();
+    });
+  }
   function categoryDraft(dialog) {
     if (!dialog.hasAttribute('data-category-save-editor')) return null;
     const form = dialog.querySelector('form.editor-dialog-layout');
@@ -34,7 +82,7 @@
     const dirty = () => invalidDraft || (baseline !== null && snapshot() !== baseline);
     const refresh = () => {
       if (!status || !dialog.isConnected || dialog.dataset.busy === 'true') return;
-      status.textContent = dirty() ? 'Есть несохранённые изменения' : savedMessage;
+      status.textContent = invalidDraft ? 'Не сохранено: исправьте ошибки' : dirty() ? 'Есть несохранённые изменения' : savedMessage;
     };
     setTimeout(() => {
       if (!dialog.isConnected) return;
@@ -71,13 +119,19 @@
           trialFilePickerOpen = false;
         }));
       });
-      const close = () => {
-        if (dialog.dataset.busy === 'true') return;
-        if (draft?.dirty() && !window.confirm('Есть несохранённые изменения. Закрыть редактор без сохранения?')) return;
+      let closing = false;
+      const close = async () => {
+        if (dialog.dataset.busy === 'true' || closing) return;
+        closing = true;
+        if (draft?.dirty() && !await editorNotice('Несохранённые изменения',
+          'Есть несохранённые изменения. Закрыть редактор без сохранения?', true)) {
+          closing = false;
+          return;
+        }
         dialog.close();
         document.body.style.overflow = overflow;
         if (previous && previous.focus) previous.focus();
-        window.location.assign(dialog.dataset.closeUrl);
+        if (dialog.dataset.closeUrl) window.location.assign(dialog.dataset.closeUrl);
       };
       dialog.addEventListener('cancel', event => {
         // Native file inputs emit a bubbling cancel event when selection is
@@ -111,6 +165,21 @@
       dialog.showModal();
       const input = dialog.querySelector('input:not([type="hidden"]):not(:disabled)');
       if (input) input.focus();
+      const summary = dialog.querySelector('[data-category-validation-summary]');
+      if (summary) {
+        const error = [...dialog.querySelectorAll('.errorlist')].find(node =>
+          !summary.contains(node) && node !== summary && !node.closest('[data-deleted]'));
+        if (error) {
+          for (let parent = error.parentElement; parent && parent !== dialog; parent = parent.parentElement) {
+            if (parent.tagName === 'DETAILS') parent.open = true;
+          }
+          const panel = error.closest('[role="tabpanel"]');
+          if (panel) dialog.querySelector('[data-tab="' + panel.id + '"]')?.click();
+          error.closest('.ui-field, label')?.querySelector('input, select, textarea')?.focus();
+        }
+        const message = [...summary.querySelectorAll('p')].map(p => p.textContent.trim()).join('\n');
+        editorNotice('Не удалось сохранить', message);
+      }
     });
   }
   document.addEventListener('DOMContentLoaded', initialize);

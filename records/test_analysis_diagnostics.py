@@ -114,60 +114,42 @@ class DiagnosticReasonTests(SimpleTestCase):
     def test_unknown_legacy_partial_shows_fallback(self):
         self.assertEqual(len(analysis_issues({}, {"state": "PARTIAL", "reason": "Unknown"})), 1)
 
-    def test_pure_review_display_preserves_partial_state(self):
+    def test_pure_review_display_uses_saved_diagnostics(self):
         from app.check_diagnostics import manual_review_only
         from records.dlp_completeness import classify_cycle
         analysis = self.trace([{"id": "r", "score": .8, "threshold": .7}], "full", "review")
         self.assertTrue(manual_review_only(analysis["grouped_detection"]["trace"]))
-        meta = {"analysis__grouped_detection__review_only": True, "analysis__engine_errors":
+        from app.check_diagnostics import execution_diagnostics
+        meta = {"analysis__execution_diagnostics": execution_diagnostics(analysis), "analysis__engine_errors":
                 [{"engine": "grouped", "error": "incomplete_detection"}]}
         result = classify_cycle("PARTIAL", meta, [], None, None)
-        self.assertEqual((result["state"], result["label"]), ("PARTIAL", "Требуется проверка"))
-        meta["analysis__engine_errors"].append({"engine": "ml", "error": "RuntimeError"})
-        self.assertEqual(classify_cycle("PARTIAL", meta, [], None, None)["label"], "Неполный анализ")
+        self.assertEqual((result["state"], result["label"]), ("REVIEW", "Требуется проверка"))
+        meta["analysis__execution_diagnostics"]["errors"].append("inference_error")
+        self.assertEqual(classify_cycle("PARTIAL", meta, [], None, None)["label"], "Ошибка анализа")
 
 
-    def test_ocr_quality_only_requires_usable_text_and_no_other_failure(self):
+    def test_ocr_quality_does_not_limit_group_coverage(self):
         from unittest.mock import patch
-        from app.check_diagnostics import ocr_quality_summary
+        from app.check_diagnostics import execution_diagnostics
         from pipeline.grouped_detection import analyze
-        from pipeline.parser_errors import ParserError
-
-        rules = [{"id": "kw", "title": "Keywords", "kind": "keywords", "risk": 70,
-                  "config": {"phrases": ["secret"]}},
-                 {"id": "rx", "title": "Regex", "kind": "regex", "risk": 70,
-                  "config": {"pattern": "absent"}}]
         blocks = [{"text": "secret", "confidence": .95}, {"text": "noise", "confidence": .3}]
         config = {"settings": {}, "attachment_ocr": {"doc": {"ocr": [
             {"page": 1, "engine": "rapidocr", "blocks": blocks}]}}, "groups": [
             {"category": {"id": "test", "name": "Test", "base_risk": 70,
                 "combination": {"groups": [{"title": "Exact", "role": "context",
-                    "context_only": False, "mode": "any", "rules": ["kw", "rx"]}]}},
-             "rules": rules}]}
-        parts = [("doc", "scan.png", "secret\nnoise")]
-        with patch("pipeline.grouped_detection.ml_models", return_value={}), patch(
-                "pipeline.grouped_detection.regex_spans", return_value=[]):
-            result = analyze(parts, config)
-        self.assertTrue(result["findings"])
-        self.assertEqual(result["trace"][0]["coverage"], "incomplete")
-        summary = {"documents": 1, "accepted": 1, "skipped": 1}
-        self.assertEqual(ocr_quality_summary(result["trace"], result["rule_checks"]), summary)
-        self.assertEqual(ocr_quality_summary(result["trace"] * 2), summary)
-        issue = analysis_issues({"grouped_detection": {"trace": result["trace"]}})[0]
-        self.assertEqual(issue["kind"], "Ограничение OCR")
-        self.assertEqual(issue["document"], "scan.png")
-        self.assertIn("исключено: 1", issue["error"])
-        old = [{k: v for k, v in step.items() if k != "ocr_quality_limited"} for step in result["trace"]]
-        self.assertIsNone(ocr_quality_summary(old))
-        with patch("pipeline.grouped_detection.ml_models", return_value={}), patch(
-                "pipeline.grouped_detection.regex_spans", side_effect=ParserError("regex", "parser", "timeout")):
-            failed = analyze(parts, config)
-        self.assertIsNone(ocr_quality_summary(failed["trace"], failed["rule_checks"]))
-        blocks[0]["confidence"] = .2
-        with patch("pipeline.grouped_detection.ml_models", return_value={}), patch(
-                "pipeline.grouped_detection.regex_spans", return_value=[]):
-            empty = analyze(parts, config)
-        self.assertIsNone(ocr_quality_summary(empty["trace"], empty["rule_checks"]))
+                    "context_only": False, "mode": "any", "rules": ["kw"]}]}},
+             "rules": [{"id": "kw", "title": "Keywords", "kind": "keywords", "risk": 70,
+                        "config": {"phrases": ["secret"]}}]}]}
+        for confidence, found in ((.95, True), (.2, False)):
+            with self.subTest(confidence=confidence):
+                blocks[0]["confidence"] = confidence
+                with patch("pipeline.grouped_detection.ml_models", return_value={}):
+                    result = analyze([("doc", "scan.png", "secret\nnoise")], config)
+                self.assertEqual(bool(result["findings"]), found)
+                self.assertEqual(result["trace"][0]["coverage"], "full")
+                diagnostics = execution_diagnostics({"grouped_detection": result})
+                self.assertFalse(diagnostics["errors"] or diagnostics["scope"] or diagnostics["unknown"])
+                self.assertTrue(diagnostics["quality"])
 
 
     def test_explicit_scope_limits_require_all_selected_windows_to_finish(self):

@@ -79,7 +79,12 @@ class VisualReferenceForm(SampleForm):
 
 
 class SearchForm(SampleForm):
-    threshold = forms.FloatField(min_value=.5,max_value=1,initial=.85,label="Минимальное сходство (0,5–1)",help_text=THRESHOLD_HELP)
+    method = forms.ChoiceField(required=False, initial="auto", label="Метод пробного прогона",
+        choices=[("auto", "Автоматически / поиск по архиву"), ("vector", "DINOv2 — только векторы"),
+                 ("combined", "DINOv2 + OpenCV"), ("russian_docs", "RussianDocsOCR (без эталона)")])
+    classifier_threshold = forms.FloatField(required=False, min_value=0, max_value=1, initial=.2,
+        label="Порог RussianDocsOCR", help_text="Экспериментальная оценка, не вероятность. Только для RussianDocsOCR.")
+    threshold = forms.FloatField(required=False,min_value=.5,max_value=1,initial=.85,label="Минимальное сходство (0,5–1)",help_text=THRESHOLD_HELP)
     reference = forms.ModelChoiceField(queryset=Reference.objects.none(),required=False,
         label="Задача поиска",empty_label="Найти похожие изображения в письмах",
         help_text="Оставьте поиск по письмам или выберите сохранённый эталон для пробной проверки загруженного файла.")
@@ -87,6 +92,15 @@ class SearchForm(SampleForm):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
         self.fields["reference"].queryset = Reference.objects.filter(fingerprint__has_key="visual_template").order_by("name","pk")
+
+    def clean(self):
+        values = super().clean()
+        method = values.get("method") or "auto"
+        if method in {"vector", "combined"} and not values.get("reference"):
+            self.add_error("reference", "Для прогона DINOv2 выберите эталон.")
+        if method != "russian_docs" and values.get("threshold") is None:
+            values["threshold"] = .85
+        return values
 
 
 class ReferenceSettingsForm(forms.Form):
@@ -166,12 +180,10 @@ def page(request):
             fingerprint__has_key="visual_template").defer("text").first() if request.GET.get("reference") else None
         form=SearchForm(initial={"reference":selected.pk if selected else None,
                                  "threshold":selected.fingerprint["visual_template"]["threshold"] if selected else .85})
-    from pipeline.inference import enabled
-    worker_gate=enabled("semantic")
+    # The shared worker is a required service; the text-semantic gate does
+    # not control visual jobs.
     if request.method=="POST":
         action=request.POST.get("action")
-        if action in {"create","search","reindex","index_archive"} and not worker_gate:
-            return HttpResponseBadRequest("Служба поиска по изображениям отключена. Обратитесь к администратору MICE: необходимо включить профиль semantic и разрешить MICE_SEMANTIC_INFERENCE_ENABLED в настройках развёртывания.")
         if action in {"create","edit","delete","reindex","index_archive"}:
             denied=access(request,write=True)
             if denied is not None:
@@ -228,10 +240,15 @@ def page(request):
                     form.add_error(None,"Предыдущий поиск ещё не завершён.")
                 else:
                     try:
-                        raw,_=sample(form.cleaned_data)
+                        raw,info=sample(form.cleaned_data)
                         ref=form.cleaned_data["reference"]
+                        method = form.cleaned_data.get("method") or "auto"
+                        threshold = form.cleaned_data.get("classifier_threshold") if method == "russian_docs" else form.cleaned_data["threshold"]
+                        if threshold is None:
+                            threshold = .2
                         job=enqueue("visual.search",{"actor":str(request.user.pk),"upload":base64.b64encode(raw).decode(),
-                                    "threshold":form.cleaned_data["threshold"],"reference_id":ref.pk if ref else None},
+                                    "method":method,"threshold":threshold,"reference_id":ref.pk if ref and method != "russian_docs" else None,
+                                    "page":info['page'],"part":info['part']},
                                     "visual-search:"+uuid4().hex,max_attempts=1)
                     except (ValueError,RuntimeError,KeyError,TypeError) as exc:
                         form.add_error(None,error_message(exc))
@@ -266,9 +283,14 @@ def page(request):
     from datetime import timedelta
     results=WorkItem.objects.filter(kind="visual.search",payload__actor=str(request.user.pk),created_at__gte=timezone.now()-timedelta(minutes=30)).defer("payload").order_by("-created_at")
     job=results.filter(pk=request.GET.get("job")).first() if request.GET.get("job") else results.first()
+    from pipeline.resources import service_state
+    from records.models import Metric
+    sample_row = Metric.objects.filter(service='semantic', values__has_key='sample_at').order_by('-created_at', '-pk').first()
+    worker = service_state(sample_row, timezone.now())
     return render(request,"records/visual_references.html",{"tab":tab,"refs":Paginator(refs,50).get_page(request.GET.get("page")),
+        "visual_worker_ready": worker in {'ready', 'running'}, "visual_worker_state": worker,
         "form":form,"edit_row":edit_row,"job":job,"can_edit":can_edit,"admin":admin,"error":error,
-        "options":options,"settings_form":settings_form,"model":MODEL,"worker_gate":worker_gate,
+        "options":options,"settings_form":settings_form,"model":MODEL,
         "show_settings": admin and tab == "visual" and (request.GET.get("settings") == "1" or request.POST.get("action") == "settings"),
 
         "indexed":VisualIndex.objects.filter(attachment__isnull=False,model=MODEL,complete=True).count(),

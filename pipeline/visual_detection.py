@@ -19,6 +19,15 @@ MAX_REGIONS = 10000
 MAX_HITS = 100
 
 
+def failure(exc):
+    """Keep parser dependency failures separate from visual model failures."""
+    from pipeline.parser_errors import ParserError
+    if isinstance(exc, ParserError):
+        return {'error': type(exc).__name__, 'reason': str(exc),
+                'component': exc.service, 'reason_code': 'parser_' + exc.reason}
+    return {'error': type(exc).__name__, 'component': 'visual'}
+
+
 def config(snapshot):
     options = snapshot.get("settings", {}).get("visual_detection", {})
     return {"enabled": options.get("enabled", True) is True,
@@ -43,16 +52,57 @@ def references(snapshot):
         spec = (row.get("fingerprint") or {}).get("visual_template")
         if not isinstance(spec, dict) or not spec.get("enabled", True):
             continue
-        selected = [r for r in rules if row['id'] in r['config'].get('reference_ids', [])]
+        selected = [r for r in rules if r['config'].get('method') != 'russian_docs' and row['id'] in r['config'].get('reference_ids', [])]
         if selected:
             result[row['id']] = {**spec, 'threshold': min(r['config'].get('min_similarity', .85) for r in selected),
                                  'method': 'vector', 'rules': selected, 'original': spec}
     return result
 
 
+def russian_rules(snapshot):
+    flags = snapshot.get("settings", {}).get("detectors", {})
+    if not flags.get("visual", True) or not flags.get("reference", True):
+        return []
+    return [r for b in snapshot.get("groups", []) if b["category"]["id"] not in snapshot.get("inactive_categories", [])
+            for r in b["rules"] if r["kind"] == "visual" and r.get("enabled", True)
+            and r["config"].get("method") == "russian_docs"]
+
+
+def classify_attachment(raw, name, mime, document_id, rules):
+    from app.russian_docs import MODEL as DOC_MODEL, DEFAULT_THRESHOLD, recognize, rule_accepts
+    if not rules or not supported(name, mime):
+        return [], []
+    allowed = {kind for r in rules for kind in r["config"]["doc_types"]}
+    threshold = min(r["config"].get("min_similarity", DEFAULT_THRESHOLD) for r in rules)
+    hits, errors = [], []
+    for batch in page_batches(raw, name, mime=mime):
+        errors.extend(batch.get("errors", []))
+        for page in batch["pages"]:
+            try:
+                image = decode(base64.b64decode(page["image"], validate=True))
+                classified = recognize(image, allowed=allowed, threshold=threshold)
+            except Exception as exc:
+                errors.append('russian_docs_page_' + str(page['index']) + ':' + type(exc).__name__)
+                continue
+            for hit in classified:
+                accepted = [r["id"] for r in rules if rule_accepts(r["config"], hit)]
+                if not accepted:
+                    continue
+                hits.append({"category": "VISUAL_CANDIDATE", "source": "visual-reference",
+                             "visual_rule_ids": accepted, "rule_id": accepted[0], "document_id": document_id,
+                             "filename": name, "confidence": hit["score"], "threshold": threshold, "risk": 75,
+                             "excerpt": "RussianDocsOCR: " + hit["label"], "reason": "Визуальная классификация документа",
+                             "status": "ANALYZED", "start": 0, "end": 0, "version": DOC_MODEL,
+                             "visual": {"page": page["page"], "page_index": page["index"], "part": page["part"],
+                                        "box": hit["box"], "method": "russian_docs", "doc_type": hit["doc_type"],
+                                        "label": hit["label"], "model": DOC_MODEL,
+                                        "score_kind": "centroid_distance", "object_count_uncertain": True}})
+    return hits, sorted(set(errors))
+
+
 def needed(snapshot):
     opts = config(snapshot)
-    return opts["index_all"] or (opts["enabled"] and bool(references(snapshot)))
+    return opts["index_all"] or (opts["enabled"] and bool(references(snapshot) or russian_rules(snapshot)))
 
 
 def page_batches(raw, name, *, start=0, count=8, crop=None, mime=""):
@@ -212,6 +262,7 @@ def compare_attachment(source, index, ref_configs, ref_indexes):
 def analyze_message(message, snapshot, *, archive_only=False, job=None):
     opts = config(snapshot)
     refs = {} if archive_only or not opts["enabled"] else references(snapshot)
+    doc_rules = [] if archive_only or not opts["enabled"] else russian_rules(snapshot)
     errors, hits, indexed = [], [], 0
     ref_indexes = {}
     for ref_id, spec in refs.items():
@@ -224,36 +275,33 @@ def analyze_message(message, snapshot, *, archive_only=False, job=None):
                 raise ValueError("Reference index incomplete")
             ref_indexes[ref_id] = idx
         except Exception as exc:
-            errors.append({"engine":"visual","reference_id":ref_id,"error":type(exc).__name__})
+            errors.append({"engine":"visual","reference_id":ref_id, **failure(exc)})
     for source in Attachment.objects.filter(message=message).order_by("pk"):
         if not supported(source.name, source.mime):
             continue
-        try:
-            index = ensure_index(source,job=job)
-            indexed += 1
-            errors.extend({"engine":"visual","document_id":source.pk,"error":e} for e in index.errors)
-            local, warnings = compare_attachment(source,index,refs,ref_indexes)
-            hits.extend(local)
-            errors.extend({"engine":"visual","document_id":source.pk,"error":e} for e in warnings)
-        except Exception as exc:
-            errors.append({"engine":"visual","document_id":source.pk,"error":type(exc).__name__})
+        if not doc_rules or refs or opts["index_all"] or archive_only:
+            try:
+                index = ensure_index(source,job=job)
+                indexed += 1
+                errors.extend({"engine":"visual","document_id":source.pk,"error":e} for e in index.errors)
+                local, warnings = compare_attachment(source,index,refs,ref_indexes)
+                hits.extend(local)
+                errors.extend({"engine":"visual","document_id":source.pk,"error":e} for e in warnings)
+            except Exception as exc:
+                errors.append({"engine":"visual","document_id":source.pk, **failure(exc)})
+        if doc_rules:
+            try:
+                local, warnings = classify_attachment(bytes(source.blob_sha_ref.data), source.name, source.mime, source.pk, doc_rules)
+                hits.extend(local)
+                errors.extend({"engine":"visual","method":"russian_docs","document_id":source.pk,"error":e} for e in warnings)
+            except Exception as exc:
+                errors.append({"engine":"visual","method":"russian_docs","document_id":source.pk, **failure(exc)})
     return hits, errors, indexed
 
 
 def schedule(message, key):
     snapshot = message.content.analysis.get("configuration_snapshot", {})
     if not needed(snapshot) or not any(supported(name,mime) for name,mime in Attachment.objects.filter(message=message).values_list("name","mime")):
-        return None
-    from pipeline.inference import enabled
-    if not enabled("semantic"):
-        current = message.content
-        analysis = dict(current.analysis)
-        analysis["engine_errors"] = analysis.get("engine_errors", []) + [{"engine":"visual","error":"semantic_worker_disabled"}]
-        analysis["visual_detection"] = {"status":"PARTIAL","indexed":0,"matches":0}
-        content,_ = Content.objects.get_or_create(normalized_sha=hashlib.sha256(("visual-disabled:"+key+":"+current.pk).encode()).hexdigest(), defaults={"text":current.text,"analysis":analysis,"version":current.version})
-        message.content = content
-        message.status = "PARTIAL"
-        message.save(update_fields=["content","status"])
         return None
     return enqueue("visual.detect", {"message_id":message.pk,"content_id":message.content_id},
                    "visual-detect:"+key, max_attempts=1)
@@ -277,6 +325,8 @@ def persist(job, hits, errors, indexed, *, terminal=False):
     analysis["findings"] = [f for f in analysis.get("findings",[]) if f.get("source")!="visual-reference"]
     analysis["engine_errors"] = [e for e in analysis.get("engine_errors",[]) if e.get("engine")!="visual"] + errors
     analysis["visual_detection"] = {"status":"PARTIAL" if errors else "OK","indexed":indexed,"matches":len(hits)}
+    from app.check_diagnostics import execution_diagnostics
+    analysis["execution_diagnostics"] = execution_diagnostics(analysis)
     content,_ = Content.objects.get_or_create(normalized_sha=hashlib.sha256(
         ("visual:"+str(job.pk)+":"+current.pk).encode()).hexdigest(),
         defaults={"text":current.text,"analysis":analysis,"version":current.version})
@@ -335,7 +385,16 @@ def search(job):
     image = decode(base64.b64decode(job.payload["upload"],validate=True))
     threshold = float(job.payload["threshold"])
     target = job.payload.get("reference_id")
-    if target:
+    method = job.payload.get("method", "auto")
+    result_model = MODEL
+    if method == "russian_docs":
+        from app.russian_docs import MODEL as DOC_MODEL, recognize
+        result_model = DOC_MODEL
+        results = [{**hit, "matched": hit["score"] >= threshold,
+                    "method": "russian_docs", "threshold": threshold,
+                    "page": job.payload.get('page', 1), "part": job.payload.get('part', ''),
+                    "score_kind": "centroid_distance"} for hit in recognize(image, threshold=0.)][:20]
+    elif target:
         # Trial: query whole image and local regions against one selected reference.
         ref = Reference.objects.get(pk=target)
         idx = ensure_index(ref,reference=True)
@@ -348,7 +407,7 @@ def search(job):
                 continue
             score = max(0.,min(1.,1-float(hit.distance)))
             if score >= threshold:
-                check = verify(sample,image.crop(box)) if ref.fingerprint["visual_template"]["method"]=="combined" else None
+                check = verify(sample,image.crop(box)) if (ref.fingerprint["visual_template"]["method"] if method == "auto" else method)=="combined" else None
                 rows.append({"score":score,"box":[round(v/(image.width if i%2==0 else image.height),6) for i,v in enumerate(box)],
                              "opencv":check,"matched":check is None or check["confirmed"]})
         results = sorted(rows,key=lambda x:(x["matched"],x["score"]),reverse=True)[:20]
@@ -372,6 +431,6 @@ def search(job):
         current = locked_current(job.pk,job.token)
         current.payload = {k:v for k,v in current.payload.items() if k!="upload"}
         current.save(update_fields=["payload"])
-        finish(job.pk,job.token,{"items":results,"model":MODEL,
+        finish(job.pk,job.token,{"items":results,"model":result_model,
             "indexed_attachments":VisualIndex.objects.filter(attachment__isnull=False,model=MODEL,complete=True).count(),
             "partial_indexes":VisualIndex.objects.filter(attachment__isnull=False,model=MODEL,complete=False).count()})

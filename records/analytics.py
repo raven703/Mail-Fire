@@ -111,17 +111,18 @@ def overview(request, analytics=False):
         row.policy_label = policy_label(row)
     policies = policy_counts(start, end)
     total = sum(row["total"] for row in timeline)
+    from records.dlp_completeness import status_message_groups
+    period_messages = Message.objects.filter(created_at__gte=start, created_at__lt=end)
+    status_groups = status_message_groups(period_messages)
+    analyzed_count = len(status_groups["ANALYZED"])
+    incomplete_count = sum(len(status_groups[state]) for state in ("PARTIAL", "FAILED", "UNKNOWN", "REVIEW"))
     response = render(request, "records/overview.html", {
         "analytics": analytics, "date_query": dates.urlencode(),
         "timeline": series, "timeline_max": max((row["total"] for row in series), default=1),
         "hourly": hourly, "risk_bands": levels, "analytics_total": total, "risk_max": max(total, 1),
         "analytics_review": incidents.filter(status__in=OPEN_STATUSES).count(),
-        "analytics_analyzed": Message.objects.filter(
-            created_at__gte=start, created_at__lt=end, status="ANALYZED",
-        ).count(),
-        "analytics_incomplete": Message.objects.filter(
-            created_at__gte=start, created_at__lt=end, status__in=["PARTIAL", "FAILED"],
-        ).count(),
+        "analytics_analyzed": analyzed_count,
+        "analytics_incomplete": incomplete_count,
         "analytics_jobs": queues.get("PENDING", 0) + queues.get("RUNNING", 0),
         "analytics_services": status_cards(queues, now), "dead_jobs": queues.get("DEAD", 0),
         "policies": policies if analytics else policies[:6], "policy_max": policies[0]["count"] if policies else 1,

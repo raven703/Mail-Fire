@@ -8,6 +8,25 @@ OCR_REASONS = {"ocr_unavailable", "ocr_alignment_unknown", "ocr_low_confidence",
 
 def analysis_issues(analysis, processing=None):
     analysis, processing = analysis or {}, processing or {}
+    if isinstance(analysis.get("execution_diagnostics"), dict):
+        from app.check_diagnostics import execution_diagnostics
+        diagnostics = execution_diagnostics(analysis)
+        labels = {"errors": "Техническая ошибка", "scope": "Ограничение охвата",
+                  "review": "Требуется проверка", "quality": "Предупреждение о качестве",
+                  "unknown": "Полнота не подтверждена"}
+        rows = [{"kind": labels[key], "reason": reason_label(code)}
+                for key in labels for code in diagnostics[key]]
+        # Preserve per-document OCR counts independently of completion status.
+        seen = set()
+        for step in (analysis.get("grouped_detection") or {}).get("trace", []):
+            ocr = step.get("ocr") or {}
+            identifier = step.get("document_id")
+            if ocr.get("reason") == "ocr_low_confidence" and identifier not in seen:
+                seen.add(identifier)
+                rows.append({"kind": labels["quality"], "document": step.get("document", ""),
+                             "rule": "OCR", "reason": reason_label("ocr_low_confidence"),
+                             "error": f"Принято блоков: {ocr.get('accepted', 0)}; исключено: {ocr.get('skipped', 0)}"})
+        return rows
     issues = {}
     grouped = analysis.get("grouped_detection", {})
     trace = grouped.get("trace", [])
@@ -67,9 +86,10 @@ def analysis_issues(analysis, processing=None):
             rules = window.get("rules", [])
             for rule in rules:
                 status = rule.get("check_status")
-                if status in {"skipped", "disabled"}:
+                if status in {"skipped", "disabled", "not_applicable"}:
                     # A required but disabled engine can still make a group incomplete.
-                    if step.get("coverage") == "incomplete" and status == "disabled":
+                    if (step.get("coverage") == "incomplete" and status in {"disabled", "not_applicable"}
+                            and not rule.get('optional_omission')):
                         add("Неполная проверка", category, document, rule.get("title", ""),
                             rule.get("reason_code") or "engine_disabled")
                     continue
@@ -118,9 +138,12 @@ def analysis_issues(analysis, processing=None):
     for error in analysis.get("engine_errors", []):
         if error.get("engine") == "grouped" and issues:
             continue
-        add("Ошибка проверки", document=document_label(error.get("document_id", "")), rule=error.get("engine", ""),
-            code="terminal_failure" if error.get("engine") == "grouped" else "inference_error",
-            error=error.get("error", ""))
+        parser_failure = error.get('component') in {'parser', 'ocr-parser', 'surya'}
+        add("Ошибка обработки документа" if parser_failure else "Ошибка проверки",
+            document=document_label(error.get("document_id", "")),
+            rule=error.get('component') if parser_failure else error.get("engine", ""),
+            code="parser_failure" if parser_failure else "terminal_failure" if error.get("engine") == "grouped" else "inference_error",
+            error=error.get("reason") or error.get("error", ""))
     if not issues and processing.get("state") in {"PARTIAL", "UNKNOWN", "FAILED"}:
         # Legacy records cannot be reconstructed from current settings.
         issues[("summary",)] = {"kind": processing.get("label") or "Неполная проверка",

@@ -196,6 +196,11 @@ for service in running:
         print(service)
 PY
 
+# The visual worker is required even if it was absent in a previous install.
+if ! grep -Fxq semantic "$BACKUP/running.txt" && [[ ${#SELECTED[@]} -eq 0 ]]; then
+    printf '%s\n' semantic >> "$BACKUP/affected.txt"
+fi
+
 if [[ ${#SELECTED[@]} -gt 0 ]]; then
     cp "$BACKUP/affected.txt" "$BACKUP/all-affected.txt"
     : > "$BACKUP/affected.txt"
@@ -307,6 +312,15 @@ if [[ $NEEDS_MIGRATION -eq 1 ]]; then
     docker compose --env-file "$BACKUP/candidate.env" \
         run --rm --no-deps -T --pull never \
         --entrypoint python web manage.py migrate --check
+fi
+
+# The migration branch restores the previously running services; also start
+# the newly mandatory worker, but never try to resume a nonexistent container
+# on the pre-migration abort path.
+if [[ ${#SELECTED[@]} -eq 0 ]] && ! grep -Fxq semantic "$BACKUP/affected.txt"; then
+    if ! grep -Fxq semantic "$BACKUP/running.txt"; then
+        printf '%s\n' semantic >> "$BACKUP/affected.txt"
+    fi
 fi
 
 # Применяем новые ревизии
