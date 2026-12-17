@@ -538,8 +538,18 @@ def candidate_files(old, rows, directory):
     # or changing the optional text-semantic detector flag.
     required = old.get("services", {}).get("semantic", {}).get("profiles", [])
     if required:
-        environment = dict(line.split("=", 1) for line in capture(*compose(), "config", "--environment").splitlines() if "=" in line)
-        profiles = [p.strip() for p in environment.get("COMPOSE_PROFILES", "").split(",") if p.strip()]
+        # Older Compose (Astra) supports JSON config but not config --environment.
+        # Let Compose itself resolve dotenv and shell precedence in an isolated
+        # config-only probe; do not source .env or apply local override files.
+        probe = directory / "profile-probe.compose.json"
+        probe.write_text(json.dumps({"services": {"profile-probe": {
+            "image": old["services"]["semantic"]["image"],
+            "environment": {"MICE_PROFILE_PROBE": "${COMPOSE_PROFILES:-}"},
+        }}}))
+        probe_base = ["docker", "compose", "--ansi", "never", "--project-directory",
+                      str(Path.cwd()), "--env-file", ".env", "-f", str(probe)]
+        value = resolved(probe_base)["services"]["profile-probe"]["environment"]["MICE_PROFILE_PROBE"]
+        profiles = [p.strip() for p in (value or "").split(",") if p.strip()]
         if "*" not in profiles and not set(required).intersection(profiles):
             if "COMPOSE_PROFILES" in os.environ:
                 raise ValueError("COMPOSE_PROFILES в оболочке исключает обязательный semantic; выполните unset COMPOSE_PROFILES")

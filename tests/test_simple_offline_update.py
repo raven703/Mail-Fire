@@ -74,7 +74,15 @@ class OfflineUpdateTests(unittest.TestCase):
             try:
                 Path("compose.yaml").write_text(json.dumps(old))
                 Path(".env").write_text("COMPOSE_PROFILES=smtp\nMICE_SEMANTIC_INFERENCE_ENABLED=false\n")
-                with patch.dict(NS, {"capture": lambda *args: "COMPOSE_PROFILES=smtp\n"}):
+                def capture_profiles(*args):
+                    self.assertNotIn("--environment", args)
+                    self.assertEqual(args[-3:], ("config", "--format", "json"))
+                    probe = json.loads(Path(args[args.index("-f") + 1]).read_text())
+                    self.assertEqual(probe["services"]["profile-probe"]["environment"],
+                                     {"MICE_PROFILE_PROBE": "${COMPOSE_PROFILES:-}"})
+                    return json.dumps({"services": {"profile-probe": {
+                        "environment": {"MICE_PROFILE_PROBE": "smtp"}}}})
+                with patch.dict(NS, {"capture": capture_profiles}):
                     cfg, env = NS["candidate_files"](old, self.rows(), Path(temp))
                 self.assertIn("COMPOSE_PROFILES=smtp,semantic\n", env.read_text())
                 self.assertIn("MICE_SEMANTIC_INFERENCE_ENABLED=false\n", env.read_text())
