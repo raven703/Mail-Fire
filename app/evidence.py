@@ -111,7 +111,26 @@ def evidence_count(findings):
         if key[2] and any(k[0:2] == key[0:2] and k[2] and box_overlap(k[2], key[2]) >= .5 for k in objects):
             continue
         objects.add(key)
-    visual_count = sum(len(objects) for objects in visual_objects.values())
+    # The classifier does not count individual objects. If the same page also
+    # has vector hits, take the larger lower bound, never add both methods.
+    classifier_pages = {(h.get("document_id", "message"), h["visual"].get("page_index"), h["visual"].get("part"))
+                        for h in visual_passports if h.get("visual", {}).get("method") == "russian_docs"}
+    if classifier_pages:
+        vector_objects = {}
+        for hit in visual_passports:
+            visual = hit.get("visual", {})
+            if visual.get("method") == "russian_docs":
+                continue
+            key = (hit.get("document_id", "message"), visual.get("page_index"), visual.get("part"))
+            box = tuple(visual.get("box", []))
+            objects = vector_objects.setdefault(key, set())
+            if box and any(b and box_overlap(b, box) >= .5 for b in objects):
+                continue
+            objects.add(box)
+        visual_count = sum(max(len(vector_objects.get(key, ())), int(key in classifier_pages))
+                           for key in set(vector_objects) | classifier_pages)
+    else:
+        visual_count = sum(len(objects) for objects in visual_objects.values())
     confirmations = {'custom-horizon', 'custom-ml', 'supervised-ml', 'custom-llm'}
     non_horizon = [f for f in findings if f.get('source') not in confirmations]
     covered = {(f.get('document_id', 'message'), f['category']) for f in non_horizon}

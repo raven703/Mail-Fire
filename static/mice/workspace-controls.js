@@ -264,6 +264,11 @@
           // Only the selected detector's settings belong in the submitted form.
           panel.querySelectorAll('input, select, textarea').forEach(field => field.disabled = panel.hidden);
         });
+        const visualMethod = editor.querySelector('[name$="-method"], [name="method"]');
+        editor.querySelectorAll('[data-visual-method]').forEach(panel => {
+          panel.hidden = kind.value !== 'visual' || !panel.dataset.visualMethod.split(' ').includes(visualMethod?.value);
+          panel.querySelectorAll('input, select, textarea').forEach(field => field.disabled = panel.hidden);
+        });
         const detector = editor.querySelector('[name$="detector"]');
         editor.querySelectorAll('[data-native-code]').forEach(panel => {
           panel.hidden = kind.value !== 'native' || panel.dataset.nativeCode !== detector?.value;
@@ -280,6 +285,7 @@
         phrases.hidden = mode.value === 'flexible' && !phrases.querySelector('textarea').value.trim() && !phrases.querySelector('.errorlist');
       };
       editor.querySelector('[name$="detector"]')?.addEventListener('change', update);
+      editor.querySelector('[name$="-method"], [name="method"]')?.addEventListener('change', update);
       kind.addEventListener('change', update); mode.addEventListener('change', update); update();
     });
     document.querySelectorAll('[data-rule-formset]').forEach(group => {

@@ -264,7 +264,7 @@ def analyze_message(message, snapshot, *, archive_only=False, job=None):
     for source in Attachment.objects.filter(message=message).order_by("pk"):
         if not supported(source.name, source.mime):
             continue
-        if refs or opts["index_all"] or archive_only:
+        if not doc_rules or refs or opts["index_all"] or archive_only:
             try:
                 index = ensure_index(source,job=job)
                 indexed += 1

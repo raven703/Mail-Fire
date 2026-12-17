@@ -7,6 +7,23 @@ from records.models import CategoryRule
 
 
 class StructuredRuleTests(SimpleTestCase):
+    def test_russian_docs_visual_rule_roundtrip_without_reference(self):
+        with patch('policy_engine.rule_forms.Reference.objects') as refs, \
+             patch('policy_engine.rule_forms.MLModel.objects') as models, \
+             patch.object(CategoryRule, 'validate_unique'):
+            refs.order_by.return_value.values_list.return_value = []
+            models.defer.return_value.order_by.return_value = []
+            data = {'title': 'Passport', 'kind': 'visual', 'risk': 70, 'priority': 100,
+                    'method': 'russian_docs', 'russian_doc_types': ['passport_ru'], 'russian_docs_threshold': .2}
+            form = StructuredRuleForm(data, instance=CategoryRule(category_id='cat', kind='visual'))
+            self.assertTrue(form.is_valid(), form.errors)
+            instance = form.save(commit=False)
+            self.assertEqual(instance.config['method'], 'russian_docs')
+            self.assertEqual(instance.config['reference_ids'], [])
+            self.assertEqual(StructuredRuleForm(instance=instance).initial['russian_docs_threshold'], .2)
+            form = StructuredRuleForm({**data, 'russian_doc_types': []}, instance=instance)
+            self.assertFalse(form.is_valid())
+
     def test_dual_mode_roundtrip_disable_and_threshold_validation(self):
         from types import SimpleNamespace
         model = SimpleNamespace(name='2HEAD', engine='rubert-multitask',

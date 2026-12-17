@@ -187,6 +187,8 @@ class StructuredRuleForm(forms.ModelForm):
         for key in ("match_type", "min_score", "window", "ordered", "pattern", "reference_ids", "min_similarity", "min_confidence", 'combine', 'aggregation'):
             if key in config:
                 self.initial[key] = config[key]
+        if russian:
+            self.initial['min_similarity'] = .8  # unrelated text-reference field
         terms = config.get("terms", [])
         for index in range(30):
             term = terms[index] if index < len(terms) else {}

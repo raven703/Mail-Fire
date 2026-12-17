@@ -72,7 +72,7 @@ def nearest(vector, labels, centers, limits, metric):
     if limit <= 0 or distance > radius or distance >= limit:
         return "NONE", 0.
     label = str(labels[idx])
-    return label, min(1., max(0., 1. - distance / limit)) if label != "NONE" else 0.
+    return label, float(np.round(min(1., max(0., 1. - distance / limit)), 2)) if label != "NONE" else 0.
 
 
 @lru_cache(maxsize=1)
@@ -131,13 +131,8 @@ def candidate_boxes(image):
     return list(dict.fromkeys(boxes))
 
 
-def _overlap(a, b):
-    area = max(0, min(a[2], b[2])-max(a[0], b[0])) * max(0, min(a[3], b[3])-max(a[1], b[1]))
-    return area / max(1, min((a[2]-a[0])*(a[3]-a[1]), (b[2]-b[0])*(b[3]-b[1])))
-
-
 def recognize(image, allowed=None, threshold=DEFAULT_THRESHOLD):
-    """Return one candidate per conservatively overlapping recognized region."""
+    """One best candidate per document type/page; this is not an object detector."""
     types = {label: kind for kind, labels in DOC_TYPES.items() for label in labels}
     candidates = []
     for box in candidate_boxes(image):
@@ -147,7 +142,7 @@ def recognize(image, allowed=None, threshold=DEFAULT_THRESHOLD):
             candidates.append({"doc_type": kind, "label": label, "score": score, "box": box})
     result = []
     for hit in sorted(candidates, key=lambda x: -x["score"]):
-        if any(other["doc_type"] == hit["doc_type"] and _overlap(other["box"], hit["box"]) >= .5 for other in result):
+        if any(other["doc_type"] == hit["doc_type"] for other in result):
             continue
         result.append(hit)
     w, h = image.size

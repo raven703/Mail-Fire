@@ -18,6 +18,25 @@ class VisualReferenceTests(TestCase):
         prepared = prepare_reference(b"", "", kind, None)
         self.assertIn("document_template", prepared["fingerprint"])
 
+    def test_russian_docs_rule_without_reference_and_disabled_gate(self):
+        from pipeline.visual_detection import russian_rules
+        rule = {"id": "classifier", "kind": "visual", "config": {"method": "russian_docs", "doc_types": ["passport_ru"], "min_similarity": .2}}
+        snapshot = {"groups": [{"category": {"id": "RU_PASSPORT"}, "rules": [rule]}], "settings": {}}
+        self.assertTrue(needed(snapshot))
+        self.assertEqual(russian_rules(snapshot), [rule])
+        self.assertEqual(references(snapshot), {})
+        self.assertFalse(needed({**snapshot, "settings": {"visual_detection": {"enabled": False}}}))
+        self.assertFalse(needed({**snapshot, "settings": {"detectors": {"visual": False}}}))
+
+    def test_russian_docs_and_dino_do_not_double_count_passport(self):
+        from app.evidence import evidence_count
+        base = {"category": "RU_PASSPORT", "source": "visual-reference", "document_id": "doc"}
+        a = {**base, "visual": {"page_index": 0, "part": "", "box": [0., 0., 1., 1.], "method": "russian_docs"}}
+        b = {**base, "visual": {"page_index": 0, "part": "", "box": [0., 0., .3, .3]}}
+        self.assertEqual(evidence_count([a, b]), 1)
+        c = {**base, "visual": {"page_index": 0, "part": "", "box": [.6, .6, .9, .9]}}
+        self.assertEqual(evidence_count([a, b, c]), 2)
+
     def test_independent_archive_switch(self):
         self.assertTrue(needed({"settings": {"visual_detection": {"enabled": False, "index_all": True}}}))
         self.assertFalse(needed({}))

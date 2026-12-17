@@ -84,7 +84,7 @@ class SearchForm(SampleForm):
                  ("combined", "DINOv2 + OpenCV"), ("russian_docs", "RussianDocsOCR (без эталона)")])
     classifier_threshold = forms.FloatField(required=False, min_value=0, max_value=1, initial=.2,
         label="Порог RussianDocsOCR", help_text="Экспериментальная оценка, не вероятность. Только для RussianDocsOCR.")
-    threshold = forms.FloatField(min_value=.5,max_value=1,initial=.85,label="Минимальное сходство (0,5–1)",help_text=THRESHOLD_HELP)
+    threshold = forms.FloatField(required=False,min_value=.5,max_value=1,initial=.85,label="Минимальное сходство (0,5–1)",help_text=THRESHOLD_HELP)
     reference = forms.ModelChoiceField(queryset=Reference.objects.none(),required=False,
         label="Задача поиска",empty_label="Найти похожие изображения в письмах",
         help_text="Оставьте поиск по письмам или выберите сохранённый эталон для пробной проверки загруженного файла.")
@@ -98,6 +98,8 @@ class SearchForm(SampleForm):
         method = values.get("method") or "auto"
         if method in {"vector", "combined"} and not values.get("reference"):
             self.add_error("reference", "Для прогона DINOv2 выберите эталон.")
+        if method != "russian_docs" and values.get("threshold") is None:
+            values["threshold"] = .85
         return values
 
 
