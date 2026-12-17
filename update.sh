@@ -655,6 +655,7 @@ def check_migration_direction(base):
     )
     compose_run_local(base, "web", "manage.py", "shell", "-c", code)
     compose_run_local(base, "web", "manage.py", "migrate", "--plan")
+    compose_run_local(base, "web", "manage.py", "check_update_ready")
 
 def apply(package, yes, bootstrap=None, skip_script_check=False):
     if not Path(".env").is_file() or not Path("compose.yaml").is_file():
@@ -729,6 +730,14 @@ def apply(package, yes, bootstrap=None, skip_script_check=False):
             # First stop ingress, then workers and the rest of the application.
             for name in [n for n in ("frontend", "smtp", "directory-import", "web") if n in app] + [n for n in app if n not in ("frontend", "smtp", "directory-import", "web")]:
                 run(*base, "stop", "-t", "60", name)
+            try:
+                # No DDL has run: a job arriving after the first check can
+                # safely abort back to the original containers/configuration.
+                compose_run_local(candidate, "web", "manage.py", "check_update_ready")
+            except (subprocess.CalledProcessError, ValueError):
+                run(*base, "start", *app)
+                pending.unlink()
+                raise
             with (backup / "database.dump").open("wb") as dump:
                 run(*base, "exec", "-T", "db", "sh", "-c",
                     'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc', stdout=dump)

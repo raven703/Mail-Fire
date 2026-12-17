@@ -29,7 +29,63 @@ MAX_WINDOWS = 24
 MAX_DISPUTES = 8
 OFFICE_MIN_CHARS = 4000
 OFFICE_FALLBACK_WINDOWS = 2
-EXACT = {"keywords", "regex", "reference"}
+EXACT = {"keywords", "regex", "reference", "native", "visual", "semantic"}
+
+
+def rule_enabled(rule, flags, settings):
+    if rule.kind == 'native':
+        from app.native_rules import enabled as native_enabled
+        return native_enabled(rule.config['detector'], flags)
+    if rule.kind == 'visual':
+        return flags.get('visual', True) and flags.get('reference', True) and settings.get('visual_detection', {}).get('enabled', True)
+    return flags.get(rule.kind, True)
+
+
+def context_related(primary, supporting, config):
+    scope = config.get('context_scope', 'attachment')
+    if scope == 'message':
+        return True
+    if primary.get('document_id') != supporting.get('document_id'):
+        return False
+    if scope == 'attachment':
+        return True
+    if scope == 'page':
+        a = primary.get('visual', {}).get('page_index', primary.get('page_index'))
+        b = supporting.get('visual', {}).get('page_index', supporting.get('page_index'))
+        return a is not None and b is not None and a == b
+    # Text offsets only; never infer OCR boxes or map text onto visual regions.
+    if primary.get('visual') or supporting.get('visual'):
+        return False
+    a, b = primary.get('start', 0), primary.get('end', 0)
+    c, d = supporting.get('start', 0), supporting.get('end', 0)
+    if b <= a or d <= c:
+        return False
+    distance = 0 if scope == 'fragment' else config.get('context_distance', 500)
+    if scope == 'fragment':
+        return max(a, c) < min(b, d)
+    return a <= d + distance and c <= b + distance
+
+
+def apply_context_roles(findings, context_hits, config):
+    by_category = {b['category']['id']: b for b in config['groups']}
+    output = []
+    for hit in findings:
+        bucket = by_category.get(hit['category'])
+        if bucket is None:
+            continue
+        roles = [r for r in bucket['rules'] if r['config'].get('evidence_role') in ('context', 'confirmation', 'required')]
+        attached = []
+        accepted = True
+        for rule in roles:
+            matches = [h for h in context_hits.get(rule['id'], []) if context_related(hit, h, rule['config'])]
+            if rule['config'].get('evidence_role') in ('required', 'confirmation') and not matches:
+                accepted = False
+            attached.extend(matches)
+        if accepted:
+            if attached:
+                hit = {**hit, 'context_matches': attached}
+            output.append(hit)
+    return output
 
 
 def priority_result(group, scores):
@@ -157,16 +213,18 @@ def analyze(parts, config, references=()):
     subject = prepare(next((text for identifier, _, text in parts if identifier == "subject"), ""))
     flags = settings.get("detectors", {})
     compiled = CompiledRuleSet()
+    context_hits = {}
     budgets = {b['category']['id']: MAX_WINDOWS for b in buckets}
     for identifier, filename, original in sorted(parts, key=lambda p: {"subject": 0, "body": 1}.get(p[0], 2)):
         with observed_scope(filename or identifier, "document"):
             semantic_inputs = {}
             normalized_inputs = {}
             rule_inputs = {}
+            native_cache = {'_internal_domains': config.get('internal_domains', [])}
             normalized_subject = None
             normalizer = settings.get("normalizer", {})
             local_refs = [{**hit, "reference_id": hit.get("reference_id", hit.get("rule_id"))} for hit in references
-                          if hit.get("document_id") == identifier and hit.get("source") in {"fingerprint", "custom-reference", "document-template", "visual-reference"}]
+                          if hit.get("document_id") == identifier and not hit.get('detection_group')]
             for bucket in buckets:
                 with observed_scope(bucket["category"]["name"], "category"):
                     text = original
@@ -211,11 +269,11 @@ def analyze(parts, config, references=()):
                     variant_prepared = PreparedDocument(variant[0]) if variant else None
                     exact, exact_times, exact_errors = {}, {}, {}
                     for rule in rules.values():
-                        if rule.kind not in EXACT or not flags.get(rule.kind, True):
+                        if rule.kind not in EXACT or not rule_enabled(rule, flags, settings):
                             continue
                         tick = monotonic()
                         try:
-                            hits = observed_call(rule.title, rule.kind, _hits, rule, category, text, local_refs, {}, prepared=prepared, compiled=compiled, regex_search=regex_spans)
+                            hits = observed_call(rule.title, rule.kind, _hits, rule, category, text, local_refs, {}, prepared=prepared, compiled=compiled, regex_search=regex_spans, native_cache=native_cache)
                             if variant and (rule.kind == "keywords" or rule.kind == "regex" and normalization_safe_regex(rule.config.get("pattern", ""))):
                                 for hit in _hits(rule, category, variant[0], local_refs, {}, prepared=variant_prepared, compiled=compiled, regex_search=regex_spans):
                                     mapped = map_finding(hit, text, variant[1], variant[2])
@@ -225,6 +283,8 @@ def analyze(parts, config, references=()):
                             exact_errors[rule.id] = exc.reason
                             continue
                         exact[rule.id] = hits
+                        if rule.config.get('evidence_role') in ('context', 'confirmation', 'required'):
+                            context_hits.setdefault(rule.id, []).extend({**h, 'document_id': identifier} for h in hits)
                         exact_times[rule.id] = round((monotonic() - tick) * 1000, 2)
                     office = windowed and len(text) > OFFICE_MIN_CHARS and PurePath(filename.lower()).suffix in OFFICE_EXTENSIONS
                     candidates = dict(chunks(text[:MAX_TEXT])) if windowed else {}
@@ -248,6 +308,8 @@ def analyze(parts, config, references=()):
                         with observed_scope(group["title"], "group", role=group.get("role", ""),
                                             leader=group.get('leader'), supporter=group.get('supporter')):
                             members = [rules[key] for key in group["rules"] if key in rules]
+                            members = [r for r in members if r.config.get('evidence_role', 'detection') == 'detection'
+                                       or r.kind not in EXACT]
                             if not members:
                                 continue
                             # Local rules retain exact original coordinates; semantic
@@ -288,7 +350,7 @@ def analyze(parts, config, references=()):
                             # Explicit exact detection is independent of the neural/group
                             # decision, but still goes through the normal policy engine.
                             for rule in members:
-                                if rule.kind in EXACT and rule.config.get("independent_detection") is True and not rule.config.get("builtin_context"):
+                                if rule.kind in EXACT - {'visual'} and rule.config.get("independent_detection") is True and not rule.config.get("builtin_context") and rule.config.get('evidence_role', 'detection') == 'detection':
                                     findings.extend({**hit, "document_id": identifier, "filename": filename,
                                                      "detection_group": group["title"], "confirmation": "independent"}
                                                     for hit in exact.get(rule.id, []))
@@ -353,7 +415,7 @@ def analyze(parts, config, references=()):
                                 for rule in members:
                                     findings.extend({**hit, "document_id": identifier, "filename": filename,
                                                      "detection_group": group["title"], "confirmation": "detected"}
-                                                    for hit in exact.get(rule.id, []) if not any(
+                                                    for hit in exact.get(rule.id, []) if rule.config.get('evidence_role', 'detection') == 'detection' and not any(
                                                         hit["start"] < start + len(fragment) and hit["end"] > start
                                                         for start, fragment in selected_spans))
                             if not exact_only and not whole:
@@ -364,15 +426,15 @@ def analyze(parts, config, references=()):
                                 end = start + len(fragment)
                                 scores, evidence, thresholds, details = {}, {}, {}, {}
                                 for rule in members:
-                                    if not flags.get(rule.kind, True):
+                                    if not rule_enabled(rule, flags, settings):
                                         details[rule.id] = {'check_status': 'disabled', 'reason_code': 'engine_disabled'}
                                         continue
                                     if rule.id in exact:
                                         hits = exact[rule.id] if exact_only or whole else [hit for hit in exact[rule.id]
-                                            if rule.kind == "reference" or (hit["start"] < end and hit["end"] > start)]
+                                            if rule.kind in {"reference", 'visual', 'semantic'} or (hit["start"] < end and hit["end"] > start)]
                                         if semantic_group and not whole:
                                             ranges = [point for point in text.offsets[start:end] if point is not None]
-                                            hits = [h for h in exact[rule.id] if rule.kind == 'reference' or
+                                            hits = [h for h in exact[rule.id] if rule.kind in {'reference', 'visual', 'semantic'} or
                                                     any(h['start'] < b and h['end'] > a for a, b in ranges)]
                                         scores[rule.id], thresholds[rule.id] = (max((h.get("confidence") if h.get("confidence") is not None else 1. for h in hits), default=0.) if group.get("legacy_priority") else float(bool(hits))), 1
                                         evidence[rule.id] = hits[:1] if group.get("legacy_priority") else hits
@@ -487,6 +549,10 @@ def analyze(parts, config, references=()):
                                     elif "check_status" not in details.get(rule.id, {}):
                                         details.setdefault(rule.id, {}).update(check_status="unavailable", reason_code="no_score")
                                 matched = {key for key, value in scores.items() if value >= thresholds[key]}
+                                for key in matched:
+                                    if rules[key].config.get('evidence_role') in ('context', 'confirmation', 'required'):
+                                        context_hits.setdefault(key, []).extend({**h, 'document_id': identifier}
+                                            for h in evidence.get(key, []))
                                 if context_only:
                                     state = "diagnostic" if matched else "negative"
                                 elif group["mode"] == "priority":
@@ -535,7 +601,8 @@ def analyze(parts, config, references=()):
                                                 'Не сработал' if state == 'negative' else 'Неопределённый результат')
                                 accepted = [{**hit, "document_id": identifier, "filename": filename,
                                              "detection_group": group["title"], "confirmation": state}
-                                            for key in matched for hit in evidence.get(key, [])]
+                                            for key in matched if rules[key].config.get('evidence_role', 'detection') == 'detection'
+                                            for hit in evidence.get(key, [])]
                                 # LLM receives original prepared coordinates, not generated RuT5 text.
                                 llm_start, llm_end = (source_window(text, base_semantic_text, start, end)
                                     if semantic_group and (direct or state == "disputed") else (start, end))
@@ -581,8 +648,9 @@ def analyze(parts, config, references=()):
             step.pop("scope_limited", None)
             step["windows"][b]["state"] = "review"
     pending.extend(item for item in arbitration[:MAX_DISPUTES] if item["category"] not in decided)
+    findings = apply_context_roles(findings, context_hits, config)
     return {"trace": trace, "findings": findings, "rule_checks": rule_checks, "analysis_ms": round((monotonic() - started) * 1000, 2),
-            "disputes": pending}
+            "disputes": pending, "context_hits": context_hits}
 
 
 def trial_result(job, result):
@@ -631,6 +699,7 @@ def persist(job, result, *, terminal=False):
     if not terminal:
         locked_current(job.pk, job.token)
     if "trial" in job.payload:
+        result['findings'] = apply_context_roles(result['findings'], result.get('context_hits', {}), job.payload.get('configuration', {'groups': []}))
         if not terminal:
             trial_result(job, result)
         return
@@ -644,6 +713,7 @@ def persist(job, result, *, terminal=False):
     analysis = dict(current.analysis)
     from app.evidence import unique_findings
     checked = {b["category"]["id"] for b in source.analysis.get("configuration_snapshot", {}).get("groups", []) if grouped(b)}
+    result['findings'] = apply_context_roles(result['findings'], result.get('context_hits', {}), source.analysis.get('configuration_snapshot', {'groups': []}))
     analysis["findings"] = unique_findings([hit for hit in analysis["findings"]
         if not hit.get("detection_group") and not (hit.get("category") in checked and hit.get("source", "").startswith("custom-"))]
         + result["findings"])
@@ -699,7 +769,7 @@ def read_inputs(job):
             representations = recovered
     return [("subject", "", message.subject), *documents(source, message.pk)], {
         **config, "attachment_ocr": ocr,
-        "body_representations": representations}, source.analysis["findings"]
+        "body_representations": representations}, source.analysis["findings"] + source.analysis.get('visual_candidates', []) + source.analysis.get('detector_candidates', []) + source.analysis.get('semantic_candidates', [])
 
 
 @trial_execution('Анализ сообщения', 'analysis')
@@ -882,9 +952,15 @@ def adjudicate(job):
                 matched = {key for key, value in scores.items() if value >= thresholds[key]}
                 state = ("confirmed" if matched and (group["mode"] == "any" or len(matched) == len(group["rules"]))
                          else "review" if len(scores) != len(group["rules"]) else "negative")
+            for row in direct_rules:
+                if row['config'].get('evidence_role') in ('context', 'confirmation', 'required'):
+                    result.setdefault('context_hits', {}).setdefault(row['id'], []).extend(
+                        {**h, 'document_id': dispute['document_id']} for h in evidence.get(row['id'], [])
+                        if row['id'] in matched)
             dispute["hits"] = [{**hit, "document_id": dispute["document_id"], "filename": dispute["filename"],
                 "detection_group": group["title"], "confirmation": state}
-                for key in matched for hit in evidence.get(key, [])]
+                for key in matched if next(r for r in bucket['rules'] if r['id'] == key)['config'].get('evidence_role', 'detection') == 'detection'
+                for hit in evidence.get(key, [])]
             observation["state"] = state
             if state in {"confirmed", "incident"}:
                 result["findings"].extend(dispute["hits"])

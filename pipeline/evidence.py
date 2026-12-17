@@ -2,6 +2,7 @@
 
 from records.models import Category, CategoryRule, Reference, Setting
 from app.rule_groups import effective_groups
+from pipeline.smtp_config import internal_domains
 
 
 def configuration():
@@ -21,6 +22,8 @@ def configuration():
                          "base_risk": category.base_risk},
             "rules": [],
         })
+        bucket['category'].update(unified_rules=category.unified_rules,
+                                  override_builtin_risk=category.override_builtin_risk)
         bucket["rules"].append({
             "id": rule.pk, "kind": rule.kind, "title": rule.title, "risk": rule.risk, "config": rule.config,
             "inherit_risk": rule.inherit_risk,
@@ -28,10 +31,12 @@ def configuration():
         })
     for bucket in groups.values():
         category = bucket["category"]
-        if category["mode"] in {"custom", "rules", "ml"}:
+        if category["mode"] in {"custom", "rules", "ml"} or category.get('unified_rules'):
             category["combination"] = {"groups": effective_groups(category, all_rows[category["id"]])}
             category["match_mode"] = "any"
     return {
+        'explicit_native_rules': True,
+        'internal_domains': internal_domains(),
         "inactive_categories": list(Category.objects.filter(active=False).values_list("pk", flat=True)),
         "settings": settings,
         "groups": list(groups.values()),

@@ -26,20 +26,20 @@ def route(message, key, *, after_semantic=False, after_visual=False):
         job = schedule_visual(message, key)
         if job is not None:
             return job
-    if not after_semantic and any(grouped(bucket) for bucket in config.get("groups", [])):
-        from pipeline.grouped_detection import worker_kind
-        enqueue(worker_kind(config), {"message_id": message.pk, "content_id": message.content_id},
-                "grouped:" + key, max_attempts=1)
     if not after_semantic and enabled("semantic"):
         from pipeline.semantic_detection import schedule
         job = schedule(message, key)
         if job is not None:
             request_evaluation(message.pk, "before-semantic:" + key)
             return job
+    if any(grouped(bucket) for bucket in config.get('groups', [])):
+        from pipeline.grouped_detection import worker_kind
+        return enqueue(worker_kind(config), {'message_id': message.pk, 'content_id': message.content_id},
+                       'grouped:' + key, max_attempts=1)
     if enabled("ml") and config.get("settings", {}).get("detectors", {}).get("ml", True):
         # This worker supplements native categories only. Every custom rule,
         # including a model bound to an inactive artifact, uses grouped detection.
-        categories = list(Category.objects.filter(active=True, mode="builtin").values("id", "name", "mode"))
+        categories = list(Category.objects.filter(active=True, mode="builtin", unified_rules=False).values("id", "name", "mode"))
         candidates = MLModel.objects.filter(active=True).filter(
             Q(category_id__in=[row["id"] for row in categories]) |
             Q(engine="tfidf", category_id__isnull=True)).defer("artifact").order_by("pk")

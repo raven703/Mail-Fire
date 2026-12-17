@@ -19,7 +19,7 @@ from records.operations import admin_access
 
 LIMIT = 4 * 1024 * 1024
 SETTING_KEYS = {'normalizer', 'detectors', 'semantic_detection', 'horizon_detection', 'visual_detection'}
-CATEGORY_FIELDS = ('id', 'name', 'group_name', 'description', 'mode', 'match_mode', 'active', 'combination', 'keywords', 'base_risk', 'override_builtin_risk')
+CATEGORY_FIELDS = ('id', 'name', 'group_name', 'description', 'mode', 'match_mode', 'active', 'combination', 'keywords', 'base_risk', 'override_builtin_risk', 'unified_rules')
 RULE_FIELDS = ('id', 'category_id', 'kind', 'title', 'enabled', 'risk', 'priority', 'config', 'inherit_risk')
 POLICY_FIELDS = ('id', 'name', 'enabled', 'shadow', 'archived', 'priority', 'conditions')
 
@@ -90,7 +90,7 @@ def parse(raw):
             raise ValueError('Invalid normalizer configuration')
     categories, rules, models = {}, {}, {}
     for cat in pack['categories']:
-        if set(cat) - set(CATEGORY_FIELDS) or set(CATEGORY_FIELDS) - {'base_risk', 'override_builtin_risk'} - set(cat) or not isinstance(cat['id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', cat['id']):
+        if set(cat) - set(CATEGORY_FIELDS) or set(CATEGORY_FIELDS) - {'base_risk', 'override_builtin_risk', 'unified_rules'} - set(cat) or not isinstance(cat['id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', cat['id']):
             raise ValueError('Invalid category fields/ID')
         if cat['id'] in categories or cat['mode'] not in {'custom', 'rules', 'ml', 'builtin'} or cat['match_mode'] not in {'any', 'all', 'priority'}:
             raise ValueError('Invalid or duplicate category')
@@ -100,6 +100,8 @@ def parse(raw):
             if not isinstance(cat[key], str) or len(cat[key]) > maximum or (key != 'description' and not cat[key].strip()):
                 raise ValueError('Invalid category text')
         categories[cat['id']] = cat
+        if type(cat.get('unified_rules', False)) is not bool:
+            raise ValueError('Invalid unified rules marker')
         if type(cat.get('base_risk', 70)) is not int or not 0 <= cat.get('base_risk', 70) <= 100 or type(cat.get('override_builtin_risk', False)) is not bool:
             raise ValueError('Invalid category risk')
     for model in pack['models']:
@@ -138,7 +140,7 @@ def parse(raw):
     for cat in categories.values():
         if 'groups' in cat['combination']:
             from app.rule_groups import upgrade_groups, validate_staged_groups
-            if cat['mode'] == 'builtin' or cat['match_mode'] != 'any':
+            if cat['mode'] == 'builtin' and not cat.get('unified_rules') or cat['match_mode'] != 'any':
                 raise ValueError('Invalid grouped category')
             groups = cat['combination']['groups']
             category_rules = [r for r in rules.values() if r['category_id'] == cat['id']]
@@ -185,13 +187,13 @@ def inspect(pack, *, require_models=True):
             raise ValueError('Category mode conflict; native detectors cannot be replaced')
         if not current and cat['mode'] == 'builtin':
             raise ValueError('Missing native category; migrate first')
-        if cat['mode'] == 'builtin' and (cat['match_mode'] != 'any' or cat['combination']):
+        if cat['mode'] == 'builtin' and not cat.get('unified_rules') and (cat['match_mode'] != 'any' or cat['combination']):
             raise ValueError('Native categories do not support custom combination')
         if Category.objects.filter(name=cat['name']).exclude(pk=cat['id']).exists():
             raise ValueError('Category name belongs to another ID')
     for rule in pack['rules']:
         cat = next(c for c in pack['categories'] if c['id'] == rule['category_id'])
-        if cat['mode'] == 'builtin':
+        if cat['mode'] == 'builtin' and not cat.get('unified_rules'):
             from app.category_catalog import CONTEXT_CATEGORIES, CONTEXT_KINDS
             if cat['id'] not in CONTEXT_CATEGORIES or rule['kind'] not in CONTEXT_KINDS or rule['config'].get('builtin_context') is not True or rule['risk'] != 0:
                 raise ValueError('Only zero-risk native context annotations may be transferred')
@@ -234,7 +236,7 @@ def apply_settings(pack, actor, *, stage_categories=False, overwrite=False):
         current = Category.objects.filter(pk=cat['id']).first()
         if current and not overwrite:
             raise ValueError('Existing category; explicit overwrite required')
-        if cat['mode'] == 'builtin':
+        if cat['mode'] == 'builtin' and not cat.get('unified_rules'):
             # Native rule behavior is deliberately immutable.
             if cat['match_mode'] != 'any' or cat['combination']:
                 raise ValueError('Native categories do not support custom combination')
@@ -247,7 +249,7 @@ def apply_settings(pack, actor, *, stage_categories=False, overwrite=False):
         fields.update(combination={"groups": groups}, match_mode="any")
         Category.objects.update_or_create(pk=cat["id"], defaults=fields)
     for rule in pack['rules']:
-        if Category.objects.get(pk=rule['category_id']).mode == 'builtin' and not rule['config'].get('builtin_context'):
+        if Category.objects.filter(pk=rule['category_id'], mode='builtin', unified_rules=False).exists() and not rule['config'].get('builtin_context'):
             raise ValueError('Native categories accept context annotations only')
         CategoryRule.objects.update_or_create(pk=rule['id'], defaults={**{k: v for k, v in rule.items() if k != 'id'}, 'inherit_risk': rule.get('inherit_risk', False)})
     from policy_engine.catalog_service import revision, validate

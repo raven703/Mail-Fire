@@ -74,8 +74,42 @@ def _make_finding(category, rule, text, source, *, confidence=None):
     return found
 
 
-def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=None, regex_search=None, check_errors=None):
+def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=None, regex_search=None, check_errors=None, native_cache=None):
     config = rule.config or {}
+    if rule.kind == 'native':
+        from app.native_rules import matches as native_matches
+        output = []
+        from app.native_rules import TEXT_CODES
+        options = {k: v for k, v in config.items() if k not in ('evidence_role', 'context_scope', 'context_distance')}
+        if config['detector'] in TEXT_CODES:
+            raw = native_matches(text, options, cache=native_cache,
+                                 internal_domains=(native_cache or {}).get('_internal_domains', ()))
+            if config['detector'] in {'SECRET', 'PRIVATE_KEY'}:
+                raw = raw + [h for h in matches if h.get('category') == config['detector'] and h.get('source') != 'text']
+        else:
+            raw = [h for h in matches if h.get('category') == config['detector'] and not h.get('detection_group')]
+        for hit in raw:
+            if config.get('exclude_phrases'):
+                from app.text_match import excluded
+                if excluded(text, hit['start'], hit['end'], config['exclude_phrases']):
+                    continue
+            found = _make_finding(category, rule, hit['excerpt'], 'custom-native', confidence=hit['confidence'])
+            found.update(start=hit['start'], end=hit['end'], original_excerpt=hit['excerpt'],
+                         native_detector=hit['category'], native_source=hit['source'],
+                         native_version=hit['version'], reason=hit['reason'])
+            for key in ('checksum_valid', 'verification'):
+                if key in hit:
+                    found[key] = hit[key]
+            for key in ('visual', 'reference_id', 'filename', 'page', 'semantic'):
+                if key in hit:
+                    found[key] = hit[key]
+            if config.get('native_risk'):
+                found['original_risk'] = hit['risk']
+                found['risk'] = (getattr(category, 'base_risk', hit['risk'])
+                                 if getattr(category, 'override_builtin_risk', False) and hit['risk'] > 0 else hit['risk'])
+                found['risk_source'] = 'category' if getattr(category, 'override_builtin_risk', False) else 'detector'
+            output.append(found)
+        return output
     if rule.kind == "keywords":
         from app.text_match import search
 
@@ -124,20 +158,34 @@ def _hits(rule, category, text, matches, ml_scores, *, prepared=None, compiled=N
             if len(output) >= 10:
                 break
         return output
-    if rule.kind == "reference":
+    if rule.kind in {"reference", "visual", "semantic"}:
         result = []
         ids = set(config.get("reference_ids", []))
         threshold = float(config.get("min_similarity", 0.8))
         for item in matches:
+            if rule.kind == 'reference' and item.get('visual'):
+                continue
+            if rule.kind == 'visual' and (not item.get('visual') or rule.id not in item.get('visual_rule_ids', [])):
+                continue
+            if rule.kind == 'semantic' and item.get('source') != 'semantic-reference':
+                continue
             if item["reference_id"] in ids and item["confidence"] >= threshold:
                 result.append(
                     _make_finding(
-                        category, rule, item["excerpt"], "custom-reference", confidence=item["confidence"]
+                        category, rule, item["excerpt"], 'visual-reference' if rule.kind == 'visual' else 'custom-' + rule.kind, confidence=item["confidence"]
                     )
                 )
-                for key in ("visual", "reference_id", "filename"):
+                for key in ("visual", "reference_id", "filename", 'visual_rule_ids'):
                     if key in item:
                         result[-1][key] = item[key]
+                for key in ('verification', 'checksum_valid'):
+                    if key in item:
+                        result[-1][key] = item[key]
+                if rule.kind == 'reference' and config.get('native_risk') and item.get('source') == 'document-template':
+                    result[-1]['original_risk'] = item['risk']
+                    result[-1]['risk'] = category.base_risk if getattr(category, 'override_builtin_risk', False) else item['risk']
+                    result[-1]['risk_source'] = 'category' if getattr(category, 'override_builtin_risk', False) else 'detector'
+                result[-1]['threshold'] = threshold
         return result
     if rule.kind == "ml":
         from app.ml_thresholds import effective_threshold
@@ -200,7 +248,7 @@ def annotate_builtin_context(groups, text, native, *, prepared=None, compiled=No
     variant_prepared = None
     for bucket in groups:
         category = bucket["category"]
-        if category.mode != "builtin" or category.id not in CONTEXT_CATEGORIES:
+        if category.mode != "builtin" or getattr(category, 'unified_rules', False) or category.id not in CONTEXT_CATEGORIES:
             continue
         base = by_category.get(category.id, [])
         if not getattr(category, "active", True):

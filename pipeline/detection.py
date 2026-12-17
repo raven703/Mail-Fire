@@ -60,7 +60,8 @@ def detect(job):
             try:
                 av = scan(data, name, config=av_config)
                 av_states.append(av["status"])
-                findings.extend(av["findings"])
+                document_id = next((r.pk for r in attachments if r.name == name and bytes(r.blob_sha_ref.data) == data), 'body')
+                findings.extend({**h, 'document_id': document_id} for h in av['findings'])
             except Exception as exc:
                 av_states.append("FAILED")
                 errors.append({"engine": "antivirus", "error": type(exc).__name__})
@@ -92,6 +93,9 @@ def detect(job):
     disabled = {category for key, value in DETECTORS.items() if not enabled.get(key, True) for category in value[2]}
     disabled.update(config.get("inactive_categories", []))
     findings = unique_findings(hit for hit in findings if hit["category"] not in disabled)
+    from app.native_rules import DETECTOR_CODES
+    candidates = [h for h in findings if config.get('explicit_native_rules') and h['category'] in DETECTOR_CODES]
+    findings = [h for h in findings if h not in candidates]
     from app.analysis_status import classify_analysis
 
     status, status_skipped = classify_analysis(
@@ -102,7 +106,7 @@ def detect(job):
     if errors:
         status = "PARTIAL"
     analysis = {
-        "findings": findings, "engine_errors": errors,
+        "findings": findings, 'detector_candidates': candidates, "engine_errors": errors,
         "skipped_checks": sorted(skipped | set(status_skipped)),
         "normalization": result.get("normalization", {}),
         "configuration_snapshot": config, 'analysis_generation':str(job.pk),

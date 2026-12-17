@@ -52,6 +52,60 @@ def prepare_trial(job):
         "ocr_enabled": ocr["enabled"], "ocr_provider": ocr["provider"],
     }).encode())
     parsed, rows, evidence = validate(result)
+    reference_hits = list(evidence['findings'])
+    # Uploaded trial artifacts stay transient: never create Message/Attachment
+    # rows or update archive indexes merely to test a category.
+    visual_rules = [r for b in config['groups'] for r in b['rules'] if r['kind'] == 'visual']
+    flags = config.get('settings', {}).get('detectors', {})
+    if visual_rules and flags.get('visual', True) and flags.get('reference', True) and config.get('settings', {}).get('visual_detection', {}).get('enabled', True):
+        from app.visual_vectors import decode, embeddings, regions, verify
+        from pipeline.visual_detection import references as visual_references, page_batches
+        from records.models import Reference
+        specs = visual_references(config)
+        samples, vectors = {}, {}
+        for ref_id in specs:
+            ref = Reference.objects.select_related('blob_sha_ref').get(pk=ref_id)
+            samples[ref_id] = decode(bytes(ref.blob_sha_ref.data))
+            vectors[ref_id] = list(embeddings(samples[ref_id].rotate(angle, expand=True) for angle in (0, 90, 180, 270)))
+        for row in rows:
+            for batch in page_batches(row['raw'], row['name'], mime=row['mime']):
+                if batch.get('errors'):
+                    raise ValueError('Не удалось полностью подготовить страницы визуального прогона')
+                for page in batch['pages']:
+                    image = decode(base64.b64decode(page['image'], validate=True))
+                    boxes = regions(image)
+                    for box, vector in zip(boxes, embeddings(image.crop(b) for b in boxes), strict=True):
+                        for ref_id, spec in specs.items():
+                            score = max(sum(a*b for a, b in zip(vector, target, strict=True)) for target in vectors[ref_id])
+                            if score < spec['threshold']:
+                                continue
+                            cv = None
+                            accepted = []
+                            for rule in spec['rules']:
+                                options = rule['config']
+                                if score < options.get('min_similarity', .85):
+                                    continue
+                                if options.get('method', 'combined') == 'combined':
+                                    if cv is None:
+                                        cv = verify(samples[ref_id], image.crop(box))
+                                    if not cv['confirmed'] or cv.get('inliers', 0) < options.get('min_inliers', 8) or cv.get('inlier_ratio', 0) < options.get('min_inlier_ratio', .35):
+                                        continue
+                                accepted.append(rule['id'])
+                            if accepted:
+                                reference_hits.append({'category': 'VISUAL_CANDIDATE', 'source': 'visual-reference',
+                                    'reference_id': ref_id, 'rule_id': ref_id, 'visual_rule_ids': accepted,
+                                    'confidence': score, 'start': 0, 'end': 0, 'excerpt': 'Визуальное совпадение',
+                                    'document_id': row['id'], 'visual': {'page': page['page'], 'page_index': page['index'],
+                                        'part': page['part'], 'box': [v/(image.width if i % 2 == 0 else image.height) for i, v in enumerate(box)], 'opencv': cv}})
+    semantic_rules = [r for b in config['groups'] for r in b['rules'] if r['kind'] == 'semantic']
+    if semantic_rules and flags.get('semantic', True):
+        from pipeline.semantic_detection import compare_documents
+        ids = sorted({key for r in semantic_rules for key in r['config']['reference_ids']})
+        local, errors, _ = compare_documents([('body', '', parsed['text']), *((r['id'], r['name'], r['text']) for r in rows)], ids,
+                                            min(r['config'].get('min_similarity', .8) for r in semantic_rules))
+        if errors:
+            raise ValueError('Семантический прогон неполон: проверьте существующие индексы эталонов')
+        reference_hits.extend(local)
     config = {**config, "attachment_ocr": {row["id"]: row["details"] for row in rows},
               "body_representations": parsed.get("body_representations", [])}
     trial = {**job.payload["trial"], "sender": parsed["sender"], "recipients": parsed["recipients"],
@@ -65,7 +119,7 @@ def prepare_trial(job):
         current = locked_current(job.pk, job.token)
         following = enqueue(worker_kind(config), {"configuration": config, "trial": trial,
                             'previous_trial_job': str(job.pk),
-                            "parts": parts, "references": evidence["findings"]}, "trial:" + str(job.pk), max_attempts=1)
+                            "parts": parts, "references": reference_hits}, "trial:" + str(job.pk), max_attempts=1)
         current.payload = {key: value for key, value in current.payload.items() if key != "upload"}
         current.save(update_fields=["payload"])
         finish(job.pk, job.token, {"next_job": str(following.pk)})
@@ -83,7 +137,8 @@ def start_trial(request, category, groups):
         if not upload.name.lower().endswith(".eml") or not 0 < upload.size <= settings.MICE_MAX_MESSAGE_BYTES:
             raise ValueError("Выберите непустой файл .eml в пределах лимита входящих писем.")
         trial["filename"] = upload.name
-        return enqueue("analysis.group_trial", {"configuration": config, "trial": trial,
+        semantic = any(r['kind'] in {'visual', 'semantic'} for b in config['groups'] for r in b['rules'])
+        return enqueue('semantic.group_trial' if semantic else "analysis.group_trial", {"configuration": config, "trial": trial,
                        "upload": base64.b64encode(upload.read()).decode()}, key, max_attempts=1)
     from pipeline.grouped_detection import worker_kind
     message = get_object_or_404(Message.objects.select_related("content"), pk=identifier)
@@ -114,9 +169,14 @@ def start_trial(request, category, groups):
              *((row.pk, row.name, row.text) for row in attachments)]
     trial["sources"] = [{"document": "Тема" if key == "subject" else "Тело письма" if key == "body" else name,
                          "chars": len(content)} for key, name, content in parts]
+    if any(r['kind'] in {'visual', 'semantic'} for b in config['groups'] for r in b['rules']):
+        # Recompute against the trial's selected rules/thresholds rather than
+        # accepting candidates authorized by a different historical rule set.
+        return enqueue('semantic.group_trial', {'configuration': config, 'trial': trial,
+            'upload': base64.b64encode(bytes(message.original_sha_ref.data)).decode()}, key, max_attempts=1)
     return enqueue(worker_kind(config), {"configuration": config, "trial": trial,
                    "parts": parts,
-                   "references": message.content.analysis.get("findings", [])}, key, max_attempts=1)
+                   "references": message.content.analysis.get("findings", []) + message.content.analysis.get('visual_candidates', []) + message.content.analysis.get('detector_candidates', []) + message.content.analysis.get('semantic_candidates', [])}, key, max_attempts=1)
 
 
 def group_rows(category):
@@ -188,7 +248,7 @@ def group_editor(request, category_id):
     """Compatibility endpoint for existing links and previously opened forms."""
     if not request.user.has_perm("identity.administer"):
         return HttpResponseForbidden("Недостаточно прав")
-    category = get_object_or_404(Category, pk=category_id, mode__in=("custom", "rules", "ml"))
+    category = get_object_or_404(Category.objects.exclude(mode='label'), pk=category_id)
     if request.method == "GET":
         from django.urls import reverse
         from urllib.parse import urlencode
@@ -204,7 +264,7 @@ def group_editor(request, category_id):
             raise ValueError("Выберите сохранение или пробный прогон.")
         submitted = parse_groups(request.POST.get("groups"))
         with transaction.atomic():
-            category = Category.objects.select_for_update().get(pk=category.pk, mode__in=("custom", "rules", "ml"))
+            category = Category.objects.select_for_update().exclude(mode='label').get(pk=category.pk)
             groups = validate_group_submission(category, submitted, group_rows(category))
             initial = groups
             if action == "trial":

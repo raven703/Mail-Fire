@@ -120,4 +120,4 @@ def verify(sample, candidate):
     area = abs(cv2.contourArea(corners))
     confirmed = bool(np.isfinite(corners).all() and cv2.isContourConvex(corners) and
                      .005*candidate.width*candidate.height <= area <= 2*candidate.width*candidate.height)
-    return {"confirmed": confirmed, "inliers": n}
+    return {"confirmed": confirmed, "inliers": n, 'inlier_ratio': n / len(good)}

@@ -2,7 +2,7 @@
 from math import isfinite
 
 OFFICE_CATEGORY = "pack-ru2-explosive-threat"
-CONTEXT_KINDS = {"keywords", "regex", "reference"}
+CONTEXT_KINDS = {"keywords", "regex", "reference", "native", "visual", "semantic"}
 NEURAL_KINDS = {"ml", "horizon", "llm"}
 ACTIONS = {"incident", "review", "diagnostic"}
 DEFAULT_THREAT_CRITERION = "Определить наличие угрозы взрыва или минирования с учётом контекста."
@@ -18,7 +18,10 @@ def document_group(groups):
 def detection_combination(category):
     """Keep the original detector routing and snapshot for a document group."""
     combination = category["combination"]
-    group = document_group(combination.get("groups", []))
+    groups = [g for g in combination.get('groups', []) if g.get('rules')]
+    group = document_group(groups)
+    if group and group.get('role') and (group.get('role') != 'context' or not group.get('context_only', True)):
+        group = {k: v for k, v in group.items() if k != 'role'}
     if group is None or group.get("role"):
         return category
     settings = {key: group[key] for key in PRIORITY_KEYS} if group["mode"] == "priority" else {}
@@ -93,7 +96,7 @@ def validate_groups(value, rule_ids, *, stages=False, enabled_ids=None):
 
 def grouped(bucket):
     category = bucket["category"]
-    return (category.get("mode") not in {"builtin", "label"}
+    return ((category.get("mode") not in {"builtin", "label"} or category.get('unified_rules'))
             and bool(category.get("combination", {}).get("groups")))
 
 def threat_groups(combination, rules):
@@ -244,6 +247,9 @@ def validate_staged_groups(value, rows):
             raise ValueError("Нейросетевые правила должны находиться на втором этапе.")
         if group["mode"] == "priority" and not {group["leader"], group["supporter"]} <= enabled:
             raise ValueError("Выберите два включённых детектора.")
+    roles = [g.get('role') for g in clean]
+    if len(set(roles)) != len(roles):
+        raise ValueError('Каждый этап может встречаться только один раз.')
     return clean
 
 

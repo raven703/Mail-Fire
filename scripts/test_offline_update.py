@@ -11,7 +11,7 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "update.sh"
@@ -69,6 +69,24 @@ class OfflineUpdateTests(unittest.TestCase):
                 member = tarfile.TarInfo(name)
                 member.size = len(value)
                 archive.addfile(member, io.BytesIO(value))
+
+    def test_preflight_direction_checks_readiness_before_update(self):
+        local = Mock()
+        with patch.dict(self.updater, compose_run_local=local):
+            self.updater['check_migration_direction'](['docker', 'compose'])
+        self.assertEqual(local.call_args.args[-1], 'check_update_ready')
+        self.assertEqual(local.call_count, 3)
+
+    def test_deploy_preflight_precedes_stop_and_migration(self):
+        source = (SCRIPT.parent / 'deploy.sh').read_text()
+        first = source.index('web manage.py check_update_ready')
+        stop = source.index('docker compose stop -t 60')
+        second = source.index('web manage.py check_update_ready', first + 1)
+        migration = source.index('--exit-code-from migrate migrate')
+        self.assertLess(first, stop)
+        self.assertLess(stop, second)
+        self.assertLess(second, migration)
+        self.assertIn('docker compose start "${SERVICES[@]}"', source[second:migration])
 
     def test_classic_package_and_image_specific_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -204,7 +222,8 @@ class OfflineUpdateTests(unittest.TestCase):
                             package_tools=package_tools,
                             select_build=lambda revision: (REVISION, self.rows),
                             database_identity=lambda *_: ("target-container", "target-db"),
-                            check_migration_direction=lambda *_: None, health=lambda *_: None):
+                            check_migration_direction=lambda *_: None, compose_run_local=lambda *_: None,
+                            health=lambda *_: None):
                 self.updater["prepare"](None)
                 archive = Path("MICE-update-2026.12.10.1.tar.gz")
                 extracted = Path("extracted")
@@ -238,6 +257,22 @@ class OfflineUpdateTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "update.sh не соответствует"):
                     self.updater["apply"](payload_path, yes=True, bootstrap=bootstrap)
                 self.assertFalse(any("stop" in call for call in calls))
+                # First preflight failure leaves the live installation untouched.
+                with patch.dict(self.updater, check_migration_direction=Mock(side_effect=ValueError('busy semantic.detect'))):
+                    with self.assertRaisesRegex(ValueError, 'busy semantic.detect'):
+                        self.updater['apply'](payload_path, yes=True)
+                self.assertFalse(any('stop' in call for call in calls))
+                # Catch a job arriving during shutdown before DDL; resume only
+                # original containers and retain the original configuration.
+                with patch.dict(self.updater, compose_run_local=Mock(side_effect=ValueError('late semantic.detect'))):
+                    with self.assertRaisesRegex(ValueError, 'late semantic.detect'):
+                        self.updater['apply'](payload_path, yes=True)
+                self.assertTrue(any('start' in call for call in calls))
+                self.assertFalse(any('--exit-code-from' in call for call in calls))
+                self.assertFalse(Path('.mice-update/in-progress').exists())
+                self.assertEqual(Path('update.sh').read_text(), 'old updater')
+                self.assertEqual(json.loads(Path('compose.yaml').read_text()), compose)
+                calls.clear()
                 with contextlib.redirect_stderr(io.StringIO()) as warning:
                     self.updater["apply"](payload_path, yes=True, bootstrap=bootstrap, skip_script_check=True)
                 self.assertIn("отключена сверка", warning.getvalue())
@@ -255,7 +290,7 @@ class OfflineUpdateTests(unittest.TestCase):
             self.assertTrue(os.access("update.sh", os.X_OK))
             self.assertEqual(Path("scripts/deployment_bundle.py").read_text(),
                              "new scripts/deployment_bundle.py")
-            backup, = Path(".mice-update").glob("backup-*")
+            backup, = (p for p in Path(".mice-update").glob("backup-*") if (p / 'database.dump').exists())
             self.assertEqual((backup / "release-tools/update.sh").read_text(), "old updater")
             self.assertEqual((backup / "release-tools/install.sh").read_text(), "old installer")
             os.chdir(previous)

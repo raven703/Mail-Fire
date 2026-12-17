@@ -31,13 +31,26 @@ def apply_risks(findings, snapshot):
                 continue
             if source_kind == 'custom-llm' and not detectors.get('llm', True):
                 continue
+            if source_kind == 'visual-reference' and (not detectors.get('visual', True) or not detectors.get('reference', True)):
+                continue
+            if source_kind == 'custom-semantic' and not detectors.get('semantic', True):
+                continue
             rid = detail.get('rule_id')
             rule = snapshot.get('rules', {}).get(rid)
+            if rule and rule.get('kind') == 'native':
+                from app.native_rules import enabled
+                if not enabled(rule['config']['detector'], detectors):
+                    continue
             if rule is not None:
                 if not rule['active'] or rule.get('category_id') != hit['category'] or rule.get('context'):
                     continue
-                risk = category.get('base_risk', detail.get('risk', hit['risk'])) if rule['inherit_risk'] else rule['risk']
-                source = 'category' if rule['inherit_risk'] else 'individual'
+                if rule.get('kind') in {'native', 'reference'} and rule.get('config', {}).get('native_risk'):
+                    native_risk = detail.get('original_risk', detail.get('risk', hit['risk']))
+                    risk = category['base_risk'] if category.get('override_builtin_risk') and native_risk > 0 else native_risk
+                    source = 'category' if category.get('override_builtin_risk') else 'detector'
+                else:
+                    risk = category.get('base_risk', detail.get('risk', hit['risk'])) if rule['inherit_risk'] else rule['risk']
+                    source = 'category' if rule['inherit_risk'] else 'individual'
             elif detail.get('source', hit.get('source', '')).startswith('custom-'):
                 # Known removed rules are included as inactive in the snapshot;
                 # unknown legacy IDs retain their immutable original risk.

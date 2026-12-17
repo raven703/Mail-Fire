@@ -1,5 +1,5 @@
 """Frozen risk settings and explanatory policy decisions (no inference)."""
-from app.evidence import ALIASES, evidence_count
+from app.evidence import ALIASES, evidence_count, object_count, passport_count_details, unique_findings
 from app.rule_groups import effective_groups
 from policy_engine.rules import policy_matches
 
@@ -7,16 +7,16 @@ from policy_engine.rules import policy_matches
 def risk_snapshot():
     from records.models import Category, CategoryRule
     categories = {r['id']: r for r in Category.objects.values(
-        'id', 'mode', 'base_risk', 'override_builtin_risk', 'active', 'match_mode', 'combination')}
+        'id', 'mode', 'base_risk', 'override_builtin_risk', 'active', 'match_mode', 'combination', 'unified_rules')}
     rules = {r.pk: {'category_id': r.category_id, 'risk': r.risk, 'inherit_risk': r.inherit_risk,
                    'active': r.enabled and r.deleted_at is None,
-                   'context': r.config.get('builtin_context', False), 'kind': r.kind, 'config': r.config}
+                    'context': r.config.get('builtin_context', False) or r.config.get('evidence_role', 'detection') != 'detection', 'kind': r.kind, 'config': r.config}
              for r in CategoryRule.all_objects.all()}
     live = {}
     for r in CategoryRule.objects.order_by("priority", "created_at", "id").values("id", "category_id", "kind", "enabled"):
         live.setdefault(r["category_id"], []).append(r)
     for cid, category in categories.items():
-        if category["mode"] in {"custom", "rules", "ml"}:
+        if category["mode"] in {"custom", "rules", "ml"} or category.get('unified_rules'):
             category["combination"] = {"groups": effective_groups(category, live.get(cid, []))}
             category["match_mode"] = "any"
     return {'categories': categories, 'rules': rules}
@@ -25,7 +25,7 @@ def risk_snapshot():
 def policy_decision(policy, findings, direction, sender):
     conditions = policy['conditions']
     categories = {ALIASES.get(c, c) for c in conditions.get('categories', [])}
-    relevant = [f for f in findings if not categories or f['category'] in categories]
+    relevant = [f for f in unique_findings(findings) if not categories or f['category'] in categories]
     threshold = conditions.get('min_risk', 0)
     filtered = conditions.get('risk_filter_enabled', True)
     accepted = [f for f in relevant if not filtered or f['risk'] >= threshold]
@@ -42,8 +42,10 @@ def policy_decision(policy, findings, direction, sender):
         reason = 'Нет действующих обнаружений выбранных категорий: проверьте активность категории, правила и детектора.'
     elif not accepted:
         reason = f"Риск находок {max(f['risk'] for f in relevant)} ниже минимального риска политики {threshold}."
-    elif evidence_count(accepted) < conditions.get('min_count', 1):
-        reason = f"Недостаточно находок после фильтрации: {evidence_count(accepted)}; требуется {conditions.get('min_count', 1)}."
+    elif object_count(accepted) < conditions.get('min_count', 1):
+        reason = (f"Недостаточно объектов после фильтрации: {object_count(accepted)} "
+                  f"(консервативная нижняя граница); доказательств: {evidence_count(accepted)}; "
+                  f"требуется {conditions.get('min_count', 1)}.")
     elif conditions.get('category_match') == 'all' and not categories.issubset({f['category'] for f in accepted}):
         reason = 'Не все выбранные категории имеют подходящие находки после фильтрации.'
     elif policy['shadow']:
@@ -53,7 +55,9 @@ def policy_decision(policy, findings, direction, sender):
         reason = 'Условия выполнены; находки приняты для регистрации инцидента.'
     return matches, {'policy_id': policy['id'], 'name': policy['name'], 'reason': reason,
                      'matched': bool(matches), 'risk_filter_enabled': filtered, 'min_risk': threshold,
-                     'categories': list(categories), 'finding_count': evidence_count(accepted)}
+                     'categories': list(categories), 'finding_count': evidence_count(accepted),
+                      'object_count': object_count(accepted),
+                     'passport_object_counts': passport_count_details(accepted)}
 
 
 def configuration_warnings(conditions, snapshot=None):

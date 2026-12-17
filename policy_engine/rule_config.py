@@ -3,15 +3,31 @@
 from app.categories import safe_regex
 
 
-INDEPENDENT_KINDS = {"keywords", "regex", "reference"}
+INDEPENDENT_KINDS = {"keywords", "regex", "reference", "native", "semantic"}
 
 
 def validate_config(kind, config):
-    result = _validate_config(kind, config)
+    if not isinstance(config, dict):
+        raise ValueError('Ожидаются параметры правила')
+    role = config.get('evidence_role', 'detection')
+    scope = config.get('context_scope', 'attachment')
+    if role not in ('detection', 'context', 'confirmation', 'required') or scope not in ('fragment', 'window', 'page', 'attachment', 'message'):
+        raise ValueError('Некорректная роль или область контекста')
+    distance = config.get('context_distance', 500)
+    if type(distance) is not int or not 20 <= distance <= 10000:
+        raise ValueError('Окно сопоставления: 20–10000 символов')
+    result = _validate_config(kind, {k: v for k, v in config.items() if k not in ('evidence_role', 'context_scope', 'context_distance')})
+    if config.get('builtin_context') is True:
+        result['builtin_context'] = True
+    for key, value, default in [('evidence_role', role, 'detection'), ('context_scope', scope, 'attachment'), ('context_distance', distance, 500)]:
+        if key in config or value != default:
+            result[key] = value
     standalone = config.get("independent_detection", False)
     if type(standalone) is not bool:
         raise ValueError("Самостоятельное обнаружение должно быть логическим значением")
     if standalone:
+        if role != 'detection':
+            raise ValueError('Контекст и подтверждение не могут обнаруживать самостоятельно')
         if kind not in INDEPENDENT_KINDS or config.get("builtin_context"):
             raise ValueError("Самостоятельное обнаружение доступно только обычным точным правилам")
         result["independent_detection"] = True
@@ -19,6 +35,9 @@ def validate_config(kind, config):
 
 
 def _validate_config(kind, config):
+    if kind == 'native':
+        from app.native_rules import validate
+        return validate(config)
     if kind == 'llm':
         from app.llm_analyzer import validate_rule
         return validate_rule(config)
@@ -46,11 +65,26 @@ def _validate_config(kind, config):
             raise ValueError("Ожидается строка Regex")
         safe_regex(pattern)
         return {"pattern": pattern, "exclude_phrases": excludes}
-    if kind == "reference":
+    if kind in {"reference", "visual", "semantic"}:
         ids = config.get("reference_ids", [])
         if not isinstance(ids, list) or not 1 <= len(ids) <= 20 or any(not isinstance(value, str) for value in ids) or len(set(ids)) != len(ids):
             raise ValueError("Выберите уникальные эталоны (1–20)")
-        return {"reference_ids": sorted(ids), "min_similarity": number("min_similarity", 0.8, 0.5, 1), "exclude_phrases": excludes}
+        # Typed templates historically accepted suspected SNILS at confidence
+        # .45. Their migrated threshold is explicit, editable and never bypassed.
+        minimum = 0 if kind == 'reference' and config.get('native_risk') is True else .5
+        result = {"reference_ids": sorted(ids), "min_similarity": number("min_similarity", 0.8, minimum, 1), "exclude_phrases": excludes}
+        if kind == 'reference' and 'native_risk' in config:
+            if type(config['native_risk']) is not bool:
+                raise ValueError('Некорректный режим штатного риска')
+            if config['native_risk']:
+                result['native_risk'] = True
+        if kind == 'visual':
+            method = config.get('method', 'combined')
+            if method not in ('vector', 'combined'):
+                raise ValueError('Выберите способ визуальной проверки')
+            result.update(method=method, min_inliers=number('min_inliers', 8, 8, 100, True),
+                          min_inlier_ratio=number('min_inlier_ratio', .35, .1, 1))
+        return result
     if kind == "ml":
         result = {"exclude_phrases": excludes}
         exclusion_mode = config.get("ml_exclusion_mode", "off")
