@@ -29,7 +29,7 @@ from records.detection_settings import apply_settings, export_settings, parse
 SETTINGS = {
     'normalizer', 'detectors', 'integrations', 'semantic_detection',
     'horizon_detection', 'visual_detection', 'ocr', 'retention', 'smtp_intake', 'llm_analyzer',
-    'performance_deployment', 'dlp_rulepack', 'dlp_ru4_managed', 'technical_retention',
+    'performance_deployment', 'workspace_performance', 'dlp_rulepack', 'dlp_ru4_managed', 'technical_retention',
 }
 EPHEMERAL_SETTINGS = {'smtp_intake_status', 'dlp_ru2_history', 'technical_retention_result'}
 ORDER = ('records.blob', 'records.reference', 'records.category',
@@ -38,7 +38,7 @@ ORDER = ('records.blob', 'records.reference', 'records.category',
 PRODUCTION_ORDER = ('auth.group', 'records.account', 'identity.user',
                     'records.identity', 'records.address')
 FORBIDDEN = (
-    'records.message', 'records.attachment', 'records.content', 'records.incident',
+    'records.message', 'records.messagesummary', 'records.attachment', 'records.content', 'records.incident',
     'records.comment', 'records.audit', 'records.diagnostic', 'records.metric',
     'records.job', 'records.outbox', 'records.importrecord', 'records.mailevent',
     'records.trainingexample', 'records.mldataset', 'records.ocrtestdocument',

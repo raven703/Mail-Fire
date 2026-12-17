@@ -122,3 +122,17 @@ MICE_SURYA_URL = os.environ.get("MICE_SURYA_URL", "http://ocr-surya:8090")
 # Unified pipeline is opt-in until the legacy queues have drained.
 MICE_UNIFIED_ANALYSIS_ENABLED = os.environ.get("MICE_UNIFIED_ANALYSIS_ENABLED", "false").lower() == "true"
 MICE_ANALYSIS_WALL_TIMEOUT = int(os.environ.get("MICE_ANALYSIS_WALL_TIMEOUT", "600"))
+
+# Optional shared, non-authoritative cache. Never used for sessions or evidence.
+MICE_WORKSPACE_PREFETCH_ENABLED = os.getenv("MICE_WORKSPACE_PREFETCH_ENABLED", "true").lower() == "true"
+MICE_WORKSPACE_SQL_TIMING = os.getenv("MICE_WORKSPACE_SQL_TIMING", "false").lower() == "true"
+MICE_WORKSPACE_REDIS_URL = os.getenv("MICE_WORKSPACE_REDIS_URL", "redis://workspace-cache:6379/0")
+CACHES = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    "workspace": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "mice-workspace",
+        "TIMEOUT": 15,
+        "OPTIONS": {"MAX_ENTRIES": 256},
+    },
+}

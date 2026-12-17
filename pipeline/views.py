@@ -71,6 +71,12 @@ def operations(request):
         context["resource_overview"] = resource_overview(context["resource_history"])
     elif tab == "database" and admin:
         context["database"] = database_snapshot()
+        from records.workspace_summary import summary_stats
+        context["workspace_summary"] = summary_stats()
+        from records.workspace_cache import redis_stats
+        context["workspace_redis"] = redis_stats()
+        from records.models import Metric
+        context["workspace_warm"] = Metric.objects.filter(service="workspace-warm").order_by("-created_at").first()
     elif tab == "jobs":
         kind = request.GET.get("kind", "")
         scope = request.GET.get("scope", "all" if queue or kind else "relevant")

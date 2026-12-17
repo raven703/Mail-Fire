@@ -1,6 +1,13 @@
 {% extends 'records/settings_base.html' %}
 {% block settings_content %}
 <section class="ui-panel settings-panel">
+<header><div><h2>Производительность интерфейса и кеширование</h2><p class="muted">Настройки списков и фонового прогрева вступают в силу без пересоздания контейнеров. Сводные данные используются только для представления, не для детекторов и действий расследования.</p></div></header>
+<form method="post">{% csrf_token %}{{ workspace_form.non_field_errors }}<div class="settings-fields">
+{% for field in workspace_form %}<div class="settings-field"><div class="settings-field-label"><label for="{{ field.id_for_label }}">{{ field.label }}</label></div><div class="settings-field-control">{{ field }}{{ field.errors }}</div></div>{% endfor %}</div>
+<p class="muted">Redis — штатный кеш страниц и счётчиков. При временной недоступности используются локальный кеш и PostgreSQL. Оригиналы писем в кеше не хранятся.</p>
+<p class="muted">Лимит данных применяется при следующей записи, в том числе после перезапуска Redis. Прогрев соседних страниц и сводных статусов управляется параметрами ниже; тела писем не прогреваются.</p>
+<div class="actions settings-actions"><button class="primary" type="submit" name="action" value="workspace">Сохранить настройки интерфейса</button><button type="submit" name="action" value="workspace-clear" formnovalidate>Очистить кеш страниц и счётчиков</button></div></form></section>
+<section class="ui-panel settings-panel">
   <header><div><h2>Производительность</h2><p class="muted">Настройки очередей анализа, изолированных обработчиков и вычислительных контейнеров. Изменения окружения требуют пересоздания затронутых контейнеров.</p></div></header>
   <form method="post">
     {% csrf_token %}

@@ -88,6 +88,7 @@
     const revision = event.detail.xhr.miceFilterRevision;
     if (revision !== undefined && (revision !== filterRevision || event.detail.xhr.miceGeneration !== generation)) {
       event.detail.shouldSwap = false;
+      event.preventDefault();
       return;
     }
     const active = document.activeElement;
@@ -197,7 +198,7 @@
   });
   function requestStatus(event, message) {
     const status = document.getElementById('workspace-status');
-    if (status && !['monitor-live', 'overview-live', 'my-work-count'].includes(event.detail.elt.id)) status.textContent = message;
+    if (status && event.detail.target?.id !== "record-results" && !['monitor-live', 'overview-live', 'my-work-count'].includes(event.detail.elt.id)) status.textContent = message;
   }
   document.addEventListener('htmx:beforeRequest', event => requestStatus(event, 'Загрузка…'));
   document.addEventListener('htmx:afterRequest', event => {

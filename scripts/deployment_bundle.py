@@ -58,7 +58,8 @@ def private_json(path, value):
 
 def compose(directory, project, env=None):
     return ['docker', 'compose', '--ansi', 'never', '--project-directory', directory,
-            '--env-file', env or directory / '.env', '-p', project, '-f', directory / 'compose.yaml']
+            '--env-file', env or directory / '.env', '-p', project,
+            '-f', directory / 'compose.yaml']
 
 
 def is_relative_to(path, parent):
@@ -337,7 +338,8 @@ def plan_export_assets(config, active, with_images):
                 mount['source'] = './' + relative
                 empty_mounts.append(name + ':' + mount['target'])
             elif source.exists():
-                if with_images and mount['target'] not in model_paths:
+                if with_images and mount['target'] not in model_paths and not (
+                        name == 'workspace-cache' and mount['target'] == '/run/mice-resource-probe.sh'):
                     raise ValueError(f'Неожиданное подключение {name}:{mount["target"]}. Проверьте назначение в Compose.')
                 mount['source'] = asset(source, model_paths.get(mount['target']) if with_images else None)
             elif name not in active and (not with_images or mount['target'] == '/run/mice-smtp-tls'):

@@ -35,8 +35,8 @@ def list_period(params):
     return params if any(params.get(key) for key in ("range", "start", "end")) else {"range": "24"}
 
 
-def filter_dates(rows, params):
-    start, end = period_bounds(params)
+def filter_dates(rows, params, now=None):
+    start, end = period_bounds(params, now=now)
     if start:
         rows = rows.filter(created_at__gte=start)
     if end:
@@ -47,6 +47,7 @@ def filter_dates(rows, params):
 def pagination_query(params):
     values = params.copy()
     values.pop("page", None)
+    values.pop("cursor", None)
     return values.urlencode()
 
 
@@ -65,7 +66,7 @@ def resolve_period(request):
     explicit = any(key in request.GET for key in DATE_PARAMETERS)
     selected = valid(request.GET) if explicit else None
     session = getattr(request, "session", {})
-    if selected and not request.headers.get("X-MICE-Period-Poll") and session.get("mice_period") != selected:
+    if selected and not getattr(request, "mice_prefetch", False) and not request.headers.get("X-MICE-Period-Poll") and session.get("mice_period") != selected:
         session["mice_period"] = selected
     selected = selected or valid(session.get("mice_period", {})) or {"range": "24"}
     params = request.GET.copy()
@@ -86,6 +87,7 @@ def column_sort(params, field='date'):
     ascending = active and params.get("order") == "asc"
     query = params.copy()
     query.pop("page", None)
+    query.pop("cursor", None)
     query.pop("thread_page", None)
     query["sort"] = field
     query["order"] = "desc" if ascending or not active else "asc"

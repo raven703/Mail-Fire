@@ -226,6 +226,28 @@ class Message(models.Model):
         db_table = "messages"
 
 
+class MessageSummary(models.Model):
+    """Rebuildable UI projection; never an input to DLP or investigation writes."""
+    message_id = models.CharField(max_length=36, primary_key=True)
+    revision = models.BigIntegerField(default=1)
+    valid = models.BooleanField(default=False)
+    version = models.CharField(max_length=64, default="")
+    state = models.CharField(max_length=24, default="")
+    processing = models.JSONField(default=dict)
+    attachment_count = models.PositiveIntegerField(default=0)
+    incident_count = models.PositiveIntegerField(default=0)
+    assessment_incomplete = models.JSONField(null=True)
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "message_summary"
+        indexes = [
+            models.Index(fields=["valid", "version", "state"], name="msg_summary_state_idx"),
+            models.Index(fields=["valid", "-created_at"], name="msg_summary_hot_idx"),
+        ]
+
+
 class MailThreadEntry(models.Model):
     message = models.OneToOneField(Message, primary_key=True, on_delete=models.CASCADE, related_name="thread_entry")
     thread = models.ForeignKey(MailThread, on_delete=models.CASCADE, related_name="entries")

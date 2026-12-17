@@ -165,7 +165,7 @@ after = json.loads((root / "after.json").read_text())
 running = (root / "running.txt").read_text().splitlines()
 
 for service in running:
-    if service in ("db", "rabbitmq", "converter"):
+    if service in ("db", "rabbitmq", "converter", "workspace-cache"):
         continue
 
     old = before["services"][service]
@@ -236,6 +236,7 @@ if [[ $NEEDS_MIGRATION -eq 1 && ${#SELECTED[@]} -gt 0 ]]; then
 fi
 
 # Read-only checks must fail while the original application is still running.
+docker image inspect redis:7.4.12-alpine3.22 >/dev/null
 docker compose --env-file "$BACKUP/candidate.env" \
     run --rm --no-deps -T --pull never \
     --entrypoint python web manage.py check_update_ready
@@ -244,13 +245,16 @@ if [[ $NEEDS_MIGRATION -eq 0 && ${#SERVICES[@]} -eq 0 ]] && \
    cmp -s .env "$BACKUP/candidate.env"; then
     [[ ${#SELECTED[@]} -gt 0 && ! " ${SELECTED[*]} " =~ " web " ]] || [[ "$(docker compose exec -T web cat /app/VERSION)" == "$(git show HEAD:VERSION)" ]] || { echo "Версия Web не соответствует VERSION" >&2; exit 1; }
     echo "MICE уже использует актуальные образы."
+    if ! docker compose ps --status running --services | grep -Fxq workspace-cache; then
+        docker compose up -d --no-deps --no-build --pull never workspace-cache
+    fi
     exit 0
 fi
 
 # При изменении схемы остановим все ранее работающие прикладные сервисы.
 # После миграции их нужно запустить, даже если их образы не изменились.
 if [[ $NEEDS_MIGRATION -eq 1 ]]; then
-    mapfile -t SERVICES < <(grep -vEx 'db|rabbitmq|converter|migrate' "$BACKUP/running.txt" || true)
+    mapfile -t SERVICES < <(grep -vEx 'db|rabbitmq|converter|workspace-cache|migrate' "$BACKUP/running.txt" || true)
     printf '%s\n' "${SERVICES[@]}" > "$BACKUP/affected.txt"
 fi
 
@@ -275,6 +279,9 @@ if [[ $ASSUME_YES -eq 0 ]]; then
     esac
 fi
 echo "Развёртывание подтверждено. Применение изменений..."
+if ! docker compose ps --status running --services | grep -Fxq workspace-cache; then
+    docker compose up -d --no-deps --no-build --pull never workspace-cache
+fi
 
 # Не запускаем автоматически старый код после неизвестного результата миграции.
 trap 'rc=$?; echo "Ошибка развёртывания: строка $LINENO, код $rc. Резервная копия: $BACKUP. Проверьте состояние сервисов и миграций; автоматический откат БД не выполняется." >&2; exit "$rc"' ERR

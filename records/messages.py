@@ -11,6 +11,7 @@ from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
+from records.list_performance import list_workspace, list_template, WorkspacePaginator
 from records.processing_status import describe, latest_jobs
 from records.dlp_completeness import LIMITED_LABEL, cycle_states
 from records.models import Attachment, Content, ImportRecord, Incident, MailEvent, Message, ReadReceipt
@@ -23,8 +24,26 @@ def with_incident_risk(rows):
     return rows.annotate(incident_risk=Subquery(risks[:1]))
 
 
-def populate_status(rows):
-    """Same bounded batch presentation for initial page and live status."""
+def populate_status(rows, *, use_summary=False):
+    """Same bounded batch presentation; dirty rows always use exact logic."""
+    rows = list(rows)
+    if use_summary:
+        from records.workspace_summary import valid_summaries
+        summaries = {item.message_id: item for item in valid_summaries().filter(
+            message_id__in=[row.pk for row in rows])}
+        pending = []
+        for row in rows:
+            summary = summaries.get(row.pk)
+            if summary is None:
+                pending.append(row)
+                continue
+            row.processing = summary.processing
+            row.attachment_count = summary.attachment_count
+            row.incident_count = summary.incident_count
+            row.severity = severity(row.incident_risk) if row.incident_risk is not None else ""
+        rows = pending
+    if not rows:
+        return
     identifiers = [row.pk for row in rows]
     counts = {}
     for model, key in ((Attachment, "attachment_count"), (Incident, "incident_count")):
@@ -65,7 +84,7 @@ def message_statuses(request):
 def filtered_messages(request):
     """Shared list query for display and explicitly selected filter scope."""
     resolve_period(request)
-    rows = filter_dates(Message.objects.defer("headers", "error"), list_period(request.GET))
+    rows = filter_dates(Message.objects.defer("headers", "error"), list_period(request.GET), now=getattr(request, "mice_list_now", None))
     rows = with_incident_risk(rows).annotate(is_read=Exists(
         ReadReceipt.objects.filter(user=request.user, message_id=OuterRef("pk"))))
     events = MailEvent.objects.all()
@@ -79,10 +98,6 @@ def filtered_messages(request):
     if direction or source and source not in {"eml", "msg"}:
         rows = rows.filter(pk__in=events.values("message_id"))
     query, status = request.GET.get("q", "").strip()[:500], request.GET.get("status", "")
-    if status in {"PENDING", "PROCESSING", "ANALYZED", "PARTIAL", "FAILED", "REVIEW", "UNKNOWN", "GROUP_REVIEW", "INCOMPLETE"}:
-        from records.dlp_completeness import status_message_ids
-        states = {"REVIEW"} if status == "GROUP_REVIEW" else {"PARTIAL", "FAILED", "UNKNOWN", "REVIEW"} if status == "INCOMPLETE" else {status}
-        rows = rows.filter(pk__in=status_message_ids(rows, states))
     if query:
         criteria = Q(pk=query)
         if request.user.has_perm("identity.view_originals"):
@@ -92,7 +107,9 @@ def filtered_messages(request):
             )
             criteria |= (Q(subject__unicode_icontains=query) | Q(sender__unicode_icontains=query) | Q(recipient_search__unicode_icontains=query)
                          | Q(header_search__unicode_icontains=query) | Q(content_id__in=content.values("pk"))
-                         | Q(pk__in=Attachment.objects.filter(name__unicode_icontains=query).values("message_id")))
+                         | Q(pk__in=Attachment.objects.filter(
+                             Q(name__unicode_icontains=query) | Q(text__unicode_icontains=query)
+                         ).values("message_id")))
         rows = rows.filter(criteria)
     for parameter, model in (("attachments", Attachment), ("incidents", Incident)):
         value = request.GET.get(parameter)
@@ -109,6 +126,14 @@ def filtered_messages(request):
               "low": Q(incident_risk__lt=MEDIUM_RISK)}
     if request.GET.get("severity") in levels:
         rows = rows.filter(levels[request.GET["severity"]])
+    if status in {"PENDING", "PROCESSING", "ANALYZED", "PARTIAL", "FAILED", "REVIEW", "UNKNOWN", "GROUP_REVIEW", "INCOMPLETE"}:
+        from records.dlp_completeness import status_message_ids
+        states = {"REVIEW"} if status == "GROUP_REVIEW" else {"PARTIAL", "FAILED", "UNKNOWN", "REVIEW"} if status == "INCOMPLETE" else {status}
+        if getattr(request, "mice_list_projection", False):
+            from records.workspace_summary import apply_status_filter
+            rows = apply_status_filter(rows, states)
+        else:
+            rows = rows.filter(pk__in=status_message_ids(rows.order_by(), states))
     sort = {"date": "created_at", "sender": "sender", "subject": "subject",
             "risk": "incident_risk"}.get(request.GET.get("sort"), "created_at")
     if sort in {"sender", "subject"} and not request.user.has_perm("identity.view_originals"):
@@ -120,6 +145,7 @@ def filtered_messages(request):
 
 
 @require_GET
+@list_workspace
 def messages(request):
     error = access(request)
     if error is not None:
@@ -141,16 +167,16 @@ def messages(request):
             "sources": MailEvent.objects.values_list("source", flat=True).distinct().order_by("source"),
         })
     page_size = 100 if request.GET.get("page_size") == "100" else 50
-    page = Paginator(rows, page_size).get_page(request.GET.get("page"))
+    page = WorkspacePaginator(rows, page_size, request=request).get_page(request.GET.get("page"))
     identifiers = [row.pk for row in page]
     deliveries = {}
-    for event in MailEvent.objects.filter(message_id__in=identifiers).order_by("created_at", "pk"):
+    for event in MailEvent.objects.filter(message_id__in=identifiers).only("message_id", "direction", "created_at").order_by("message_id", "created_at", "pk").distinct("message_id"):
         deliveries.setdefault(event.message_id, event)
-    populate_status(page)
+    populate_status(page, use_summary=getattr(request, "mice_list_projection", False))
     for row in page:
         row.delivery = deliveries.get(row.pk)
-    return render(request, "records/messages.html", {
-        "bulk_training_notice": getattr(request, "session", {}).pop("bulk_training_notice", ""),
+    return render(request, list_template(request, "records/messages.html", "records/_message_results.html"), {
+        "bulk_training_notice": "" if getattr(request, "mice_prefetch", False) else getattr(request, "session", {}).pop("bulk_training_notice", ""),
         "page": page, "query": query, "status": status, "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"),
         "request_token": uuid4().hex,
         "messages_url": messages_url, "threads_url": threads_url,

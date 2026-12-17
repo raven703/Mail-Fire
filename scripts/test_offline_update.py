@@ -164,6 +164,8 @@ class OfflineUpdateTests(unittest.TestCase):
             calls = []
 
             def inspect(tag):
+                if tag == 'redis:7.4.12-alpine3.22':
+                    return {'Id': 'sha256:' + 'b' * 64}
                 row = by_tag[tag]
                 return {"Id": self.config_ids[tag] if loaded else row["id"], "Os": "linux",
                         "Architecture": "amd64", "RootFS": {"Layers": [None]}, "Config": {"Labels": {
@@ -174,7 +176,10 @@ class OfflineUpdateTests(unittest.TestCase):
                 nonlocal loaded
                 calls.append(args)
                 if args[:2] == ("docker", "save"):
-                    self.write_tar(args[3])
+                    if args[-1] == 'redis:7.4.12-alpine3.22':
+                        Path(args[3]).write_bytes(b'redis-image')
+                    else:
+                        self.write_tar(args[3])
                 if args[:2] == ("docker", "load"):
                     loaded = True
                 if "stdout" in kwargs:
@@ -185,7 +190,8 @@ class OfflineUpdateTests(unittest.TestCase):
                         "migrate": {"image": "mice-runtime:" + old_revision},
                         "frontend": {"image": "mice-nginx:" + old_revision},
                         "db": {"image": "mice-postgres:" + old_revision},
-                        "rabbitmq": {"image": "mice-rabbitmq:" + old_revision}}
+                        "rabbitmq": {"image": "mice-rabbitmq:" + old_revision},
+                        "workspace-cache": {"image": "redis:7.4.12-alpine3.22"}}
             compose = {"services": services, "volumes": {"postgres": {"name": "target-db"}}}
             Path("compose.yaml").write_bytes(encode(compose))
             Path(".env").write_text("# target settings\nTEST_SETTING=original\n")
@@ -218,7 +224,10 @@ class OfflineUpdateTests(unittest.TestCase):
                 return {name: self.updater["digest"](directory / name)
                         for name in self.updater["TOOL_FILES"]}
 
+            verify_saved = self.updater['verify_saved']
             with patch.dict(self.updater, inspect=inspect, capture=capture, run=run, resolved=resolved,
+                            verify_saved=lambda path, rows: ({'redis:7.4.12-alpine3.22': {'sha256:' + 'b' * 64}}
+                                if Path(path).name == 'workspace-cache.tar' else verify_saved(path, rows)),
                             package_tools=package_tools,
                             select_build=lambda revision: (REVISION, self.rows),
                             database_identity=lambda *_: ("target-container", "target-db"),
@@ -234,11 +243,11 @@ class OfflineUpdateTests(unittest.TestCase):
                         (extracted / name).write_bytes(outer.extractfile(name).read())
                 with tarfile.open(str(extracted / "update.tar.gz"), "r:gz") as payload:
                     self.assertEqual(set(payload.getnames()),
-                                     self.updater["FILES"] | self.updater["TOOL_FILES"])
+                                     self.updater["FILES"] | self.updater["TOOL_FILES"] | self.updater['OPTIONAL_FILES'])
                     self.assertEqual(payload.extractfile("update.sh").read(),
                                      (extracted / "update.sh").read_bytes())
                     manifest = json.load(payload.extractfile("manifest.json"))
-                    self.assertEqual(manifest["version"], 2)
+                    self.assertEqual(manifest["version"], 3)
                     self.assertEqual(manifest["application_version"], "2026.12.09.4")
                     self.assertEqual(manifest["release_version"], "2026.12.10.1")
                     self.assertEqual(manifest["tools_revision"], "a" * 40)

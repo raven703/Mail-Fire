@@ -20,14 +20,14 @@ STATE_LABELS = {
 
 # The group is an operator-facing category, not an independent health check.
 RESOURCE_GROUPS = (
-    ("infrastructure", "Инфраструктура", ("db", "rabbitmq", "web", "frontend", "smtp", "publisher")),
+    ("infrastructure", "Инфраструктура", ("db", "rabbitmq", "workspace-cache", "web", "frontend", "smtp", "publisher")),
     ("mail", "Обработка писем", ("ingestion", "analysis", "detection", "policy", "notifications", "directory-import")),
     ("documents", "Документы и OCR", ("parser", "ocr-parser", "converter", "extraction", "ocr", "ocr-surya", "ocr-surya-gateway")),
     ("models", "Модели и обучение", ("ml", "llm", "semantic", "neural", "training", "neural-training")),
     ("service", "Служебные процессы", ("beat", "maintenance", "migrate")),
 )
 SERVICE_LABELS = {
-    "db": "База данных", "rabbitmq": "Очередь сообщений", "web": "Веб-приложение",
+    "db": "База данных", "rabbitmq": "Очередь сообщений", "workspace-cache": "Redis — кеш интерфейса", "web": "Веб-приложение",
     "frontend": "Интерфейс", "smtp": "Приём почты", "publisher": "Публикация заданий",
     "ingestion": "Загрузка писем", "analysis": "Анализ писем",
     "detection": "Детекторы", "policy": "Применение политик",

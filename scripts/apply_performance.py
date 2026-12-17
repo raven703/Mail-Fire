@@ -55,7 +55,7 @@ def manages_resources(name, values):
     return name in RESOURCE_SERVICES and all(key in values for key in RESOURCE_SERVICES[name])
 
 
-PROTECTED = {"db", "rabbitmq", "converter", "migrate", "frontend"}
+PROTECTED = {"db", "rabbitmq", "converter", "workspace-cache", "migrate", "frontend"}
 # Numerical settings are consumed only by the parser, analysis worker
 # command, and the admin UI. Keep the routing switch conservative: old
 # installations pass it to many Django processes and queue producers.

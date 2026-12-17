@@ -15,7 +15,7 @@ from django.conf import settings
 from django.utils import timezone
 
 FILE_SERVICES = (
-    "db", "rabbitmq", "migrate", "publisher", "smtp", "directory-import", "web", "frontend",
+    "db", "rabbitmq", "workspace-cache", "migrate", "publisher", "smtp", "directory-import", "web", "frontend",
     "beat", "ingestion", "analysis", "extraction", "ocr", "detection", "ml", "llm", "policy", "notifications",
     "training", "semantic", "neural-training", "neural",
 )

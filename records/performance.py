@@ -268,6 +268,21 @@ def performance(request):
     error = admin_access(request)
     if error is not None:
         return error
+    from records.workspace_options import KEY as WORKSPACE_KEY, WorkspaceOptionsForm, options
+    if request.method == "POST" and request.POST.get("action") == "workspace-clear":
+        from records.workspace_cache import clear_cache
+        available = clear_cache()
+        Audit.objects.create(actor=request.user.pk, action="workspace_cache_clear",
+                             target=WORKSPACE_KEY, details={"redis_available": available})
+        return redirect("performance-page")
+    workspace_post = request.method == "POST" and request.POST.get("action") == "workspace"
+    workspace_form = WorkspaceOptionsForm(request.POST if workspace_post else None, initial=options())
+    if workspace_post and workspace_form.is_valid():
+        with transaction.atomic():
+            Setting.objects.update_or_create(pk=WORKSPACE_KEY, defaults={"value": workspace_form.cleaned_data})
+            Audit.objects.create(actor=request.user.pk, action="workspace_performance_update",
+                                 target=WORKSPACE_KEY, details=workspace_form.cleaned_data)
+        return redirect("performance-page")
     effective = declared()
     saved = Setting.objects.filter(pk="performance_deployment").first()
     # Existing installations may have saved values in DB. Import only as a
@@ -280,8 +295,8 @@ def performance(request):
     host = status.get("host", {})
     # A previous manual run is a snapshot, not an always-current host limit.
     fresh_host = host if 0 <= time.time() - host.get("at", 0) <= 180 else {}
-    form = PerformanceForm(request.POST if request.method == "POST" else None, initial=initial, host=fresh_host)
-    if request.method == "POST" and form.is_valid():
+    form = PerformanceForm(request.POST if request.method == "POST" and not workspace_post else None, initial=initial, host=fresh_host)
+    if request.method == "POST" and not workspace_post and form.is_valid():
         if request.POST.get("action", "save") != "save":
             form.add_error(None, "Сохраните настройки и запустите ./apply-performance.sh на хосте.")
         else:
@@ -321,8 +336,9 @@ def performance(request):
         "resource_warning": bool(host.get("memory_mib") and sum(initial.get(k, 0) for k in MEMORY_KEYS) > host["memory_mib"] * .7),
         "form": form, "service_sections": form.service_sections(actual),
         "declared_env": env_text(effective), "desired_env": env_text(initial),
-        "pending": pending,
-    }, status=400 if form.is_bound else 200)
+        "pending": pending, "workspace_form": workspace_form,
+        "workspace_redis_configured": bool(getattr(settings, "MICE_WORKSPACE_REDIS_URL", "")),
+    }, status=400 if form.is_bound or workspace_form.is_bound else 200)
 
 @require_GET
 def appearance(request):
