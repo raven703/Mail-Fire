@@ -325,6 +325,7 @@ label :is(input, select, textarea) { color: var(--text); }
 /* Semantic mail status: same SVG and color in list, detail and live updates. */
 .ui-field.field-error :is(input, select, textarea), .ui-field [aria-invalid="true"] { border-color: var(--high); outline: 1px solid var(--high); }
 .badge.message-processing-badge::before { content: none; }
+.badge.diagnostic-symbol-badge::before { content: none; }
 .message-processing-badge { white-space: normal; }
 .message-processing-badge > svg { width: 16px; height: 16px; flex: 0 0 16px; }
 .message-processing-badge [data-status-icon] { display: none; }
