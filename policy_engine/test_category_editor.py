@@ -94,6 +94,9 @@ class CategoryEditorTests(TestCase):
         self.assertTrue(response.context['form'].errors)
         self.assertTrue(response.context['rules_form'].errors[0])
         self.assertContains(response, 'Изменения не сохранены', status_code=400)
+        self.assertContains(response, 'data-category-validation-summary', status_code=400)
+        self.assertContains(response, 'data-unsaved-response', status_code=400)
+        self.assertEqual(response.context['category_initial_tab'], 'rules')
 
     def test_independent_detection_switch_uses_existing_formset(self):
         from policy_engine.group_pages import group_rows

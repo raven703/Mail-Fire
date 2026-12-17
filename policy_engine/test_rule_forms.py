@@ -7,6 +7,17 @@ from records.models import CategoryRule
 
 
 class StructuredRuleTests(SimpleTestCase):
+    def test_missing_reference_is_a_field_error(self):
+        with patch('policy_engine.rule_forms.Reference.objects') as refs, \
+             patch('policy_engine.rule_forms.MLModel.objects') as models:
+            refs.order_by.return_value.values_list.return_value = []
+            models.defer.return_value.order_by.return_value = []
+            for kind, field in [('reference', 'reference_ids'), ('semantic', 'reference_ids'), ('visual', 'visual_reference_ids')]:
+                form = StructuredRuleForm({'title': 'Missing', 'kind': kind, 'risk': 70, 'priority': 100},
+                                          instance=CategoryRule(category_id='cat', kind=kind))
+                self.assertFalse(form.is_valid())
+                self.assertIn(field, form.errors)
+
     def test_russian_docs_visual_rule_roundtrip_without_reference(self):
         with patch('policy_engine.rule_forms.Reference.objects') as refs, \
              patch('policy_engine.rule_forms.MLModel.objects') as models, \

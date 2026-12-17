@@ -288,17 +288,6 @@ def schedule(message, key):
     snapshot = message.content.analysis.get("configuration_snapshot", {})
     if not needed(snapshot) or not any(supported(name,mime) for name,mime in Attachment.objects.filter(message=message).values_list("name","mime")):
         return None
-    from pipeline.inference import enabled
-    if not enabled("semantic"):
-        current = message.content
-        analysis = dict(current.analysis)
-        analysis["engine_errors"] = analysis.get("engine_errors", []) + [{"engine":"visual","error":"semantic_worker_disabled"}]
-        analysis["visual_detection"] = {"status":"PARTIAL","indexed":0,"matches":0}
-        content,_ = Content.objects.get_or_create(normalized_sha=hashlib.sha256(("visual-disabled:"+key+":"+current.pk).encode()).hexdigest(), defaults={"text":current.text,"analysis":analysis,"version":current.version})
-        message.content = content
-        message.status = "PARTIAL"
-        message.save(update_fields=["content","status"])
-        return None
     return enqueue("visual.detect", {"message_id":message.pk,"content_id":message.content_id},
                    "visual-detect:"+key, max_attempts=1)
 

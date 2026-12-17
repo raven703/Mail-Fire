@@ -196,6 +196,11 @@ for service in running:
         print(service)
 PY
 
+# The visual worker is required even if it was absent in a previous install.
+if ! grep -Fxq semantic "$BACKUP/running.txt" && [[ ${#SELECTED[@]} -eq 0 ]]; then
+    printf '%s\n' semantic >> "$BACKUP/affected.txt"
+fi
+
 if [[ ${#SELECTED[@]} -gt 0 ]]; then
     cp "$BACKUP/affected.txt" "$BACKUP/all-affected.txt"
     : > "$BACKUP/affected.txt"

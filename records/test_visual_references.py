@@ -18,6 +18,19 @@ class VisualReferenceTests(TestCase):
         prepared = prepare_reference(b"", "", kind, None)
         self.assertIn("document_template", prepared["fingerprint"])
 
+    def test_visual_schedule_independent_of_text_semantic_gate(self):
+        import os
+        from pipeline.visual_detection import schedule
+        rule = {"id": "classifier", "kind": "visual", "config": {"method": "russian_docs", "doc_types": ["passport_ru"]}}
+        snapshot = {"groups": [{"category": {"id": "RU_PASSPORT"}, "rules": [rule]}]}
+        message = SimpleNamespace(pk="mail", content_id="content", content=SimpleNamespace(analysis={"configuration_snapshot": snapshot}))
+        with patch.dict(os.environ, {"MICE_SEMANTIC_INFERENCE_ENABLED": "false"}), patch(
+                "pipeline.visual_detection.Attachment.objects") as attachments, patch(
+                "pipeline.visual_detection.enqueue", return_value="queued") as enqueue:
+            attachments.filter.return_value.values_list.return_value = [("passport.png", "image/png")]
+            self.assertEqual(schedule(message, "key"), "queued")
+            self.assertEqual(enqueue.call_args.args[0], "visual.detect")
+
     def test_russian_docs_rule_without_reference_and_disabled_gate(self):
         from pipeline.visual_detection import russian_rules
         rule = {"id": "classifier", "kind": "visual", "config": {"method": "russian_docs", "doc_types": ["passport_ru"], "min_similarity": .2}}

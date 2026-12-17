@@ -180,12 +180,10 @@ def page(request):
             fingerprint__has_key="visual_template").defer("text").first() if request.GET.get("reference") else None
         form=SearchForm(initial={"reference":selected.pk if selected else None,
                                  "threshold":selected.fingerprint["visual_template"]["threshold"] if selected else .85})
-    from pipeline.inference import enabled
-    worker_gate=enabled("semantic")
+    # The shared worker is a required service; the text-semantic gate does
+    # not control visual jobs.
     if request.method=="POST":
         action=request.POST.get("action")
-        if action in {"create","search","reindex","index_archive"} and not worker_gate:
-            return HttpResponseBadRequest("Служба поиска по изображениям отключена. Обратитесь к администратору MICE: необходимо включить профиль semantic и разрешить MICE_SEMANTIC_INFERENCE_ENABLED в настройках развёртывания.")
         if action in {"create","edit","delete","reindex","index_archive"}:
             denied=access(request,write=True)
             if denied is not None:
@@ -286,7 +284,7 @@ def page(request):
     job=results.filter(pk=request.GET.get("job")).first() if request.GET.get("job") else results.first()
     return render(request,"records/visual_references.html",{"tab":tab,"refs":Paginator(refs,50).get_page(request.GET.get("page")),
         "form":form,"edit_row":edit_row,"job":job,"can_edit":can_edit,"admin":admin,"error":error,
-        "options":options,"settings_form":settings_form,"model":MODEL,"worker_gate":worker_gate,
+        "options":options,"settings_form":settings_form,"model":MODEL,
         "show_settings": admin and tab == "visual" and (request.GET.get("settings") == "1" or request.POST.get("action") == "settings"),
 
         "indexed":VisualIndex.objects.filter(attachment__isnull=False,model=MODEL,complete=True).count(),

@@ -533,6 +533,17 @@ def candidate_files(old, rows, directory):
     config_bytes = source + (override.read_bytes() if override.is_file() else b"")
     updates = {key: value for key, value in updates.items()
                if re.search(rb"\$\{?" + key + rb"\b", config_bytes)}
+    # Older exported Compose files still profile the shared visual worker.
+    # Enable that existing profile without rewriting the installed topology
+    # or changing the optional text-semantic detector flag.
+    required = old["services"].get("semantic", {}).get("profiles", [])
+    if required:
+        environment = dict(line.split("=", 1) for line in capture(*compose(), "config", "--environment").splitlines() if "=" in line)
+        profiles = [p.strip() for p in environment.get("COMPOSE_PROFILES", "").split(",") if p.strip()]
+        if "*" not in profiles and not set(required).intersection(profiles):
+            if "COMPOSE_PROFILES" in os.environ:
+                raise ValueError("COMPOSE_PROFILES в оболочке исключает обязательный semantic; выполните unset COMPOSE_PROFILES")
+            updates[b"COMPOSE_PROFILES"] = ",".join([*profiles, required[0]]).encode()
     if updates:
         env_source = update_revisions(env_source, updates)
     env = directory / "candidate.env"
@@ -761,6 +772,8 @@ def apply(package, yes, bootstrap=None, skip_script_check=False):
             print("[6/7] Запуск сервисов и проверка API", flush=True)
             # Start each service in dependency order, serially on Astra.
             waiting = set(app)
+            if "semantic" in old["services"]:
+                waiting.add("semantic")
             while waiting:
                 ready = [n for n in sorted(waiting) if not
                          (set(old["services"][n].get("depends_on", {})) & waiting)]

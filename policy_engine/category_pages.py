@@ -323,7 +323,7 @@ def categories(request, category_id=None, rule_id=None):
         "form": form, "rules_form": rules_form, "editing_rule": editing_rule,
         "context_allowed": context_allowed,
         **groups_context,
-        "category_initial_tab": "groups" if group_error else tab,
+        "category_initial_tab": "groups" if group_error else ("rules" if rules_form is not None and data is not None and any(rules_form.errors) else tab),
         "category_editor_saved": bool(data is None and request.GET.get("saved") == "1" and form is not None),
         "category_editor_url": request.get_full_path(),
         'risk_category': category,

@@ -215,6 +215,17 @@ class StructuredRuleForm(forms.ModelForm):
         if self.errors:
             return values
         kind = values.get("kind")
+        if kind in {"reference", "semantic"} and not values.get("reference_ids"):
+            self.add_error("reference_ids", "Выберите хотя бы один эталонный документ.")
+            return values
+        if kind == "visual":
+            if values.get("method") == "russian_docs":
+                if not values.get("russian_doc_types"):
+                    self.add_error("russian_doc_types", "Выберите хотя бы один тип документа.")
+                    return values
+            elif not values.get("visual_reference_ids"):
+                self.add_error("visual_reference_ids", "Выберите хотя бы один визуальный эталон.")
+                return values
         config = {"exclude_phrases": [line.strip() for line in values.get("exclude_phrases", "").splitlines() if line.strip()]}
         if kind == 'native':
             from app.native_rules import validate

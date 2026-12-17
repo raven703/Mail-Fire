@@ -4,7 +4,7 @@
 {% include 'ui/page_header.html' with title='Эталонные документы' %}
 {% include 'records/_reference_tabs.html' %}
 {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
-{% if not worker_gate %}<p class="warning" role="alert">Служба поиска по изображениям отключена. Попросите администратора включить её в конфигурации сервера. {% if admin %}<a class="action-button" href="{% url 'detectors-page' %}?edit=semantic">Состояние службы и настройки</a>{% endif %}</p>{% endif %}
+
 {% if tab == 'visual' %}
 <section>
 <div class="detail-toolbar" role="group" aria-label="Действия с визуальными эталонами">
@@ -20,7 +20,7 @@
 <header class="editor-dialog-header"><h2 id="visual-settings-title">Настройки анализа изображений</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
 <div class="editor-dialog-body">{{ settings_form.as_p }}
 <p>Если проверка по эталонам включена и есть активные образцы, поддерживаемые вложения проверяются и индексируются. Дополнительная индексация нужна только для поиска по архиву без образцов.</p>
-<p class="muted">Существующие письма можно проиндексировать отдельно на вкладке «Визуальный поиск». Состояние службы: {% if worker_gate %}разрешена настройками развёртывания{% else %}отключена администратором сервера{% endif %}.</p>
+<p class="muted">Существующие письма можно проиндексировать отдельно на вкладке «Визуальный поиск». Визуальная служба входит в обязательный состав MICE и не зависит от переключателя текстового семантического анализа.</p>
 <details><summary>Технические сведения</summary><p>DINOv2-small, ONNX Runtime FP32 CPU, pgvector, OpenCV. Используется общий semantic worker. Нагрузка ограничена ресурсами сервиса.</p></details>
 </div>
 <footer class="editor-dialog-footer"><button class="primary" name="action" value="settings">Сохранить</button><button type="button" data-dialog-close>Закрыть</button></footer>

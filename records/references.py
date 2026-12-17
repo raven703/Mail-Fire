@@ -141,7 +141,7 @@ def references(request, reference_id=None):
             except ValueError as exc:
                 error = str(exc)
             else:
-                return redirect("references-page")
+                return redirect(reverse("references-page") + "?tab=" + tab)
         elif not reference_id and action == "upload":
             denied = access(request, write=True)
             if denied is not None:
