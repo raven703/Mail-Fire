@@ -8,6 +8,7 @@
   function stop() { generation++; clearTimeout(timer); controller?.abort(); controller = null; }
   function key(value) {
     const url = new URL(value, location.href);
+    url.searchParams.delete('cursor');
     url.searchParams.sort();
     return url.pathname + '?' + url.searchParams.toString();
   }
@@ -77,7 +78,9 @@
     }
     const urls = offsets.map(delta => page + delta)
       .filter(n => n >= 1 && n <= last).map(n => {
-        const url = new URL(link.href); url.searchParams.set('page', n); return url;
+        const url = new URL(link.href); url.searchParams.set('page', n);
+        if (n !== Number(new URL(link.href).searchParams.get('page'))) url.searchParams.delete('cursor');
+        return url;
       });
     const mine = generation;
     timer = setTimeout(async () => {

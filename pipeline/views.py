@@ -73,7 +73,8 @@ def operations(request):
         context["database"] = database_snapshot()
         from records.workspace_summary import summary_stats
         context["workspace_summary"] = summary_stats()
-        context["workspace_redis_configured"] = bool(getattr(settings, "MICE_WORKSPACE_REDIS_URL", ""))
+        from records.workspace_cache import redis_stats
+        context["workspace_redis"] = redis_stats()
     elif tab == "jobs":
         kind = request.GET.get("kind", "")
         scope = request.GET.get("scope", "all" if queue or kind else "relevant")

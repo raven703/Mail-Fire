@@ -47,6 +47,7 @@ def filter_dates(rows, params, now=None):
 def pagination_query(params):
     values = params.copy()
     values.pop("page", None)
+    values.pop("cursor", None)
     return values.urlencode()
 
 
@@ -86,6 +87,7 @@ def column_sort(params, field='date'):
     ascending = active and params.get("order") == "asc"
     query = params.copy()
     query.pop("page", None)
+    query.pop("cursor", None)
     query.pop("thread_page", None)
     query["sort"] = field
     query["order"] = "desc" if ascending or not active else "asc"

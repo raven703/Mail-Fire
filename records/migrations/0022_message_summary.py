@@ -3,8 +3,9 @@ from django.db import migrations, models
 from django.utils import timezone
 
 FORWARD = r"""
+CREATE SEQUENCE mice_summary_revision_seq;
 CREATE FUNCTION mice_summary_touch(mid text) RETURNS void LANGUAGE sql AS $$
-    UPDATE message_summary SET valid = false, revision = revision + 1
+    UPDATE message_summary SET valid = false, revision = nextval('mice_summary_revision_seq')
     WHERE message_id = mid;
 $$;
 CREATE FUNCTION mice_summary_message() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -15,12 +16,12 @@ BEGIN
         INSERT INTO message_summary
             (message_id, revision, valid, version, state, processing,
              attachment_count, incident_count, assessment_incomplete, created_at, updated_at)
-        VALUES (NEW.id, 1, false, '', '', '{}'::jsonb, 0, 0, NULL, NEW.created_at, CURRENT_TIMESTAMP)
+        VALUES (NEW.id, nextval('mice_summary_revision_seq'), false, '', '', '{}'::jsonb, 0, 0, NULL, NEW.created_at, CURRENT_TIMESTAMP)
         ON CONFLICT (message_id) DO NOTHING;
     ELSIF OLD.status IS DISTINCT FROM NEW.status
        OR OLD.content_id IS DISTINCT FROM NEW.content_id
        OR OLD.created_at IS DISTINCT FROM NEW.created_at THEN
-        UPDATE message_summary SET valid = false, revision = revision + 1,
+        UPDATE message_summary SET valid = false, revision = nextval('mice_summary_revision_seq'),
             created_at = NEW.created_at WHERE message_id = NEW.id;
     END IF;
     RETURN NULL;
@@ -54,7 +55,7 @@ BEGIN
         IF NEW.analysis IS NOT DISTINCT FROM OLD.analysis THEN RETURN NULL; END IF;
     END IF;
     IF TG_OP <> 'INSERT' THEN
-        UPDATE message_summary SET valid = false, revision = revision + 1
+        UPDATE message_summary SET valid = false, revision = nextval('mice_summary_revision_seq')
         WHERE message_id IN (
             SELECT id FROM messages WHERE content_id = OLD.id
             UNION SELECT payload->>'message_id' FROM mice_work_items
@@ -62,7 +63,7 @@ BEGIN
         );
     END IF;
     IF TG_OP = 'INSERT' THEN
-        UPDATE message_summary SET valid = false, revision = revision + 1
+        UPDATE message_summary SET valid = false, revision = nextval('mice_summary_revision_seq')
         WHERE message_id IN (
             SELECT id FROM messages WHERE content_id = NEW.id
             UNION SELECT payload->>'message_id' FROM mice_work_items
@@ -97,7 +98,7 @@ BEGIN
         END IF;
         new_job := NEW.id;
     END IF;
-    UPDATE message_summary SET valid = false, revision = revision + 1
+    UPDATE message_summary SET valid = false, revision = nextval('mice_summary_revision_seq')
     WHERE message_id IN (
         SELECT old_mid UNION SELECT new_mid UNION
         SELECT r.message_id FROM mice_policy_evaluations e
@@ -115,7 +116,7 @@ DECLARE old_revision uuid; new_revision uuid;
 BEGIN
     IF TG_OP <> 'INSERT' THEN old_revision := OLD.analysis_id; END IF;
     IF TG_OP <> 'DELETE' THEN new_revision := NEW.analysis_id; END IF;
-    UPDATE message_summary SET valid = false, revision = revision + 1
+    UPDATE message_summary SET valid = false, revision = nextval('mice_summary_revision_seq')
     WHERE message_id IN (
         SELECT message_id FROM mice_analysis_revisions
         WHERE id IN (old_revision, new_revision)
@@ -129,7 +130,7 @@ FOR EACH ROW EXECUTE FUNCTION mice_summary_evaluation();
 INSERT INTO message_summary
     (message_id, revision, valid, version, state, processing,
      attachment_count, incident_count, assessment_incomplete, created_at, updated_at)
-SELECT id, 1, false, '', '', '{}'::jsonb, 0, 0, NULL, created_at, CURRENT_TIMESTAMP
+SELECT id, nextval('mice_summary_revision_seq'), false, '', '', '{}'::jsonb, 0, 0, NULL, created_at, CURRENT_TIMESTAMP
 FROM messages ON CONFLICT (message_id) DO NOTHING;
 """
 REVERSE = """
@@ -149,6 +150,7 @@ DROP FUNCTION IF EXISTS mice_summary_touch(text);
 DROP INDEX IF EXISTS mice_work_content_summary_idx;
 DROP INDEX IF EXISTS mice_work_message_summary_idx;
 DROP INDEX IF EXISTS mice_message_content_summary_idx;
+DROP SEQUENCE IF EXISTS mice_summary_revision_seq;
 """
 
 

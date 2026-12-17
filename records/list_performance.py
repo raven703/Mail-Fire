@@ -4,7 +4,10 @@ from functools import wraps
 import logging
 from time import perf_counter
 from django.conf import settings
-from django.core.cache import caches
+from django.core import signing
+from django.db.models import Q
+from records.workspace_cursor import seek_plan
+from records.workspace_cache import get_count, set_count
 from django.core.paginator import Paginator
 from django.db import OperationalError, connection, transaction
 from django.http import HttpResponse
@@ -36,18 +39,61 @@ class WorkspacePaginator(Paginator):
         if not token:
             return super().count
         key = "workspace-count:" + token
-        try:
-            found = caches["workspace"].get(key)
-            if type(found) is int and found >= 0:
-                return found
-        except Exception:
-            pass  # Cache availability never governs access or correctness.
+        found = get_count(key)
+        if found is not None:
+            return found
         result = super().count
-        try:
-            caches["workspace"].set(key, result, timeout=15)
-        except Exception:
-            pass
+        set_count(key, result)
         return result
+
+    def get_page(self, number):
+        token = getattr(self.request, "mice_list_count_token", None)
+        params = self.request.GET
+        if not token or params.get("sort", "date") != "date":
+            return super().get_page(number)
+        from django.core.paginator import PageNotAnInteger, EmptyPage
+        try:
+            number = self.validate_number(number)
+        except PageNotAnInteger:
+            number = 1
+        except EmptyPage:
+            number = self.num_pages
+        order = params.get("order", "desc")
+        cursor = params.get("cursor", "")
+        page = None
+        if cursor and len(cursor) <= 1024:
+            try:
+                payload = signing.loads(cursor, salt="mice.workspace.cursor.v1", max_age=15)
+                if (payload["token"] == token and payload["page"] == number
+                        and payload["size"] == self.per_page and payload["order"] == order
+                        and payload["direction"] in ("next", "previous")):
+                    backwards = payload["direction"] == "previous"
+                    date = datetime.fromisoformat(payload["date"])
+                    pk = payload["pk"]
+                    date_op, pk_op, date_sort, pk_sort = seek_plan(order, backwards)
+                    boundary = Q(**{"created_at__" + date_op: date}) | (
+                        Q(created_at=date) & Q(**{"pk__" + pk_op: pk}))
+                    expected = min(self.per_page, self.count - (number - 1) * self.per_page)
+                    items = list(self.object_list.filter(boundary).order_by(date_sort, pk_sort)[:expected])
+                    if len(items) == expected:
+                        if backwards:
+                            items.reverse()
+                        page = self._get_page(items, number, self)
+            except (signing.BadSignature, KeyError, TypeError, ValueError):
+                pass
+        if page is None:
+            page = super().get_page(number)
+        page.object_list = list(page.object_list)
+        def boundary_cursor(row, target, direction):
+            return signing.dumps({"token": token, "page": target, "size": self.per_page,
+                "order": order, "direction": direction, "date": row.created_at.isoformat(),
+                "pk": str(row.pk)}, salt="mice.workspace.cursor.v1")
+        if page.object_list:
+            if page.has_next():
+                page.next_cursor = boundary_cursor(page.object_list[-1], number + 1, "next")
+            if page.has_previous():
+                page.previous_cursor = boundary_cursor(page.object_list[0], number - 1, "previous")
+        return page
 
 
 class SQLTiming:
@@ -101,6 +147,7 @@ def list_workspace(view):
             if not snapshot_available:
                 return view(request, *args, **kwargs)
             can_cache = (request.mice_workspace_options["prefetch"]
+                         and bool(getattr(request.session, "session_key", None))
                          and not any(request.session.get(key) for key in NOTICES))
             # All data and the validator are read in one consistent snapshot.
             # Unrelated database writes invalidate conservatively. Never reuse
@@ -117,9 +164,11 @@ def list_workspace(view):
                     now = int(datetime.now(timezone.utc).timestamp())
                     request.mice_list_now = datetime.fromtimestamp(now - now % 5, timezone.utc)
                 common = (snapshot, request.user.pk, request.user.access_version,
+                          tuple(request.user.has_perm(p) for p in ("identity.access_mice",
+                              "identity.investigate", "identity.view_originals")),
                           getattr(request.session, "session_key", None), request.path, request.mice_list_now
                           if hasattr(request, "mice_list_now") else None, request.mice_workspace_options)
-                params = tuple(sorted((k, tuple(v)) for k, v in request.GET.lists()))
+                params = tuple(sorted((k, tuple(v)) for k, v in request.GET.lists() if k != "cursor"))
                 token = _digest((common, params))
                 if can_cache:
                     request.mice_list_count_token = _digest((common, tuple(

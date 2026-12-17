@@ -136,10 +136,3 @@ CACHES = {
         "OPTIONS": {"MAX_ENTRIES": 256},
     },
 }
-if MICE_WORKSPACE_REDIS_URL:
-    CACHES["workspace"] = {
-        "BACKEND": "django.core.cache.backends.redis.RedisCache",
-        "LOCATION": MICE_WORKSPACE_REDIS_URL,
-        "TIMEOUT": 15,
-        "OPTIONS": {"socket_connect_timeout": 0.1, "socket_timeout": 0.1},
-    }

@@ -39,3 +39,5 @@ jobs:
           python3 -m unittest discover -s tests -p test_deployment_serial_start.py
           python3 -m unittest discover -s tests -p test_ocr_evidence.py
           python3 -m unittest discover -s tests -p test_deployment_bundle.py
+
+          python3 -m unittest discover -s tests -p test_workspace_performance_source.py
