@@ -1,4 +1,4 @@
-<div id="record-results" data-record-results="incidents" data-page="{{ page.number }}" data-pages="{{ page.paginator.num_pages }}">
+<div id="record-results" data-record-results="incidents" data-page="{{ page.number }}" data-pages="{{ page.paginator.num_pages }}" data-prefetch="{{ request.mice_workspace_options.prefetch|yesno:'true,false' }}" data-previous="{{ request.mice_workspace_options.previous }}" data-next="{{ request.mice_workspace_options.next }}">
     {% if perms.identity.investigate %}
     {% if claim_notice %}<div class="message-bulk-notice" role="status">{% if claim_notice.error %}{{ claim_notice.error }}{% else %}В работе: {{ claim_notice.claimed }}. Пропущено: {{ claim_notice.skipped }} (уже назначены другому аналитику, завершены или отсутствуют).{% endif %}</div>{% endif %}
     <form id="bulk-incident-claim" method="post" action="{% url 'incidents-claim' %}?{{ claim_query }}" hx-boost="false">{% csrf_token %}

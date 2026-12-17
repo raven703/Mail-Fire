@@ -8,4 +8,6 @@ Environment:
 
 Migration 0021 creates PostgreSQL indexes during the normal offline update barrier. Measure migration time and disk usage on representative data. Verify plans using EXPLAIN (ANALYZE, BUFFERS) for search by Russian substring, body text, recipients, risk/status, and deep pages. No release image build or deployment is part of this draft.
 
+Additional code: transactional message_summary invalidation and bounded refresh with hot/cold fairness, exact dirty fallback, shared incident assessment projection, live administrative options, summary counts and CPU scheduling weights. The projection is presentation-only; the existing exact filter remains authoritative for bulk actions. No mail body or original is stored in the projection.
+
 Still to complete before marking ready: verify migration and fragment behavior against local PostgreSQL, integrate optional Redis into offline image/update manifests and settings, add transactional projection/invalidations for expensive DLP status and incident list summaries, implement scalable pagination and hot-data warming, resource priorities and cache monitoring, model residency audit. Do not claim these features are implemented yet.

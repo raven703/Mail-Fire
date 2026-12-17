@@ -23,7 +23,7 @@
     {% if tab == 'queues' %}{% include 'pipeline/_queues.html' %}
     {% elif tab == 'flow' %}{% include 'pipeline/_flow.html' %}
     {% elif tab == 'resources' %}{% include 'pipeline/_resource_history.html' %}
-    {% elif tab == 'database' %}{% include 'pipeline/_database.html' %}
+    {% elif tab == 'database' %}{% include 'pipeline/_database.html' %}{% if can_administer %}<section class="ui-panel"><h2>Кеш и сводные данные интерфейса</h2><p>Готовых сводных записей: {{ workspace_summary.ready }} / {{ workspace_summary.total }} · ожидают обновления: {{ workspace_summary.dirty }}</p><p>Redis: {% if workspace_redis_configured %}настроен{% else %}не настроен (локальный кеш){% endif %}</p><p class="muted">Неактуальные данные никогда не подменяют исходные результаты анализа.</p></section>{% endif %}
     {% else %}{% include 'pipeline/_jobs.html' %}{% endif %}
   </div>
 </main>

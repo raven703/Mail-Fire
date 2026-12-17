@@ -6,7 +6,7 @@ from time import perf_counter
 from django.conf import settings
 from django.core.cache import caches
 from django.core.paginator import Paginator
-from django.db import connection, transaction
+from django.db import OperationalError, connection, transaction
 from django.http import HttpResponse
 from django.utils.crypto import salted_hmac, constant_time_compare
 from django.utils.functional import cached_property
@@ -77,6 +77,12 @@ def list_workspace(view):
         request.mice_prefetch = fragment and request.headers.get("X-MICE-Prefetch") == "1"
         timing = SQLTiming()
         start = perf_counter()
+        from records.workspace_options import options
+        from records.workspace import access
+        denied = access(request)
+        if denied is not None:
+            return denied
+        request.mice_workspace_options = options()
 
         def run():
             from records.workspace import access
@@ -84,50 +90,61 @@ def list_workspace(view):
             error = access(request)
             if error is not None:
                 return error
-            if not fragment:
-                return view(request, *args, **kwargs)
+            if request.mice_prefetch and not request.mice_workspace_options["prefetch"]:
+                return HttpResponse(status=204)
             if request.mice_prefetch:
                 # resolve_period honours this header. Do not write a different
                 # session period for speculative requests.
                 request.META["HTTP_X_MICE_PERIOD_POLL"] = "true"
             resolve_period(request)
-            can_cache = (getattr(settings, "MICE_WORKSPACE_PREFETCH_ENABLED", True)
-                         and connection.vendor == "postgresql"
-                         and not connection.in_atomic_block
-                         and not any(request.session.get(key) for key in NOTICES))
-            if not can_cache:
+            snapshot_available = connection.vendor == "postgresql" and not connection.in_atomic_block
+            if not snapshot_available:
                 return view(request, *args, **kwargs)
+            can_cache = (request.mice_workspace_options["prefetch"]
+                         and not any(request.session.get(key) for key in NOTICES))
             # All data and the validator are read in one consistent snapshot.
             # Unrelated database writes invalidate conservatively. Never reuse
             # a response across users, permission versions, sessions or filters.
             with transaction.atomic():
                 with connection.cursor() as cursor:
                     cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                    if request.mice_prefetch:
+                        cursor.execute("SET LOCAL statement_timeout = '400ms'")
                     cursor.execute("SELECT pg_current_snapshot()::text")
                     snapshot = cursor.fetchone()[0]
-                if request.GET.get("range") in ROLLING_HOURS:
+                request.mice_list_projection = request.mice_workspace_options["projection"]
+                if can_cache and request.GET.get("range") in ROLLING_HOURS:
                     now = int(datetime.now(timezone.utc).timestamp())
                     request.mice_list_now = datetime.fromtimestamp(now - now % 5, timezone.utc)
                 common = (snapshot, request.user.pk, request.user.access_version,
-                          request.session.session_key, request.path, request.mice_list_now
-                          if hasattr(request, "mice_list_now") else None)
+                          getattr(request.session, "session_key", None), request.path, request.mice_list_now
+                          if hasattr(request, "mice_list_now") else None, request.mice_workspace_options)
                 params = tuple(sorted((k, tuple(v)) for k, v in request.GET.lists()))
                 token = _digest((common, params))
-                request.mice_list_count_token = _digest((common, tuple(
-                    (k, v) for k, v in params if k not in ("page", "page_size"))))
+                if can_cache:
+                    request.mice_list_count_token = _digest((common, tuple(
+                        (k, v) for k, v in params if k not in ("page", "page_size"))))
                 supplied = request.headers.get("X-MICE-List-Token", "")
-                if not request.mice_prefetch and supplied and constant_time_compare(supplied, token):
+                if fragment and can_cache and not request.mice_prefetch and supplied and constant_time_compare(supplied, token):
                     response = HttpResponse(status=204)
                     response["X-MICE-List-Cache"] = "validated"
                 else:
                     response = view(request, *args, **kwargs)
-                if response.status_code in (200, 204):
+                if fragment and can_cache and response.status_code in (200, 204):
                     response["X-MICE-List-Token"] = token
                 return response
 
-        if getattr(settings, "MICE_WORKSPACE_SQL_TIMING", False):
+        def execute():
+            try:
+                return run()
+            except OperationalError as error:
+                if request.mice_prefetch and getattr(error.__cause__, "sqlstate", None) == "57014":
+                    return HttpResponse(status=429)
+                raise
+
+        if request.mice_workspace_options["sql_timing"]:
             with connection.execute_wrapper(timing):
-                response = run()
+                response = execute()
             elapsed = (perf_counter() - start) * 1000
             response["Server-Timing"] = (
                 f"app;dur={elapsed:.1f}, sql;dur={timing.seconds * 1000:.1f}, "
@@ -135,6 +152,6 @@ def list_workspace(view):
             logger.info("workspace route=%s duration_ms=%.1f sql_ms=%.1f queries=%d",
                         request.path, elapsed, timing.seconds * 1000, timing.count)
         else:
-            response = run()
+            response = execute()
         return response
     return wrapped

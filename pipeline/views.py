@@ -71,6 +71,9 @@ def operations(request):
         context["resource_overview"] = resource_overview(context["resource_history"])
     elif tab == "database" and admin:
         context["database"] = database_snapshot()
+        from records.workspace_summary import summary_stats
+        context["workspace_summary"] = summary_stats()
+        context["workspace_redis_configured"] = bool(getattr(settings, "MICE_WORKSPACE_REDIS_URL", ""))
     elif tab == "jobs":
         kind = request.GET.get("kind", "")
         scope = request.GET.get("scope", "all" if queue or kind else "relevant")

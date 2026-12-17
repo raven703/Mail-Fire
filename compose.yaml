@@ -12,6 +12,7 @@ x-logging: &mice-logging
     max-file: "3"
 services:
   parser:
+    cpu_shares: ${MICE_PARSER_CPU_SHARES:-512}
     logging: *mice-logging
     image: mice-parser:${MICE_PARSER_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     command: &id001
@@ -55,6 +56,7 @@ services:
       retries: 12
     pull_policy: never
   ocr-parser:
+    cpu_shares: ${MICE_OCR_PARSER_CPU_SHARES:-512}
     logging: *mice-logging
     image: mice-ocr:${MICE_OCR_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     command: *id001
@@ -79,6 +81,7 @@ services:
     healthcheck: *id005
     pull_policy: never
   ocr-surya:
+    cpu_shares: ${MICE_OCR_SURYA_CPU_SHARES:-512}
     logging: *mice-logging
     profiles:
     - ocr-surya
@@ -191,6 +194,7 @@ services:
     restart: unless-stopped
     pull_policy: never
   db:
+    cpu_shares: ${MICE_DB_CPU_SHARES:-1024}
     logging: *mice-logging
     image: mice-postgres:${MICE_IMAGE_REVISION:?set built Git revision}
     environment:
@@ -399,6 +403,7 @@ services:
     cpus: 0.5
     pull_policy: never
   web:
+    cpu_shares: ${MICE_WEB_CPU_SHARES:-1024}
     logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
@@ -408,6 +413,9 @@ services:
       MICE_DB_PASSWORD: ${MICE_DB_PASSWORD:?set dedicated password}
       MICE_DB_HOST: db
       MICE_DB_PORT: 5432
+      MICE_WORKSPACE_PREFETCH_ENABLED: ${MICE_WORKSPACE_PREFETCH_ENABLED:-true}
+      MICE_WORKSPACE_SQL_TIMING: ${MICE_WORKSPACE_SQL_TIMING:-false}
+      MICE_WORKSPACE_REDIS_URL: ${MICE_WORKSPACE_REDIS_URL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       MICE_PARSER_URL: http://parser:8090
@@ -503,6 +511,7 @@ services:
       retries: 6
     pull_policy: never
   frontend:
+    cpu_shares: ${MICE_FRONTEND_CPU_SHARES:-1024}
     logging: *mice-logging
     volumes:
     - resources:/mice-metrics
@@ -633,6 +642,7 @@ services:
     cpus: ${MICE_INGESTION_CPUS:-1}
     pull_policy: never
   analysis:
+    cpu_shares: ${MICE_ANALYSIS_CPU_SHARES:-512}
     logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
@@ -1219,6 +1229,7 @@ services:
     cpus: ${MICE_SEMANTIC_CPUS:-2}
     pull_policy: never
   neural-training:
+    cpu_shares: ${MICE_NEURAL_TRAINING_CPU_SHARES:-256}
     logging: *mice-logging
     image: mice-neural:${MICE_NEURAL_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
@@ -1286,6 +1297,7 @@ services:
     cpus: ${MICE_NEURAL_CPUS:-4}
     pull_policy: never
   neural:
+    cpu_shares: ${MICE_NEURAL_CPU_SHARES:-512}
     logging: *mice-logging
     image: mice-neural:${MICE_NEURAL_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
@@ -1363,6 +1375,7 @@ services:
     cpus: ${MICE_NEURAL_CPUS:-4}
     pull_policy: never
   maintenance:
+    cpu_shares: ${MICE_MAINTENANCE_CPU_SHARES:-256}
     logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:

@@ -65,7 +65,7 @@ def resolve_period(request):
     explicit = any(key in request.GET for key in DATE_PARAMETERS)
     selected = valid(request.GET) if explicit else None
     session = getattr(request, "session", {})
-    if selected and not request.headers.get("X-MICE-Period-Poll") and session.get("mice_period") != selected:
+    if selected and not getattr(request, "mice_prefetch", False) and not request.headers.get("X-MICE-Period-Poll") and session.get("mice_period") != selected:
         session["mice_period"] = selected
     selected = selected or valid(session.get("mice_period", {})) or {"range": "24"}
     params = request.GET.copy()

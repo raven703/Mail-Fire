@@ -1,6 +1,12 @@
 {% extends 'records/settings_base.html' %}
 {% block settings_content %}
 <section class="ui-panel settings-panel">
+<header><div><h2>Производительность интерфейса и кеширование</h2><p class="muted">Настройки списков и фонового прогрева вступают в силу без пересоздания контейнеров. Сводные данные используются только для представления, не для детекторов и действий расследования.</p></div></header>
+<form method="post">{% csrf_token %}{{ workspace_form.non_field_errors }}<div class="settings-fields">
+{% for field in workspace_form %}<div class="settings-field"><div class="settings-field-label"><label for="{{ field.id_for_label }}">{{ field.label }}</label></div><div class="settings-field-control">{{ field }}{{ field.errors }}</div></div>{% endfor %}</div>
+<p class="muted">Общий Redis-кеш: {% if workspace_redis_configured %}адрес настроен в окружении Web{% else %}не настроен, используется локальный кеш{% endif %}. Кеш не хранит оригиналы и не заменяет PostgreSQL.</p>
+<div class="actions settings-actions"><button class="primary" type="submit" name="action" value="workspace">Сохранить настройки интерфейса</button></div></form></section>
+<section class="ui-panel settings-panel">
   <header><div><h2>Производительность</h2><p class="muted">Настройки очередей анализа, изолированных обработчиков и вычислительных контейнеров. Изменения окружения требуют пересоздания затронутых контейнеров.</p></div></header>
   <form method="post">
     {% csrf_token %}

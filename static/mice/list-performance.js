@@ -3,7 +3,7 @@
   const selector = '#record-results[data-record-results]';
   const memory = new Map();
   const maxBytes = 2 * 1024 * 1024, lifetime = 15000;
-  let controller, timer, generation = 0, bytes = 0, paused = false;
+  let controller, timer, generation = 0, bytes = 0, paused = false, activeRequest = null;
   function clear() { memory.clear(); bytes = 0; }
   function stop() { generation++; clearTimeout(timer); controller?.abort(); controller = null; }
   function key(value) {
@@ -64,11 +64,18 @@
   function schedule() {
     stop();
     const root = document.querySelector(selector);
-    if (!root || document.hidden || paused || navigator.connection?.saveData) return;
+    if (!root || root.dataset.prefetch !== "true" || document.hidden || paused || navigator.connection?.saveData) return;
     const link = root.querySelector('[data-record-pagination] a[href]');
     const page = Number(root.dataset.page), last = Number(root.dataset.pages);
     if (!link || !Number.isInteger(page) || !Number.isInteger(last)) return;
-    const urls = [1,-1,2,-2,3,4].map(delta => page + delta)
+    const previous = Math.min(4, Math.max(0, Number(root.dataset.previous) || 0));
+    const next = Math.min(6, Math.max(0, Number(root.dataset.next) || 0));
+    const offsets = [];
+    for (let i = 1; i <= Math.max(previous, next); i++) {
+      if (i <= next) offsets.push(i);
+      if (i <= previous) offsets.push(-i);
+    }
+    const urls = offsets.map(delta => page + delta)
       .filter(n => n >= 1 && n <= last).map(n => {
         const url = new URL(link.href); url.searchParams.set('page', n); return url;
       });
@@ -107,12 +114,12 @@
   document.addEventListener('htmx:beforeRequest', e => {
     const d = e.detail;
     if (d.target?.id === 'record-results') {
-      stop(); paused = true;
+      stop(); paused = true; activeRequest = d.xhr;
       status(d.elt.matches('form') ? 'Поиск…' : 'Загрузка…');
       d.xhr.miceListEntry = d.elt.closest('[data-record-pagination]') ? get(d.elt.href) : null;
       if (d.elt.matches('form')) clear();
     } else if (d.target?.id === 'mice-content' || d.requestConfig?.verb !== 'get') {
-      stop(); clear();
+      stop(); clear(); paused = false; activeRequest = null;
     }
   });
   document.addEventListener('htmx:beforeSwap', e => {
@@ -127,8 +134,8 @@
     }
   });
   document.addEventListener('htmx:afterRequest', e => {
-    if (e.detail.target?.id !== 'record-results') return;
-    paused = false;
+    if (e.detail.target?.id !== 'record-results' || e.detail.xhr !== activeRequest) return;
+    paused = false; activeRequest = null;
     status(e.detail.successful ? '' : 'Не удалось загрузить. Повторите поиск.');
     if (e.detail.successful) schedule();
   });
