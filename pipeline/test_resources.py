@@ -62,7 +62,7 @@ class ResourceProbeTests(SimpleTestCase):
                 self.assertEqual(values['oom'], 4 if version == 2 else None)
                 self.assertEqual(values['ram_peak'], 4096 if version == 2 else 8192)
 
-    def test_oom_live_container_and_missing_cards_render(self):
+    def test_oom_live_container_and_missing_table_render(self):
         from django.template.loader import render_to_string
         now = datetime.now(timezone.utc)
         values = memory_events(decode_probe(self.probe(now, extra='memory.oom_kill 1\n'), now)[1])
@@ -75,14 +75,45 @@ class ResourceProbeTests(SimpleTestCase):
         self.assertIn('container-oom', html)
         self.assertIn('OOM Kill: 1', html)
         self.assertIn('Docker health', html)
-        self.assertIn('Работа и доступность неизвестны', html)
-        self.assertIn('data-resource-panel="cards"', html)
-        self.assertIn('data-resource-panel="table"', html)
-        self.assertIn('data-resource-sort', html)
+        self.assertIn('состояние сервиса неизвестно', html)
+        self.assertNotIn('container-card', html)
+        self.assertNotIn('data-resource-panel', html)
+        self.assertEqual(html.count('id="resource-table"'), 1)
+        for column in ('name', 'state', 'cpu', 'ram', 'ramPercent', 'peak', 'pids', 'oom', 'kill'):
+            self.assertIn(f'data-resource-sort="{column}"', html)
         self.assertIn('data-name="analysis"', html)
         self.assertIn('href="#resource-analysis"', html)
         self.assertEqual(html.count('id="resource-analysis"'), 1)
-        self.assertIn('data-name="smtp" data-cpu="" data-ram=""', html)
+        self.assertIn('data-name="smtp" data-state="Нет замеров" data-cpu="" data-ram=""', html)
+        self.assertIn('data-kill="1"', html)
+        self.assertIn('data-resource-history-row', html)
+        self.assertIn('data-resource-chart="cpu"', html)
+        self.assertIn('data-resource-chart="ram"', html)
+
+    def test_resource_table_global_order_and_stale_current_values(self):
+        from django.template.loader import render_to_string
+        now = datetime.now(timezone.utc)
+        samples = [
+            SimpleNamespace(service="web", created_at=now - timedelta(minutes=5),
+                            values={"sample_at": int(now.timestamp()) - 300, "state": "running",
+                                    "cpu_percent": 99, "ram_used": 100, "ram_total": 200,
+                                    "ram_peak": 130, "pids_used": 2}),
+            SimpleNamespace(service="analysis", created_at=now,
+                            values={"sample_at": int(now.timestamp()), "state": "running",
+                                    "cpu_percent": 0, "ram_used": 0, "ram_total": 200,
+                                    "oom_observed": 0, "oom_kill_observed": 0, "pids_used": 0}),
+        ]
+        rows = resource_history(samples, now=now, expected=("web", "analysis", "smtp"))
+        overview = resource_overview(rows)
+        self.assertEqual([row["service"] for row in overview["services"]], ["analysis", "smtp", "web"])
+        self.assertIsNone(overview["services"][-1]["current"])
+        self.assertEqual(overview["services"][-1]["latest"]["ram_peak"], 130)
+        html = render_to_string("pipeline/_resource_history.html", {"resource_overview": overview})
+        self.assertIn('data-name="web" data-state="Замеры устарели" data-cpu="" data-ram=""', html)
+        self.assertIn('data-name="analysis" data-state="Поступают замеры" data-cpu="0" data-ram="0"', html)
+        self.assertIn('data-peak="130" data-pids=""', html)
+        self.assertIn('data-oom="0" data-kill="0"', html)
+        self.assertLess(html.index('data-name="analysis"'), html.index('data-name="web"'))
 
     def test_all_compose_service_names_are_covered(self):
         self.assertTrue({'ocr-surya', 'ocr-surya-gateway', 'smtp', 'migrate', 'neural-training'} <= set(SERVICES))
