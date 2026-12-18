@@ -8,7 +8,7 @@ LABELS = {
     "PENDING": "Ожидает анализа", "PROCESSING": "Выполняется анализ",
     "RETRYING": "Ожидает повторной попытки", "ANALYZED": "Обработано",
     "PARTIAL": "Частичный анализ", "FAILED": "Ошибка анализа",
-    "REVIEW": "Требуется проверка", "UNKNOWN": "Полнота не подтверждена",
+    "EXCLUDED": "Исключено", "REVIEW": "Требуется проверка", "UNKNOWN": "Полнота не подтверждена",
 }
 
 REASONS = {
@@ -61,7 +61,7 @@ def status_kind(state, label):
         if label == "Требуется проверка":
             return "review"
         return "partial"
-    return {"ANALYZED": "complete", "FAILED": "failed", "PENDING": "waiting", "REVIEW": "review",
+    return {"ANALYZED": "complete", "EXCLUDED": "excluded", "FAILED": "failed", "PENDING": "waiting", "REVIEW": "review",
             "PROCESSING": "running", "RETRYING": "waiting", "UNKNOWN": "unknown"}.get(state, "unknown")
 
 

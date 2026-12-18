@@ -315,6 +315,7 @@ def evaluate(job):
     from records.dlp_completeness import classify_cycle
     config["dlp_status"] = classify_cycle(analysis.message_status, {
         "analysis__execution_diagnostics": execution,
+        "restricted_mail": bool(saved_analysis.get("mail_exclusion")),
         "analysis__grouped_detection_pending": saved_analysis.get("grouped_detection_pending"),
         "analysis__grouped_detection__pending_llm": saved_analysis.get("grouped_detection", {}).get("pending_llm"),
     }, [], {"pk": job.pk, "status": "DONE"}, {

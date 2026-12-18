@@ -8,6 +8,7 @@ from django.conf import settings
 from django.db import transaction
 
 from pipeline.evidence import configuration, without_grouped
+from pipeline.mail_exclusions import finish_excluded
 from pipeline.models import WorkItem
 from pipeline.parser_client import call
 from pipeline.parser_errors import ParserUnavailable
@@ -26,6 +27,8 @@ def detect(job):
     ).select_related("blob_sha_ref"))
     if len(attachments) != len(upstream.output["attachment_ids"]):
         raise ValueError("Missing detection attachment evidence")
+    if finish_excluded(job, message):
+        return
     config = configuration()
     extraction = WorkItem.objects.get(pk=upstream.payload["extraction_job_id"], status="DONE")
     parsed = WorkItem.objects.get(pk=extraction.payload["parse_job_id"], status="DONE")
