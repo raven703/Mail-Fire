@@ -191,7 +191,7 @@ services:
     pull_policy: never
   converter:
     logging: *mice-logging
-    image: mice-converter:${MICE_IMAGE_REVISION:?set built Git revision}
+    image: ${MICE_CONVERTER_IMAGE:-mice-converter:${MICE_IMAGE_REVISION:?set built Git revision}}
     healthcheck:
       test:
       - CMD
@@ -218,7 +218,7 @@ services:
   db:
     cpu_shares: ${MICE_DB_CPU_SHARES:-1024}
     logging: *mice-logging
-    image: mice-postgres:${MICE_IMAGE_REVISION:?set built Git revision}
+    image: ${MICE_DB_IMAGE:-mice-postgres:${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
       POSTGRES_DB: mice
       POSTGRES_USER: mice
@@ -240,7 +240,7 @@ services:
     pull_policy: never
   rabbitmq:
     logging: *mice-logging
-    image: mice-rabbitmq:${MICE_IMAGE_REVISION:?set built Git revision}
+    image: ${MICE_RABBITMQ_IMAGE:-mice-rabbitmq:${MICE_IMAGE_REVISION:?set built Git revision}}
     hostname: ${MICE_RABBIT_HOSTNAME:-mice-rabbitmq}
     environment:
       RABBITMQ_DEFAULT_USER: mice
@@ -555,7 +555,7 @@ services:
         "$$state"; test "$$state" = ready'
     image: mice-nginx:${MICE_NGINX_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     ports:
-    - "${MICE_FRONTEND_HOST:-127.0.0.1}:8080:8080"
+    - "${MICE_FRONTEND_HOST:-127.0.0.1}:${MICE_FRONTEND_PORT:-8080}:8080"
     read_only: true
     cap_drop:
     - ALL
