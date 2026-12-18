@@ -342,3 +342,73 @@ class VisualReferenceTests(TestCase):
         ref.refresh_from_db()
         self.assertEqual(bytes(ref.visual_source.data),b"\xff\xd8newfull")
         self.assertEqual(bytes(ref.blob_sha_ref.data),b"\xff\xd8newcrop")
+
+    def test_parser_busy_defers_visual_job_and_retries_without_partial_evidence(self):
+        from django.utils import timezone
+        from pipeline.models import Dispatch, WorkItem
+        from pipeline.parser_errors import ParserUnavailable
+        from pipeline.services import enqueue
+        from pipeline.tasks import execute
+
+        blob = Blob.objects.create(sha="f"*64, data=b"x", size=1)
+        content = Content.objects.create(normalized_sha="f"*64, text="Existing OCR", analysis={
+            "analysis_generation":"retry-visual", "configuration_snapshot": {},
+            "findings":[{"source":"keywords"}], "engine_errors":[]})
+        message = Message.objects.create(original_sha_ref=blob, content=content,
+                                         format="eml", status="ANALYZED")
+        Attachment.objects.create(message=message, blob_sha_ref=blob, name="scan.pdf")
+        job = enqueue("visual.detect", {"message_id":message.pk,"content_id":content.pk},
+                      "visual-busy-retry", max_attempts=1)
+        busy = ParserUnavailable("visual_pages", "parser", "busy", 503, 5)
+        with patch("pipeline.visual_detection.ensure_index", side_effect=[
+                busy, SimpleNamespace(errors=[])]) as index, patch(
+                "pipeline.visual_detection.compare_attachment", return_value=([], [])), patch(
+                "pipeline.inference.route", return_value=SimpleNamespace(pk="next-job")) as route:
+            execute.run(str(job.pk))
+            job.refresh_from_db()
+            message.refresh_from_db()
+            self.assertEqual(job.status, WorkItem.Status.PENDING)
+            self.assertEqual((job.attempts, job.deferrals), (0, 1))
+            self.assertIsNone(job.token)
+            self.assertGreater(job.available_at, timezone.now())
+            self.assertTrue(Dispatch.objects.filter(job=job, generation=job.generation,
+                                                   dead_letter=False).exists())
+            self.assertEqual(message.content_id, content.pk)
+            self.assertEqual(message.content.analysis["engine_errors"], [])
+            route.assert_not_called()
+            WorkItem.objects.filter(pk=job.pk).update(available_at=timezone.now())
+            execute.run(str(job.pk))
+            job.refresh_from_db()
+            message.refresh_from_db()
+            self.assertEqual(job.status, WorkItem.Status.DONE)
+            self.assertEqual((job.attempts, job.deferrals), (1, 1))
+            self.assertEqual(message.content.analysis["visual_detection"]["status"], "OK")
+            self.assertEqual(message.content.analysis["findings"], content.analysis["findings"])
+            self.assertEqual(message.content.analysis["engine_errors"], [])
+            self.assertEqual(index.call_count, 2)
+            route.assert_called_once()
+
+    def test_visual_parser_pressure_from_comparison_and_classifier_is_not_swallowed(self):
+        from pipeline.parser_errors import ParserRejected, ParserUnavailable
+        blob = Blob.objects.create(sha="1"*64, data=b"x", size=1)
+        message = Message.objects.create(original_sha_ref=blob, format="eml")
+        Attachment.objects.create(message=message, blob_sha_ref=blob, name="scan.pdf")
+        for reason in ("busy", "queue_full", "transport"):
+            with self.subTest(reason=reason), patch(
+                    "pipeline.visual_detection.ensure_index", return_value=SimpleNamespace(errors=[])), patch(
+                    "pipeline.visual_detection.compare_attachment",
+                    side_effect=ParserUnavailable("visual_pages","parser",reason,503,5)):
+                with self.assertRaises(ParserUnavailable):
+                    analyze_message(message, {})
+        rule = {"id":"doc","kind":"visual","config":{"method":"russian_docs",
+                "doc_types":["passport_ru"],"min_similarity":.2}}
+        snapshot = {"groups":[{"category":{"id":"RU_PASSPORT"},"rules":[rule]}]}
+        with patch("pipeline.visual_detection.classify_attachment",
+                   side_effect=ParserUnavailable("visual_pages","parser","busy",503,5)):
+            with self.assertRaises(ParserUnavailable):
+                analyze_message(message, snapshot)
+        with patch("pipeline.visual_detection.ensure_index",
+                   side_effect=ParserRejected("visual_pages","parser","input_rejected",422)):
+            hits, errors, count = analyze_message(message, {})
+        self.assertEqual((hits,count), ([],0))
+        self.assertEqual(errors[0]["reason_code"], "parser_input_rejected")

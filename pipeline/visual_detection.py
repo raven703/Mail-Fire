@@ -11,6 +11,7 @@ from app.visual_pages import supported
 from app.evidence import box_overlap
 from app.visual_vectors import MODEL, decode, embeddings, regions, verify
 from pipeline.parser_client import call
+from pipeline.parser_errors import ParserUnavailable
 from pipeline.services import enqueue, finish, locked_current
 from records.models import Attachment, Content, Message, Reference, VisualIndex, VisualRegion
 
@@ -274,6 +275,9 @@ def analyze_message(message, snapshot, *, archive_only=False, job=None):
             if not idx.complete:
                 raise ValueError("Reference index incomplete")
             ref_indexes[ref_id] = idx
+        except ParserUnavailable:
+            # The worker defers temporary parser pressure; never publish partial evidence.
+            raise
         except Exception as exc:
             errors.append({"engine":"visual","reference_id":ref_id, **failure(exc)})
     for source in Attachment.objects.filter(message=message).order_by("pk"):
@@ -287,6 +291,8 @@ def analyze_message(message, snapshot, *, archive_only=False, job=None):
                 local, warnings = compare_attachment(source,index,refs,ref_indexes)
                 hits.extend(local)
                 errors.extend({"engine":"visual","document_id":source.pk,"error":e} for e in warnings)
+            except ParserUnavailable:
+                raise
             except Exception as exc:
                 errors.append({"engine":"visual","document_id":source.pk, **failure(exc)})
         if doc_rules:
@@ -294,6 +300,8 @@ def analyze_message(message, snapshot, *, archive_only=False, job=None):
                 local, warnings = classify_attachment(bytes(source.blob_sha_ref.data), source.name, source.mime, source.pk, doc_rules)
                 hits.extend(local)
                 errors.extend({"engine":"visual","method":"russian_docs","document_id":source.pk,"error":e} for e in warnings)
+            except ParserUnavailable:
+                raise
             except Exception as exc:
                 errors.append({"engine":"visual","method":"russian_docs","document_id":source.pk, **failure(exc)})
     return hits, errors, indexed

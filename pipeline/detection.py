@@ -10,6 +10,7 @@ from django.db import transaction
 from pipeline.evidence import configuration, without_grouped
 from pipeline.models import WorkItem
 from pipeline.parser_client import call
+from pipeline.parser_errors import ParserUnavailable
 from pipeline.services import finish, locked_current
 from records.models import Address, Attachment, Content, Message
 
@@ -83,6 +84,8 @@ def detect(job):
             for engine, state in scanned["engines"].items():
                 if state not in {"OK", "DISABLED"}:
                     errors.append({"engine": engine, "error": state})
+        except ParserUnavailable:
+            raise
         except Exception as exc:
             errors.append({"engine": "static_scan", "error": type(exc).__name__})
     for row in attachments:
