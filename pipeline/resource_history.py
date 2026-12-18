@@ -130,7 +130,9 @@ def resource_history(samples, *, now=None, expected=()):
             "group": GROUP_BY_SERVICE.get(service, "service"),
             "state": state, "label": STATE_LABELS[state], "severity": severity, "reason": reason,
             "oom_warning": oom_warning,
-            "latest": rows[0] if rows else None, "rows": rows, "series": list(reversed(rows)),
+            "latest": rows[0] if rows else None,
+            "current": rows[0] if rows and state in ("ready", "running", "degraded") else None,
+            "rows": rows, "series": list(reversed(rows)),
         })
     return result
 
@@ -151,4 +153,5 @@ def resource_overview(services):
             groups.append({"key": key, "title": title, "services": members,
                            "warnings": sum(s["severity"] == "warning" for s in members),
                            "unknown": sum(s["severity"] == "unavailable" for s in members)})
-    return {"counts": counters, "groups": groups}
+    return {"counts": counters, "groups": groups,
+            "services": sorted(services, key=lambda service: service["service"])}
