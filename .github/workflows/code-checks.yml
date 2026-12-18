@@ -42,3 +42,7 @@ jobs:
 
           python3 -m unittest discover -s tests -p test_workspace_performance_source.py
           node scripts/test_workspace_performance.cjs
+
+          python3 -m unittest discover -s scripts -p test_monitor_performance.py
+
+          python3 -m unittest discover -s scripts -p test_offline_update.py

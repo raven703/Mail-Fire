@@ -35,8 +35,10 @@ TOOL_FILES = {
     "prepare-update.sh", "export.sh", "export-deployment.sh",
     "scripts/deployment_bundle.py", "scripts/deployment_database.py",
     "scripts/apply_import_update.py", "scripts/apply_performance.py", "scripts/native_resource_probe.sh", "apply-performance.sh", "VERSION",
+    "monitor-performance.sh", "scripts/monitor_performance.py",
 }
-PREVIOUS_TOOL_FILES = TOOL_FILES - {"scripts/native_resource_probe.sh"}
+PRE_MONITOR_TOOL_FILES = TOOL_FILES - {"monitor-performance.sh", "scripts/monitor_performance.py"}
+PREVIOUS_TOOL_FILES = PRE_MONITOR_TOOL_FILES - {"scripts/native_resource_probe.sh"}
 OLDER_TOOL_FILES = PREVIOUS_TOOL_FILES - {"apply-performance.sh"}
 LEGACY_TOOL_FILES = OLDER_TOOL_FILES - {"scripts/apply_performance.py"}
 TOOL_LIMIT = 16 * 1024 * 1024
@@ -52,6 +54,7 @@ RELEASE_FILES = {
     "scripts/build_offline_images.py", "scripts/deployment_bundle.py",
     "scripts/deployment_database.py", "scripts/apply_import_update.py",
     "scripts/recover_offline_seed.py", "scripts/apply_performance.py", "apply-performance.sh",
+    "monitor-performance.sh", "scripts/monitor_performance.py", ".github/workflows/code-checks.yml",
 }
 BUILD_PREFIX = "main-build-"
 
@@ -377,7 +380,7 @@ def unpack(package, directory):
         if manifest['version'] == 3 and (not cache or 'workspace-cache.json' not in seen | expected_optional):
             raise ValueError('Неполный штатный Redis в пакете обновления')
         tools = manifest.get("tools")
-        if not isinstance(tools, dict) or set(tools) not in (TOOL_FILES, PREVIOUS_TOOL_FILES, OLDER_TOOL_FILES, LEGACY_TOOL_FILES) or seen != FILES | set(tools):
+        if not isinstance(tools, dict) or set(tools) not in (TOOL_FILES, PRE_MONITOR_TOOL_FILES, PREVIOUS_TOOL_FILES, OLDER_TOOL_FILES, LEGACY_TOOL_FILES) or seen != FILES | set(tools):
             raise ValueError("Неполный набор служебных скриптов")
         if not FULL_REV.fullmatch(manifest["tools_revision"]) or not all(
                 RELEASE_VERSION.fullmatch(manifest[k]) for k in ("application_version", "release_version")):
