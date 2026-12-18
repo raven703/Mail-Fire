@@ -18,37 +18,86 @@
       panel.dataset.ready = '1';
       const form = panel.closest('form'), canvas = panel.querySelector('canvas'), ctx = canvas.getContext('2d');
       const status = panel.querySelector('[data-visual-status]'), crop = form.elements.crop;
+      const file = form.elements.file, page = form.elements.page;
+      const resetButton = panel.querySelector('[data-visual-reset]');
+      const source = panel.dataset.visualSourceUrl;
+      const initialCrop = crop.value;
       let image = null, start = null, box = null, generation = 0;
+      const parseBox = value => {
+        try {
+          const b = JSON.parse(value);
+          return Array.isArray(b) && b.length === 4 && b.every(v => Number.isFinite(v) && v >= 0 && v <= 1)
+            && b[0] < b[2] && b[1] < b[3] ? b : null;
+        } catch { return null; }
+      };
       const paint = () => {
         if (!image) return;
-        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const w = canvas.width, h = canvas.height;
+        ctx.drawImage(image, 0, 0, w, h);
         if (box) {
-          ctx.strokeStyle = '#00a650'; ctx.lineWidth = Math.max(2,canvas.width/400);
-          ctx.strokeRect(box[0]*canvas.width,box[1]*canvas.height,(box[2]-box[0])*canvas.width,(box[3]-box[1])*canvas.height);
+          const [x1,y1,x2,y2] = [box[0]*w, box[1]*h, box[2]*w, box[3]*h];
+          ctx.fillStyle = 'rgba(0,0,0,.24)';
+          ctx.fillRect(0,0,w,y1); ctx.fillRect(0,y2,w,h-y2);
+          ctx.fillRect(0,y1,x1,y2-y1); ctx.fillRect(x2,y1,w-x2,y2-y1);
+          ctx.strokeStyle = '#00a650'; ctx.lineWidth = Math.max(2,w/300);
+          ctx.strokeRect(x1,y1,x2-x1,y2-y1);
         }
       };
-      const reset = () => { box = null; start = null; crop.value = ''; paint(); };
-      const point = e => { const r = canvas.getBoundingClientRect(); return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))]; };
-      panel.querySelector('[data-visual-reset]').onclick = reset;
-      const invalidate = () => { generation++; image = null; reset(); canvas.hidden = true; status.textContent = ''; };
-      form.elements.file.addEventListener('change', invalidate);
-      form.elements.page.addEventListener('change', invalidate);
-      panel.querySelector('[data-visual-preview]').onclick = async () => {
-        if (!form.elements.file.files.length) { status.textContent = 'Выберите файл.'; return; }
+      const describe = () => { status.textContent = box ? 'Область выбрана. Перетащите мышь, чтобы выделить заново.' : 'Используется вся страница. Перетащите мышь, чтобы выделить область.'; };
+      const apply = value => { box = value; start = null; crop.value = box ? JSON.stringify(box) : ''; paint(); describe(); };
+      resetButton.onclick = () => apply(null);
+      const point = e => { const r = canvas.getBoundingClientRect(); return [Math.max(0,Math.min(1,(e.clientX-r.left-canvas.clientLeft)/Math.max(1,canvas.clientWidth))),Math.max(0,Math.min(1,(e.clientY-r.top-canvas.clientTop)/Math.max(1,canvas.clientHeight)))]; };
+      const invalidate = () => { generation++; image = null; start = null; box = null; canvas.hidden = true; resetButton.disabled = true; status.textContent = ''; };
+      const loadImage = (url, token, selection) => {
+        const picture = new Image();
+        picture.onload = () => {
+          if(token!==generation||!panel.isConnected)return;
+          image=picture; canvas.width=picture.naturalWidth; canvas.height=picture.naturalHeight;
+          canvas.hidden=false; resetButton.disabled=false; apply(parseBox(selection));
+        };
+        picture.onerror = () => { if(token===generation)status.textContent='Не удалось показать страницу.'; };
+        picture.src=url;
+      };
+      const showSource = selection => {
+        invalidate();
+        crop.value = selection;
+        if (source) { status.textContent='Загрузка страницы…'; loadImage(source,generation,selection); }
+      };
+      const showUpload = async () => {
+        if (!file.files.length) {
+          if (source) showSource(crop.value);
+          else status.textContent = 'Выберите файл.';
+          return;
+        }
+        const selection = crop.value;
         invalidate(); const token = generation; status.textContent = 'Подготовка страницы…';
-        const data = new FormData(); for (const key of ['csrfmiddlewaretoken','file','page']) data.append(key,key==='file'?form.elements.file.files[0]:form.elements[key].value);
+        const data = new FormData();
+        data.append('csrfmiddlewaretoken',form.elements.csrfmiddlewaretoken.value);
+        data.append('file',file.files[0]); data.append('page',page.value || '1');
         try {
           const response = await fetch(panel.dataset.visualPreviewUrl,{method:'POST',body:data,credentials:'same-origin',cache:'no-store'});
           const result = await response.json(); if (!response.ok) throw Error(result.error||'Просмотр недоступен');
           if (token!==generation || !panel.isConnected) return;
-          const picture = new Image(); picture.onload = () => { if(token!==generation||!panel.isConnected)return; image=picture; canvas.width=picture.naturalWidth; canvas.height=picture.naturalHeight; canvas.hidden=false; paint(); status.textContent='Выделите область или оставьте страницу целиком.'; };
-          picture.src='data:image/jpeg;base64,'+result.image;
+          loadImage('data:image/jpeg;base64,'+result.image,token,selection);
         } catch(e) { if(token===generation)status.textContent=e.message; }
       };
-      canvas.onpointerdown = e => { if(!image)return; start=point(e); canvas.setPointerCapture(e.pointerId); };
+      file.addEventListener('change', () => {
+        if (file.files.length) { crop.value=''; showUpload(); }
+        else showSource(initialCrop);
+      });
+      page.addEventListener('change', () => {
+        if (file.files.length) { crop.value=''; showUpload(); }
+      });
+      panel.querySelector('[data-visual-preview]').onclick = showUpload;
+      canvas.onpointerdown = e => { if(!image || e.button!==0)return; start=point(e); canvas.setPointerCapture(e.pointerId); };
       canvas.onpointermove = e => { if(!start)return; const p=point(e); box=[Math.min(start[0],p[0]),Math.min(start[1],p[1]),Math.max(start[0],p[0]),Math.max(start[1],p[1])]; paint(); };
-      canvas.onpointerup = () => { start=null; if(box && box[2]-box[0]>.005 && box[3]-box[1]>.005){crop.value=JSON.stringify(box);status.textContent='Область выбрана.';}else reset(); };
-      canvas.onpointercancel = reset;
+      canvas.onpointerup = e => {
+        if (!start) return;
+        const p=point(e), next=[Math.min(start[0],p[0]),Math.min(start[1],p[1]),Math.max(start[0],p[0]),Math.max(start[1],p[1])];
+        apply(next[2]-next[0]>.005 && next[3]-next[1]>.005 ? next : parseBox(crop.value));
+      };
+      canvas.onpointercancel = () => apply(parseBox(crop.value));
+      if(source) showSource(initialCrop);
     }
   }
   document.addEventListener('DOMContentLoaded',()=>init(document));

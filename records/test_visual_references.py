@@ -255,3 +255,90 @@ class VisualReferenceTests(TestCase):
         self.assertEqual(self.client.get(reverse("visual-references")).status_code, 403)
         self.assertEqual(self.client.get(reverse("visual-reference-image", args=["missing"])).status_code, 403)
         self.assertEqual(self.client.post(reverse("visual-preview")).status_code, 403)
+
+    def test_reference_crop_edit_preserves_identity_and_reindexes(self):
+        import hashlib
+        import json
+        from django.urls import reverse
+        from identity.models import User
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from pipeline.models import WorkItem
+
+        actor = User.objects.create_user("visual-crop-admin", role="admin", originals=True)
+        self.client.force_login(actor)
+        session = self.client.session
+        session["mice_access_version"] = actor.access_version
+        session.save()
+        url = reverse("visual-references") + "?tab=visual"
+        values = {"name":"Passport","kind":"passport_ru","method":"vector",
+                  "threshold":.85,"enabled":"on","page":1}
+        full, first, second = b"\xff\xd8full", b"\xff\xd8first", b"\xff\xd8second"
+        with patch("records.visual_references.raster", side_effect=[(full,{}),(first,{})]) as raster:
+            response = self.client.post(url, {**values,"action":"create",
+                "crop":json.dumps([.1,.1,.6,.6]),"file":SimpleUploadedFile("sample.png",b"sample")})
+            self.assertEqual(response.status_code,302)
+            self.assertEqual(raster.call_args.args[0], full)
+        ref = Reference.objects.get(name="Passport")
+        self.assertEqual(bytes(ref.visual_source.data), full)
+        self.assertEqual(bytes(ref.blob_sha_ref.data), first)
+        image_url = reverse("visual-reference-image", args=[ref.pk])
+        self.assertEqual(self.client.get(image_url+"?source=1").content, full)
+        self.assertEqual(self.client.get(image_url).content, first)
+        self.assertContains(self.client.get(url+"&edit="+ref.pk), "data-visual-source-url")
+        index = VisualIndex.objects.create(reference=ref,source_sha=ref.blob_sha_ref_id,model=MODEL,complete=True)
+        edit = {**values,"action":"edit","reference_id":ref.pk}
+        new_crop = [.2,.2,.9,.9]
+        with patch("records.visual_references.raster", return_value=(second,{})) as raster:
+            response = self.client.post(url,{**edit,"crop":json.dumps(new_crop)})
+            self.assertEqual(response.status_code,302)
+            raster.assert_called_once_with(full,"reference.jpg",1,new_crop,"image/jpeg")
+        ref.refresh_from_db()
+        self.assertEqual(ref.fingerprint["visual_crop"], new_crop)
+        self.assertEqual(ref.blob_sha_ref_id, hashlib.sha256(second).hexdigest())
+        self.assertFalse(VisualIndex.objects.filter(pk=index.pk).exists())
+        self.assertEqual(WorkItem.objects.filter(kind="visual.reference",payload__reference_id=ref.pk).count(),2)
+        with patch("records.visual_references.raster") as raster:
+            response=self.client.post(url,{**edit,"name":"Renamed","crop":json.dumps(new_crop)})
+            self.assertEqual(response.status_code,302)
+            raster.assert_not_called()
+        self.assertEqual(WorkItem.objects.filter(kind="visual.reference",payload__reference_id=ref.pk).count(),2)
+        with patch("records.visual_references.raster",side_effect=ValueError("Invalid crop")):
+            response=self.client.post(url,{**edit,"crop":json.dumps([0,0,.1,.1])})
+            self.assertEqual(response.status_code,400)
+        ref.refresh_from_db()
+        self.assertEqual(ref.fingerprint["visual_crop"],new_crop)
+        self.assertEqual(bytes(ref.blob_sha_ref.data),second)
+        response=self.client.post(url,{**edit,"crop":""})
+        self.assertEqual(response.status_code,302)
+        ref.refresh_from_db()
+        self.assertEqual(ref.blob_sha_ref_id,ref.visual_source_id)
+        self.assertIsNone(ref.fingerprint["visual_crop"])
+
+    def test_legacy_reference_requires_new_source_for_recrop(self):
+        from django.urls import reverse
+        from identity.models import User
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        actor=User.objects.create_user("visual-legacy-admin",role="admin", originals=True)
+        self.client.force_login(actor)
+        session=self.client.session
+        session["mice_access_version"]=actor.access_version
+        session.save()
+        spec={"kind":"stamp","method":"vector","threshold":.85,"enabled":True}
+        blob=Blob.objects.create(sha="e"*64,data=b"\xff\xd8old",size=5)
+        ref=Reference.objects.create(blob_sha_ref=blob,name="Old",text="",fingerprint={"visual_template":spec})
+        url=reverse("visual-references")+"?tab=visual"
+        image_url=reverse("visual-reference-image",args=[ref.pk])
+        self.assertEqual(self.client.get(image_url+"?source=1").status_code,404)
+        edit={**spec,"action":"edit","reference_id":ref.pk,"name":"Old","page":1}
+        self.assertEqual(self.client.post(url,{**edit,"crop":""}).status_code,302)
+        self.assertEqual(self.client.post(url,{**edit,"crop":"[0,0,0.5,0.5]"}).status_code,400)
+        ref.refresh_from_db()
+        self.assertIsNone(ref.visual_source_id)
+        self.assertEqual(ref.blob_sha_ref_id,blob.sha)
+        with patch("records.visual_references.raster",side_effect=[(b"\xff\xd8newfull",{}),(b"\xff\xd8newcrop",{})]):
+            response=self.client.post(url,{**edit,"crop":"[0,0,0.5,0.5]",
+                "file":SimpleUploadedFile("new.png",b"new")})
+        self.assertEqual(response.status_code,302)
+        ref.refresh_from_db()
+        self.assertEqual(bytes(ref.visual_source.data),b"\xff\xd8newfull")
+        self.assertEqual(bytes(ref.blob_sha_ref.data),b"\xff\xd8newcrop")
