@@ -9,6 +9,17 @@ from records.analysis_diagnostics import analysis_issues
 
 
 class CompletenessTests(SimpleTestCase):
+    @patch('pipeline.grouped_detection.ml_models', return_value={})
+    def test_regex_parser_pressure_propagates_instead_of_partial_results(self, _models):
+        from pipeline.parser_errors import ParserUnavailable
+        config = self.config()
+        config['groups'][0]['rules'][0].update(kind='regex', config={'pattern': 'marker'})
+        for reason in ('busy', 'queue_full', 'transport'):
+            with self.subTest(reason=reason), patch('pipeline.grouped_detection.call',
+                    side_effect=ParserUnavailable('regex', 'parser', reason)):
+                with self.assertRaises(ParserUnavailable):
+                    analyze([('body', '', 'marker present')], config)
+
     def config(self, mode='any', role=None, disabled=False, bound=False):
         ml = {'model_sha256': 'missing'} if bound else {}
         if role:

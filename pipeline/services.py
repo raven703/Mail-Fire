@@ -1,6 +1,6 @@
 import random
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.db import transaction
@@ -185,7 +185,13 @@ def defer(job_id, token, error, retry_after=0):
     delay = max(min(300, retry_after), random.uniform(ceiling / 2, ceiling))
     job.status, job.token, job.deadline = WorkItem.Status.PENDING, None, None
     job.error = error[:160]
-    if (now - job.created_at).total_seconds() >= getattr(settings, 'MICE_PARSER_MAX_WAIT_SECONDS', 86400):
+    # Queue age is not dependency wait. Persist the start across deferrals,
+    # but allow an explicit manual retry to receive a fresh waiting budget.
+    wait_started = job.output.get('parser_wait_started_at')
+    if wait_started is None:
+        wait_started = (job.started_at or now).isoformat()
+        job.output = {**job.output, 'parser_wait_started_at': wait_started}
+    if (now - datetime.fromisoformat(wait_started)).total_seconds() >= getattr(settings, 'MICE_PARSER_MAX_WAIT_SECONDS', 86400):
         # Dependency outage is not malformed mail. Stop automatic retries and
         # retain a manually retryable job without exhausting processing attempts.
         job.status = WorkItem.Status.CANCELLED
@@ -268,6 +274,7 @@ def retry(job_id):
         message.status, message.error = "PENDING", None
         message.save(update_fields=["status", "error"])
     job.max_attempts += 5
+    job.output = {key: value for key, value in job.output.items() if key != 'parser_wait_started_at'}
     job.status = WorkItem.Status.PENDING
     job.finished_at = None
     job.available_at = timezone.now()

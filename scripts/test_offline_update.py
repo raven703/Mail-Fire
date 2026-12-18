@@ -264,8 +264,12 @@ class OfflineUpdateTests(unittest.TestCase):
                         "frontend": {"image": "mice-nginx:" + old_revision},
                         "db": {"image": "mice-postgres:" + old_revision},
                         "rabbitmq": {"image": "mice-rabbitmq:" + old_revision},
-                        "workspace-cache": {"image": "redis:7.4.12-alpine3.22"}}
-            compose = {"services": services, "volumes": {"postgres": {"name": "target-db"}}}
+                        "workspace-cache": {"image": "redis:7.4.12-alpine3.22",
+                                            "networks": {"workspace-cache": None}}}
+            services['web']['networks'] = {'default': None, 'workspace-cache': None}
+            services['web']['environment'] = {'MICE_WORKSPACE_REDIS_URL': 'redis://workspace-cache:6379/0'}
+            compose = {"services": services, "volumes": {"postgres": {"name": "target-db"}},
+                       "networks": {'workspace-cache': {'internal': True}}}
             Path("compose.yaml").write_bytes(encode(compose))
             Path(".env").write_text("# target settings\nTEST_SETTING=original\n")
 
@@ -278,6 +282,8 @@ class OfflineUpdateTests(unittest.TestCase):
                     return "\n".join(by_tag)  # Existing target tags have classic IDs.
                 if args[-4:] == ("ps", "--status", "running", "--services"):
                     return "web\nfrontend\ndb\nrabbitmq"
+                if args[-2:] == ('config', '--services'):
+                    return 'web\nfrontend\nsemantic\nmigrate\ndb\nrabbitmq\nworkspace-cache'
                 self.fail(f"unexpected command: {args}")
 
             def resolved(base):
@@ -298,7 +304,18 @@ class OfflineUpdateTests(unittest.TestCase):
                         for name in self.updater["TOOL_FILES"]}
 
             verify_saved = self.updater['verify_saved']
-            with patch.dict(self.updater, inspect=inspect, capture=capture, run=run, resolved=resolved,
+            def committed_compose(args):
+                self.assertEqual(args, ['git', 'show', 'a' * 40 + ':compose.yaml'])
+                release = json.loads(encode(compose))
+                for spec in release['services'].values():
+                    component = self.updater['component'](spec['image'])
+                    if component in self.rows and component not in {'postgres', 'rabbitmq'}:
+                        spec['image'] = self.rows[component]['tag']
+                for name, component in (('semantic', 'semantic'), ('parser', 'parser')):
+                    release['services'][name] = {'image': self.rows[component]['tag'], 'profiles': ['optional']}
+                return encode(release)
+
+            with patch('subprocess.check_output', side_effect=committed_compose), patch.dict(self.updater, inspect=inspect, capture=capture, run=run, resolved=resolved,
                             verify_saved=lambda path, rows: ({'redis:7.4.12-alpine3.22': {'sha256:' + 'b' * 64}}
                                 if Path(path).name == 'workspace-cache.tar' else verify_saved(path, rows)),
                             package_tools=package_tools,
@@ -316,11 +333,13 @@ class OfflineUpdateTests(unittest.TestCase):
                         (extracted / name).write_bytes(outer.extractfile(name).read())
                 with tarfile.open(str(extracted / "update.tar.gz"), "r:gz") as payload:
                     self.assertEqual(set(payload.getnames()),
-                                     self.updater["FILES"] | self.updater["TOOL_FILES"] | self.updater['OPTIONAL_FILES'])
+                                     self.updater["FILES"] | self.updater["TOOL_FILES"] | {'compose.yaml', 'workspace-cache.tar'})
                     self.assertEqual(payload.extractfile("update.sh").read(),
                                      (extracted / "update.sh").read_bytes())
                     manifest = json.load(payload.extractfile("manifest.json"))
-                    self.assertEqual(manifest["version"], 3)
+                    self.assertEqual(manifest["version"], 4)
+                    self.assertEqual(payload.extractfile('compose.yaml').read(),
+                                     committed_compose(['git', 'show', 'a' * 40 + ':compose.yaml']))
                     self.assertEqual(manifest["application_version"], "2026.12.09.4")
                     self.assertEqual(manifest["release_version"], "2026.12.10.1")
                     self.assertEqual(manifest["tools_revision"], "a" * 40)
@@ -363,7 +382,11 @@ class OfflineUpdateTests(unittest.TestCase):
             self.assertTrue(any(args[:2] == ("docker", "load") for args in calls[:stop]))
             self.assertFalse(any(args[-1] in {"db", "rabbitmq"} for args in calls if "stop" in args))
             self.assertEqual(json.loads(Path("compose.yaml").read_text())["services"]["db"], services["db"])
-            self.assertEqual(Path(".env").read_text(), "# target settings\nTEST_SETTING=original\n")
+            environment = Path('.env').read_text()
+            self.assertTrue(environment.startswith('# target settings\nTEST_SETTING=original\n'))
+            self.assertIn('MICE_RUNTIME_REVISION=' + REVISION + '\n', environment)
+            self.assertIn('MICE_DB_IMAGE=mice-postgres:' + old_revision + '\n', environment)
+            self.assertIn('MICE_RABBITMQ_IMAGE=mice-rabbitmq:' + old_revision + '\n', environment)
             self.assertIn("[7/7] Завершение обновления", output.getvalue())
             self.assertFalse(Path(".mice-update/in-progress").exists())
             self.assertEqual(Path("update.sh").read_text(), "new update.sh")
