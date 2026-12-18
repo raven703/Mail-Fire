@@ -47,6 +47,18 @@ class DeploymentTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, key):
                     bundle.portable_export_config(config, secret_values, with_images)
 
+    def test_export_omits_local_ad_mount_in_both_bundle_types(self):
+        secret_values = {name: name.lower() + '-secret-value' for name in bundle.CORE_SECRETS}
+        for with_images in (False, True):
+            with self.subTest(with_images=with_images):
+                config = {'services': {'web': {'volumes': [
+                    {'type': 'bind', 'source': '/etc/mice/ad', 'target': '/run/mice-ad'},
+                    {'type': 'bind', 'source': '/etc/mice/ad/password', 'target': '/run/mice-ad/password'},
+                    {'type': 'volume', 'source': 'resources', 'target': '/mice-metrics'},
+                ]}}}
+                normalized, _, _ = bundle.portable_export_config(config, secret_values, with_images)
+                self.assertEqual(normalized['services']['web']['volumes'], config['services']['web']['volumes'][-1:])
+
     def test_startup_plan_profiles_and_real_dependencies(self):
         config = {'services': {
             'db': {}, 'rabbitmq': {},

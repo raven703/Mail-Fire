@@ -36,7 +36,7 @@ ORDER = ('records.blob', 'records.reference', 'records.category',
          'records.mlmodel', 'records.categoryrule', 'records.policy',
          'records.setting', 'records.semanticchunk', 'pipeline.periodicschedule')
 PRODUCTION_ORDER = ('auth.group', 'records.account', 'identity.user',
-                    'records.identity', 'records.address')
+                    'records.identity', 'records.address', 'records.directoryemployee')
 FORBIDDEN = (
     'records.message', 'records.messagesummary', 'records.attachment', 'records.content', 'records.incident',
     'records.comment', 'records.audit', 'records.diagnostic', 'records.metric',
@@ -128,6 +128,7 @@ def export(directory, production=False):
                 'identity.user': User.objects.all(),
                 'records.identity': m.Identity.objects.all(),
                 'records.address': m.Address.objects.all(),
+                'records.directoryemployee': m.DirectoryEmployee.objects.all(),
             })
             if selections['records.account'].count() != selections['identity.user'].count():
                 raise ValueError('Source user/account mirror is incomplete')
@@ -200,7 +201,11 @@ def restore(directory, production=False):
         m.MLModel.objects.all().delete()
         m.Category.objects.all().delete()
         m.Setting.objects.all().delete()
-        order = ORDER + (PRODUCTION_ORDER if production else ())
+        expected = json.loads((directory / 'counts.json').read_text())
+        # Production bundles exported before the AD directory feature have no GUID links.
+        directory_order = tuple(label for label in PRODUCTION_ORDER
+                                if label != 'records.directoryemployee' or label in expected)
+        order = ORDER + (directory_order if production else ())
         if production and (m.Identity.objects.exists() or m.Address.objects.exists()
                            or apps.get_model('auth.Group').objects.exists()):
             raise ValueError('Destination already has directory or role records')
@@ -238,7 +243,6 @@ def restore(directory, production=False):
             admin.save()  # Synchronizes the existing legacy Account mirror.
         else:
             User.objects.create_superuser(os.environ.get('ADMIN_USERNAME', 'admin'), password, originals=True)
-        expected = json.loads((directory / 'counts.json').read_text())
         for label, count in expected.items():
             actual = apps.get_model(label).objects.count()
             if label == 'records.setting':

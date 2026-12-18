@@ -12,6 +12,7 @@ from policy_engine.pages import catalog
 from policy_engine.rulepacks import page as rulepacks_page
 from policy_engine.views import reevaluate
 from records import workspace
+from records.ad_directory import page as ad_directory_page
 from records.analytics import overview
 from records.attachments import attachment
 from records.catalogs import catalog as identity_catalog
@@ -66,6 +67,7 @@ urlpatterns = [
     path("attachments/<str:attachment_id>/download/", attachment, {"action": "download"}, name="attachment-download"),
     path("settings/", configuration, name="configuration-page"),
     path("settings/performance/", performance, name="performance-page"),
+    path("settings/active-directory/", ad_directory_page, name="ad-directory-page"),
     path("settings/appearance/", appearance, name="appearance-page"),
     path("settings/ocr/", ocr_page, name="ocr-page"),
     path("settings/mail-intake/", smtp_page, name="smtp-settings-page"),
