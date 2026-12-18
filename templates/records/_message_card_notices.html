@@ -8,3 +8,13 @@
     </div>
     {% endif %}
     {% if message.content.analysis.grouped_detection.needs_review and processing.kind != 'limited' %}<p role="status">Спорные обнаружения требуют проверки.</p>{% endif %}
+
+{% if perms.identity.view_originals and message.content.analysis.mail_exclusion and not processing.previous_evidence %}
+  <div class="policy-info">
+    <strong>Исключение из DLP</strong>
+    <ul>{% for rule in message.content.analysis.mail_exclusion.rules %}
+      <li>{% if rule.role == "sender" %}Отправитель{% else %}Получатель{% endif %}: {{ rule.target }}{% if rule.comment %} · {{ rule.comment }}{% endif %}</li>
+    {% endfor %}</ul>
+    <p>Не запускались обычные DLP-детекторы. Вложения и доступный текст проверены в пределах возможностей включённых средств защиты; ошибки показаны отдельно.</p>
+  </div>
+{% endif %}

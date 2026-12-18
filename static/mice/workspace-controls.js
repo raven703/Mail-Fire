@@ -423,6 +423,8 @@
           toggle.disabled = items.length === 0;
         }
         form.querySelectorAll('[data-bulk-training-selected]').forEach(button => button.disabled = count === 0);
+        const exclusions = form.querySelector('[data-bulk-mail-exclusions]');
+        if (exclusions) exclusions.disabled = count === 0 || count > 50;
         const reanalysis = form.querySelector('[data-reanalysis-selected]');
         if (reanalysis) {
           reanalysis.disabled = count === 0 || count > 50;

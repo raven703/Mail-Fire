@@ -1,0 +1,34 @@
+{% extends 'records/settings_base.html' %}
+{% block settings_content %}
+<section class="ui-panel">
+  <h2>Исключения из DLP</h2>
+  <p>Только для новых сообщений с выделенного SMTP-источника служебных уведомлений.
+    Оригинал, извлечение текста, OCR по необходимости и проверки безопасности сохраняются.
+    Результаты и инциденты старых писем не меняются.</p>
+  {% if not configured %}<p role="status">Исключения не применяются: настройте выделенный SMTP-источник и ClamAV на сервере.</p>{% endif %}
+  <form method="post" class="filters">
+    {% csrf_token %}
+    {% if editing %}<input type="hidden" name="rule_id" value="{{ editing.id }}">{% endif %}
+    {{ form.non_field_errors }}
+    {% for field in form %}<label>{{ field.label }} {{ field }} {{ field.errors }}</label>{% endfor %}
+    {% include 'ui/button.html' with type='submit' variant='primary' name='action' value='save' text='Сохранить' only %}
+    {% if editing %}{% url 'mail-exclusions-page' as back %}{% include 'ui/button.html' with href=back text='Закрыть' only %}{% endif %}
+  </form>
+  <div class="ui-table-scroll">
+    <table class="ui-data-table">
+      <thead><tr><th>Адрес / домен</th><th>Поле</th><th>Тип</th><th>Комментарий</th><th>Состояние</th><th>Действия</th></tr></thead>
+      <tbody>{% for row in rows %}
+      <tr><td>{{ row.target }}</td><td>{% if row.role == "sender" %}Отправитель{% else %}Получатель{% endif %}</td>
+      <td>{% if row.kind == "domain" %}Домен{% else %}Адрес{% endif %}</td>
+      <td>{{ row.comment|default:"—" }}</td><td>{{ row.enabled|yesno:"Включено,Выключено" }}</td>
+      <td><form method="post" hx-boost="false">{% csrf_token %}<input type="hidden" name="rule_id" value="{{ row.id }}">
+        <a class="action-button" href="?edit={{ row.id|urlencode }}">Изменить</a>
+        {% if row.enabled %}{% include 'ui/button.html' with type='submit' name='action' value='toggle' text='Отключить' only %}
+        {% else %}{% include 'ui/button.html' with type='submit' name='action' value='toggle' text='Включить' only %}{% endif %}
+        {% include 'ui/button.html' with type='submit' variant='danger' name='action' value='delete' text='Удалить' only %}
+      </form></td></tr>
+      {% empty %}<tr><td colspan="6">Список исключений пуст.</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

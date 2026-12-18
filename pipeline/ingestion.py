@@ -5,6 +5,7 @@ import hashlib
 from django.conf import settings
 from django.db import connection, transaction
 
+from pipeline.mail_exclusions import intake_match
 from pipeline.services import enqueue, finish, locked_current
 from records.models import Blob, ImportRecord, MailEvent, Message
 
@@ -25,9 +26,11 @@ def accept(data, source, source_key, name, envelope=None):
             raise ValueError("Source identity reused with different content")
         return existing
     Blob.objects.get_or_create(sha=digest, defaults={"data": data, "size": len(data)})
-    message, created = Message.objects.get_or_create(
+    exclusion = intake_match(data, source, envelope)
+    message, created = Message.objects.select_for_update().get_or_create(
         original_sha_ref_id=digest,
         defaults={
+            "mail_exclusion": exclusion,
             "format": "msg" if data.startswith(bytes.fromhex("d0cf11e0a1b11ae1")) else "eml",
         },
     )
@@ -38,15 +41,40 @@ def accept(data, source, source_key, name, envelope=None):
         source_key=source_key, name=name, status="SAVED", message=message, duplicate=not created
     )
     if created:
-        if getattr(settings, "MICE_UNIFIED_ANALYSIS_ENABLED", False):
-            enqueue("analysis.analyze", {"message_id": message.pk}, "analysis:" + message.pk)
+        _enqueue_analysis(message)
+    elif message.mail_exclusion and not exclusion:
+        # A duplicate from an ordinary channel must never inherit an exemption.
+        # Workers already in flight check the same value again before publishing.
+        message.mail_exclusion = {}
+        if message.content_id and message.status in {"ANALYZED", "PARTIAL"}:
+            message.status, message.error = "PENDING", None
+            message.save(update_fields=["mail_exclusion", "status", "error"])
+            _enqueue_analysis(message, event.pk)
         else:
-            enqueue("ingestion.parse", {"message_id": message.pk}, "parse:" + message.pk)
+            from pipeline.models import WorkItem
+
+            message.save(update_fields=["mail_exclusion"])
+            if not WorkItem.objects.filter(
+                payload__message_id=message.pk, status__in=["PENDING", "RUNNING"],
+                kind__in=["analysis.analyze", "ingestion.parse", "extraction.extract", "ocr.complete", "detection.detect"],
+            ).exists():
+                message.status, message.error = "PENDING", None
+                message.save(update_fields=["status", "error"])
+                _enqueue_analysis(message, event.pk)
     elif message.status in {"ANALYZED", "PARTIAL"}:
         from policy_engine.service import request_evaluation
 
         request_evaluation(message.pk, "delivery:" + event.pk)
     return record
+
+
+def _enqueue_analysis(message, delivery_id=None):
+    unified = getattr(settings, "MICE_UNIFIED_ANALYSIS_ENABLED", False)
+    kind, prefix = ("analysis.analyze", "analysis:") if unified else ("ingestion.parse", "parse:")
+    payload = {"message_id": message.pk}
+    if delivery_id:
+        payload["reanalysis"] = True
+    enqueue(kind, payload, prefix + message.pk + (":" + delivery_id if delivery_id else ""))
 
 
 def parse(job):

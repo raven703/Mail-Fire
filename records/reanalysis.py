@@ -25,7 +25,8 @@ def request_reanalysis(actor, message_id, token):
     kind = "analysis.analyze" if getattr(settings, "MICE_UNIFIED_ANALYSIS_ENABLED", False) else "ingestion.parse"
     job = enqueue(kind, {"message_id": message.pk, "reanalysis": True}, key)
     message.status, message.error = "PENDING", None
-    message.save(update_fields=["status", "error"])
+    message.mail_exclusion = {}
+    message.save(update_fields=["status", "error", "mail_exclusion"])
     Audit.objects.create(actor=actor.pk, action="reanalyze", target=message.pk, details={"job_id": str(job.pk)})
     return job
 

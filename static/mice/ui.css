@@ -335,6 +335,7 @@ label :is(input, select, textarea) { color: var(--text); }
 .message-processing-badge[data-status-kind="failed"] [data-status-icon="failed"],
 .message-processing-badge[data-status-kind="waiting"] [data-status-icon="waiting"],
 .message-processing-badge[data-status-kind="running"] [data-status-icon="running"],
+.message-processing-badge[data-status-kind="excluded"] [data-status-icon="excluded"],
 .message-processing-badge[data-status-kind="unknown"] [data-status-icon="unknown"] { display: inline; }
 .badge.message-processing-badge[data-status-kind="complete"] { color: #18764b; background: rgba(24,118,75,.09); }
 :root[data-theme=dark] .badge.message-processing-badge[data-status-kind="complete"] { color: #83d6ab; background: rgba(131,214,171,.09); }

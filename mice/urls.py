@@ -11,7 +11,7 @@ from policy_engine.group_pages import group_editor, group_trial
 from policy_engine.pages import catalog
 from policy_engine.rulepacks import page as rulepacks_page
 from policy_engine.views import reevaluate
-from records import workspace
+from records import mail_exclusions, workspace
 from records.analytics import overview
 from records.attachments import attachment
 from records.catalogs import catalog as identity_catalog
@@ -38,6 +38,7 @@ urlpatterns = [
     path('models/detection-settings/', detection_settings_page, name='detection-settings'),
     path("models/import/", trainer_import, name="trainer-import"),
     path("models/import/<uuid:job_id>/status/", trainer_import_status, name="trainer-import-status"),
+    path("messages/exclusions/", mail_exclusions.from_messages, name="mail-exclusions-from-messages"),
     path("messages/reanalyze/", bulk_reanalyze, name="messages-reanalyze"),
     path("semantic/", semantic_page, name="semantic-page"),
     path("models/", models_page, name="models-page"),
@@ -68,6 +69,7 @@ urlpatterns = [
     path("settings/performance/", performance, name="performance-page"),
     path("settings/appearance/", appearance, name="appearance-page"),
     path("settings/ocr/", ocr_page, name="ocr-page"),
+    path("settings/exclusions/", mail_exclusions.page, name="mail-exclusions-page"),
     path("settings/mail-intake/", smtp_page, name="smtp-settings-page"),
     path("settings/ocr/preview/", ocr_preview, name="ocr-preview"),
     path("detectors/", detectors, name="detectors-page"),

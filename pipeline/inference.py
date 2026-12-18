@@ -21,6 +21,9 @@ def route(message, key, *, after_semantic=False, after_visual=False):
     from policy_engine.service import request_evaluation
 
     config = message.content.analysis.get("configuration_snapshot", {}) if message.content_id else {}
+    if message.content_id and message.content.analysis.get("mail_exclusion"):
+        # Keep normal policy evaluation for security findings, but route no optional DLP work.
+        return request_evaluation(message.pk, key)
     if not after_semantic and not after_visual:
         from pipeline.visual_detection import schedule as schedule_visual
         job = schedule_visual(message, key)
