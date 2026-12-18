@@ -77,6 +77,95 @@ class MonitorTests(unittest.TestCase):
         ui.key("H")
         self.assertEqual(ui.window,300)
 
+    def docker_fixture(self):
+        names=("analysis beat converter db detection extraction frontend ingestion llm "
+               "maintenance migrate ml neural notifications ocr ocr-parser parser policy "
+               "publisher rabbitmq semantic smtp surya surya-gateway web workspace-cache").split()
+        rows=[dict(service=n,name="mice-"+n+"-1",state="running",
+                   status="Up 18 hours (healthy)",cpu_pct=i*2,mem_pct=5,
+                   mem="143.3MiB / 4GiB",block_io="37MB / 19.9MB",
+                   net_io="53.6MB / 14.6MB",pids=2,restarts=0,oom=False)
+              for i,n in enumerate(names)]
+        rows[0].update(mem_pct=95,status="Up 2 hours (unhealthy)",restarts=2)
+        rows[1].update(oom=True)
+        rows[10].update(state="exited",status="Exited (0) 15 minutes ago")
+        c=m.Collector("mice",2)
+        c.snapshot={"at":1,"errors":{},"sampled":{},"docker":rows}
+        c.history.append(c.snapshot)
+        return m.UI(c,True),rows
+
+    def test_compact_docker_complete_at_100_by_32(self):
+        ui,rows=self.docker_fixture()
+        ui.key("4")
+        frame=ui.frame(100,32,True)
+        text=[m.line_text(line) for line in frame]
+        self.assertEqual(len(frame),32)
+        self.assertTrue(all(m.width_of(line)<=100 for line in frame))
+        self.assertIn("SERVICE",text[3])
+        self.assertEqual(sum(" healthy" in line or " unhealthy" in line or " OOM" in line
+                             or " done" in line for line in text[4:-2]),len(rows))
+        self.assertTrue(any("workspace-cache" in line for line in text))
+        self.assertFalse(any("block I/O" in line for line in text))
+        self.assertIn(("95.0%",m.RED),[(part.strip(),style) for line in frame for part,style in line])
+        self.assertIn(("OOM",m.RED),[(part.strip(),style) for line in frame for part,style in line])
+        self.assertIn(("done",m.MUTED),[(part.strip(),style) for line in frame for part,style in line])
+
+    def test_adaptive_scroll_details_sort_and_header(self):
+        ui,rows=self.docker_fixture()
+        ui.key("4")
+        for _ in range(len(rows)-1):
+            ui.key("DOWN")
+        text=[m.line_text(x) for x in ui.frame(80,24,True)]
+        self.assertIn("SERVICE",text[3])
+        self.assertTrue(any("workspace-cache" in x for x in text))
+        self.assertGreater(ui.scroll,0)
+        ui.key("D")
+        text="\n".join(m.line_text(x) for x in ui.frame(80,24,True))
+        self.assertIn("Selected: workspace-cache",text)
+        self.assertIn("37MB / 19.9MB",text)
+        self.assertIn("53.6MB / 14.6MB",text)
+        ui.key("S")
+        self.assertEqual(ui.sort,1)
+        self.assertEqual(ui.selected,0)
+        self.assertIn("workspace-cache",m.docker_rows(ui.c.snapshot,1)[0]["service"])
+
+    def test_all_tabs_viewport_bounds_and_ascii(self):
+        ui,_=self.docker_fixture()
+        for tab in "12345":
+            ui.key(tab)
+            for width in (30,36,49,60,76,80,100,142,180):
+                for height in (5,6,12,24,32,50):
+                    for unicode_ok in (True,False):
+                        frame=ui.frame(width,height,unicode_ok)
+                        self.assertLessEqual(len(frame),height)
+                        self.assertTrue(all(m.width_of(line)<=width for line in frame))
+                        if not unicode_ok:
+                            self.assertTrue(all(m.line_text(line).isascii() for line in frame))
+        ui.key("1")
+        for _ in range(100):
+            ui.key("DOWN")
+        frame=ui.frame(60,12,True)
+        self.assertTrue(any("Restarted" in m.line_text(line) for line in frame))
+
+    def test_once_retains_io_and_process_details(self):
+        ui,_=self.docker_fixture()
+        with patch("sys.stdout",new_callable=io.StringIO) as stream:
+            m.plain(ui.c.snapshot,list(ui.c.history))
+        output=stream.getvalue()
+        self.assertIn("block I/O 37MB / 19.9MB",output)
+        self.assertIn("net I/O 53.6MB / 14.6MB",output)
+        self.assertIn("PIDs 2",output)
+
+    def test_history_spans_whole_window_and_safe_text(self):
+        with patch.object(m,"spark",return_value="graph") as spark:
+            lines=m.history_rows("CPU",[100]+[0]*299,30,True,"%")
+            compressed=spark.call_args[0][0]
+            self.assertEqual(len(compressed),30)
+            self.assertGreater(compressed[0],0)
+            self.assertIn("100.0%",m.line_text(lines[-1]))
+        self.assertNotIn("\x1b",m.line_text(m.row("bad\x1b[31m")))
+        self.assertEqual(m.docker_state({"service":"web","state":"exited","status":"Exited (1)"}),("exited",m.RED))
+
     def test_export_permissions_and_no_overwrite(self):
         sample={"at":100,"redis":{"keyspace_hits":9,"keyspace_misses":1},
                 "docker":[{"name":"mice-web-1","id":"a","service":"web","cpu_pct":5}]}
@@ -107,3 +196,4 @@ class MonitorTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
