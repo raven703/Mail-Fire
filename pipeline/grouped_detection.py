@@ -17,7 +17,7 @@ from app.normalizer_pipeline import normalized_input, apply_input_exclusions, ex
 from pipeline.evidence import same_generation
 from pipeline.inference import enabled
 from pipeline.parser_client import call
-from pipeline.parser_errors import ParserError
+from pipeline.parser_errors import ParserError, ParserUnavailable
 from pipeline.semantic_detection import documents
 from pipeline.services import enqueue, finish, locked_current
 from pipeline.trial_progress import observed_call, observed_result, observed_scope, trial_execution
@@ -300,6 +300,9 @@ def analyze(parts, config, references=()):
                                     mapped = map_finding(hit, text, variant[1], variant[2])
                                     if not excluded(text, mapped["start"], mapped["end"], rule.config.get("exclude_phrases", [])):
                                         hits.append(mapped)
+                        except ParserUnavailable:
+                            # Temporary parser pressure must defer the stage, not finalize a rule error.
+                            raise
                         except ParserError as exc:
                             exact_errors[rule.id] = exc.reason
                             continue

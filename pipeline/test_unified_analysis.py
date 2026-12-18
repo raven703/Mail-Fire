@@ -149,7 +149,8 @@ class UnifiedPipelineTests(TestCase):
         from django.utils import timezone
         from pipeline.services import defer, retry, enqueue
         record, job = self.make_job()
-        WorkItem.objects.filter(pk=job.pk).update(created_at=timezone.now()-timedelta(seconds=10))
+        WorkItem.objects.filter(pk=job.pk).update(output={
+            'parser_wait_started_at': (timezone.now()-timedelta(seconds=10)).isoformat()})
         defer(job.pk, job.token, "parser service=parser operation=analyze_message status=503 reason=ocr_unavailable")
         job.refresh_from_db()
         self.assertEqual(job.status, "CANCELLED")

@@ -18,7 +18,9 @@ class DeferralTests(TestCase):
     def test_prolonged_outage_stops_automatic_retries_and_is_visible(self):
         from pipeline.monitoring import parser_degradation
         job = enqueue('ingestion.parse', {}, 'long-outage')
-        WorkItem.objects.filter(pk=job.pk).update(created_at=timezone.now()-timedelta(hours=2))
+        WorkItem.objects.filter(pk=job.pk).update(
+            created_at=timezone.now()-timedelta(hours=2),
+            output={'parser_wait_started_at': (timezone.now()-timedelta(hours=2)).isoformat()})
         running = claim(job.pk, 'worker')
         defer(job.pk, running.token, 'parser service=parser operation=mail status=503 reason=busy')
         job.refresh_from_db()
@@ -52,6 +54,56 @@ class DeferralTests(TestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, 'DONE')
         self.assertEqual(job.attempts, 1)
+
+    @override_settings(MICE_PARSER_MAX_WAIT_SECONDS=60)
+    def test_old_job_and_manual_retry_receive_wait_budget(self):
+        from pipeline.services import retry
+        job = enqueue('ingestion.parse', {}, 'manual-outage')
+        WorkItem.objects.filter(pk=job.pk).update(created_at=timezone.now()-timedelta(days=2))
+        running = claim(job.pk, 'worker')
+        defer(job.pk, running.token, 'parser service=parser reason=busy')
+        job.refresh_from_db()
+        self.assertEqual(job.status, 'PENDING')
+        WorkItem.objects.filter(pk=job.pk).update(
+            available_at=timezone.now(),
+            output={'parser_wait_started_at': (timezone.now()-timedelta(seconds=61)).isoformat()})
+        running = claim(job.pk, 'worker')
+        generation = running.generation
+        defer(job.pk, running.token, 'parser service=parser reason=busy')
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.attempts, job.generation), ('CANCELLED', 0, generation))
+        retry(job.pk)
+        running = claim(job.pk, 'worker')
+        defer(job.pk, running.token, 'parser service=parser reason=busy')
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.attempts), ('PENDING', 0))
+
+    def test_execute_defers_each_parser_reason_without_duplicate_delivery(self):
+        from pipeline.tasks import execute
+        for reason in ('busy', 'queue_full', 'transport'):
+            with self.subTest(reason=reason):
+                job = enqueue('ingestion.parse', {}, 'execute-' + reason, max_attempts=1)
+                error = ParserUnavailable('mail', 'parser', reason, retry_after=5)
+                with patch.dict('pipeline.tasks.handlers', {'ingestion.parse': (
+                        'ingestion', lambda current: (_ for _ in ()).throw(error))}):
+                    execute.run(str(job.pk))
+                    job.refresh_from_db()
+                    generation = job.generation
+                    execute.run(str(job.pk))
+                job.refresh_from_db()
+                self.assertEqual((job.status, job.attempts, job.deferrals), ('PENDING', 0, 1))
+                self.assertEqual(job.generation, generation)
+                self.assertEqual(job.dispatches.count(), 2)
+                self.assertEqual(job.runs.count(), 1)
+                WorkItem.objects.filter(pk=job.pk).update(available_at=timezone.now())
+                with patch.dict('pipeline.tasks.handlers', {'ingestion.parse': (
+                        'ingestion', lambda current: finish(current.pk, current.token, {'ok': True}))}):
+                    execute.run(str(job.pk))
+                    execute.run(str(job.pk))
+                job.refresh_from_db()
+                self.assertEqual((job.status, job.attempts), ('DONE', 1))
+                self.assertEqual(job.output, {'ok': True})
+                self.assertEqual(job.dispatches.count(), 2)
 
     def test_permanent_failure_goes_dead_once(self):
         job = enqueue('ingestion.parse', {}, 'invalid')

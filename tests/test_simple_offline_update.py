@@ -90,6 +90,98 @@ class OfflineUpdateTests(unittest.TestCase):
         result = NS['add_cache_yaml'](source, topology)
         self.assertIn(b'      workspace-cache: {}\n      default: {}\n      private: {}', result)
 
+    def test_release_archive_requires_verified_compose(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            files = {name: b"tool" for name in NS["TOOL_FILES"]}
+            files["VERSION"] = b"2026.12.18.3\n"
+            files.update({"images.tar": b"images", "workspace-cache.tar": b"redis",
+                          "compose.yaml": b"services: {}\n"})
+            sha = lambda data: hashlib.sha256(data).hexdigest()
+            manifest = {"version":4, "revision":"123456789abc", "images":list(self.rows().values()),
+                        "images_sha256":sha(files["images.tar"]), "application_version":"2026.12.18.3",
+                        "release_version":"2026.12.18.3","tools_revision":"a"*40,
+                        "tools":{name:sha(files[name]) for name in NS["TOOL_FILES"]},
+                        "workspace_cache":{"image":"redis:7.4.12-alpine3.22","id":"sha256:"+"b"*64,
+                                           "sha256":sha(files["workspace-cache.tar"])},
+                        "compose_sha256":sha(files["compose.yaml"])}
+            files["manifest.json"] = json.dumps(manifest).encode()
+            for variant in ("valid", "missing", "corrupt"):
+                archive = root / (variant + ".tar.gz")
+                with tarfile.open(archive, "w:gz") as stream:
+                    for name, data in files.items():
+                        if name == "compose.yaml" and variant == "missing":
+                            continue
+                        if name == "compose.yaml" and variant == "corrupt":
+                            data = b"changed"
+                        info = tarfile.TarInfo(name)
+                        info.size = len(data)
+                        stream.addfile(info, io.BytesIO(data))
+                dest = root / variant
+                dest.mkdir()
+                with patch.dict(NS, verify_saved=lambda *args: {}):
+                    if variant == "valid":
+                        NS["unpack"](archive, dest)
+                        self.assertEqual((dest / "compose.yaml").read_bytes(), files["compose.yaml"])
+                    else:
+                        with self.assertRaisesRegex(ValueError, "compose.yaml"):
+                            NS["unpack"](archive, dest)
+
+    def test_release_candidate_uses_shipped_template_target_env_and_old_infra(self):
+        previous = Path.cwd()
+        with tempfile.TemporaryDirectory() as temp:
+            os.chdir(temp)
+            try:
+                payload = Path("payload")
+                payload.mkdir()
+                old = {"services":{"db":{"image":"mice-postgres:111111111111"},
+                                   "rabbitmq":{"image":"mice-rabbitmq:222222222222"},
+                                   "converter":{"image":"mice-converter:333333333333"}}}
+                Path("compose.yaml").write_text(json.dumps(old))
+                Path(".env").write_text("MICE_DB_PASSWORD='local'\nMICE_ANALYSIS_MEMORY=4g\n")
+                Path("compose.override.yaml").write_text("services: {}\n")
+                template = b"services:\n  semantic:\n    networks: [default, parsing]\n"
+                (payload / "compose.yaml").write_bytes(template)
+                cfg, env = NS["candidate_files"](old, self.rows(), payload, True)
+                self.assertEqual(cfg.read_bytes(), template)
+                self.assertIn("MICE_DB_PASSWORD='local'\n", env.read_text())
+                self.assertIn("MICE_ANALYSIS_MEMORY=4g\n", env.read_text())
+                self.assertIn("MICE_DB_IMAGE=mice-postgres:111111111111\n", env.read_text())
+                self.assertIn("MICE_RABBITMQ_IMAGE=mice-rabbitmq:222222222222\n", env.read_text())
+                self.assertIn("MICE_CONVERTER_IMAGE=mice-converter:333333333333\n", env.read_text())
+                self.assertEqual(Path("compose.override.yaml").read_text(), "services: {}\n")
+                self.assertEqual(json.loads(Path("compose.yaml").read_text()), old)
+            finally:
+                os.chdir(previous)
+
+    def test_release_config_allows_network_and_service_updates_but_protects_data(self):
+        rows = self.rows()
+        cache = {"image":"redis:7.4.12-alpine3.22"}
+        old = {"name":"mice","services":{
+            "db":{"image":"mice-postgres:111111111111",
+                  "volumes":[{"type":"volume","source":"postgres","target":"/var/lib/postgresql/data"}]},
+            "rabbitmq":{"image":"mice-rabbitmq:111111111111"},
+            "semantic":{"image":"mice-semantic:111111111111","networks":{"default":None}}},
+            "volumes":{"postgres":{"name":"mice_postgres"}}}
+        new = json.loads(json.dumps(old))
+        for service, c in (("semantic","semantic"),("parser","parser"),("web","runtime"),
+                           ("migrate","runtime"),("frontend","nginx")):
+            new["services"][service] = {"image":rows[c]["tag"]}
+        new["services"]["semantic"]["networks"] = {"default":None,"parsing":None}
+        new["services"]["workspace-cache"] = {"image":cache["image"],"networks":{"workspace-cache":None}}
+        new["networks"] = {"workspace-cache":{"internal":True},"parsing":{"internal":True}}
+        NS["verify_release_config"](old, new, rows, cache)
+        with patch.dict(NS, capture=lambda *args: "db\nrabbitmq\nsemantic\nparser\nweb\nfrontend\nmigrate\nworkspace-cache"):
+            self.assertEqual(NS["release_services"]([],new,{"semantic"}), {"semantic","parser","web","frontend"})
+        changed = json.loads(json.dumps(new))
+        changed["volumes"]["postgres"]["name"] = "other"
+        with self.assertRaisesRegex(ValueError,"том"):
+            NS["verify_release_config"](old, changed, rows, cache)
+        changed = json.loads(json.dumps(new))
+        changed["services"]["db"]["image"] = "different"
+        with self.assertRaisesRegex(ValueError,"защищённый"):
+            NS["verify_release_config"](old, changed, rows, cache)
+
     def test_incomplete_images(self):
         with self.assertRaises(ValueError):
             NS["check_rows"]([])

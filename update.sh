@@ -26,7 +26,9 @@ DETECTOR_ENV = ("MICE_SEMANTIC_INFERENCE_ENABLED", "MICE_HORIZON_INFERENCE_ENABL
 ID = re.compile(r"sha256:[0-9a-f]{64}")
 REV = re.compile(r"[0-9a-f]{12}")
 FILES = {"manifest.json", "images.tar"}
-OPTIONAL_FILES = {"workspace-cache.tar", "workspace-cache.json"}
+OPTIONAL_FILES = {"workspace-cache.tar", "workspace-cache.json", "compose.yaml"}
+PROTECTED_IMAGE_ENV = {"db": "MICE_DB_IMAGE", "rabbitmq": "MICE_RABBITMQ_IMAGE",
+                       "converter": "MICE_CONVERTER_IMAGE"}
 PAYLOAD_NAME = "update.tar.gz"
 # Fixed, non-configurable allowlist. No local settings, application data,
 # arbitrary paths, Git metadata or host-specific files enter an update.
@@ -48,7 +50,7 @@ FULL_REV = re.compile(r"[0-9a-f]{40}")
 # Host-side release tools do not change the already built application images.
 # Keep runtime scripts such as scripts/native_resource_probe.sh out of this list.
 RELEASE_FILES = {
-    "VERSION", "AGENTS.md", "README.md", "build.sh", "deploy.sh", "clean-images.sh",
+    "VERSION", "AGENTS.md", "README.md", "compose.yaml", "build.sh", "deploy.sh", "clean-images.sh",
     "prepare-update.sh", "update.sh", "export.sh", "export-deployment.sh",
     "install.sh", "install-deployment.sh", "transfer-install",
     "scripts/build_offline_images.py", "scripts/deployment_bundle.py",
@@ -135,6 +137,95 @@ def archive_member(archive, name, image):
         raise ValueError(f"{image}: {name} не является обычным файлом")
     return member
 
+def oci_image_ids(archive, reference, tag, config, layers):
+    """Resolve a tagged manifest or nested multi-platform index to the saved amd64 image.
+
+    Docker save may keep a registry's multi-platform index even when only
+    the selected platform's blobs exist in the archive. Verify every
+    descriptor on the selected path; never accept an unrelated platform,
+    attestation, or a leaf with a different config/layer list.
+    """
+    visits = 0
+
+    def visit(entry, ancestors=(), *, required=False):
+        nonlocal visits
+        visits += 1
+        if visits > 1024 or len(ancestors) >= 8:
+            raise ValueError(f"{tag}: превышен предел вложенности или размера OCI-индекса")
+        if not isinstance(entry, dict):
+            raise ValueError(f"{tag}: некорректная запись OCI")
+        image_id = entry.get("digest")
+        if not isinstance(image_id, str) or not ID.fullmatch(image_id) or image_id in ancestors:
+            raise ValueError(f"{tag}: некорректный digest OCI {image_id}")
+        platform = entry.get("platform") or {}
+        annotations = entry.get("annotations") or {}
+        if not isinstance(platform, dict) or not isinstance(annotations, dict):
+            raise ValueError(f"{tag}: некорректная платформа или аннотации OCI")
+        if (platform.get("os") not in (None, "linux")
+                or platform.get("architecture") not in (None, "amd64")
+                or annotations.get("vnd.docker.reference.type") == "attestation-manifest"):
+            if required:
+                raise ValueError(f"{tag}: OCI не соответствует платформе linux/amd64")
+            return []
+        name = blob_path(image_id)
+        try:
+            archive.getmember(name)
+        except KeyError:
+            if required:
+                raise ValueError(f"{tag}: файл {name} отсутствует в images.tar") from None
+            # A saved registry index can reference other, unsaved variants.
+            # A missing leaf cannot authorize any identity.
+            return []
+        member = archive_member(archive, name, tag)
+        if not 0 < member.size <= TOOL_LIMIT:
+            raise ValueError(f"{tag}: недопустимый размер манифеста OCI {image_id}")
+        raw = archive.extractfile(member).read()
+        if "sha256:" + hashlib.sha256(raw).hexdigest() != image_id:
+            raise ValueError(f"{tag}: не совпадает контрольная сумма манифеста OCI {image_id}")
+        try:
+            descriptor = json.loads(raw)
+            if not isinstance(descriptor, dict):
+                raise TypeError("descriptor")
+            if "manifests" in descriptor:
+                children = descriptor["manifests"]
+                if not isinstance(children, list) or "config" in descriptor or "layers" in descriptor:
+                    raise TypeError("index")
+            else:
+                children = None
+                config_id = descriptor["config"]["digest"]
+                parts = descriptor["layers"]
+                if (not isinstance(config_id, str) or not ID.fullmatch(config_id)
+                        or not isinstance(parts, list) or len(parts) > 100):
+                    raise TypeError("manifest")
+                layer_ids = [layer["digest"] for layer in parts]
+                if not all(isinstance(digest, str) and ID.fullmatch(digest) for digest in layer_ids):
+                    raise TypeError("layer digest")
+                oci_layers = [blob_path(digest) for digest in layer_ids]
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ValueError(f"{tag}: повреждён манифест OCI {image_id}") from exc
+        path = ancestors + (image_id,)
+        if children is not None:
+            matches = []
+            for child in children:
+                matches.extend(visit(child, path))
+            return matches
+        if config_id != config or oci_layers != layers:
+            if required:
+                if config_id != config:
+                    raise ValueError(f"{tag}: OCI указывает конфигурацию {config_id}, Docker указывает {config}")
+                raise ValueError(f"{tag}: порядок или состав слоёв OCI не совпадает с manifest.json")
+            return []
+        return [path]
+
+    matches = visit(reference, required=True)
+    leaves = {path[-1] for path in matches}
+    if not leaves:
+        raise ValueError(f"{tag}: в OCI-индексе нет сохранённого манифеста linux/amd64, соответствующего manifest.json")
+    if len(leaves) != 1:
+        raise ValueError(f"{tag}: неоднозначный OCI-индекс: несколько подходящих манифестов linux/amd64")
+    return {image_id for path in matches for image_id in path}
+
+
 def verify_saved(path, rows):
     expected = {r["tag"]: r["id"] for r in rows.values()}
     configs, layers, identities = {}, {}, {}
@@ -189,24 +280,10 @@ def verify_saved(path, rows):
                                   or annotations.get("org.opencontainers.image.ref.name", ""))
                 if tag not in configs:
                     continue
-                image_id = entry["digest"]
-                if tag in described or not ID.fullmatch(image_id):
+                if tag in described:
                     raise ValueError("Некорректная запись OCI для " + tag)
-                raw = archive.extractfile(archive_member(archive, blob_path(image_id), tag)).read()
-                if "sha256:" + hashlib.sha256(raw).hexdigest() != image_id:
-                    raise ValueError("Не совпадает контрольная сумма манифеста OCI для " + tag)
-                try:
-                    descriptor = json.loads(raw)
-                    config_id = descriptor["config"]["digest"]
-                    oci_layers = [blob_path(layer["digest"]) for layer in descriptor["layers"]]
-                except (ValueError, KeyError, TypeError) as exc:
-                    raise ValueError(f"{tag}: повреждён манифест OCI {image_id}") from exc
-                if config_id != configs[tag]:
-                    raise ValueError(f"{tag}: OCI указывает конфигурацию {config_id}, Docker указывает {configs[tag]}")
-                if oci_layers != layers[tag]:
-                    raise ValueError(f"{tag}: порядок или состав слоёв OCI не совпадает с manifest.json")
+                identities[tag].update(oci_image_ids(archive, entry, tag, configs[tag], layers[tag]))
                 described.add(tag)
-                identities[tag].add(image_id)
     for tag, image_id in expected.items():
         if image_id not in identities[tag]:
             observed = ", ".join(sorted(identities[tag]))
@@ -300,22 +377,26 @@ def prepare(output):
         verify_saved(images, rows)
         for row in rows.values():
             verify_image(row)
-        manifest = {"version": 3, "revision": rev, "images": list(rows.values()),
+        manifest = {"version": 4, "revision": rev, "images": list(rows.values()),
                     "images_sha256": digest(images),
                     "application_version": version, "release_version": release,
                     "tools_revision": tools_revision,
                     "tools": package_tools(tmp, tools_revision, version)}
-        optional = set()
+        # Ship the committed template, not the source host's resolved configuration.
+        source = subprocess.check_output(["git", "show", tools_revision + ":compose.yaml"])
+        if not 0 < len(source) <= TOOL_LIMIT:
+            raise ValueError("Недопустимый размер compose.yaml")
+        (tmp / "compose.yaml").write_bytes(source)
+        manifest["compose_sha256"] = digest(tmp / "compose.yaml")
+        optional = {"compose.yaml"}
         if cache_image:
             cache_tar = tmp / "workspace-cache.tar"
             run("docker", "save", "-o", cache_tar, cache["image"])
+            # Fail on the preparation host, before transporting a broken package.
+            verify_saved(cache_tar, {"cache": {"tag": cache["image"], "id": cache_image["Id"]}})
             manifest["workspace_cache"] = {"image": cache["image"], "id": cache_image["Id"],
                                            "sha256": digest(cache_tar)}
             optional.add("workspace-cache.tar")
-            topology = cache_topology(cache)
-            (tmp / 'workspace-cache.json').write_text(json.dumps(topology) + '\n')
-            manifest['workspace_cache']['topology_sha256'] = digest(tmp / 'workspace-cache.json')
-            optional.add('workspace-cache.json')
         (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         payload = tmp / PAYLOAD_NAME
         part = tmp / "package.tar.gz"
@@ -368,15 +449,21 @@ def unpack(package, directory):
                                ("workspace-cache.json", cache.get("topology_sha256"))):
             if name in expected_optional and (name not in seen or digest(directory / name) != checksum):
                 raise ValueError("Повреждён файл Redis: " + name)
+    if manifest.get("version") == 4:
+        expected_optional.add("compose.yaml")
+        if "compose.yaml" not in seen or digest(directory / "compose.yaml") != manifest.get("compose_sha256"):
+            raise ValueError("Отсутствует или повреждён compose.yaml")
+        if not cache or "workspace-cache.json" in expected_optional:
+            raise ValueError("Некорректный Redis в пакете с Compose")
     if seen & OPTIONAL_FILES != expected_optional:
-        raise ValueError("Несогласованные необязательные файлы Redis")
+        raise ValueError("Несогласованные файлы Compose/Redis")
     seen -= expected_optional
     if not REV.fullmatch(manifest["revision"]):
         raise ValueError("Некорректная ревизия обновления")
     if manifest["version"] == 1:
         if seen != FILES:
             raise ValueError("Лишние файлы в пакете старого формата")
-    elif manifest["version"] in (2, 3):
+    elif manifest["version"] in (2, 3, 4):
         if manifest['version'] == 3 and (not cache or 'workspace-cache.json' not in seen | expected_optional):
             raise ValueError('Неполный штатный Redis в пакете обновления')
         tools = manifest.get("tools")
@@ -613,8 +700,38 @@ def add_cache_yaml(source, topology):
     return (text[:match.start()] + block + text[match.end():]).encode()
 
 
-def candidate_files(old, rows, directory):
-    # Retain effective deployment settings while restoring dotenv switches.
+def release_candidate(old, rows, directory):
+    """Use the verified Git template; keep the target dotenv and override."""
+    installed = Path("compose.yaml").read_bytes()
+    env_source = Path(".env").read_bytes()
+    try:
+        doc = json.loads(installed)
+    except ValueError:
+        doc = None
+    # Carry forward the legacy literal detector settings once, if necessary.
+    _, env_source, _ = migrate_detector_env(old, installed, doc, env_source)
+    updates = {("MICE_" + c.upper() + "_REVISION").encode(): row["tag"].rsplit(":", 1)[1].encode()
+               for c, row in rows.items()}
+    updates[b"MICE_WEB_REVISION"] = updates[b"MICE_RUNTIME_REVISION"]
+    # Infrastructure images are intentionally not part of application updates.
+    for service, key in PROTECTED_IMAGE_ENV.items():
+        spec = old["services"].get(service)
+        if spec:
+            image = spec["image"]
+            if not re.fullmatch(r"[a-zA-Z0-9_./:@-]+", image):
+                raise ValueError("Нет переносимого тега инфраструктуры: " + service)
+            updates[key.encode()] = image.encode()
+    cfg = directory / "candidate.compose.yaml"
+    cfg.write_bytes((directory / "compose.yaml").read_bytes())
+    env = directory / "candidate.env"
+    env.write_bytes(update_revisions(env_source, updates))
+    return cfg, env
+
+
+def candidate_files(old, rows, directory, release_compose=False):
+    if release_compose:
+        return release_candidate(old, rows, directory)
+    # Legacy packages retain the installed Compose file.
     source = Path("compose.yaml").read_bytes()
     env_source = Path(".env").read_bytes()
     try:
@@ -745,6 +862,55 @@ def verify_config(old, new, rows, topology=None):
     if new != expected:
         raise ValueError("Новая конфигурация меняет не только прикладные образы. Обновление запрещено.")
 
+def verify_release_config(old, new, rows, cache):
+    """Validate the new topology without allowing data/infra replacement."""
+    if old.get("name") != new.get("name"):
+        raise ValueError("Новый Compose меняет имя проекта")
+    for name, spec in old.get("volumes", {}).items():
+        target = new.get("volumes", {}).get(name)
+        if not target or target.get("name") != spec.get("name"):
+            raise ValueError("Новый Compose меняет существующий том: " + name)
+    services = new["services"]
+    for name in PROTECTED - {"workspace-cache"}:
+        previous = old["services"].get(name)
+        current = services.get(name)
+        if previous is None and current is None:
+            continue
+        if not previous or not current or previous["image"] != current["image"]:
+            raise ValueError("Новый Compose меняет защищённый образ: " + name)
+        def mounts(spec):
+            return {v["target"]: (v.get("type"), v.get("source")) for v in spec.get("volumes", [])}
+        for target, mount in mounts(previous).items():
+            if mounts(current).get(target) != mount:
+                raise ValueError("Новый Compose меняет подключение защищённого тома: " + name)
+        for network in previous.get("networks", {}):
+            if (network not in current.get("networks", {}) or
+                    old.get("networks", {}).get(network, {}).get("name") !=
+                    new.get("networks", {}).get(network, {}).get("name")):
+                raise ValueError("Новый Compose меняет сеть защищённого сервиса: " + name)
+    if not cache or services.get("workspace-cache", {}).get("image") != cache["image"]:
+        raise ValueError("Новый Compose не соответствует образу Redis из пакета")
+    if set(services["workspace-cache"].get("networks", {})) != {"workspace-cache"} or not new.get("networks", {}).get("workspace-cache", {}).get("internal"):
+        raise ValueError("Redis требует отдельную внутреннюю сеть")
+    previous_cache = old["services"].get("workspace-cache")
+    if previous_cache and previous_cache["image"] != cache["image"]:
+        raise ValueError("Новый Compose меняет работающий образ Redis")
+    for name, spec in services.items():
+        if name in PROTECTED:
+            continue
+        c = component(spec.get("image", ""))
+        if not c or spec["image"] != rows[c]["tag"]:
+            raise ValueError("Нет проверенного образа для сервиса: " + name)
+    if not {"web", "frontend", "migrate", "semantic", "parser"} <= services.keys():
+        raise ValueError("В новом Compose отсутствуют обязательные сервисы")
+
+
+def release_services(candidate, config, running):
+    # Compose evaluates local COMPOSE_PROFILES, not profiles on the build host.
+    enabled = set(capture(*candidate, "config", "--services").splitlines())
+    return ((enabled | running | {"semantic"}) & config["services"].keys()) - PROTECTED - {"migrate"}
+
+
 def service_states(base, service):
     ids = capture(*base, "ps", "-a", "-q", service).splitlines()
     if not ids:
@@ -856,11 +1022,16 @@ def apply(package, yes, bootstrap=None, skip_script_check=False):
             topology = json.loads(topology_file.read_text()) if topology_file.is_file() and 'workspace-cache' not in old['services'] else None
             if cache and cache['image'] != 'redis:7.4.12-alpine3.22':
                 raise ValueError('Неподдерживаемая версия Redis')
-            if 'workspace-cache' not in old['services'] and cache and topology is None:
+            release_compose = (directory / "compose.yaml").is_file()
+            if not release_compose and 'workspace-cache' not in old['services'] and cache and topology is None:
                 raise ValueError('В пакете отсутствует конфигурация Redis')
-            cfg, env = candidate_files(old, rows, directory)
+            cfg, env = candidate_files(old, rows, directory, release_compose)
             candidate = compose(cfg, env)
-            verify_config(old, resolved(candidate), rows, topology)
+            new = resolved(candidate)
+            if release_compose:
+                verify_release_config(old, new, rows, cache)
+            else:
+                verify_config(old, new, rows, topology)
             # Do not silently overwrite an existing image tag.
             local = set(capture("docker", "image", "ls", "--format", "{{.Repository}}:{{.Tag}}").splitlines())
             if cache and cache['image'] in local and inspect(cache['image'])['Id'] not in cache_ids:
@@ -881,6 +1052,11 @@ def apply(package, yes, bootstrap=None, skip_script_check=False):
             app = sorted(running - PROTECTED - {"migrate"})
             if any(name not in old["services"] or not component(old["services"][name]["image"]) for name in app):
                 raise ValueError("Обнаружены неподдерживаемые работающие сервисы")
+            start_app = release_services(candidate, new, set(app)) if release_compose else set(app)
+            if release_compose:
+                print("Новый compose.yaml из пакета. Локальные .env и compose.override.yaml сохраняются; "
+                      "прямые правки старого Compose остаются только в резервной копии.", flush=True)
+                print("Будут запущены: " + ", ".join(sorted(start_app)), flush=True)
             print("Обновление существующей БД, без импорта данных из WSL.")
             print("Будут временно остановлены: " + ", ".join(app))
             if not yes and input("Продолжить? [y/N]: ").strip().lower() not in ("y", "yes", "да"):
@@ -929,18 +1105,22 @@ def apply(package, yes, bootstrap=None, skip_script_check=False):
             run(*candidate, "up", "--no-deps", "--no-build", "--pull", "never",
                 "--force-recreate", "--exit-code-from", "migrate", "migrate")
             compose_run_local(candidate, "web", "manage.py", "migrate", "--check")
-            # Preserve the original Compose topology and dotenv settings.
+            # Install the verified template and the target dotenv with new image tags.
             for src, dst in ((cfg, Path("compose.yaml")), (env, Path(".env"))):
                 if src.read_bytes() == dst.read_bytes():
                     continue
                 replace_file(src, dst, dst.stat().st_mode & 0o777)
-            verify_config(old, resolved(base), rows, topology)
+            if release_compose:
+                if resolved(base) != new:
+                    raise ValueError("Установленный Compose отличается от проверенного")
+            else:
+                verify_config(old, resolved(base), rows, topology)
             if database_identity(base, old) != db_identity:
                 raise ValueError("Контейнер или том PostgreSQL изменился")
             print("[6/7] Запуск сервисов и проверка API", flush=True)
             # Install the verified probe before first start; no running Redis is
             # stopped or recreated by an ordinary application update.
-            if topology is not None:
+            if topology is not None or release_compose:
                 probe = directory / 'scripts/native_resource_probe.sh'
                 if not probe.is_file():
                     raise ValueError('В пакете отсутствует resource probe Redis')
@@ -948,12 +1128,12 @@ def apply(package, yes, bootstrap=None, skip_script_check=False):
             if cache and 'workspace-cache' not in running:
                 health(base, 'workspace-cache')
             # Start each service in dependency order, serially on Astra.
-            waiting = set(app)
-            if "semantic" in old["services"]:
+            waiting = set(start_app)
+            if "semantic" in new["services"]:
                 waiting.add("semantic")
             while waiting:
                 ready = [n for n in sorted(waiting) if not
-                         (set(old["services"][n].get("depends_on", {})) & waiting)]
+                         (set(new["services"][n].get("depends_on", {})) & waiting)]
                 if not ready:
                     raise ValueError("Циклические зависимости")
                 for name in ready:
@@ -961,6 +1141,9 @@ def apply(package, yes, bootstrap=None, skip_script_check=False):
                     waiting.remove(name)
             run(*base, "exec", "-T", "web", "python", "-c",
                 "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=10).read()")
+            if release_compose:
+                run(*base, "exec", "-T", "semantic", "python", "-c",
+                    "import urllib.request; urllib.request.urlopen('http://parser:8090/health', timeout=10).read()")
             if database_identity(base, old) != db_identity:
                 raise ValueError("Контейнер или том PostgreSQL изменился")
             print("[7/7] Завершение обновления", flush=True)

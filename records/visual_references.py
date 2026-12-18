@@ -51,6 +51,8 @@ class SampleForm(forms.Form):
 
     def clean_file(self):
         value = self.cleaned_data["file"]
+        if value is None:
+            return None
         if not 0 < value.size <= settings.MICE_MAX_MESSAGE_BYTES:
             raise forms.ValidationError("Файл превышает лимит загрузки.")
         return value
@@ -103,7 +105,10 @@ class SearchForm(SampleForm):
         return values
 
 
-class ReferenceSettingsForm(forms.Form):
+class ReferenceSettingsForm(SampleForm):
+    file = forms.FileField(required=False, label="Заменить исходное изображение",
+        help_text="Новый файл нужен только для замены исходника или восстановления старого эталона.")
+    page = forms.IntegerField(min_value=1,max_value=200,initial=1,required=False,label="Страница нового файла")
     name = forms.CharField(max_length=160,label="Название")
     kind = forms.ChoiceField(choices=[("", "Выберите тип"), *TYPES],label="Что искать",help_text=KIND_HELP)
     method = forms.ChoiceField(choices=METHODS,label="Способ сравнения",help_text=METHOD_HELP)
@@ -139,17 +144,40 @@ def error_message(exc):
     return "Изображение не обработано: "+type(exc).__name__
 
 
+def reference_sample(values):
+    """Retain the selected full raster page, not the entire uploaded document."""
+    full, _ = sample({**values, "crop": None, "page": values.get("page") or 1})
+    return full, crop_sample(full, values["crop"])
+
+
+def crop_sample(full, crop):
+    if crop is None:
+        return full
+    return raster(full, "reference.jpg", 1, crop, "image/jpeg")[0]
+
+
+def save_blob(raw):
+    sha = hashlib.sha256(raw).hexdigest()
+    Blob.objects.get_or_create(sha=sha, defaults={"data":raw,"size":len(raw)})
+    return sha
+
+
+def enqueue_reference(ref, actor):
+    enqueue("visual.reference", {"reference_id":ref.pk,"actor":str(actor.pk)},
+            "visual-reference:"+uuid4().hex, max_attempts=1)
+
+
 @transaction.atomic
-def save_reference(actor,values,raw):
-    sha=hashlib.sha256(raw).hexdigest()
-    Blob.objects.get_or_create(sha=sha,defaults={"data":raw,"size":len(raw)})
+def save_reference(actor,values,raw,full):
+    sha=save_blob(raw)
+    source_sha=save_blob(full)
     spec={key:values[key] for key in ("kind","method","threshold","enabled")}
     ref=Reference.objects.create(name=values["name"],blob_sha_ref_id=sha,text="",
-                                 fingerprint={"visual_template":spec})
+                                 visual_source_id=source_sha,
+                                 fingerprint={"visual_template":spec,"visual_crop":values["crop"]})
     Audit.objects.create(actor=actor.pk,action="visual_reference_create",target=ref.pk,
                          details={"method":spec["method"],"kind":spec["kind"]})
-    enqueue("visual.reference",{"reference_id":ref.pk,"actor":str(actor.pk)},
-            "visual-reference:"+ref.pk,max_attempts=1)
+    enqueue_reference(ref, actor)
     return ref
 
 
@@ -172,7 +200,9 @@ def page(request):
     edit_row=None
     if tab=="visual" and request.GET.get("edit"):
         edit_row=get_object_or_404(Reference,pk=request.GET["edit"],fingerprint__has_key="visual_template")
-        form=ReferenceSettingsForm(initial={"name":edit_row.name,**edit_row.fingerprint["visual_template"]})
+        form=ReferenceSettingsForm(initial={"name":edit_row.name,"page":1,
+            "crop":json.dumps(edit_row.fingerprint["visual_crop"]) if edit_row.fingerprint.get("visual_crop") else "",
+            **edit_row.fingerprint["visual_template"]})
     elif tab=="visual" and request.GET.get("new"):
         form=VisualReferenceForm()
     elif tab=="search":
@@ -202,8 +232,8 @@ def page(request):
             form=VisualReferenceForm(request.POST,request.FILES)
             if form.is_valid():
                 try:
-                    raw,_=sample(form.cleaned_data)
-                    save_reference(request.user,form.cleaned_data,raw)
+                    full,raw=reference_sample(form.cleaned_data)
+                    save_reference(request.user,form.cleaned_data,raw,full)
                 except (ValueError,RuntimeError,KeyError,TypeError) as exc:
                     form.add_error(None,error_message(exc))
                 else:
@@ -225,13 +255,48 @@ def page(request):
                     enqueue("visual.reference",{"reference_id":edit_row.pk,"actor":str(request.user.pk)},
                             "visual-reference:"+uuid4().hex,max_attempts=1)
                     return redirect(reverse("visual-references")+"?tab=visual")
-                form=ReferenceSettingsForm(request.POST)
+                form=ReferenceSettingsForm(request.POST,request.FILES)
                 if form.is_valid():
-                    edit_row.name=form.cleaned_data["name"]
-                    edit_row.fingerprint={"visual_template":{k:form.cleaned_data[k] for k in ("kind","method","threshold","enabled")}}
-                    edit_row.save(update_fields=["name","fingerprint"])
-                    Audit.objects.create(actor=request.user.pk,action="visual_reference_edit",target=edit_row.pk)
-                    return redirect(reverse("visual-references")+"?tab=visual&edit="+edit_row.pk)
+                    values=form.cleaned_data
+                    old_crop=edit_row.fingerprint.get("visual_crop")
+                    changed=bool(values["file"]) or values["crop"] != old_crop
+                    try:
+                        if values["file"]:
+                            full,raw=reference_sample(values)
+                        elif changed:
+                            if not edit_row.visual_source_id:
+                                raise ValueError("Не удалось изменить область: загрузите исходный файл.")
+                            full=bytes(edit_row.visual_source.data)
+                            raw=crop_sample(full,values["crop"])
+                    except (ValueError,RuntimeError,KeyError,TypeError) as exc:
+                        form.add_error(None,error_message(exc))
+                    else:
+                        fields=["name","fingerprint"]
+                        edit_row.name=values["name"]
+                        fingerprint={**edit_row.fingerprint,
+                            "visual_template":{k:values[k] for k in ("kind","method","threshold","enabled")}}
+                        if changed:
+                            old_sha=edit_row.blob_sha_ref_id
+                            edit_row.visual_source_id=save_blob(full)
+                            edit_row.blob_sha_ref_id=save_blob(raw)
+                            fingerprint["visual_crop"]=values["crop"]
+                            fields.extend(["visual_source","blob_sha_ref"])
+                        edit_row.fingerprint=fingerprint
+                        edit_row.save(update_fields=fields)
+                        if changed and old_sha != edit_row.blob_sha_ref_id:
+                            VisualIndex.objects.filter(reference=edit_row).delete()
+                            enqueue_reference(edit_row, request.user)
+                        Audit.objects.create(actor=request.user.pk,action="visual_reference_edit",target=edit_row.pk,
+                                             details={"sample_changed":changed})
+                        return redirect(reverse("visual-references")+"?tab=visual&edit="+edit_row.pk)
+                # Browsers cannot restore an uploaded file after a validation error.
+                # Never apply its selection to the previously saved source.
+                if request.FILES.get("file"):
+                    data=form.data.copy()
+                    data["crop"]=json.dumps(edit_row.fingerprint["visual_crop"]) if edit_row.fingerprint.get("visual_crop") else ""
+                    data["page"]=1
+                    form.data=data
+                    form.add_error(None,"Выберите новый файл и область повторно.")
         elif action=="search":
             form=SearchForm(request.POST,request.FILES)
             if form.is_valid():
@@ -326,7 +391,12 @@ def image(request,reference_id=None,attachment_id=None):
         return denied
     if reference_id:
         ref=get_object_or_404(Reference,fingerprint__has_key="visual_template",pk=reference_id)
-        raw=bytes(ref.blob_sha_ref.data)
+        if request.GET.get("source") == "1":
+            if not ref.visual_source_id:
+                return HttpResponse("Исходная страница не сохранена", status=404)
+            raw=bytes(ref.visual_source.data)
+        else:
+            raw=bytes(ref.blob_sha_ref.data)
     else:
         row=get_object_or_404(Attachment,pk=attachment_id)
         try:

@@ -274,6 +274,10 @@ class Reference(models.Model):
     blob_sha_ref = models.ForeignKey(
         "Blob", on_delete=models.PROTECT, to_field="sha", db_column="blob_sha", related_name="+"
     )
+    # Full rendered page, retained separately from the sample used for matching.
+    visual_source = models.ForeignKey(
+        "Blob", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     text = models.TextField()
     fingerprint = models.JSONField()
     id = models.CharField(max_length=36, primary_key=True, default=record_id)

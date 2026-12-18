@@ -19,7 +19,7 @@
     }
   });
   // Use the common editor layout, rather than a browser-native alert/confirm.
-  function editorNotice(title, message, confirm = false) {
+  function editorNotice(title, message, confirm = false, labels = null) {
     return new Promise(resolve => {
       const dialog = document.createElement('dialog');
       dialog.className = 'editor-dialog';
@@ -52,8 +52,8 @@
         footer.append(node);
         return node;
       };
-      if (confirm) button('Закрыть без сохранения', true);
-      const safe = button(confirm ? 'Продолжить редактирование' : 'Понятно', false, true);
+      if (confirm) button(labels?.accept || 'Закрыть без сохранения', true);
+      const safe = button(confirm ? (labels?.cancel || 'Продолжить редактирование') : 'Понятно', false, true);
       layout.append(header, body, footer);
       dialog.append(layout);
       document.body.append(dialog);
@@ -150,18 +150,36 @@
       dialog.querySelectorAll('[data-dialog-close]').forEach(button => {
         button.addEventListener('click', close);
       });
-      dialog.querySelectorAll('form.editor-dialog-layout').forEach(form => form.addEventListener('submit', event => {
-        const confirmation = event.submitter && event.submitter.dataset.confirm;
-        if (confirmation && !window.confirm(confirmation)) {
-          event.preventDefault();
-          return;
-        }
-        if (event.submitter && (event.submitter.value.startsWith('edit_category:') || ['start_category', 'create_category', 'edit_category', 'save_category', 'cancel_category'].includes(event.submitter.value))) return;
-        dialog.dataset.busy = 'true';
-        if (draft?.status) draft.status.textContent = 'Сохранение…';
-        // Preserve submitter name/value: disabling it here would omit the action.
-        dialog.querySelectorAll('[data-dialog-close]').forEach(button => button.disabled = true);
-      }));
+      dialog.querySelectorAll('form.editor-dialog-layout').forEach(form => {
+        let confirmed = null, pending = false;
+        form.addEventListener('submit', async event => {
+          const submitter = event.submitter;
+          const confirmation = submitter?.dataset.confirm;
+          if (pending) { event.preventDefault(); return; }
+          if (confirmation && confirmed !== submitter) {
+            event.preventDefault();
+            pending = true;
+            try {
+              const accepted = await editorNotice('Подтверждение действия', confirmation, true,
+                {accept: submitter.dataset.confirmLabel || 'Подтвердить', cancel: 'Отмена'});
+              if (accepted && dialog.open && form.isConnected) {
+                pending = false;
+                confirmed = submitter;
+                form.requestSubmit(submitter);
+              }
+            } finally {
+              pending = false;
+              confirmed = null;
+            }
+            return;
+          }
+          if (event.submitter && (event.submitter.value.startsWith('edit_category:') || ['start_category', 'create_category', 'edit_category', 'save_category', 'cancel_category'].includes(event.submitter.value))) return;
+          dialog.dataset.busy = 'true';
+          if (draft?.status) draft.status.textContent = 'Сохранение…';
+          // Preserve submitter name/value: disabling it here would omit the action.
+          dialog.querySelectorAll('[data-dialog-close]').forEach(button => button.disabled = true);
+        });
+      });
       dialog.showModal();
       const input = dialog.querySelector('input:not([type="hidden"]):not(:disabled)');
       if (input) input.focus();

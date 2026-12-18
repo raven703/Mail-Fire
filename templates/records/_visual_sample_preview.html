@@ -1,6 +1,9 @@
-<div data-visual-preview-url="{% url 'visual-preview' %}">
-<div class="actions"><button type="button" data-visual-preview>Показать страницу</button><button type="button" data-visual-reset>Сбросить выделение</button></div>
-<p class="muted">Нажмите «Показать страницу» и выделите мышью сам документ, печать или логотип без лишнего фона. Без выделения используется вся страница. Для паспорта можно выделить основной разворот или страницу с фотографией; не сохраняйте лишние персональные данные.</p>
-<p data-visual-status role="status"></p>
+<div data-visual-preview-url="{% url 'visual-preview' %}"{% if reference_editor and edit_row.visual_source_id %} data-visual-source-url="{% url 'visual-reference-image' edit_row.pk %}?source=1"{% endif %}>
+<div class="actions">
+<button type="button" data-visual-preview>Показать страницу</button>
+<button type="button" data-visual-reset disabled>Вся страница</button>
+</div>
+{% if not reference_editor %}<p class="muted">Выделите нужную область мышью. Без выделения используется вся страница.</p>{% endif %}
+<p class="muted" data-visual-status role="status"></p>
 <canvas data-visual-canvas hidden aria-label="Предпросмотр страницы для выделения области" style="max-width:100%;height:auto;touch-action:none"></canvas>
 </div>

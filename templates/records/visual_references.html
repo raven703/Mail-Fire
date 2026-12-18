@@ -39,15 +39,45 @@
 {% include 'ui/pagination.html' with page=refs %}
 </section>
 {% if form %}
-<dialog class="editor-dialog editor-dialog-wide" data-editor data-close-url="{% url 'visual-references' %}?tab=visual" aria-labelledby="visual-editor-title">
+<dialog class="editor-dialog editor-dialog-wide visual-reference-editor" data-editor data-close-url="{% url 'visual-references' %}?tab=visual" aria-labelledby="visual-editor-title">
 <form class="editor-dialog-layout" method="post" enctype="multipart/form-data" action="?tab=visual" hx-boost="false">{% csrf_token %}
 <header class="editor-dialog-header"><h2 id="visual-editor-title">{% if edit_row %}Настройки эталона{% else %}Добавить визуальный образец{% endif %}</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
-<div class="editor-dialog-body">{{ form.non_field_errors }}{{ form.name.as_field_group }}{{ form.kind.as_field_group }}
-{% if edit_row %}<input type="hidden" name="reference_id" value="{{ edit_row.pk }}"><img src="{% url 'visual-reference-image' edit_row.pk %}" alt="Образец" width="180">{% else %}{{ form.file.as_field_group }}{{ form.page.as_field_group }}{{ form.crop.errors }}{{ form.crop }}{% include 'records/_visual_sample_preview.html' %}{% endif %}
+<div class="editor-dialog-body">
+{{ form.non_field_errors }}
+{% if edit_row %}<input type="hidden" name="reference_id" value="{{ edit_row.pk }}">{% endif %}
+<div class="visual-reference-layout">
+<section class="visual-reference-image">
+<h3>Область эталона</h3>
+{% if edit_row.visual_source_id %}
+  <p class="muted">Измените зелёную рамку на сохранённой странице. Эталон обновится после сохранения.</p>
+{% elif edit_row %}
+  <p class="muted">Для этого эталона сохранился только готовый образец. Загрузите исходный файл, чтобы выбрать область заново.</p>
+  <img class="visual-reference-legacy" src="{% url 'visual-reference-image' edit_row.pk %}" alt="Текущий эталон">
+{% else %}
+  <p class="muted">Выберите файл и выделите документ, печать или логотип без лишнего фона.</p>
+{% endif %}
+{% if edit_row %}<details{% if not edit_row.visual_source_id or form.file.errors or form.page.errors %} open{% endif %}><summary>Заменить исходное изображение</summary>{% endif %}
+{{ form.file.as_field_group }}{{ form.page.as_field_group }}
+<p class="muted">Сохраняется вся выбранная страница для повторного выделения. Используйте обезличенный образец.</p>
+{% if edit_row %}</details>{% endif %}
+{{ form.crop.errors }}{{ form.crop }}
+{% include 'records/_visual_sample_preview.html' with reference_editor=True %}
+</section>
+<section class="visual-reference-settings">
+<h3>Параметры обнаружения</h3>
+{{ form.name.as_field_group }}{{ form.kind.as_field_group }}
+{{ form.method.as_field_group }}{{ form.threshold.as_field_group }}
 {{ form.enabled.as_field_group }}
-<details{% if form.method.errors or form.threshold.errors %} open{% endif %}><summary>Дополнительные параметры сравнения</summary>{{ form.method.as_field_group }}{{ form.threshold.as_field_group }}</details>
+{% if edit_row %}
+<p class="muted">Индекс: {% if edit_row.visual_index.complete %}готов{% elif edit_row.visual_index %}неполный{% else %}ожидает индексации{% endif %}. При изменении образца индекс обновляется автоматически.</p>
+{% endif %}
+</section>
 </div>
-<footer class="editor-dialog-footer"><button class="primary" name="action" value="{% if edit_row %}edit{% else %}create{% endif %}">Сохранить</button><button type="button" data-dialog-close>Закрыть</button>{% if edit_row %}<button name="action" value="reindex" formnovalidate>Обновить индекс</button>{% if admin %}<button name="action" value="delete" formnovalidate data-confirm="Удалить эталон?">Удалить</button>{% endif %}{% endif %}</footer>
+</div>
+<footer class="editor-dialog-footer visual-reference-footer">
+<div class="editor-dialog-actions"><button class="primary" name="action" value="{% if edit_row %}edit{% else %}create{% endif %}">Сохранить</button><button type="button" data-dialog-close>Закрыть</button></div>
+<div class="actions">{% if edit_row %}<button name="action" value="reindex" formnovalidate data-confirm="Заново построить индекс сохранённого эталона?" data-confirm-label="Обновить индекс">Обновить индекс</button>{% if admin %}<button name="action" value="delete" formnovalidate data-confirm="Удалить эталон?" data-confirm-label="Удалить">Удалить</button>{% endif %}{% endif %}</div>
+</footer>
 </form>
 </dialog>
 {% endif %}

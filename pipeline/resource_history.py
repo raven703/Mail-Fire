@@ -1,6 +1,6 @@
 """Bounded service resource history and operator-friendly presentation data."""
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from django.db.models import F, Window
 from django.db.models.functions import RowNumber
@@ -85,6 +85,27 @@ def _load_warning(rows):
     return False
 
 
+def _oom_level(row, now):
+    """Distinguish a recent observed event from the lifetime counters."""
+    if not row:
+        return "none", ""
+    last = row["oom_last_at"]
+    observed = last or any(row[key] for key in ("oom", "oom_kill", "oom_observed", "oom_kill_observed"))
+    if not observed:
+        return "none", ""
+    if last is None:
+        return "history", "События OOM были зафиксированы, время последнего обнаружения неизвестно."
+    # Resource probes report UTC epoch timestamps. Django may use a naive UTC clock.
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    age = now - last
+    if age < timedelta(hours=1):
+        return "critical", "События OOM обнаружены менее часа назад; контейнер может продолжать работу."
+    if age < timedelta(days=1):
+        return "warning", "События OOM обнаружены в последние сутки; контейнер может продолжать работу."
+    return "history", "Последнее обнаружение OOM было не менее суток назад."
+
+
 def resource_history(samples, *, now=None, expected=()):
     groups = defaultdict(list)
     latest = {}
@@ -113,23 +134,25 @@ def resource_history(samples, *, now=None, expected=()):
                 (values.get("oom_last_at") or values.get("oom_kill_last_at")) else None,
         })
     result = []
+    clock = now or timezone.now()
     for service in sorted(set(groups) | set(expected)):
         rows = groups[service][:20]
-        oom_warning = bool(rows and (rows[0]["oom_observed"] or rows[0]["oom_kill_observed"] or
-                                    rows[0]["oom"] or rows[0]["oom_kill"]))
+        oom_level, oom_reason = _oom_level(rows[0] if rows else None, clock)
+        oom_warning = oom_level in ("critical", "warning")
         state = service_state(latest.get(service), now) if now else "running"
+        load_warning = state in ("running", "ready") and _load_warning(rows)
         severity = ("unavailable" if state in ("missing", "stale") else
-                    "warning" if oom_warning or state == "degraded" or (state in ("running", "ready") and _load_warning(rows)) else
+                    "warning" if oom_warning or state == "degraded" or load_warning else
                     "neutral" if state == "completed" else "ok")
         reason = ("Нет свежих данных мониторинга; состояние сервиса неизвестно." if state in ("missing", "stale") else
-                  "Обнаружены события OOM; контейнер может продолжать работу." if oom_warning else
                   "Сервис сообщил о проблеме; проверьте его доступность." if state == "degraded" else
-                  "Высокая нагрузка на двух последних замерах." if severity == "warning" else "")
+                  "Высокая нагрузка на двух последних замерах." if load_warning else
+                  oom_reason if oom_warning else "")
         result.append({
             "service": service, "name": SERVICE_LABELS.get(service, service),
             "group": GROUP_BY_SERVICE.get(service, "service"),
             "state": state, "label": STATE_LABELS[state], "severity": severity, "reason": reason,
-            "oom_warning": oom_warning,
+            "oom_warning": oom_warning, "oom_level": oom_level, "oom_reason": oom_reason,
             "latest": rows[0] if rows else None,
             "current": rows[0] if rows and state in ("ready", "running", "degraded") else None,
             "rows": rows, "series": list(reversed(rows)),
