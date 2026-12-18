@@ -504,6 +504,8 @@ class Outbox(models.Model):
 
     class Meta:
         db_table = "outbox"
+        constraints = [models.UniqueConstraint(
+            fields=["incident", "destination"], name="outbox_incident_destination_unique")]
 
 
 class OCRTestDocument(models.Model):

@@ -113,6 +113,9 @@ def request_evaluation(message_id, request_id):
 
 
 def enqueue_notifications(incident):
+    from pipeline.incident_email import incident_notice
+
+    incident_notice(incident)
     row = Setting.objects.filter(pk="integrations").first()
     if row is None:
         return

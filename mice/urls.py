@@ -25,6 +25,7 @@ from records.ocr_settings import page as ocr_page
 from records.smtp_settings import page as smtp_page
 from records.ocr_settings import preview as ocr_preview
 from records.operations import audit, configuration
+from records.incident_email import page as incident_email_page
 from records.performance import performance, appearance
 from records.reanalysis import bulk_reanalyze
 from records.references import references
@@ -66,6 +67,7 @@ urlpatterns = [
     path("attachments/<str:attachment_id>/page/", attachment, {"action": "page"}, name="attachment-page"),
     path("attachments/<str:attachment_id>/download/", attachment, {"action": "download"}, name="attachment-download"),
     path("settings/", configuration, name="configuration-page"),
+    path("settings/incident-email/", incident_email_page, name="incident-email-page"),
     path("settings/performance/", performance, name="performance-page"),
     path("settings/appearance/", appearance, name="appearance-page"),
     path("settings/ocr/", ocr_page, name="ocr-page"),
