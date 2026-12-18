@@ -8,7 +8,7 @@
   {% for detector in category.list %}
   <div class="analyst-detector-row">
     <div><strong>{{ detector.title }}</strong><small>{{ detector.category }} · {{ detector.method }}</small>{% if detector.max_score != None %}<small>Оценка: {{ detector.max_score|floatformat:6 }} · порог: {{ detector.threshold|default_if_none:'—' }}</small>{% endif %}{% if detector.coverage %}<small>{{ detector.coverage }}</small>{% endif %}{% for reason in detector.reasons %}<small>{{ reason }}</small>{% endfor %}</div>
-    <div class="analyst-detector-result">{% for status, count in detector.statuses.items %}<span class="badge {% if status == 'Сработал' %}HIGH{% elif status == 'Не сработал' %}dlp-positive{% elif status == 'Проверяется' %}PROCESSING{% elif status == 'Ошибка' or status == 'Ошибка / отмена проверки' %}ERROR{% elif status == 'Отключён' or status == 'Пропущен' or status == 'Нет данных' %}UNKNOWN{% else %}WARNING{% endif %}">{{ status }}{% if count > 1 %}: {{ count }}{% endif %}</span>{% endfor %}</div>
+    <div class="analyst-detector-result">{% for status, count in detector.statuses.items %}<span class="badge {% if status == 'Сработал' %}HIGH{% elif status == 'Не сработал' %}dlp-positive{% elif status == 'Проверяется' %}PROCESSING{% elif status == 'Ошибка' or status == 'Ошибка / отмена проверки' %}ERROR{% elif status == 'Отключён' or status == 'Пропущен' or status == 'Нет текста' or status == 'Исключён' or status == 'Нет данных' %}UNKNOWN{% else %}WARNING{% endif %}">{{ status }}{% if count > 1 %}: {{ count }}{% endif %}</span>{% endfor %}</div>
   </div>
   {% endfor %}
   {% empty %}<p class="muted">Сведения об участвовавших детекторах не сохранены.</p>{% endfor %}

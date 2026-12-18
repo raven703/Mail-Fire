@@ -184,3 +184,6 @@
  .visual-reference-settings{border-inline-start:0;padding-inline-start:0;border-top:1px solid var(--border);padding-top:16px}
 }
 @media(max-width:650px){.editor-dialog.visual-reference-editor{width:calc(100vw - 12px)}}
+
+.analysis-help-title{display:flex;align-items:center;gap:8px}
+.analysis-help-button{flex-shrink:0}

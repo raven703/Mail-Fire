@@ -9,6 +9,67 @@ from records.analysis_diagnostics import analysis_issues
 
 
 class CompletenessTests(SimpleTestCase):
+    @patch('pipeline.grouped_detection.enabled', return_value=True)
+    @patch('pipeline.grouped_detection.ml_models', return_value={})
+    @patch('pipeline.grouped_detection.local_prediction')
+    def test_priority_omission_preserves_decisions_without_missing_score_review(self, predict, *_):
+        from app.check_diagnostics import execution_diagnostics
+        for llm in (False, True):
+            for leader in ('e', 'm'):
+                config = self.config(mode='priority')
+                group = config['groups'][0]['category']['combination']['groups'][0]
+                group.update(leader=leader, supporter='m' if leader == 'e' else 'e',
+                             lower=.5, upper=1., support_threshold=.5,
+                             strong_action='incident', llm=llm)
+                config['groups'][0]['rules'][1]['config'].update(
+                    ml_exclusion_mode='input', exclude_phrases=['marker'])
+                with self.subTest(llm=llm, leader=leader):
+                    result = analyze([('body', '', 'marker')], config)
+                    self.assertFalse(review_needed(result), result)
+                    self.assertFalse(any(execution_diagnostics({'grouped_detection': result}).values()))
+                    self.assertFalse(result['disputes'])
+                    self.assertEqual(bool(result['findings']), not llm)
+        predict.assert_not_called()
+
+    @patch('pipeline.grouped_detection.enabled', return_value=True)
+    @patch('pipeline.grouped_detection.ml_models', return_value={})
+    @patch('pipeline.grouped_detection.local_prediction')
+    def test_prepared_empty_input_is_benign_for_all_group_modes(self, predict, *_):
+        from app.check_diagnostics import execution_diagnostics
+        for mode in ('any', 'all', 'priority'):
+            config = self.config(mode=mode)
+            config['groups'][0]['category']['combination']['groups'][0].update(
+                leader='m', supporter='e', lower=.5, upper=.9,
+                support_threshold=.5, strong_action='incident', llm=True)
+            with self.subTest(mode=mode):
+                result = analyze([('body', '', 'https://example.org/tracking')], config)
+                self.assertFalse(review_needed(result), result)
+                self.assertFalse(any(execution_diagnostics({'grouped_detection': result}).values()))
+                self.assertFalse(result['findings'])
+                self.assertFalse(result['disputes'])
+        predict.assert_not_called()
+
+    @patch('pipeline.grouped_detection.enabled', return_value=True)
+    @patch('pipeline.grouped_detection.ml_models', return_value={})
+    def test_real_failures_survive_benign_omissions_in_every_mode(self, *_):
+        from app.check_diagnostics import execution_diagnostics
+        for mode in ('any', 'all', 'priority'):
+            config = self.config(mode=mode)
+            group = config['groups'][0]['category']['combination']['groups'][0]
+            group.update(leader='m', supporter='e', lower=.5, upper=.9,
+                         support_threshold=.5, strong_action='incident', llm=False)
+            with self.subTest(mode=mode), patch('pipeline.grouped_detection.local_prediction',
+                    return_value={'coverage': 'incomplete', 'reason_code': 'inference_error', 'error': 'ML failure'}):
+                result = analyze([('body', '', 'marker present')], config)
+                self.assertTrue(review_needed(result))
+                self.assertIn('inference_error', execution_diagnostics({'grouped_detection': result})['errors'])
+            group['scope'] = 'window'
+            with self.subTest(mode=mode, failure='ocr'), patch('pipeline.grouped_detection.filter_ocr_text',
+                    return_value=('', {'reason': 'ocr_failed', 'accepted': 0, 'skipped': 0})):
+                result = analyze([('scan', 'scan.png', '')], config)
+                self.assertTrue(review_needed(result))
+                self.assertIn('ocr_failed', execution_diagnostics({'grouped_detection': result})['errors'])
+
     @patch('pipeline.grouped_detection.ml_models', return_value={})
     def test_regex_parser_pressure_propagates_instead_of_partial_results(self, _models):
         from pipeline.parser_errors import ParserUnavailable
@@ -96,3 +157,36 @@ class CompletenessTests(SimpleTestCase):
         self.assertFalse(review_needed(result), result)
         self.assertTrue(all(w['rules'][1]['check_status'] == 'not_applicable'
                             for s in result['trace'] for w in s['windows']))
+
+    @patch('pipeline.grouped_detection.enabled', return_value=True)
+    @patch('pipeline.grouped_detection.ml_models', return_value={})
+    @patch('pipeline.grouped_detection.local_prediction')
+    def test_configured_full_exclusion_is_not_failed_analysis(self, predict, *_):
+        from app.check_diagnostics import execution_diagnostics
+        for mode in ('any', 'all'):
+            with self.subTest(mode=mode):
+                config = self.config(mode=mode)
+                config['groups'][0]['rules'][1]['config'].update(
+                    ml_exclusion_mode='input', exclude_phrases=['marker'])
+                result = analyze([('body', '', 'marker')], config)
+                self.assertFalse(review_needed(result), result)
+                self.assertFalse(any(execution_diagnostics({'grouped_detection': result}).values()))
+                rows = [r for s in result['trace'] for w in s['windows'] for r in w.get('rules', [])
+                        if r['id'] == 'm']
+                self.assertEqual(rows[0]['reason_code'], 'ml_excluded_text')
+                self.assertTrue(rows[0]['optional_omission'])
+                self.assertEqual(bool(result['findings']), mode == 'any')
+        predict.assert_not_called()
+
+    @patch('pipeline.grouped_detection.enabled', return_value=True)
+    @patch('pipeline.grouped_detection.ml_models', return_value={})
+    @patch('pipeline.grouped_detection.local_prediction')
+    def test_empty_prepared_input_is_not_an_exclusion_or_failure(self, predict, *_):
+        from app.check_diagnostics import execution_diagnostics
+        config = self.config()
+        result = analyze([('body', '', 'https://example.org/tracking')], config)
+        self.assertFalse(review_needed(result), result)
+        self.assertFalse(any(execution_diagnostics({'grouped_detection': result}).values()))
+        rows = [r for s in result['trace'] for w in s['windows'] for r in w.get('rules', []) if r['id'] == 'm']
+        self.assertEqual(rows[0]['reason_code'], 'no_text')
+        predict.assert_not_called()

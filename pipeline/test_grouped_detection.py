@@ -379,6 +379,50 @@ class GroupedDetectionTests(SimpleTestCase):
 
 
 class GroupedTrialTests(TestCase):
+    def test_direct_llm_preserves_all_omission_without_hiding_llm_failure(self):
+        from pipeline.grouped_detection import review_needed
+        from app.check_diagnostics import execution_diagnostics
+        from pipeline.grouped_detection import adjudicate, run
+        from pipeline.models import WorkItem
+        from pipeline.services import claim, enqueue
+        from records.models import Category, CategoryRule
+
+        rules = [dict(id='m', title='ML', kind='ml', risk=50,
+                      config={'ml_exclusion_mode': 'input', 'exclude_phrases': ['marker']}),
+                 dict(id='l', title='LLM', kind='llm', risk=50,
+                      config={'criterion': 'Synthetic criterion', 'min_confidence': .75})]
+        group = dict(title='ALL', role='neural', mode='all', scope='document', rules=['m', 'l'])
+        category = Category.objects.create(pk='omission', name='Omission', mode='custom',
+                                           combination={'groups': [group]})
+        for rule in rules:
+            CategoryRule.objects.create(category=category, **rule)
+        config = {'groups': [{'category': {'id': category.pk, 'name': category.name,
+                   'combination': category.combination}, 'rules': rules}], 'settings': {}}
+        options = dict(enabled=True, max_chars=8000, timeout_seconds=30, model='configured')
+        for score in (.9, None):
+            with self.subTest(score=score):
+                job = enqueue('analysis.grouped', {'configuration': config,
+                    'trial': {'allow_llm': True, 'sender': '', 'recipients': [],
+                              'internal_domains': '', 'policies': []},
+                    'parts': [['body', '', 'marker']]}, f'all-omission:{score}')
+                with (patch('pipeline.grouped_detection.ml_models', return_value={}),
+                      patch('pipeline.grouped_detection.enabled', return_value=True),
+                      patch('pipeline.llm_control.configuration', return_value=options),
+                      patch('pipeline.llm_control.active', return_value=True),
+                      patch('pipeline.llm_control.current_matches', return_value=True),
+                      patch('app.llm_analyzer.score_rules', return_value=(
+                          {'l': {'confidence': score, 'model': 'configured'}} if score is not None else {},
+                          [] if score is not None else ['llm_unavailable']))):
+                    run(claim(job.pk, 'test'))
+                    job.refresh_from_db()
+                    final = WorkItem.objects.get(pk=job.output['next_job'])
+                    adjudicate(claim(final.pk, 'test'))
+                    final.refresh_from_db()
+                self.assertFalse(final.output['decision']['incident'])
+                self.assertEqual(review_needed(final.output), score is None)
+                self.assertEqual(bool(execution_diagnostics({'grouped_detection': final.output})['errors']),
+                                 score is None)
+
     def test_independent_match_still_requires_an_applicable_policy(self):
         from pipeline.evidence import configuration
         from pipeline.models import WorkItem

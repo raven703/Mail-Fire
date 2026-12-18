@@ -4,7 +4,7 @@ from collections import OrderedDict
 from app.check_diagnostics import reason_label
 
 LABELS = {
-    "context": ("Подготовка контекста", "Ключевые слова и Regex не создают инцидент"),
+    "context": ("Подготовка контекста", "Вспомогательные и самостоятельные совпадения"),
     "neural": ("Нейросетевое обнаружение", "Оценки, пороги и фрагменты"),
     "exact": ("Точные правила", "Совпадения правил"),
 }
@@ -14,7 +14,7 @@ STATES = {
     "llm_confirmed": "Подтверждено LLM", "llm_rejected": "Не подтверждено LLM",
     "negative": "Не обнаружено", "review": "Требуется проверка",
     "disputed": "Требуется проверка", "incomplete": "Неполная проверка",
-    "diagnostic": "Диагностический сигнал",
+    "diagnostic": "Контекст", "not_applicable": "Не применяется",
 }
 
 

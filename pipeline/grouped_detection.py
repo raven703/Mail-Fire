@@ -402,7 +402,11 @@ def analyze(parts, config, references=()):
                             budget = budgets[category.id]
                             exact_only = all(rule.kind in EXACT for rule in members)
                             spans = [(0, text)] if exact_only or whole else list(candidates.items())
-                            other_incomplete = (not exact_only and not text.strip() and not local_refs) or (
+                            # Preparation may legitimately remove all substantive text.
+                            if semantic_group and not spans and not text.strip():
+                                spans = [(0, text)]
+                                total_windows = 1
+                            other_incomplete = (
                                 not exact_only and not whole and (len(text) > MAX_TEXT or len(spans) > budget))
                             coverage = "incomplete" if other_incomplete or (ocr and ocr["reason"] not in {"", "ocr_empty", "ocr_low_confidence"}) else (
                                 "targeted" if office and not exact_only and not whole and len(spans) < total_windows else "full")
@@ -493,13 +497,13 @@ def analyze(parts, config, references=()):
                                             model_subject = apply_input_exclusions(model_subject, rule.config)
                                         key = (rule.id, 0, len(original), True) if multitask else (rule.id, start, end, whole)
                                         if not model_input.strip():
-                                            if rule.kind == 'ml' and not rule.config.get('model_sha256'):
-                                                empty_prediction = local_prediction(rule, '', category, models, settings)
-                                                if empty_prediction.get('coverage') == 'not_applicable':
-                                                    details[rule.id] = {'check_status': 'not_applicable', 'reason_code': 'no_active_model'}
-                                                    continue
-                                            details[rule.id] = {"check_status": "skipped", "reason_code": "ml_excluded_text",
-                                                "model_input_text": str(model_input), "ml_exclusions": model_input.stats.get("ml_exclusions", {})}
+                                            exclusions = model_input.stats.get("ml_exclusions", {})
+                                            before_mask = text if multitask or whole else fragment
+                                            reason = ("ml_excluded_text" if before_mask.strip() and exclusions.get("count")
+                                                      else "no_text")
+                                            details[rule.id] = {"check_status": "skipped", "reason_code": reason,
+                                                "optional_omission": True, "model_input_text": str(model_input),
+                                                "ml_exclusions": exclusions}
                                             continue
                                         if key not in predictions:
                                             context_spans = []
@@ -576,7 +580,12 @@ def analyze(parts, config, references=()):
                                                 **{k: prediction[k] for k in ("model_id", "model_sha256", "horizon_score",
                                                                              "fragments", "threshold_source", "experimental", "dual_threshold", "confirmed_context") if k in prediction},
                                                 **({"ml_engine": prediction.get("engine")} if rule.kind == "ml" else {})}]
-                                direct = [rule.id for rule in members if rule.kind == "llm" and flags.get("llm", True)]
+                                for rule in members:
+                                    if rule.kind == "llm" and rule.id not in details and not fragment.strip():
+                                        details[rule.id] = {"check_status": "skipped", "reason_code": "no_text",
+                                                            "optional_omission": True}
+                                direct = [rule.id for rule in members if rule.kind == "llm" and flags.get("llm", True)
+                                          and not details.get(rule.id, {}).get("optional_omission")]
                                 for rule in members:
                                     if rule.id in scores:
                                         details.setdefault(rule.id, {})["check_status"] = "matched" if scores[rule.id] >= thresholds[rule.id] else "not_matched"
@@ -591,6 +600,9 @@ def analyze(parts, config, references=()):
                                     and group['mode'] == 'any'
                                     and r.config.get('evidence_role') not in {'required', 'confirmation'}
                                     and not r.config.get('model_sha256')}
+                                # Deliberate empty input is a completed omission in every mode.
+                                benign = {r.id for r in members if details.get(r.id, {}).get('optional_omission')}
+                                omitted |= benign
                                 expected = {r.id for r in members} - omitted
                                 for key in omitted:
                                     details[key]['optional_omission'] = True
@@ -613,10 +625,13 @@ def analyze(parts, config, references=()):
                                     state = priority_result(group, scores)
                                     matched = {key for key, threshold in ((group["leader"], group["lower"]),
                                                (group["supporter"], group["support_threshold"])) if scores.get(key, -1) >= threshold}
+                                    if benign and state in {"incomplete", "review"} and set(scores) == expected:
+                                        state = "not_applicable"
                                 elif matched and (group["mode"] == "any" or len(matched) == len(members)):
                                     state = "detected" if exact_only else "confirmed"
                                 else:
-                                    state = ("not_applicable" if not expected else
+                                    state = ("not_applicable" if not expected or (
+                                                 benign and group["mode"] == "all" and set(scores) == expected) else
                                              "incomplete" if set(scores) != expected else "negative")
                                 if group.get("legacy_priority") and state == "confirmed" and scores.get(group["leader"], -1) >= group["upper"]:
                                     matched = {group["leader"]}
@@ -662,6 +677,7 @@ def analyze(parts, config, references=()):
                                         disputes.append({"category": category.id, "group": {**group, "rules": [r.id for r in members]}, "document_id": identifier,
                                             "start": start, "end": end, "llm_start": llm_start, "llm_end": llm_end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1],
                                             "direct": direct, "scores": scores, "thresholds": thresholds, "evidence": evidence,
+                                            "benign_omissions": sorted(benign),
                                             "filename": filename})
                                     else:
                                         observation["state"] = "review"
@@ -1001,6 +1017,10 @@ def adjudicate(job):
                 matched = {key for key, value in scores.items() if value >= thresholds[key]}
                 state = ("confirmed" if matched and (group["mode"] == "any" or len(matched) == len(group["rules"]))
                          else "review" if len(scores) != len(group["rules"]) else "negative")
+            benign = set(dispute.get('benign_omissions', []))
+            if (benign and state in {'review', 'incomplete'}
+                    and set(scores) == set(group['rules']) - benign):
+                state = 'not_applicable'
             for row in direct_rules:
                 if row['config'].get('evidence_role') in ('context', 'confirmation', 'required'):
                     result.setdefault('context_hits', {}).setdefault(row['id'], []).extend(

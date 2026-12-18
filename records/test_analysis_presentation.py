@@ -50,6 +50,41 @@ class AnalysisPresentationTests(SimpleTestCase):
         self.assertIn("Нет данных", rows[1]["statuses"])
         self.assertEqual(self.analysis, original)
 
+    def test_context_and_independent_matches_and_benign_omissions(self):
+        for independent, expected in ((True, "Сработал"), (False, "Контекст")):
+            analysis = {"grouped_detection": {"trace": [{
+                "category": "c", "document_id": "body", "role": "context", "mode": "any",
+                "windows": [{"state": "diagnostic", "rules": [
+                    {"id": "r", "kind": "regex", "match_count": 1,
+                     "independent_detection": independent},
+                ]}, {"state": "not_applicable", "rules": [
+                    {"id": "r", "kind": "regex", "check_status": "skipped", "reason_code": "no_text"},
+                ]}, {"state": "not_applicable", "rules": [
+                    {"id": "r", "kind": "regex", "check_status": "skipped", "reason_code": "ml_excluded_text"},
+                ]}]}]}}
+            row = detector_summary(analysis)[0]
+            self.assertEqual(row["statuses"], {expected: 1, "Нет текста": 1, "Исключён": 1})
+            self.assertFalse(row["partial_result"])
+
+    def test_analysis_help_has_unique_target(self):
+        html = render_to_string("records/_analysis_dialog.html", {
+            "dialog_id": "analysis-test", "perms": {"identity": {"view_originals": True}},
+        })
+        self.assertIn('data-page-help="analysis-test-help"', html)
+        self.assertIn('id="analysis-test-help"', html)
+
+    def test_priority_omission_is_not_presented_as_review_or_negative_match(self):
+        analysis = {'grouped_detection': {'trace': [{
+            'category': 'c', 'document_id': 'body', 'role': 'neural', 'mode': 'priority',
+            'coverage': 'full', 'windows': [{'state': 'not_applicable', 'rules': [
+                {'id': 'e', 'kind': 'keywords', 'score': 1., 'threshold': .5, 'match_count': 1},
+                {'id': 'm', 'kind': 'ml', 'check_status': 'skipped',
+                 'reason_code': 'ml_excluded_text', 'optional_omission': True},
+            ]}]}]}}
+        rows = detector_summary(analysis)
+        self.assertEqual([row['result'] for row in rows], ['Контекст', 'Исключён'])
+        self.assertFalse(any(row['partial_result'] for row in rows))
+
     def test_predictions_do_not_duplicate_trace(self):
         self.analysis["ml_predictions"] = [{"category": "c", "rule_id": "r", "document_id": "body",
                                             "engine": "rubert", "matched": False}]
