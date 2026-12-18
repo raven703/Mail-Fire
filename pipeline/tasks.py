@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from mice.celery import app
 from pipeline.handlers import handlers
+from pipeline.mail_exclusions import ScopeChanged
 from pipeline.models import PeriodicSchedule, WorkItem
 from pipeline.services import StaleAttempt, claim, enqueue, fail, defer, reject
 from pipeline.parser_errors import ParserUnavailable, ParserRejected
@@ -59,6 +60,11 @@ def execute(self, job_id):
         raise Reject("Unknown job identifier", requeue=False) from None
     except OperationalError as exc:
         raise Reject(type(exc).__name__, requeue=True) from exc
+    except ScopeChanged as exc:
+        try:
+            defer(job.pk, job.token, str(exc), 1)
+        except OperationalError as db_error:
+            raise Reject(type(db_error).__name__, requeue=True) from db_error
     except (ParserUnavailable, ParserRejected) as exc:
         if job is None:
             raise Reject("Parser failure without ownership", requeue=False) from None

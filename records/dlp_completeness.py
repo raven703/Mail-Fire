@@ -27,14 +27,17 @@ STAGE_NAMES = {
 
 
 def _content_meta(ids):
-    return {r["pk"]: r for r in Content.objects.filter(pk__in=ids).values(
+    return {r["pk"]: r for r in Content.objects.filter(pk__in=ids).annotate(
+        restricted_mail=Case(When(analysis__has_key="mail_exclusion", then=Value(True)),
+                             default=Value(False), output_field=BooleanField()),
+    ).values(
         "pk", "analysis__analysis_generation", "analysis__configuration_sha256",
         "analysis__grouped_detection_pending", "analysis__grouped_detection__pending_llm",
         "analysis__grouped_detection__needs_review",
         "analysis__grouped_detection__review_only", "analysis__engine_errors",
         "analysis__core_analysis_status", "analysis__grouped_detection__ocr_quality",
         "analysis__grouped_detection__scope_limits",
-        "analysis__execution_diagnostics",
+        "analysis__execution_diagnostics", "restricted_mail",
     )}
 
 
@@ -123,6 +126,9 @@ def classify_cycle(core_status, current, stages, policy, evaluation):
         return completed("REVIEW", "Требуется проверка", diagnostics["review"])
     if (not group_pending and not diagnostics.get("unknown") and policy_state == "saved"
             and evaluation.get("incomplete") is False):
+        if current.get("restricted_mail"):
+            return result("EXCLUDED", "Исключено",
+                          "По правилу исключения; полный анализ не выполнялся.")
         return completed("ANALYZED", "Обработано", [])
     return result("UNKNOWN", "Полнота не подтверждена", "Нет актуальной подтверждённой оценки политик")
 

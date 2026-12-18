@@ -59,6 +59,25 @@ class DeploymentTests(unittest.TestCase):
                 normalized, _, _ = bundle.portable_export_config(config, secret_values, with_images)
                 self.assertEqual(normalized['services']['web']['volumes'], config['services']['web']['volumes'][-1:])
 
+    def test_export_omits_local_incident_email_mount_and_settings(self):
+        for with_images in (False, True):
+            with self.subTest(with_images=with_images):
+                host = 'MICE_INCIDENT_SMTP_HOST'
+                environment = {key: key.lower() + '-secret' for key in bundle.CORE_SECRETS}
+                environment[host] = 'relay.source.example'
+                config = {'services': {'notifications': {
+                    'environment': {host: environment[host]},
+                    'volumes': [{'target': bundle.INCIDENT_EMAIL_SECRET_TARGET, 'source': '/etc/secret'},
+                                {'target': '/mice-metrics', 'source': 'resources'}],
+                }}}
+                bundle.omit_incident_email_secret_mount(config)
+                normalized, changes, _ = bundle.portable_export_config(config, environment, with_images)
+                self.assertEqual(changes[host], '')
+                service = normalized['services']['notifications']
+                self.assertEqual(service['environment'][host], '${MICE_INCIDENT_SMTP_HOST:-}')
+                self.assertEqual(service['volumes'], [{'target': '/mice-metrics', 'source': 'resources'}])
+                self.assertNotIn('/etc/secret', json.dumps(normalized))
+
     def test_startup_plan_profiles_and_real_dependencies(self):
         config = {'services': {
             'db': {}, 'rabbitmq': {},

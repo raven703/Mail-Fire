@@ -337,7 +337,7 @@ def incident_detail(request, incident_id):
                         sections=trace_sections(saved.get("grouped_detection", {}).get("trace", []),
                                                 configuration_labels(saved)[0]))
     latest_assessment = risk_history[0] if risk_history else {}
-    risk_provisional = (processing["state"] != "ANALYZED" or
+    risk_provisional = (processing["state"] not in {"ANALYZED", "EXCLUDED"} or
                         latest_assessment.get("incomplete", False) or
                         bool(risk_history and not evaluation and can_view_originals))
     grouped_trace = []

@@ -11,7 +11,7 @@ from policy_engine.group_pages import group_editor, group_trial
 from policy_engine.pages import catalog
 from policy_engine.rulepacks import page as rulepacks_page
 from policy_engine.views import reevaluate
-from records import workspace
+from records import mail_exclusions, workspace
 from records.ad_directory import page as ad_directory_page
 from records.analytics import overview
 from records.attachments import attachment
@@ -26,6 +26,7 @@ from records.ocr_settings import page as ocr_page
 from records.smtp_settings import page as smtp_page
 from records.ocr_settings import preview as ocr_preview
 from records.operations import audit, configuration
+from records.incident_email import page as incident_email_page
 from records.performance import performance, appearance
 from records.reanalysis import bulk_reanalyze
 from records.references import references
@@ -39,6 +40,7 @@ urlpatterns = [
     path('models/detection-settings/', detection_settings_page, name='detection-settings'),
     path("models/import/", trainer_import, name="trainer-import"),
     path("models/import/<uuid:job_id>/status/", trainer_import_status, name="trainer-import-status"),
+    path("messages/exclusions/", mail_exclusions.from_messages, name="mail-exclusions-from-messages"),
     path("messages/reanalyze/", bulk_reanalyze, name="messages-reanalyze"),
     path("semantic/", semantic_page, name="semantic-page"),
     path("models/", models_page, name="models-page"),
@@ -66,10 +68,12 @@ urlpatterns = [
     path("attachments/<str:attachment_id>/page/", attachment, {"action": "page"}, name="attachment-page"),
     path("attachments/<str:attachment_id>/download/", attachment, {"action": "download"}, name="attachment-download"),
     path("settings/", configuration, name="configuration-page"),
+    path("settings/incident-email/", incident_email_page, name="incident-email-page"),
     path("settings/performance/", performance, name="performance-page"),
     path("settings/active-directory/", ad_directory_page, name="ad-directory-page"),
     path("settings/appearance/", appearance, name="appearance-page"),
     path("settings/ocr/", ocr_page, name="ocr-page"),
+    path("settings/exclusions/", mail_exclusions.page, name="mail-exclusions-page"),
     path("settings/mail-intake/", smtp_page, name="smtp-settings-page"),
     path("settings/ocr/preview/", ocr_preview, name="ocr-preview"),
     path("detectors/", detectors, name="detectors-page"),

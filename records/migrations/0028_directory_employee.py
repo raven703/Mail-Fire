@@ -3,7 +3,7 @@ import django.db.models.deletion
 
 
 class Migration(migrations.Migration):
-    dependencies = [("records", "0025_reference_visual_source")]
+    dependencies = [("records", "0027_outbox_unique_destination")]
     operations = [
         migrations.CreateModel(
             name="DirectoryEmployee",

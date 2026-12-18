@@ -116,7 +116,7 @@ def apply_plan(config, people, expected, actor):
                 Address.objects.filter(pk=address["address"]["id"], identity_id__isnull=True).update(identity_id=identity_id)
     summary = summarize(plan)
     Setting.objects.update_or_create(pk=STATUS_KEY, defaults={
-        "value": {"time": timezone.localtime().strftime("%d.%m.%Y %H:%M:%S %Z"), **summary},
+        "value": {"time": timezone.now().strftime("%d.%m.%Y %H:%M:%S UTC"), **summary},
     })
     Audit.objects.create(actor=actor, action="ad_directory_import", target="directory", details=summary)
 

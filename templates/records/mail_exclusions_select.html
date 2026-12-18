@@ -1,0 +1,28 @@
+{% extends 'identity/base.html' %}
+{% block body %}
+<main>
+  <dialog class="editor-dialog" data-editor data-close-url="{{ close_url }}" aria-labelledby="mail-exclusions-title">
+    <form method="post" action="{{ post_url }}" hx-boost="false" class="editor-dialog-layout">
+      {% csrf_token %}
+      {% for id in identifiers %}<input type="hidden" name="message_ids" value="{{ id }}">{% endfor %}
+      <header class="editor-dialog-header"><h2 id="mail-exclusions-title">Добавить в исключения</h2></header>
+      <div class="editor-dialog-body">
+        {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+        <p>Исключённые письма сохраняются без анализа, включая проверку вредоносных вложений. Уже сохранённые результаты не изменятся.</p>
+        {% for group in groups %}
+        <fieldset><legend>{{ group.name }}</legend>
+          {% for item in group.options %}<label><input type="checkbox" name="addresses" value="{{ item.value }}"{% if item.checked %} checked{% endif %}> {{ item.address }}</label>
+          {% empty %}<p class="muted">Нет адресов</p>{% endfor %}
+        </fieldset>
+        {% endfor %}
+        <label><input type="checkbox" name="enable_now" value="1"{% if enable_now %} checked{% endif %}> Включить исключения сразу</label>
+        <label>Комментарий <textarea name="comment" maxlength="240" rows="2">{{ comment }}</textarea></label>
+      </div>
+      <footer class="editor-dialog-footer">
+        <button type="submit" class="primary" name="exclusion_action" value="add"{% if not has_candidates %} disabled{% endif %}>Добавить</button>
+        <button type="button" data-dialog-close>Закрыть</button>
+      </footer>
+    </form>
+  </dialog>
+</main>
+{% endblock %}

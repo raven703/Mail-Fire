@@ -3,11 +3,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID
 
-from django.test import RequestFactory, SimpleTestCase
+from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.template.loader import get_template
 
 from records.ad_client import DirectoryConfig, DirectoryError, PAGING_OID, Person, parse_people, read_directory
-from records.ad_directory import apply_plan, build_plan, fingerprint, page, summarize
+from records.ad_directory import apply_plan, build_plan, fingerprint, page, read_plan, summarize
 
 SOURCE = "12345678-9abc-4def-8123-456789abcdef"
 GUID = UUID("11223344-5566-7788-99aa-bbccddeeff00")
@@ -91,3 +91,49 @@ class DirectoryTests(SimpleTestCase):
         for name in ("ad_directory", "settings_base", "_directory_contact", "_recipients",
                      "_incident_mail_context", "_message_tabs"):
             get_template("records/" + name + ".html")
+
+
+class DirectoryDatabaseTests(TestCase):
+    def test_preview_matches_import_and_preserves_manual_conflicts(self):
+        from records.models import Address, DirectoryEmployee, Identity
+
+        owner = Identity.objects.create(name="Manual", department="Original")
+        manual = Address.objects.create(email="person@example.org", identity=owner, kind="internal")
+        other = Person(SOURCE + ":other", "Other", "", ("shared@example.org",))
+        person = Person(PERSON.key, PERSON.name, PERSON.department,
+                        (*PERSON.addresses, "shared@example.org"))
+        people = [person, other]
+        plan = read_plan(people)
+        self.assertEqual(summarize(plan), {
+            "employees_added": 1, "employees_updated": 0, "addresses_added": 1, "conflicts": 3})
+        apply_plan(CONFIG, people, fingerprint(CONFIG, plan), "admin")
+        binding = DirectoryEmployee.objects.get(pk=PERSON.key)
+        self.assertEqual(Address.objects.get(email="alias@example.org").identity_id, binding.identity_id)
+        manual.refresh_from_db()
+        owner.refresh_from_db()
+        self.assertEqual(manual.identity_id, owner.pk)
+        self.assertEqual((owner.name, owner.department), ("Manual", "Original"))
+        self.assertFalse(Address.objects.filter(email="shared@example.org").exists())
+        self.assertFalse(DirectoryEmployee.objects.filter(pk=other.key).exists())
+        self.assertEqual(summarize(read_plan(people))["addresses_added"], 0)
+        with self.assertRaises(DirectoryError):
+            apply_plan(CONFIG, people, fingerprint(CONFIG, plan), "admin")
+
+    def test_failed_ldaps_apply_leaves_database_unchanged(self):
+        from django.core import signing
+        from records.ad_directory import SIGNING_SALT, STATUS_KEY
+        from records.models import Address, Audit, DirectoryEmployee, Identity, Setting
+
+        Setting.objects.create(pk=STATUS_KEY, value={"time": "previous success"})
+        models = (Address, Audit, DirectoryEmployee, Identity, Setting)
+        before = [list(model.objects.order_by("pk").values()) for model in models]
+        token = signing.dumps({"actor": "admin", "digest": fingerprint(CONFIG, read_plan([PERSON]))},
+                              salt=SIGNING_SALT)
+        request = RequestFactory().post("/settings/active-directory/", {
+            "action": "apply", "preview_token": token})
+        request.user = SimpleNamespace(is_authenticated=True, pk="admin", has_perm=lambda _: True)
+        with patch("records.ad_directory.load_config", return_value=CONFIG), patch(
+            "records.ad_directory.read_directory", side_effect=DirectoryError("LDAPS unavailable")
+        ):
+            self.assertEqual(page(request).status_code, 400)
+        self.assertEqual(before, [list(model.objects.order_by("pk").values()) for model in models])
