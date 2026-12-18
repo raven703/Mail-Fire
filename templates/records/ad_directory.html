@@ -1,0 +1,45 @@
+{% extends 'records/settings_base.html' %}
+{% block settings_content %}
+<section class="ui-panel">
+  <h2>Сотрудники из Active Directory</h2>
+  <p>Импорт имён, подразделений и почтовых адресов по LDAPS. Вход в MICE и роли не меняются.</p>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if not connected_config %}
+  <p>Подключение не настроено. Адрес контроллера, OU, сертификат и учётная запись задаются в локальной конфигурации сервера.</p>
+  {% else %}
+  <p>Конфигурация загружена. Связь с AD проверяется при предварительном просмотре.</p>
+  <form method="post" hx-boost="false">{% csrf_token %}
+    {% include 'ui/button.html' with type='submit' name='action' value='preview' text='Предварительный просмотр' only %}
+  </form>
+  {% endif %}
+  {% if last_import %}
+  <p>Последний импорт: {{ last_import.time }}. Добавлено сотрудников: {{ last_import.employees_added }}.
+    Обновлено: {{ last_import.employees_updated }}. Добавлено связей: {{ last_import.addresses_added }}.
+    Конфликтов: {{ last_import.conflicts }}.</p>
+  {% endif %}
+</section>
+{% if preview %}
+<section class="ui-panel">
+  <h3>Предварительный просмотр</h3>
+  <p>Добавить сотрудников: {{ preview.summary.employees_added }} · Обновить: {{ preview.summary.employees_updated }} ·
+    Добавить связей: {{ preview.summary.addresses_added }} · Пропустить конфликтных адресов: {{ preview.summary.conflicts }}</p>
+  {% if preview.people %}
+  <div class="ui-table-scroll" role="region" aria-label="Изменения справочника" tabindex="0">
+    <table class="ui-data-table">
+      <thead><tr><th>Сотрудник</th><th>Подразделение</th><th>Действие</th><th>Адреса</th></tr></thead>
+      <tbody>{% for person in preview.people %}
+      <tr><td>{{ person.name }}</td><td>{{ person.department|default:"—" }}</td><td>{{ person.label }}</td>
+        <td>{% for address in person.addresses %}<div>{{ address.email }}: {{ address.label }}</div>{% empty %}—{% endfor %}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+  {% else %}<p>Нет изменений для импорта.</p>{% endif %}
+  {% if preview_token %}
+  <form method="post" hx-boost="false">{% csrf_token %}
+    <input type="hidden" name="preview_token" value="{{ preview_token }}">
+    {% include 'ui/button.html' with type='submit' variant='primary' name='action' value='apply' text='Применить импорт' only %}
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

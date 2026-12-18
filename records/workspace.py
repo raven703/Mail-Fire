@@ -16,7 +16,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 from identity.models import User
 from policy_engine.service import EvidenceUnavailable, request_evaluation
 from records.list_performance import list_workspace, list_template, WorkspacePaginator
-from records.models import Attachment, Audit, Category, Comment, Incident, MailEvent, Message, Policy, ReadReceipt
+from records.models import Address, Attachment, Audit, Category, Comment, Incident, MailEvent, Message, Policy, ReadReceipt
 from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period, date_sort, column_sort
 
 OPEN_STATUSES = ("NEW", "ASSIGNED", "REVIEW", "REOPENED")
@@ -355,7 +355,7 @@ def incident_detail(request, incident_id):
         "overview": incident_overview(row),
         "policy_evaluation_current": bool(evaluation and evaluation.decisions),
         "processing": processing,
-        "reader_headers": message_reader_headers(row.message) if can_view_originals else {},
+        "reader_headers": message_reader_headers(row.message, directory=True) if can_view_originals else {},
         "message_delivery": MailEvent.objects.filter(message_id=row.message_id).order_by("created_at", "pk").first(),
         "incident_attachments": incident_attachments,
         "incident": row, "form": form, "editing": editing, "can_edit": can_edit,
@@ -369,7 +369,25 @@ def incident_detail(request, incident_id):
     }, status=400 if request.method == "POST" else 200)
 
 
-def message_reader_headers(message):
+def directory_contacts(message):
+    """Match catalog identities by exact address; ambiguous records show no identity."""
+    from django.db.models.functions import Lower
+
+    sender = message.sender
+    recipients = [value for value in (message.recipients or []) if isinstance(value, str)]
+    candidates = {email.strip().lower() for email in (sender, *recipients) if email and "@" in email}
+    matches = {}
+    if candidates:
+        rows = Address.objects.annotate(canonical=Lower("email")).filter(canonical__in=candidates)
+        for key, name, department in rows.values_list("canonical", "identity__name", "identity__department"):
+            matches[key] = (name, department) if key not in matches and name else ("", "")
+    def contact(address):
+        name, department = matches.get(address.strip().lower(), ("", ""))
+        return {"address": address, "name": name, "department": department}
+    return contact(sender or ""), [contact(address) for address in recipients]
+
+
+def message_reader_headers(message, *, directory=False):
     """Use stored message headers, never receipt time as a sent timestamp."""
     headers = message.headers if isinstance(message.headers, dict) else {}
 
@@ -399,7 +417,9 @@ def message_reader_headers(message):
     to_preview = "; ".join(recipients[:2] if len(recipients) > 4 else recipients)
     if len(recipients) > 4:
         to_preview += f"; (+{len(recipients) - 2})"
+    sender_contact, recipient_contacts = directory_contacts(message) if directory else ({}, [])
     return {
+        "sender_contact": sender_contact, "recipient_contacts": recipient_contacts,
         "from": header("from") or message.sender,
         "to": to_header,
         "to_preview": to_preview,
@@ -461,7 +481,7 @@ def message_detail(request, message_id):
         "processing": processing,
         "message": row, "events": MailEvent.objects.filter(message=row).order_by("created_at"),
         "message_delivery": MailEvent.objects.filter(message=row).order_by("created_at", "pk").first(),
-        "reader_headers": message_reader_headers(row) if request.user.has_perm("identity.view_originals") else {},
+        "reader_headers": message_reader_headers(row, directory=True) if request.user.has_perm("identity.view_originals") else {},
         "history": Audit.objects.filter(target=row.pk).order_by("-created_at")[:100],
         "incidents": Incident.objects.filter(message=row).select_related("policy").only(
             "id", "number", "risk", "status", "policy__name", "policy_hits",

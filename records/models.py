@@ -113,6 +113,13 @@ class Identity(models.Model):
         db_table = "identities"
 
 
+class DirectoryEmployee(models.Model):
+    """Stable AD identity link. Unrelated to login accounts and permissions."""
+
+    source_key = models.CharField(max_length=73, primary_key=True)
+    identity = models.OneToOneField(Identity, on_delete=models.CASCADE, related_name="directory_employee")
+
+
 class Job(models.Model):
     kind = models.CharField(db_index=True)
     payload = models.JSONField()

@@ -16,7 +16,7 @@
     <article class="message-reader" aria-label="Содержимое письма">
       <h2 class="message-reader-subject">Тема: {{ message.subject|default:'Без темы' }}</h2>
       <dl class="message-reader-headers">
-        <div class="message-reader-field message-reader-address"><dt>От:</dt><dd>{{ reader_headers.from|default:'Не указан' }}</dd></div>
+        <div class="message-reader-field message-reader-address"><dt>От:</dt><dd>{{ reader_headers.from|default:'Не указан' }}{% include 'records/_directory_contact.html' with contact=reader_headers.sender_contact only %}</dd></div>
         <div class="message-reader-field message-reader-address"><dt>Кому:</dt><dd>{{ reader_headers.to_preview|default:'Не указаны' }}</dd></div>
         <div class="message-reader-field"><dt>Отправлено:</dt><dd>{% if reader_headers.sent %}{{ reader_headers.sent }}{% elif reader_headers.date_invalid %}Дата в заголовке не распознана{% else %}Не указано в письме{% endif %}</dd></div>
         <div class="message-reader-field"><dt>Получено:</dt><dd>{{ message.created_at|date:'d.m.Y H:i:s' }}</dd></div>
@@ -52,7 +52,7 @@
     {% include 'records/_dlp_results.html' %}
   </section>
   <section role="tabpanel" id="message-recipients" aria-labelledby="tab-recipients">
-    {% if perms.identity.view_originals %}{% include 'records/_recipients.html' with recipients=message.recipients %}{% else %}<p class="muted">Требуется доступ к оригиналам.</p>{% endif %}
+    {% if perms.identity.view_originals %}{% include 'records/_recipients.html' with recipients=reader_headers.recipient_contacts %}{% else %}<p class="muted">Требуется доступ к оригиналам.</p>{% endif %}
   </section>
   {% if perms.identity.view_originals %}<section role="tabpanel" id="message-conversation" aria-labelledby="tab-conversation">
     {% include 'records/_conversation.html' %}

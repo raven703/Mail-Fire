@@ -12,6 +12,7 @@ from policy_engine.pages import catalog
 from policy_engine.rulepacks import page as rulepacks_page
 from policy_engine.views import reevaluate
 from records import mail_exclusions, workspace
+from records.ad_directory import page as ad_directory_page
 from records.analytics import overview
 from records.attachments import attachment
 from records.catalogs import catalog as identity_catalog
@@ -69,6 +70,7 @@ urlpatterns = [
     path("settings/", configuration, name="configuration-page"),
     path("settings/incident-email/", incident_email_page, name="incident-email-page"),
     path("settings/performance/", performance, name="performance-page"),
+    path("settings/active-directory/", ad_directory_page, name="ad-directory-page"),
     path("settings/appearance/", appearance, name="appearance-page"),
     path("settings/ocr/", ocr_page, name="ocr-page"),
     path("settings/exclusions/", mail_exclusions.page, name="mail-exclusions-page"),

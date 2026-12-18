@@ -413,6 +413,13 @@ def portable_export_config(config, environment, with_images):
         if key.startswith('x-'):
             del config[key]
     normalized = portable(config)
+    # AD configuration and the bind password are local to the web host.
+    for service in normalized.get('services', {}).values():
+        if 'volumes' in service:
+            service['volumes'] = [volume for volume in service['volumes']
+                                  if not (isinstance(volume, dict) and
+                                          (volume.get('target') == '/run/mice-ad' or
+                                           str(volume.get('target', '')).startswith('/run/mice-ad/')))]
     env_changes = {}
     if with_images:
         # Only replace known environment values, never substrings in image

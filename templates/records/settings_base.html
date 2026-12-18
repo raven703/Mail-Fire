@@ -5,6 +5,7 @@
   <div class="settings-layout">
     <nav class="ui-panel settings-navigation" aria-label="Разделы настроек">
       <a href="{% url 'appearance-page' %}"{% if request.resolver_match.url_name == 'appearance-page' %} aria-current="page"{% endif %}>Внешний вид</a>
+      {% if perms.identity.administer %}<a href="{% url 'ad-directory-page' %}"{% if request.resolver_match.url_name == 'ad-directory-page' %} aria-current="page"{% endif %}>Active Directory</a>{% endif %}
       <a href="{% url 'performance-page' %}"{% if request.resolver_match.url_name == 'performance-page' %} aria-current="page"{% endif %}>Производительность</a>
       <a href="{% url 'smtp-settings-page' %}"{% if request.resolver_match.url_name == 'smtp-settings-page' %} aria-current="page"{% endif %}>Приём почты</a>
       {% if perms.identity.administer %}<a href="{% url 'mail-exclusions-page' %}"{% if request.resolver_match.url_name == 'mail-exclusions-page' %} aria-current="page"{% endif %}>Исключения</a>{% endif %}
