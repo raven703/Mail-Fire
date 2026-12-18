@@ -135,6 +135,95 @@ def archive_member(archive, name, image):
         raise ValueError(f"{image}: {name} не является обычным файлом")
     return member
 
+def oci_image_ids(archive, reference, tag, config, layers):
+    """Resolve a tagged manifest or nested multi-platform index to the saved amd64 image.
+
+    Docker save may keep a registry's multi-platform index even when only
+    the selected platform's blobs exist in the archive. Verify every
+    descriptor on the selected path; never accept an unrelated platform,
+    attestation, or a leaf with a different config/layer list.
+    """
+    visits = 0
+
+    def visit(entry, ancestors=(), *, required=False):
+        nonlocal visits
+        visits += 1
+        if visits > 1024 or len(ancestors) >= 8:
+            raise ValueError(f"{tag}: превышен предел вложенности или размера OCI-индекса")
+        if not isinstance(entry, dict):
+            raise ValueError(f"{tag}: некорректная запись OCI")
+        image_id = entry.get("digest")
+        if not isinstance(image_id, str) or not ID.fullmatch(image_id) or image_id in ancestors:
+            raise ValueError(f"{tag}: некорректный digest OCI {image_id}")
+        platform = entry.get("platform") or {}
+        annotations = entry.get("annotations") or {}
+        if not isinstance(platform, dict) or not isinstance(annotations, dict):
+            raise ValueError(f"{tag}: некорректная платформа или аннотации OCI")
+        if (platform.get("os") not in (None, "linux")
+                or platform.get("architecture") not in (None, "amd64")
+                or annotations.get("vnd.docker.reference.type") == "attestation-manifest"):
+            if required:
+                raise ValueError(f"{tag}: OCI не соответствует платформе linux/amd64")
+            return []
+        name = blob_path(image_id)
+        try:
+            archive.getmember(name)
+        except KeyError:
+            if required:
+                raise ValueError(f"{tag}: файл {name} отсутствует в images.tar") from None
+            # A saved registry index can reference other, unsaved variants.
+            # A missing leaf cannot authorize any identity.
+            return []
+        member = archive_member(archive, name, tag)
+        if not 0 < member.size <= TOOL_LIMIT:
+            raise ValueError(f"{tag}: недопустимый размер манифеста OCI {image_id}")
+        raw = archive.extractfile(member).read()
+        if "sha256:" + hashlib.sha256(raw).hexdigest() != image_id:
+            raise ValueError(f"{tag}: не совпадает контрольная сумма манифеста OCI {image_id}")
+        try:
+            descriptor = json.loads(raw)
+            if not isinstance(descriptor, dict):
+                raise TypeError("descriptor")
+            if "manifests" in descriptor:
+                children = descriptor["manifests"]
+                if not isinstance(children, list) or "config" in descriptor or "layers" in descriptor:
+                    raise TypeError("index")
+            else:
+                children = None
+                config_id = descriptor["config"]["digest"]
+                parts = descriptor["layers"]
+                if (not isinstance(config_id, str) or not ID.fullmatch(config_id)
+                        or not isinstance(parts, list) or len(parts) > 100):
+                    raise TypeError("manifest")
+                layer_ids = [layer["digest"] for layer in parts]
+                if not all(isinstance(digest, str) and ID.fullmatch(digest) for digest in layer_ids):
+                    raise TypeError("layer digest")
+                oci_layers = [blob_path(digest) for digest in layer_ids]
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ValueError(f"{tag}: повреждён манифест OCI {image_id}") from exc
+        path = ancestors + (image_id,)
+        if children is not None:
+            matches = []
+            for child in children:
+                matches.extend(visit(child, path))
+            return matches
+        if config_id != config or oci_layers != layers:
+            if required:
+                if config_id != config:
+                    raise ValueError(f"{tag}: OCI указывает конфигурацию {config_id}, Docker указывает {config}")
+                raise ValueError(f"{tag}: порядок или состав слоёв OCI не совпадает с manifest.json")
+            return []
+        return [path]
+
+    matches = visit(reference, required=True)
+    leaves = {path[-1] for path in matches}
+    if not leaves:
+        raise ValueError(f"{tag}: в OCI-индексе нет сохранённого манифеста linux/amd64, соответствующего manifest.json")
+    if len(leaves) != 1:
+        raise ValueError(f"{tag}: неоднозначный OCI-индекс: несколько подходящих манифестов linux/amd64")
+    return {image_id for path in matches for image_id in path}
+
+
 def verify_saved(path, rows):
     expected = {r["tag"]: r["id"] for r in rows.values()}
     configs, layers, identities = {}, {}, {}
@@ -189,24 +278,10 @@ def verify_saved(path, rows):
                                   or annotations.get("org.opencontainers.image.ref.name", ""))
                 if tag not in configs:
                     continue
-                image_id = entry["digest"]
-                if tag in described or not ID.fullmatch(image_id):
+                if tag in described:
                     raise ValueError("Некорректная запись OCI для " + tag)
-                raw = archive.extractfile(archive_member(archive, blob_path(image_id), tag)).read()
-                if "sha256:" + hashlib.sha256(raw).hexdigest() != image_id:
-                    raise ValueError("Не совпадает контрольная сумма манифеста OCI для " + tag)
-                try:
-                    descriptor = json.loads(raw)
-                    config_id = descriptor["config"]["digest"]
-                    oci_layers = [blob_path(layer["digest"]) for layer in descriptor["layers"]]
-                except (ValueError, KeyError, TypeError) as exc:
-                    raise ValueError(f"{tag}: повреждён манифест OCI {image_id}") from exc
-                if config_id != configs[tag]:
-                    raise ValueError(f"{tag}: OCI указывает конфигурацию {config_id}, Docker указывает {configs[tag]}")
-                if oci_layers != layers[tag]:
-                    raise ValueError(f"{tag}: порядок или состав слоёв OCI не совпадает с manifest.json")
+                identities[tag].update(oci_image_ids(archive, entry, tag, configs[tag], layers[tag]))
                 described.add(tag)
-                identities[tag].add(image_id)
     for tag, image_id in expected.items():
         if image_id not in identities[tag]:
             observed = ", ".join(sorted(identities[tag]))
@@ -309,6 +384,8 @@ def prepare(output):
         if cache_image:
             cache_tar = tmp / "workspace-cache.tar"
             run("docker", "save", "-o", cache_tar, cache["image"])
+            # Fail on the preparation host, before transporting a broken package.
+            verify_saved(cache_tar, {"cache": {"tag": cache["image"], "id": cache_image["Id"]}})
             manifest["workspace_cache"] = {"image": cache["image"], "id": cache_image["Id"],
                                            "sha256": digest(cache_tar)}
             optional.add("workspace-cache.tar")

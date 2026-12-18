@@ -105,6 +105,79 @@ class OfflineUpdateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "mice-runtime.*файл .* отсутствует"):
                 self.updater["verify_saved"](path, classic_rows)
 
+    def nested_redis_archive(self, *, mismatch=False, second_leaf=False):
+        tag = "redis:7.4.12-alpine3.22"
+        runtime = self.rows["runtime"]
+        leaf = runtime["id"]
+        config = self.config_ids[runtime["tag"]]
+        entry = next(entry for entry in self.entries if runtime["tag"] in entry["RepoTags"])
+        self.entries = [dict(entry, RepoTags=["docker.io/library/" + tag])]
+        children = [
+            {"digest": "sha256:" + "1" * 64, "platform": {"os": "linux", "architecture": "arm64"}},
+            {"digest": "sha256:" + "2" * 64, "platform": {"os": "unknown", "architecture": "unknown"},
+             "annotations": {"vnd.docker.reference.type": "attestation-manifest"}},
+            {"digest": leaf, "platform": {"os": "linux", "architecture": "amd64"}},
+        ]
+        if mismatch:
+            children[-1]["digest"] = self.rows["nginx"]["id"]
+        if second_leaf:
+            duplicate = encode({"config": {"digest": config}, "layers": [{"digest": "sha256:" + "f" * 64}],
+                                "annotations": {"variant": "another"}})
+            duplicate_id = image_digest(duplicate)
+            self.files[self.updater["blob_path"](duplicate_id)] = duplicate
+            children.append({"digest": duplicate_id, "platform": {"os": "linux", "architecture": "amd64"}})
+        nested = encode({"schemaVersion": 2, "mediaType": "application/vnd.docker.distribution.manifest.list.v2+json",
+                         "manifests": children})
+        nested_id = image_digest(nested)
+        self.files[self.updater["blob_path"](nested_id)] = nested
+        # A second index level must also be resolved and authenticated.
+        root = encode({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
+                       "manifests": [{"digest": nested_id}]})
+        root_id = image_digest(root)
+        self.files[self.updater["blob_path"](root_id)] = root
+        self.descriptors = [{"digest": root_id, "annotations": {"io.containerd.image.name": "docker.io/library/" + tag}}]
+        return tag, config, leaf, nested_id, root_id
+
+    def test_redis_nested_index_accepts_verified_platform_ids(self):
+        tag, config, leaf, nested, root = self.nested_redis_archive()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "workspace-cache.tar"
+            self.write_tar(path)
+            for identity in (root, nested, leaf, config):
+                result = self.updater["verify_saved"](path, {"cache": {"tag": tag, "id": identity}})
+                self.assertEqual(result[tag], {config, leaf, nested, root})
+
+    def test_redis_nested_index_rejects_missing_or_corrupted_amd64(self):
+        tag, config, leaf, nested, root = self.nested_redis_archive()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "workspace-cache.tar"
+            rows = {"cache": {"tag": tag, "id": root}}
+            member = self.updater["blob_path"](leaf)
+            original = self.files.pop(member)
+            self.write_tar(path)
+            with self.assertRaisesRegex(ValueError, "нет сохранённого манифеста linux/amd64"):
+                self.updater["verify_saved"](path, rows)
+            self.files[member] = original + b"bad"
+            self.write_tar(path)
+            with self.assertRaisesRegex(ValueError, "контрольная сумма манифеста OCI"):
+                self.updater["verify_saved"](path, rows)
+            self.files[member] = original
+            self.files[self.updater["blob_path"](nested)] += b"bad"
+            self.write_tar(path)
+            with self.assertRaisesRegex(ValueError, "контрольная сумма манифеста OCI"):
+                self.updater["verify_saved"](path, rows)
+
+    def test_redis_nested_index_rejects_other_image_and_ambiguous_leaf(self):
+        for options, message in (({"mismatch": True}, "нет сохранённого манифеста linux/amd64"),
+                                 ({"second_leaf": True}, "неоднозначный OCI-индекс")):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as tmp:
+                self.setUp()
+                tag, config, leaf, nested, root = self.nested_redis_archive(**options)
+                path = Path(tmp) / "workspace-cache.tar"
+                self.write_tar(path)
+                with self.assertRaisesRegex(ValueError, message):
+                    self.updater["verify_saved"](path, {"cache": {"tag": tag, "id": config}})
+
     def test_selects_latest_complete_compatible_commit_and_rejects_application_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             previous = Path.cwd()
