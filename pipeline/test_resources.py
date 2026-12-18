@@ -90,6 +90,64 @@ class ResourceProbeTests(SimpleTestCase):
         self.assertIn('data-resource-chart="cpu"', html)
         self.assertIn('data-resource-chart="ram"', html)
 
+    def test_oom_age_levels_and_overview(self):
+        from django.template.loader import render_to_string
+
+        now = datetime(2026, 12, 18, 7, 4, 23, tzinfo=timezone.utc)
+        for seconds, level, warning in (
+            (0, "critical", True), (3599, "critical", True),
+            (3600, "warning", True), (86399, "warning", True),
+            (86400, "history", False), (4 * 86400, "history", False),
+            (None, "history", False),
+        ):
+            with self.subTest(seconds=seconds):
+                values = {"sample_at": int(now.timestamp()), "state": "running",
+                          "oom": 0, "oom_kill": 0, "oom_observed": 3, "oom_kill_observed": 1}
+                if seconds is not None:
+                    values["oom_kill_last_at"] = int(now.timestamp()) - seconds
+                rows = resource_history([SimpleNamespace(service="web", created_at=now, values=values)], now=now)
+                item = rows[0]
+                self.assertEqual(item["oom_level"], level)
+                self.assertEqual(item["oom_warning"], warning)
+                self.assertEqual(item["severity"], "warning" if warning else "ok")
+                self.assertEqual(item["latest"]["oom_observed"], 3)
+                self.assertEqual(item["latest"]["oom_kill_observed"], 1)
+                overview = resource_overview(rows)
+                self.assertEqual(overview["counts"]["warnings"], int(warning))
+                html = render_to_string("pipeline/_resource_history.html", {"resource_overview": overview})
+                self.assertIn(f'class="resource-oom-{level}"', html)
+                self.assertIn('OOM Kill: 0 · За историю: 3 / 1', html)
+                if level == "history":
+                    self.assertIn("OOM в истории", html)
+                    self.assertNotIn("container-oom", html)
+                    self.assertEqual(item["reason"], "")
+                else:
+                    self.assertIn(f"container-oom-{level}", html)
+
+    def test_old_oom_does_not_hide_unrelated_health_or_load_warning(self):
+        now = datetime.now(timezone.utc)
+        values = {"sample_at": int(now.timestamp()), "state": "running",
+                  "oom": 1, "oom_kill": 0, "oom_observed": 3,
+                  "oom_last_at": int(now.timestamp()) - 4 * 86400}
+        running = resource_history([SimpleNamespace(service="web", created_at=now, values=values)], now=now)[0]
+        self.assertEqual((running["severity"], running["oom_level"]), ("ok", "history"))
+        degraded = resource_history([SimpleNamespace(service="web", created_at=now,
+                                    values=dict(values, state="degraded"))], now=now)[0]
+        self.assertEqual((degraded["severity"], degraded["oom_level"]), ("warning", "history"))
+        self.assertIn("Сервис сообщил", degraded["reason"])
+        samples = [SimpleNamespace(service="web", created_at=now - timedelta(seconds=i),
+                   values=dict(values, cpu_percent=90, cpu_cores=1)) for i in (0, 30)]
+        loaded = resource_history(samples, now=now)[0]
+        self.assertEqual((loaded["severity"], loaded["oom_level"]), ("warning", "history"))
+        self.assertIn("Высокая нагрузка", loaded["reason"])
+        stale = resource_history([SimpleNamespace(service="web", created_at=now - timedelta(minutes=5),
+                                  values=values)], now=now)[0]
+        self.assertEqual((stale["severity"], stale["oom_level"]), ("unavailable", "history"))
+        clean = resource_history([SimpleNamespace(service="web", created_at=now,
+                                 values={"sample_at": int(now.timestamp()), "state": "running",
+                                         "oom": 0, "oom_kill": 0})], now=now)[0]
+        self.assertEqual((clean["severity"], clean["oom_level"]), ("ok", "none"))
+
     def test_resource_table_global_order_and_stale_current_values(self):
         from django.template.loader import render_to_string
         now = datetime.now(timezone.utc)
