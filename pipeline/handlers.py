@@ -109,6 +109,12 @@ def deliver_notification(job):
     deliver(job)
 
 
+def test_email_notification(job):
+    from pipeline.incident_email import deliver_test
+
+    deliver_test(job)
+
+
 def train_model(job):
     from records.model_management import train_job
 
@@ -247,6 +253,7 @@ handlers = {
     "policy.evaluate": ("policy", evaluate_policy),
     "policy.reevaluate_batch": ("policy", reevaluate_batch),
     "notifications.deliver": ("notifications", deliver_notification),
+    "notifications.test_email": ("notifications", test_email_notification),
     "maintenance.resources": ("maintenance", sample_resources),
     "maintenance.recover": ("maintenance", recover_deliveries),
 }

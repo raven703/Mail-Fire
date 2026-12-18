@@ -373,6 +373,20 @@ def parameterize_detector_flags(config, normalized, changes):
             normalized['services'][name]['environment'][key] = '${' + key + ':-false}'
 
 
+INCIDENT_EMAIL_ENV = tuple('MICE_INCIDENT_' + name for name in (
+    'SMTP_HOST', 'SMTP_PORT', 'SMTP_TLS', 'SMTP_FROM', 'SMTP_USER', 'BASE_URL',
+))
+INCIDENT_EMAIL_SECRET_TARGET = '/run/mice-secrets/incident-smtp-password'
+
+
+def omit_incident_email_secret_mount(config):
+    for service in config['services'].values():
+        if 'volumes' in service:
+            service['volumes'] = [mount for mount in service['volumes']
+                                  if not (isinstance(mount, dict)
+                                          and mount.get('target') == INCIDENT_EMAIL_SECRET_TARGET)]
+
+
 def portable_export_config(config, environment, with_images):
     # Compose JSON is standard Compose YAML. Escape literal dollars first,
     # then reintroduce explicit secret/project and approved setting substitutions.
@@ -442,6 +456,13 @@ def portable_export_config(config, environment, with_images):
                     port['host_ip'], port['published'] = '${' + host_key + '}', '${' + port_key + '}'
         parameterize_landlock(normalized, env_changes)
     parameterize_detector_flags(config, normalized, env_changes)
+    for key in INCIDENT_EMAIL_ENV:
+        if key in environment or any(key in service.get('environment', {})
+                                     for service in normalized['services'].values()):
+            env_changes[key] = ''
+        for service in normalized['services'].values():
+            if key in service.get('environment', {}):
+                service['environment'][key] = '${' + key + ':-}'
     return normalized, env_changes, secret_values
 
 
@@ -470,6 +491,7 @@ def export(args, report):
     for filename in labels['com.docker.compose.project.config_files'].split(','):
         command += ['-f', working / filename]
     config = json.loads(capture(command + ['--profile', '*', 'config', '--format', 'json']))
+    omit_incident_email_secret_mount(config)
     # Older source .env files may retain 512m. A portable installation must
     # support package inspection without inheriting that obsolete limit.
     web_memory = config['services']['web'].get('mem_limit', 0)
