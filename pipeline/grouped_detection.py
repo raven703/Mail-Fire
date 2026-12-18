@@ -625,8 +625,8 @@ def analyze(parts, config, references=()):
                                     state = priority_result(group, scores)
                                     matched = {key for key, threshold in ((group["leader"], group["lower"]),
                                                (group["supporter"], group["support_threshold"])) if scores.get(key, -1) >= threshold}
-                                    if benign and state == "incomplete" and set(scores) == expected:
-                                        state = "not_applicable" if not expected else "negative"
+                                    if benign and state in {"incomplete", "review"} and set(scores) == expected:
+                                        state = "not_applicable"
                                 elif matched and (group["mode"] == "any" or len(matched) == len(members)):
                                     state = "detected" if exact_only else "confirmed"
                                 else:
@@ -677,6 +677,7 @@ def analyze(parts, config, references=()):
                                         disputes.append({"category": category.id, "group": {**group, "rules": [r.id for r in members]}, "document_id": identifier,
                                             "start": start, "end": end, "llm_start": llm_start, "llm_end": llm_end, "hits": accepted, "trace": [len(trace)-1, len(step["windows"])-1],
                                             "direct": direct, "scores": scores, "thresholds": thresholds, "evidence": evidence,
+                                            "benign_omissions": sorted(benign),
                                             "filename": filename})
                                     else:
                                         observation["state"] = "review"
@@ -1016,6 +1017,10 @@ def adjudicate(job):
                 matched = {key for key, value in scores.items() if value >= thresholds[key]}
                 state = ("confirmed" if matched and (group["mode"] == "any" or len(matched) == len(group["rules"]))
                          else "review" if len(scores) != len(group["rules"]) else "negative")
+            benign = set(dispute.get('benign_omissions', []))
+            if (benign and state in {'review', 'incomplete'}
+                    and set(scores) == set(group['rules']) - benign):
+                state = 'not_applicable'
             for row in direct_rules:
                 if row['config'].get('evidence_role') in ('context', 'confirmation', 'required'):
                     result.setdefault('context_hits', {}).setdefault(row['id'], []).extend(

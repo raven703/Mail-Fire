@@ -73,6 +73,18 @@ class AnalysisPresentationTests(SimpleTestCase):
         self.assertIn('data-page-help="analysis-test-help"', html)
         self.assertIn('id="analysis-test-help"', html)
 
+    def test_priority_omission_is_not_presented_as_review_or_negative_match(self):
+        analysis = {'grouped_detection': {'trace': [{
+            'category': 'c', 'document_id': 'body', 'role': 'neural', 'mode': 'priority',
+            'coverage': 'full', 'windows': [{'state': 'not_applicable', 'rules': [
+                {'id': 'e', 'kind': 'keywords', 'score': 1., 'threshold': .5, 'match_count': 1},
+                {'id': 'm', 'kind': 'ml', 'check_status': 'skipped',
+                 'reason_code': 'ml_excluded_text', 'optional_omission': True},
+            ]}]}]}}
+        rows = detector_summary(analysis)
+        self.assertEqual([row['result'] for row in rows], ['Контекст', 'Исключён'])
+        self.assertFalse(any(row['partial_result'] for row in rows))
+
     def test_predictions_do_not_duplicate_trace(self):
         self.analysis["ml_predictions"] = [{"category": "c", "rule_id": "r", "document_id": "body",
                                             "engine": "rubert", "matched": False}]

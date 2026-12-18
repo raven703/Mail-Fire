@@ -113,6 +113,7 @@ def detector_summary(analysis, cycle=None):
                               "review": "Требуется проверка", "incomplete": "Требуется проверка",
                               "llm_rejected": "Не подтверждён", "negative": "Не сработал",
                               "confirmed": "Сработал", "detected": "Сработал", "incident": "Сработал",
+                               "not_applicable": "Контекст",
                               "llm_confirmed": "Сработал"}.get(window.get("state"), "Требуется проверка")
                 record(target, status, step.get("document"))
                 scores(target, score, threshold)

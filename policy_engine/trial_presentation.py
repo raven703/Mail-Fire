@@ -14,7 +14,7 @@ STATES = {
     "llm_confirmed": "Подтверждено LLM", "llm_rejected": "Не подтверждено LLM",
     "negative": "Не обнаружено", "review": "Требуется проверка",
     "disputed": "Требуется проверка", "incomplete": "Неполная проверка",
-    "diagnostic": "Контекст",
+    "diagnostic": "Контекст", "not_applicable": "Не применяется",
 }
 
 
