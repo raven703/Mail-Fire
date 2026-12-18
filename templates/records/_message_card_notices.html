@@ -11,10 +11,10 @@
 
 {% if perms.identity.view_originals and message.content.analysis.mail_exclusion and not processing.previous_evidence %}
   <div class="policy-info">
-    <strong>Исключение из DLP</strong>
+    <strong>Исключение из анализа</strong>
     <ul>{% for rule in message.content.analysis.mail_exclusion.rules %}
       <li>{% if rule.role == "sender" %}Отправитель{% else %}Получатель{% endif %}: {{ rule.target }}{% if rule.comment %} · {{ rule.comment }}{% endif %}</li>
     {% endfor %}</ul>
-    <p>Не запускались обычные DLP-детекторы. Вложения и доступный текст проверены в пределах возможностей включённых средств защиты; ошибки показаны отдельно.</p>
+    {% if message.content.analysis.mail_exclusion.mode == "metadata_only" %}<p>Сохранены оригинал и почтовые метаданные. Детекторы, OCR и антивирус не запускались.</p>{% else %}<p>Исторический результат с ограниченным набором детекторов; подробности в сохранённом анализе.</p>{% endif %}
   </div>
 {% endif %}

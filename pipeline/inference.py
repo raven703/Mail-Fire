@@ -22,7 +22,7 @@ def route(message, key, *, after_semantic=False, after_visual=False):
 
     config = message.content.analysis.get("configuration_snapshot", {}) if message.content_id else {}
     if message.content_id and message.content.analysis.get("mail_exclusion"):
-        # Keep normal policy evaluation for security findings, but route no optional DLP work.
+        # Preserve evaluation of saved exclusion evidence without starting any detectors.
         return request_evaluation(message.pk, key)
     if not after_semantic and not after_visual:
         from pipeline.visual_detection import schedule as schedule_visual

@@ -8,13 +8,14 @@
       <header class="editor-dialog-header"><h2 id="mail-exclusions-title">Добавить в исключения</h2></header>
       <div class="editor-dialog-body">
         {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-        <p>Адреса добавляются выключенными. Проверьте и включите их в настройках. Анализ уже сохранённых писем не изменится.</p>
+        <p>Исключённые письма сохраняются без анализа, включая проверку вредоносных вложений. Уже сохранённые результаты не изменятся.</p>
         {% for group in groups %}
         <fieldset><legend>{{ group.name }}</legend>
           {% for item in group.options %}<label><input type="checkbox" name="addresses" value="{{ item.value }}"{% if item.checked %} checked{% endif %}> {{ item.address }}</label>
           {% empty %}<p class="muted">Нет адресов</p>{% endfor %}
         </fieldset>
         {% endfor %}
+        <label><input type="checkbox" name="enable_now" value="1"{% if enable_now %} checked{% endif %}> Включить исключения сразу</label>
         <label>Комментарий <textarea name="comment" maxlength="240" rows="2">{{ comment }}</textarea></label>
       </div>
       <footer class="editor-dialog-footer">

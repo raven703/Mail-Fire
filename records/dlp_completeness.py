@@ -127,8 +127,8 @@ def classify_cycle(core_status, current, stages, policy, evaluation):
     if (not group_pending and not diagnostics.get("unknown") and policy_state == "saved"
             and evaluation.get("incomplete") is False):
         if current.get("restricted_mail"):
-            return result("EXCLUDED", "Исключено из DLP",
-                          "По правилу исключения; проверки безопасности выполнены.")
+            return result("EXCLUDED", "Исключено",
+                          "По правилу исключения; полный анализ не выполнялся.")
         return completed("ANALYZED", "Обработано", [])
     return result("UNKNOWN", "Полнота не подтверждена", "Нет актуальной подтверждённой оценки политик")
 

@@ -107,7 +107,7 @@ def page(request):
             return HttpResponseBadRequest("Неизвестное действие.")
     return render(request, "records/mail_exclusions.html", {
         "form": form, "rows": rows, "editing": old, "configured":
-        bool(trusted_peers(settings.MICE_MAIL_EXCLUSION_TRUSTED_PEERS) and settings.MICE_CLAMAV_HOST),
+        bool(trusted_peers(settings.MICE_MAIL_EXCLUSION_TRUSTED_PEERS)),
     })
 
 
@@ -161,7 +161,7 @@ def from_messages(request):
                 raise ValueError("Выберите допустимые адреса; комментарий до 240 символов.")
             changes = [
                 {"role": allowed[value][0], "kind": "address", "target": allowed[value][1],
-                 "comment": comment, "enabled": False}
+                 "comment": comment, "enabled": request.POST.get("enable_now") == "1"}
                 for value in sorted(selected)
             ]
             _save(request.user, "bulk", changes)
@@ -175,4 +175,5 @@ def from_messages(request):
             for address in sorted(grouped[role])]} for role, label in ROLES],
         "identifiers": ids, "close_url": close, "post_url": request.get_full_path(),
         "comment": comment, "error": error, "has_candidates": any(grouped.values()),
+        "enable_now": action == "preview" or request.POST.get("enable_now") == "1",
     })

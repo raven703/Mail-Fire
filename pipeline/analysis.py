@@ -8,7 +8,7 @@ from django.conf import settings
 from django.db import transaction
 
 from pipeline.evidence import configuration, without_grouped
-from pipeline.mail_exclusions import SECURITY_CATEGORIES, ScopeChanged, analysis_configuration
+from pipeline.mail_exclusions import finish_excluded
 from pipeline.parser_client import call
 from pipeline.services import finish, locked_current
 from records.models import Address, Attachment, Blob, Content, Message
@@ -55,9 +55,10 @@ def validate(result):
 
 def analyze(job):
     message = Message.objects.select_related("original_sha_ref").get(pk=job.payload["message_id"])
+    if finish_excluded(job, message):
+        return
     original = bytes(message.original_sha_ref.data)
-    candidate = message.mail_exclusion
-    config, excluded = analysis_configuration(candidate, configuration)
+    config = configuration()
     from records.ocr_settings import configuration as ocr_configuration
     ocr = ocr_configuration()
     result = call("analyze_message", json.dumps({
@@ -90,8 +91,7 @@ def analyze(job):
     from policy_engine.catalog import DETECTORS
     disabled = {category for key, value in DETECTORS.items() if not enabled.get(key, True) for category in value[2]}
     disabled.update(config.get("inactive_categories", []))
-    findings = unique_findings(hit for hit in findings if hit["category"] not in disabled
-                               and (not excluded or hit["category"] in SECURITY_CATEGORIES))
+    findings = unique_findings(hit for hit in findings if hit["category"] not in disabled)
     from app.native_rules import DETECTOR_CODES
     candidates = [h for h in findings if config.get('explicit_native_rules') and h['category'] in DETECTOR_CODES]
     findings = [h for h in findings if h not in candidates]
@@ -105,8 +105,6 @@ def analyze(job):
         antivirus_enabled=enabled.get("antivirus", True), ml_enabled=False,
         ocr_enabled=ocr["enabled"],
     )
-    if excluded and "DISABLED" in av_states:
-        errors.append({"engine": "antivirus", "error": "DISABLED"})
     if errors:
         status = "PARTIAL"
     analysis = {"findings": findings, 'detector_candidates': candidates, "engine_errors": errors, 'analysis_generation':str(job.pk),
@@ -124,13 +122,9 @@ def analyze(job):
     analysis["engine_errors"].extend({"engine": "antivirus", "error": state}
                                     for state in av_states if state not in {"OK", "FOUND", "DISABLED"})
     analysis["execution_diagnostics"] = execution_diagnostics(analysis)
-    if excluded:
-        analysis["mail_exclusion"] = excluded
     with transaction.atomic():
         locked_current(job.pk, job.token)
         message = Message.objects.select_for_update().get(pk=message.pk)
-        if excluded and message.mail_exclusion != candidate:
-            raise ScopeChanged("mail_exclusion_scope_changed")
         if message.content_id or Attachment.objects.filter(message=message).exists():
             if not job.payload.get("reanalysis"):
                 raise ValueError("Existing evidence; refusing overwrite")

@@ -5,7 +5,7 @@ import hashlib
 from django.conf import settings
 from django.db import connection, transaction
 
-from pipeline.mail_exclusions import intake_match
+from pipeline.mail_exclusions import finish_excluded, intake_match
 from pipeline.services import enqueue, finish, locked_current
 from records.models import Blob, ImportRecord, MailEvent, Message
 
@@ -81,6 +81,8 @@ def parse(job):
     from pipeline.parser_client import call
 
     message = Message.objects.select_related("original_sha_ref").get(pk=job.payload["message_id"])
+    if finish_excluded(job, message):
+        return
     parsed = call("mail", bytes(message.original_sha_ref.data))
     with transaction.atomic():
         locked_current(job.pk, job.token)

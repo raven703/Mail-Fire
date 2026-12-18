@@ -1,9 +1,8 @@
-import json
 from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase, override_settings
 
-from pipeline.mail_exclusions import KEY, ScopeChanged, analysis_configuration, choose, trusted_peers
+from pipeline.mail_exclusions import KEY, ScopeChanged, exclusion_configuration, choose, trusted_peers
 
 RAW = (b"From: Monitoring <zabbix@example.org>\r\n"
        b"To: operator@example.org\r\nSubject: Monitoring fixture\r\n\r\nOK\r\n")
@@ -42,18 +41,10 @@ class ExclusionUnitTests(SimpleTestCase):
         self.assertFalse(self.match([rule], raw=RAW.replace(b"zabbix@example.org", b"zabbix@sub.example.org"),
                                    envelope={**ENVELOPE, "mail_from": "zabbix@sub.example.org"}))
 
-    @override_settings(MICE_CLAMAV_HOST="clam-test")
-    def test_restricted_config_keeps_protection_and_no_optional_detectors(self):
-        with patch("records.models.Setting.objects.filter") as settings_row:
-            settings_row.return_value.values_list.return_value.first.return_value = {"prompt": True}
-            scope = self.match([SENDER])
-            cfg, applied = analysis_configuration(scope, lambda: self.fail("loaded full config"))
-            self.assertEqual(applied, scope)
-            self.assertEqual({name for name, enabled in cfg["settings"]["detectors"].items() if enabled},
-                             {"antivirus", "prompt", "static_files"})
-            self.assertEqual((cfg["groups"], cfg["references"]), ([], []))
-            settings_row.return_value.values_list.return_value.first.return_value = {"prompt": False}
-            self.assertEqual(analysis_configuration(scope, lambda: {"full": True}), ({"full": True}, {}))
+    def test_exclusion_snapshot_disables_all_detectors(self):
+        cfg = exclusion_configuration()
+        self.assertFalse(any(cfg["settings"]["detectors"].values()))
+        self.assertEqual((cfg["groups"], cfg["references"]), ([], []))
 
     def test_status_never_masks_pending_or_security_failure(self):
         from records.dlp_completeness import classify_cycle
@@ -74,7 +65,7 @@ class ExclusionUnitTests(SimpleTestCase):
                 get_template("records/" + path + ".html")
 
 
-@override_settings(MICE_UNIFIED_ANALYSIS_ENABLED=True, MICE_CLAMAV_HOST="clam-test",
+@override_settings(MICE_UNIFIED_ANALYSIS_ENABLED=True, MICE_CLAMAV_HOST="",
                    MICE_MAIL_EXCLUSION_TRUSTED_PEERS="192.0.2.10")
 class ExclusionPipelineTests(TestCase):
     def setUp(self):
@@ -82,7 +73,7 @@ class ExclusionPipelineTests(TestCase):
         Setting.objects.update_or_create(pk=KEY, defaults={"value": [SENDER]})
         Setting.objects.update_or_create(pk="detectors", defaults={"value": {}})
 
-    def test_durable_ingest_keeps_original_and_schedules_security_policy(self):
+    def test_durable_ingest_keeps_original_and_skips_all_detectors(self):
         from pipeline.analysis import analyze
         from pipeline.ingestion import accept
         from pipeline.models import WorkItem
@@ -91,21 +82,16 @@ class ExclusionPipelineTests(TestCase):
 
         record = accept(RAW, "smtp", "restricted-one", "fixture", ENVELOPE)
         job = claim(WorkItem.objects.get(payload__message_id=record.message_id).pk, "test")
-        remote_result = {"parsed": {"subject": "Monitoring fixture", "sender": "zabbix@example.org",
-                                   "recipients": ["operator@example.org"], "headers": {}, "text": "OK"},
-                         "attachments": [], "text": "OK",
-                         "evidence": {"findings": [], "version": "test", "engine_errors": [],
-                                      "skipped_checks": []}}
-        with patch("pipeline.analysis.call", return_value=remote_result) as parser, patch(
-            "app.antivirus.scan", return_value={"status": "OK", "findings": []}
-        ) as scan:
+        with patch("pipeline.analysis.call") as parser, patch("app.antivirus.scan") as scan:
             analyze(job)
-        config = json.loads(parser.call_args.args[1])["configuration"]
-        self.assertTrue(config["settings"]["detectors"]["prompt"])
-        self.assertFalse(config["settings"]["detectors"]["pii"])
-        scan.assert_called_once()
+        parser.assert_not_called()
+        scan.assert_not_called()
         message = Message.objects.get(pk=record.message_id)
         self.assertEqual(bytes(message.original_sha_ref.data), RAW)
+        self.assertEqual(message.subject, "Monitoring fixture")
+        self.assertEqual(message.sender, "zabbix@example.org")
+        self.assertEqual(message.content.text, "")
+        self.assertFalse(any(message.content.analysis["configuration_snapshot"]["settings"]["detectors"].values()))
         self.assertEqual(message.content.analysis["mail_exclusion"]["rules"][0]["id"], SENDER["id"])
         self.assertEqual(set(WorkItem.objects.filter(payload__message_id=message.pk).values_list("kind", flat=True)),
                          {"analysis.analyze", "policy.evaluate"})
@@ -123,15 +109,31 @@ class ExclusionPipelineTests(TestCase):
 
         record = accept(RAW, "smtp", "restricted-running", "fixture", ENVELOPE)
         job = claim(WorkItem.objects.get(payload__message_id=record.message_id).pk, "test")
-        def respond(*_):
+        def config_after_duplicate():
             accept(RAW, "upload", "ordinary-running", "fixture")
-            return {"parsed": {"subject": "", "sender": "", "recipients": [], "headers": {}, "text": "OK"},
-                    "attachments": [], "text": "OK", "evidence": {"findings": [], "version": "test",
-                    "engine_errors": [], "skipped_checks": []}}
-        with patch("pipeline.analysis.call", side_effect=respond), patch(
-            "app.antivirus.scan", return_value={"status": "OK", "findings": []}
-        ), self.assertRaises(ScopeChanged):
+            return exclusion_configuration()
+        with patch("pipeline.mail_exclusions.exclusion_configuration", side_effect=config_after_duplicate), \
+                patch("pipeline.analysis.call") as parser, self.assertRaises(ScopeChanged):
             analyze(job)
+        parser.assert_not_called()
         message = Message.objects.get(pk=record.message_id)
         self.assertFalse(message.mail_exclusion)
         self.assertIsNone(message.content_id)
+
+
+    @override_settings(MICE_UNIFIED_ANALYSIS_ENABLED=False)
+    def test_legacy_pipeline_skips_before_parser_and_ocr(self):
+        from pipeline.ingestion import accept, parse
+        from pipeline.models import WorkItem
+        from pipeline.services import claim
+        from records.models import Message
+
+        record = accept(RAW, "smtp", "legacy-exclusion", "fixture", ENVELOPE)
+        job = claim(WorkItem.objects.get(payload__message_id=record.message_id).pk, "test")
+        with patch("pipeline.parser_client.call") as parser:
+            parse(job)
+        parser.assert_not_called()
+        message = Message.objects.get(pk=record.message_id)
+        self.assertEqual(message.content.analysis["mail_exclusion"]["mode"], "metadata_only")
+        self.assertEqual(set(WorkItem.objects.filter(payload__message_id=message.pk).values_list("kind", flat=True)),
+                         {"ingestion.parse", "policy.evaluate"})

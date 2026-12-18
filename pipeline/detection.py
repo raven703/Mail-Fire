@@ -8,7 +8,7 @@ from django.conf import settings
 from django.db import transaction
 
 from pipeline.evidence import configuration, without_grouped
-from pipeline.mail_exclusions import SECURITY_CATEGORIES, ScopeChanged, analysis_configuration
+from pipeline.mail_exclusions import finish_excluded
 from pipeline.models import WorkItem
 from pipeline.parser_client import call
 from pipeline.parser_errors import ParserUnavailable
@@ -27,8 +27,9 @@ def detect(job):
     ).select_related("blob_sha_ref"))
     if len(attachments) != len(upstream.output["attachment_ids"]):
         raise ValueError("Missing detection attachment evidence")
-    candidate = message.mail_exclusion
-    config, excluded = analysis_configuration(candidate, configuration)
+    if finish_excluded(job, message):
+        return
+    config = configuration()
     extraction = WorkItem.objects.get(pk=upstream.payload["extraction_job_id"], status="DONE")
     parsed = WorkItem.objects.get(pk=extraction.payload["parse_job_id"], status="DONE")
     documents = [{"id": "body", "text": parsed.output["text"]}] + [
@@ -97,8 +98,7 @@ def detect(job):
 
     disabled = {category for key, value in DETECTORS.items() if not enabled.get(key, True) for category in value[2]}
     disabled.update(config.get("inactive_categories", []))
-    findings = unique_findings(hit for hit in findings if hit["category"] not in disabled
-                               and (not excluded or hit["category"] in SECURITY_CATEGORIES))
+    findings = unique_findings(hit for hit in findings if hit["category"] not in disabled)
     from app.native_rules import DETECTOR_CODES
     candidates = [h for h in findings if config.get('explicit_native_rules') and h['category'] in DETECTOR_CODES]
     findings = [h for h in findings if h not in candidates]
@@ -109,9 +109,6 @@ def detect(job):
         antivirus_enabled=enabled.get("antivirus", True), ml_enabled=False,
         ocr_enabled=upstream.output.get("ocr_configuration", {}).get("enabled", settings.MICE_OCR_ENABLED),
     )
-    if excluded:
-        errors.extend({"engine": "antivirus", "error": state}
-                      for state in av_states if state not in {"OK", "FOUND"})
     if errors:
         status = "PARTIAL"
     analysis = {
@@ -124,13 +121,9 @@ def detect(job):
         "body_representations": parsed.output.get("body_representations", []),
         "grouped_detection_pending": len(without_grouped(config)["groups"]) != len(config["groups"]),
     }
-    if excluded:
-        analysis["mail_exclusion"] = excluded
     with transaction.atomic():
         locked_current(job.pk, job.token)
         message = Message.objects.select_for_update().get(pk=job.payload["message_id"])
-        if excluded and message.mail_exclusion != candidate:
-            raise ScopeChanged("mail_exclusion_scope_changed")
         content, _ = Content.objects.get_or_create(
             normalized_sha=hashlib.sha256((str(job.pk) + "\0" + text).encode()).hexdigest(),
             defaults={"text": text, "analysis": analysis, "version": result["version"]},
