@@ -216,6 +216,7 @@ class Message(models.Model):
     content = models.ForeignKey(
         "Content", on_delete=models.PROTECT, db_column="content_id", related_name="+", null=True
     )
+    mail_exclusion = models.JSONField(default=dict)
     status = models.CharField(db_index=True, default="PENDING")
     error = models.TextField(null=True)
     legal_hold = models.BooleanField(default=False)
@@ -503,6 +504,8 @@ class Outbox(models.Model):
 
     class Meta:
         db_table = "outbox"
+        constraints = [models.UniqueConstraint(
+            fields=["incident", "destination"], name="outbox_incident_destination_unique")]
 
 
 class OCRTestDocument(models.Model):

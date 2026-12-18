@@ -2,7 +2,8 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import RequestFactory, SimpleTestCase
+from django.test import RequestFactory, SimpleTestCase, TestCase
+from django.db import IntegrityError, transaction
 from django.template.loader import get_template
 
 from pipeline import incident_email as email
@@ -111,3 +112,42 @@ class IncidentEmailTests(SimpleTestCase):
         request.user = SimpleNamespace(is_authenticated=True, pk="admin", has_perm=lambda _: True)
         self.assertEqual(views.page(request).status_code, 302)
         self.assertEqual(enqueue.call_args.args[:2], (email.TEST_KIND, {"recipient": "soc@corp.example"}))
+
+
+class IncidentEmailDatabaseTests(TestCase):
+    def setUp(self):
+        from records.models import Blob, Incident, MailEvent, Message, Setting
+
+        blob = Blob.objects.create(sha="a" * 64, data=b"fixture", size=7)
+        message = Message.objects.create(original_sha_ref=blob, format="eml")
+        event = MailEvent.objects.create(message=message, source="test", source_key="email-notice")
+        self.incident = Incident.objects.create(message=message, event=event, risk=70, findings=[])
+        Setting.objects.update_or_create(pk=email.KEY, defaults={"value": {
+            "enabled": True, "minimum": "HIGH", "recipient": "soc@corp.example"}})
+
+    @patch.object(email, "internal_domains", return_value="corp.example")
+    def test_outbox_and_queue_are_unique_on_repeated_notice(self, domains):
+        from pipeline.models import WorkItem
+
+        email.incident_notice(self.incident)
+        email.incident_notice(self.incident)
+        row = email.Outbox.objects.get(incident=self.incident)
+        self.assertEqual(WorkItem.objects.filter(kind="notifications.deliver").count(), 1)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            email.Outbox.objects.create(incident=self.incident, destination=row.destination, payload={})
+
+    @patch.object(email, "internal_domains", return_value="corp.example")
+    @patch.object(email, "_send")
+    def test_sent_outbox_is_not_delivered_again(self, send, domains):
+        from pipeline import notifications
+        from pipeline.models import WorkItem
+        from pipeline.services import claim
+
+        email.incident_notice(self.incident)
+        job = claim(WorkItem.objects.get(kind="notifications.deliver").pk, "test")
+        with patch.dict(email.os.environ, {"MICE_INCIDENT_BASE_URL": "https://mice.corp.example"}):
+            notifications.deliver(job)
+            with patch.object(notifications, "locked_current"), patch.object(notifications, "finish"):
+                notifications.deliver(job)
+        send.assert_called_once()
+        self.assertEqual(email.Outbox.objects.get(incident=self.incident).status, "SENT")

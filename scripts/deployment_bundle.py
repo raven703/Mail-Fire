@@ -463,6 +463,13 @@ def portable_export_config(config, environment, with_images):
         for service in normalized['services'].values():
             if key in service.get('environment', {}):
                 service['environment'][key] = '${' + key + ':-}'
+    # SMTP trust is specific to the source network, not portable configuration.
+    local_trust = 'MICE_MAIL_EXCLUSION_TRUSTED_PEERS'
+    if any(local_trust in s.get('environment', {}) for s in normalized['services'].values()):
+        env_changes[local_trust] = ''
+        for service in normalized['services'].values():
+            if local_trust in service.get('environment', {}):
+                service['environment'][local_trust] = '${MICE_MAIL_EXCLUSION_TRUSTED_PEERS:-}'
     return normalized, env_changes, secret_values
 
 

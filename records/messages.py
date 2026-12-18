@@ -126,7 +126,7 @@ def filtered_messages(request):
               "low": Q(incident_risk__lt=MEDIUM_RISK)}
     if request.GET.get("severity") in levels:
         rows = rows.filter(levels[request.GET["severity"]])
-    if status in {"PENDING", "PROCESSING", "ANALYZED", "PARTIAL", "FAILED", "REVIEW", "UNKNOWN", "GROUP_REVIEW", "INCOMPLETE"}:
+    if status in {"PENDING", "PROCESSING", "ANALYZED", "PARTIAL", "FAILED", "REVIEW", "UNKNOWN", "EXCLUDED", "GROUP_REVIEW", "INCOMPLETE"}:
         from records.dlp_completeness import status_message_ids
         states = {"REVIEW"} if status == "GROUP_REVIEW" else {"PARTIAL", "FAILED", "UNKNOWN", "REVIEW"} if status == "INCOMPLETE" else {status}
         if getattr(request, "mice_list_projection", False):

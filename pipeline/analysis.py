@@ -8,6 +8,7 @@ from django.conf import settings
 from django.db import transaction
 
 from pipeline.evidence import configuration, without_grouped
+from pipeline.mail_exclusions import finish_excluded
 from pipeline.parser_client import call
 from pipeline.services import finish, locked_current
 from records.models import Address, Attachment, Blob, Content, Message
@@ -54,6 +55,8 @@ def validate(result):
 
 def analyze(job):
     message = Message.objects.select_related("original_sha_ref").get(pk=job.payload["message_id"])
+    if finish_excluded(job, message):
+        return
     original = bytes(message.original_sha_ref.data)
     config = configuration()
     from records.ocr_settings import configuration as ocr_configuration
