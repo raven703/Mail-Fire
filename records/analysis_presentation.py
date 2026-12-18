@@ -5,10 +5,19 @@ from policy_engine.evidence_presentation import configuration_labels, method_lab
 from policy_engine.trial_presentation import STATES
 from app.check_diagnostics import reason_label
 
-CHECK_LABELS = {"matched": "Сработал", "not_matched": "Не сработал", "diagnostic": "Диагностический сигнал",
+CHECK_LABELS = {"matched": "Сработал", "not_matched": "Не сработал", "diagnostic": "Контекст",
                 "not_applicable": "Не применяется",
                 "error": "Ошибка", "incomplete": "Неполная проверка", "disabled": "Отключён",
                 "skipped": "Пропущен", "unavailable": "Оценка не получена", "pending": "Ожидает проверки"}
+
+
+def check_label(status, reason=""):
+    if status in {"skipped", "not_applicable"}:
+        if reason == "ml_excluded_text":
+            return "Исключён"
+        if reason in {"no_text", "ocr_empty"}:
+            return "Нет текста"
+    return CHECK_LABELS.get(status, "Нет данных")
 
 
 def evaluation_analysis(entry):
@@ -66,7 +75,7 @@ def detector_summary(analysis, cycle=None):
 
     for check in analysis.get("rule_checks", []) + analysis.get("grouped_detection", {}).get("rule_checks", []):
         target = row(check.get("category"), check.get("rule_id"), check.get("title"), check.get("kind"))
-        record(target, CHECK_LABELS.get(check.get("status"), "Нет данных"), check.get("document_id"))
+        record(target, check_label(check.get("status"), check.get("reason_code")), check.get("document_id"))
         reason(target, check.get("reason_code"), check.get("error"))
 
     traced = set()
@@ -89,16 +98,18 @@ def detector_summary(analysis, cycle=None):
                 if rule.get("error"):
                     status = "Ошибка" if explicit != "disabled" else "Отключён"
                 elif explicit == 'not_applicable':
-                    status = 'Не применяется'
+                    status = check_label(explicit, rule.get("reason_code"))
                 elif explicit in {"error", "disabled", "skipped", "unavailable", "pending", "incomplete"} and score is None:
-                    status = CHECK_LABELS[explicit]
+                    status = check_label(explicit, rule.get("reason_code"))
                 elif score is None and count is None:
                     status = "Оценка не получена"
                 reason(target, rule.get("reason_code"), rule.get("error"))
-                if status == "Сработал" and step.get("role") == "context":
-                    status = "Диагностический сигнал"
-                elif status == "Сработал" and step.get("mode") == "priority":
-                    status = {"diagnostic": "Диагностический сигнал", "disputed": "Спорный результат",
+                if (status == "Сработал" and step.get("role") == "context"
+                        and window.get("state") == "diagnostic" and not rule.get("independent_detection")):
+                    status = "Контекст"
+                elif (status == "Сработал" and step.get("mode") == "priority"
+                        and not rule.get("independent_detection")):
+                    status = {"diagnostic": "Контекст", "disputed": "Спорный результат",
                               "review": "Требуется проверка", "incomplete": "Требуется проверка",
                               "llm_rejected": "Не подтверждён", "negative": "Не сработал",
                               "confirmed": "Сработал", "detected": "Сработал", "incident": "Сработал",
@@ -162,15 +173,17 @@ def detector_summary(analysis, cycle=None):
         target["result"] = ("Сработал" if "Сработал" in statuses else
                             "Спорный результат" if "Спорный результат" in statuses else
                             "Ошибка" if "Ошибка" in statuses else
-                            "Диагностический сигнал" if "Диагностический сигнал" in statuses else
+                            "Контекст" if "Контекст" in statuses else
                             "Оценка не получена" if "Оценка не получена" in statuses else
                             "Неполная проверка" if "Неполная проверка" in statuses else
-                            "Не сработал" if "Не сработал" in statuses and set(statuses) <= {"Не сработал", "Пропущен", "Отключён"} else
+                            "Не сработал" if "Не сработал" in statuses and set(statuses) <= {"Не сработал", "Пропущен", "Отключён", "Нет текста", "Исключён", "Не применяется"} else
                             "Нет данных" if set(statuses) <= {"Нет данных", "Результат не сохранён / недоступен"} else
                             "Проверяется" if "Проверяется" in statuses else
                             "Ожидает проверки" if "Ожидает проверки" in statuses else
                             "Отключён" if set(statuses) == {"Отключён"} else
-                            "Пропущен" if set(statuses) <= {"Пропущен", "Отключён"} else "Требуется проверка")
+                            "Исключён" if "Исключён" in statuses and set(statuses) <= {"Исключён", "Нет текста", "Пропущен", "Отключён", "Не применяется"} else
+                            "Нет текста" if "Нет текста" in statuses and set(statuses) <= {"Нет текста", "Пропущен", "Отключён", "Не применяется"} else
+                            "Пропущен" if set(statuses) <= {"Пропущен", "Отключён", "Не применяется"} else "Требуется проверка")
         target["partial_result"] = bool(target.get("coverage")) or any(s in {"Ошибка", "Оценка не получена",
             "Неполная проверка", "Требуется проверка", "Спорный результат", "Нет данных",
             "Результат не сохранён / недоступен", "Ошибка / отмена проверки"} for s in statuses)

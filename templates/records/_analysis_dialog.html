@@ -3,7 +3,7 @@
 <button type="button" data-page-help="{{ dialog_id }}">Подробности анализа</button>
 <dialog id="{{ dialog_id }}" class="editor-dialog editor-dialog-wide" aria-labelledby="{{ dialog_id }}-title">
   <div class="editor-dialog-layout">
-    <header class="editor-dialog-header"><h2 id="{{ dialog_id }}-title">Подробности анализа</h2><button type="button" class="editor-dialog-close" data-help-close aria-label="Закрыть">×</button></header>
+    <header class="editor-dialog-header"><div class="editor-dialog-title analysis-help-title"><h2 id="{{ dialog_id }}-title">Подробности анализа</h2><button type="button" class="analysis-help-button" data-page-help="{{ dialog_id }}-help" aria-haspopup="dialog" aria-controls="{{ dialog_id }}-help" aria-label="Справка по статусам анализа" title="Справка по статусам анализа">?</button></div><button type="button" class="editor-dialog-close" data-help-close aria-label="Закрыть">×</button></header>
     <div class="editor-dialog-body">
       {% if incident_mode %}
         <p class="muted">Сохранённые основания инцидента и доступная диагностика. Сведения из других анализов не используются для восстановления отсутствующих оценок.</p>
@@ -37,4 +37,5 @@
     <footer class="editor-dialog-footer"><button type="button" data-help-close>Закрыть</button></footer>
   </div>
 </dialog>
+{% with help_id=dialog_id|add:"-help" %}{% include 'ui/help_dialog.html' with help_id=help_id help_title="Статусы анализа" help_template="records/_analysis_help.html" only %}{% endwith %}
 {% endif %}

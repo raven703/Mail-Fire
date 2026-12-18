@@ -96,3 +96,36 @@ class CompletenessTests(SimpleTestCase):
         self.assertFalse(review_needed(result), result)
         self.assertTrue(all(w['rules'][1]['check_status'] == 'not_applicable'
                             for s in result['trace'] for w in s['windows']))
+
+    @patch('pipeline.grouped_detection.enabled', return_value=True)
+    @patch('pipeline.grouped_detection.ml_models', return_value={})
+    @patch('pipeline.grouped_detection.local_prediction')
+    def test_configured_full_exclusion_is_not_failed_analysis(self, predict, *_):
+        from app.check_diagnostics import execution_diagnostics
+        for mode in ('any', 'all'):
+            with self.subTest(mode=mode):
+                config = self.config(mode=mode)
+                config['groups'][0]['rules'][1]['config'].update(
+                    ml_exclusion_mode='input', exclude_phrases=['marker'])
+                result = analyze([('body', '', 'marker')], config)
+                self.assertFalse(review_needed(result), result)
+                self.assertFalse(any(execution_diagnostics({'grouped_detection': result}).values()))
+                rows = [r for s in result['trace'] for w in s['windows'] for r in w.get('rules', [])
+                        if r['id'] == 'm']
+                self.assertEqual(rows[0]['reason_code'], 'ml_excluded_text')
+                self.assertTrue(rows[0]['optional_omission'])
+                self.assertEqual(bool(result['findings']), mode == 'any')
+        predict.assert_not_called()
+
+    @patch('pipeline.grouped_detection.enabled', return_value=True)
+    @patch('pipeline.grouped_detection.ml_models', return_value={})
+    @patch('pipeline.grouped_detection.local_prediction')
+    def test_empty_prepared_input_is_not_an_exclusion_or_failure(self, predict, *_):
+        from app.check_diagnostics import execution_diagnostics
+        config = self.config()
+        result = analyze([('body', '', 'https://example.org/tracking')], config)
+        self.assertFalse(review_needed(result), result)
+        self.assertFalse(any(execution_diagnostics({'grouped_detection': result}).values()))
+        rows = [r for s in result['trace'] for w in s['windows'] for r in w.get('rules', []) if r['id'] == 'm']
+        self.assertEqual(rows[0]['reason_code'], 'no_text')
+        predict.assert_not_called()

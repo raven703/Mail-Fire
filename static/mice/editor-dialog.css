@@ -184,3 +184,7 @@
  .visual-reference-settings{border-inline-start:0;padding-inline-start:0;border-top:1px solid var(--border);padding-top:16px}
 }
 @media(max-width:650px){.editor-dialog.visual-reference-editor{width:calc(100vw - 12px)}}
+
+.analysis-help-title{display:flex;align-items:center;gap:8px}
+.analysis-help-button{display:inline-grid;place-items:center;flex-shrink:0;width:24px;height:24px;min-height:24px;padding:0;border:1px solid var(--border);border-radius:50%;background:transparent;color:var(--muted);font-weight:650;line-height:1}
+.analysis-help-button:hover{background:var(--selected)}
