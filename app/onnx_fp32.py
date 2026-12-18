@@ -171,23 +171,32 @@ def export_loaded(loaded, source_sha, *, horizon=False, smoke_report=None):
         graph = graph_path.read_bytes()
         _check_graph(graph)
         session = _session(graph)
-        feed = {name: inputs[name].cpu().numpy() for name in names}
-        actual = session.run(outputs, feed)
-        with torch.inference_mode():
-            expected = wrapper(*(inputs[name] for name in names))
-        if not isinstance(expected, tuple):
-            expected = (expected,)
-        if len(actual) != len(expected):
-            raise ValueError("ONNX output count mismatch")
+        # Verify dynamic axes with a single short sequence and a longer one,
+        # not just the exact shape used to trace the graph.
+        probes = [inputs]
+        for texts in [["проверка"], ["проверка модели " * 64]]:
+            probes.append(tokenizer(texts, ["гипотеза"] if horizon else None,
+                                    return_tensors="pt", padding=True, truncation=True,
+                                    max_length=min(128, limit)))
         close, delta = True, 0.
-        for a, b in zip(actual, expected):
-            b = b.detach().cpu().numpy()
-            if a.dtype != np.float32 or a.shape != b.shape or not np.isfinite(a).all() or not np.isfinite(b).all():
-                raise ValueError("ONNX graph did not produce finite FP32 outputs of the expected shape")
-            close = close and bool(np.allclose(a, b, rtol=1e-4, atol=1e-5))
-            delta = max(delta, float(np.max(np.abs(a.astype(np.float64) - b))))
+        for probe in probes:
+            feed = {name: probe[name].cpu().numpy() for name in names}
+            actual = session.run(outputs, feed)
+            with torch.inference_mode():
+                expected = wrapper(*(probe[name] for name in names))
+            if not isinstance(expected, tuple):
+                expected = (expected,)
+            if len(actual) != len(expected):
+                raise ValueError("ONNX output count mismatch")
+            for a, b in zip(actual, expected):
+                b = b.detach().cpu().numpy()
+                if a.dtype != np.float32 or a.shape != b.shape or not np.isfinite(a).all() or not np.isfinite(b).all():
+                    raise ValueError("ONNX graph did not produce finite FP32 outputs of the expected shape")
+                close = close and bool(np.allclose(a, b, rtol=1e-4, atol=1e-5))
+                delta = max(delta, float(np.max(np.abs(a.astype(np.float64) - b))))
         if smoke_report is not None:
-            smoke_report.update(numerically_close=close, max_delta=delta)
+            smoke_report.update(numerically_close=close, max_delta=delta,
+                                probe_shapes=[list(probe["input_ids"].shape) for probe in probes])
         elif not close:
             raise ValueError("ONNX numerical smoke comparison failed")
         tok_dir = root / "tokenizer"

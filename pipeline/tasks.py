@@ -93,6 +93,16 @@ def execute(self, job_id):
                         reject(job.pk, job.token, message[:160])
                     else:
                         fail(job.pk, job.token, message[:160])
+            elif job.kind == "models.onnx_export":
+                from traceback import extract_tb
+                from records.onnx_models import export_error_detail
+                frames = extract_tb(exc.__traceback__)
+                message = export_error_detail(exc, frames)
+                # Approved examples may contain confidential mail. Log the
+                # stack without locals or unreviewed exception text.
+                logger.error("ONNX export failed job=%s reason=%s stack=%s",
+                             job.pk, message, [(f.filename, f.lineno, f.name) for f in frames])
+                fail(job.pk, job.token, message[:160])
             else:
                 fail(job.pk, job.token, type(exc).__name__)
         except OperationalError as db_error:

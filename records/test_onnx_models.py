@@ -1,7 +1,7 @@
 """Database/UI regression tests; heavy inference remains on the neural worker."""
 from types import SimpleNamespace
 
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from identity.models import User
 from records.model_artifacts import register
@@ -115,3 +115,59 @@ class OnnxSelectionTests(TestCase):
             select_backend(self.actor, self.model.pk, "onnx-fp32", acknowledge=True)
         self.model.refresh_from_db()
         self.assertEqual(self.model.inference_config["backend"], "pytorch")
+
+
+class OnnxComparisonCoverageTests(SimpleTestCase):
+    def setUp(self):
+        self.model = SimpleNamespace(engine="rubert-multitask", category_id="test", metrics={"threshold": .5})
+        self.rows = [("a", "long", 0), ("b", "short", 1)]
+        self.source, self.target = object(), object()
+        self.options = [None, None]
+        self.result = {"confidence": .8, "matched": True, "coverage": "complete"}
+
+    def compare(self, predict):
+        from unittest.mock import patch
+        from records.onnx_models import compare
+        with patch("records.onnx_models._predict", side_effect=predict), \
+                patch("records.onnx_models._metrics", return_value={"f1": 1.0}):
+            return compare(self.source, self.target, self.rows, self.model, self.options)
+
+    def test_source_limit_skips_example_and_continues(self):
+        def predict(loaded, text, *args):
+            if text == "long":
+                self.assertIs(loaded, self.source)
+                raise ValueError("Incomplete multi-task analysis: window limit exceeded")
+            return self.result
+        report = self.compare(predict)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["selected_examples"], 2)
+        self.assertEqual(report["examples"], 1)
+        self.assertEqual(report["skipped_examples"], 1)
+        self.assertEqual(report["skipped_comparisons"], 2)
+        self.assertEqual((report["positive"], report["negative"]), (1, 0))
+
+    def test_all_source_examples_skipped(self):
+        def predict(*args):
+            raise ValueError("Incomplete multi-task analysis: window limit exceeded")
+        report = self.compare(predict)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["examples"], 0)
+        self.assertEqual(report["skipped_examples"], 2)
+        self.assertIsNone(report["onnx"])
+
+    def test_target_coverage_failure_is_fatal(self):
+        def predict(loaded, *args):
+            if loaded is self.target:
+                raise ValueError("Incomplete multi-task analysis: window limit exceeded")
+            return self.result
+        with self.assertRaisesMessage(ValueError, "window limit exceeded"):
+            self.compare(predict)
+
+    def test_unrelated_value_error_is_fatal_and_private_detail_is_redacted(self):
+        from records.onnx_models import export_error_detail
+        def predict(*args):
+            raise ValueError("private sample contents")
+        with self.assertRaisesMessage(ValueError, "private sample contents"):
+            self.compare(predict)
+        self.assertEqual(export_error_detail(ValueError("private sample contents"), []), "ValueError")
+        self.assertIn("Invalid source threshold", export_error_detail(ValueError("Invalid source threshold"), []))

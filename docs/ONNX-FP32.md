@@ -11,8 +11,10 @@ The export job runs only on the neural worker. MICE automatically selects up
 to 32 approved examples per class from existing examples and datasets; training
 examples are allowed, because this is a comparison of execution backends, not
 an independent quality evaluation. Missing or sparse examples do not block
-technical export. Real CPU smoke verifies graph, source SHA, FP32 outputs,
-shape, finite scores and classifier adapter. Numerical drift, incomplete
+technical export. Explicit source multi-task coverage-limit refusals skip the
+affected comparisons and require warning acknowledgement; ONNX-only errors
+remain fatal. Metrics count only comparable complete examples. Real CPU smoke verifies graph, source SHA, FP32 outputs,
+shape (including different batch/sequence lengths), finite scores and classifier adapter. Numerical drift, incomplete
 coverage and differences on samples are reported as warnings. An administrator
 may explicitly acknowledge warnings and select the technically working
 artifact. Unsupported graphs, heads, missing/corrupt artifacts and technical

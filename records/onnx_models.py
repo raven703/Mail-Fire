@@ -22,6 +22,73 @@ BACKEND = "onnx-fp32"
 MAX_EXAMPLES_PER_CLASS = 32
 MIN_EXAMPLES_PER_CLASS = 6
 SCORE_TOLERANCE = 0.0001
+# Only these explicit source coverage refusals are nonfatal in a backend
+# comparison. Do not suppress arbitrary ValueErrors or ONNX-only failures.
+MULTITASK_COVERAGE_ERRORS = frozenset({
+    "Incomplete multi-task analysis: window limit exceeded",
+    "Incomplete multi-task analysis: text limit exceeded",
+})
+
+
+def export_error_detail(exc, frames):
+    """Persist known safe causes; never expose text from validation examples."""
+    safe = {
+        'Custom ONNX domains are not supported',
+        'Dual thresholds require rubert-multitask',
+        'Export authorization revoked',
+        'External ONNX tensor files are forbidden',
+        'Incomplete multi-task analysis: text limit exceeded',
+        'Incomplete multi-task analysis: window limit exceeded',
+        'Invalid ONNX archive contents',
+        'Invalid ONNX artifact identity or size',
+        'Invalid ONNX model context limit',
+        'Invalid ONNX thread budget',
+        'Invalid SetFit binary head',
+        'Invalid SetFit head dtype',
+        'Invalid SetFit head shape',
+        'Invalid dual thresholds',
+        'Invalid source threshold',
+        'Missing ONNX graph input',
+        'Missing model token IDs',
+        'Multi-task processing is fixed by artifact metadata',
+        'Nonfinite multi-task logits',
+        'Nonfinite multi-task score',
+        'Nonfinite or invalid classifier output',
+        'Nonfinite or non-FP32 ONNX output',
+        'Nonstandard or quantized ONNX graph',
+        'ONNX archive exceeds limits',
+        'ONNX bundle exceeds artifact size limit',
+        'ONNX classifier smoke failed',
+        'ONNX graph did not produce finite FP32 outputs of the expected shape',
+        'ONNX graph exceeds artifact size limit',
+        'ONNX graph signature mismatch',
+        'ONNX manifest exceeds limit',
+        'ONNX numerical smoke comparison failed',
+        'ONNX output count mismatch',
+        'ONNX requires a local fast tokenizer',
+        'ONNX source or format mismatch',
+        'ONNX variant is unavailable or not validated',
+        'Only FP32 floating point weights are supported',
+        'Only frozen standard ONNX inference graphs are supported',
+        'SetFit default prompts are not supported',
+        'Source artifact checksum mismatch',
+        'Source model changed',
+        'Source or validation configuration changed during export',
+        'Sparse ONNX attributes are not supported',
+        'Sparse initializers are not supported',
+        'Unexpected ONNX input type',
+        'Unexpected ONNX output type',
+        'Unexpected ONNX tokenizer inputs',
+        'Unknown inference backend',
+        'Unsupported ONNX model architecture',
+        'Unsupported SetFit classification head',
+        'Unsupported tokenizer file',
+        'Модель относится к другой категории',
+    }
+    location = f" ({frames[-1].name}:{frames[-1].lineno})" if frames else ""
+    if isinstance(exc, ValueError) and str(exc) in safe:
+        return f"{type(exc).__name__}: {exc}{location}"
+    return f"{type(exc).__name__}{location}"
 
 
 def validation_rows(model, dataset=None):
@@ -140,15 +207,29 @@ def compare(source, target, rows, model, options):
     """Check all selected configurations, complete evidence and unchanged cutoffs."""
     labels, original, optimized = [], [], []
     original_seconds = optimized_seconds = max_delta = 0.
-    disagreements = 0
+    disagreements = skipped_comparisons = skipped_examples = 0
     base_threshold = float(model.metrics["threshold"])
     if not math.isfinite(base_threshold) or not 0 <= base_threshold <= 1:
         raise ValueError("Invalid source threshold")
     for _, text, label in rows:
+        skipped = False
         for index, spec in enumerate(options):
             started = time.monotonic()
-            a = _predict(source, text, model.category_id, base_threshold, spec)
-            original_seconds += time.monotonic() - started
+            try:
+                a = _predict(source, text, model.category_id, base_threshold, spec)
+            except ValueError as exc:
+                if model.engine != "rubert-multitask" or str(exc) not in MULTITASK_COVERAGE_ERRORS:
+                    raise
+                skipped = True
+                skipped_comparisons += 1
+                # A baseline refusal applies to the whole example, including
+                # rule-specific comparisons (all use fixed artifact windows).
+                if index == 0:
+                    skipped_comparisons += len(options) - 1
+                    break
+                continue
+            finally:
+                original_seconds += time.monotonic() - started
             started = time.monotonic()
             b = _predict(target, text, model.category_id, base_threshold, spec)
             optimized_seconds += time.monotonic() - started
@@ -167,11 +248,15 @@ def compare(source, target, rows, model, options):
                 labels.append(label)
                 original.append(int(bool(a["matched"])))
                 optimized.append(int(bool(b["matched"])))
+        skipped_examples += int(skipped)
     before, after = (_metrics(labels, original), _metrics(labels, optimized)) if labels else (None, None)
     min_f1 = float(model.metrics.get("quality_gate_min_f1", 0))
-    return {"passed": bool(rows) and disagreements == 0,
+    return {"passed": bool(labels) and disagreements == 0 and skipped_comparisons == 0,
             "metrics_basis": "automatic_comparison_not_independent",
-            "examples": len(rows), "configurations": len(options), "disagreements": disagreements,
+            "examples": len(labels), "selected_examples": len(rows),
+            "positive": sum(labels), "negative": len(labels) - sum(labels),
+            "skipped_examples": skipped_examples, "skipped_comparisons": skipped_comparisons,
+            "configurations": len(options), "disagreements": disagreements,
             "max_score_delta": max_delta, "pytorch": before, "onnx": after,
             "pytorch_seconds": original_seconds, "onnx_seconds": optimized_seconds,
             "quality_gate_min_f1": min_f1}
@@ -234,12 +319,22 @@ def run_export(job):
     if report["pytorch"] is not None and report["onnx"] is not None and any(
             report["onnx"][key] < report["pytorch"][key] for key in ("precision", "recall", "f1")):
         warnings.append("На автоматически подобранных примерах метрики ONNX ниже метрик PyTorch.")
+    if report["skipped_examples"]:
+        warnings.append(
+            f"Пропущено примеров из-за лимита покрытия PyTorch: {report['skipped_examples']} "
+            f"(сравнений: {report['skipped_comparisons']}). "
+            f"Сравнено: {report['examples']} из {report['selected_examples']}."
+        )
+        if not report["examples"]:
+            warnings.append("Нет примеров, полностью проверенных обеими моделями.")
+        elif min(report["positive"], report["negative"]) < MIN_EXAMPLES_PER_CLASS:
+            warnings.append(f"После исключений мало примеров: положительных {report['positive']}, "
+                            f"отрицательных {report['negative']}.")
     if report["disagreements"]:
         warnings.append(f"Расхождения или неполные оценки PyTorch и ONNX: {report['disagreements']}.")
     if not smoke.get("numerically_close", False):
         warnings.append("Численное расхождение при техническом экспорте.")
     report.update(technical_passed=True, warnings=warnings, smoke=smoke,
-                  positive=sum(row[2] == 1 for row in rows), negative=sum(row[2] == 0 for row in rows),
                   dataset_id=job.payload.get("dataset_id"), dataset_sha256=digest_rows(rows),
                   rule_options_sha256=digest_rows(all_options), export_seconds=export_seconds,
                   source_threshold=float(model.metrics["threshold"]))
