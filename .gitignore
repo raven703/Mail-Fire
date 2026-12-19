@@ -47,3 +47,6 @@ neural/.rut5-*/
 /semantic/visual-model/
 
 /semantic/russian-docs-model/
+
+# MICE Test Lab: generated corpora, documents, snapshots, journals and reports.
+/tools/test-lab/runs/
