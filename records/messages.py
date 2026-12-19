@@ -102,6 +102,9 @@ def filtered_messages(request):
         addresses = contacts(request.GET.getlist("contact")[:100])
         peers = contacts(request.GET.getlist("peer")[:100])
         rows = rows.filter(pk__in=message_ids(addresses, peers))
+    if request.GET.get("ueba_profile"):
+        from records.ueba_views import profile_message_ids
+        rows = rows.filter(pk__in=profile_message_ids(request))
     query, status = request.GET.get("q", "").strip()[:500], request.GET.get("status", "")
     if query:
         criteria = Q(pk=query)

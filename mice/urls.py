@@ -11,7 +11,7 @@ from policy_engine.group_pages import group_editor, group_trial
 from policy_engine.pages import catalog
 from policy_engine.rulepacks import page as rulepacks_page
 from policy_engine.views import reevaluate
-from records import mail_exclusions, workspace
+from records import mail_exclusions, workspace, ueba_views
 from records.ad_directory import page as ad_directory_page
 from records.analytics import overview
 from records.attachments import attachment
@@ -49,6 +49,10 @@ urlpatterns = [
     path("rulepacks/", rulepacks_page, name="rulepacks-page"),
     path("overview/", overview, name="overview-page"),
     path("analytics/", overview, {"analytics": True}, name="analytics-page"),
+    path("ueba/", ueba_views.dashboard, name="ueba-page"),
+    path("ueba/profiles/<int:profile_id>/", ueba_views.profile_page, name="ueba-profile"),
+    path("ueba/signals/<int:signal_id>/review/", ueba_views.feedback, name="ueba-feedback"),
+    path("settings/ueba/", ueba_views.settings_page, name="ueba-settings"),
     path("messages/", messages, name="messages-page"),
     path("api/messages/statuses/", message_statuses, name="message-statuses"),
     path("imports/", imports, name="imports-page"),

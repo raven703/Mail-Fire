@@ -37,10 +37,10 @@
   <button type="button" data-navigation-toggle aria-controls="workspace-navigation" aria-expanded="true" aria-label="Свернуть меню">← <span>Свернуть меню</span></button>
   <nav id="workspace-navigation" aria-label="Основная навигация" hx-boost="true" hx-target="#mice-content" hx-select="#mice-content" hx-swap="outerHTML">
     <h3>Мониторинг и расследования</h3>
-    {% include 'identity/_nav_item.html' with route='overview-page' icon='dashboard' title='Обзор безопасности' %}
+    {% include 'identity/_nav_item.html' with route='analytics-page' icon='analytics' title='Аналитика и отчёты' %}
     {% include 'identity/_nav_item.html' with route='incidents-page' icon='incidents' title='Инциденты' %}
     {% include 'identity/_nav_item.html' with route='messages-page' icon='messages' title='Почтовые сообщения' %}
-    {% include 'identity/_nav_item.html' with route='analytics-page' icon='analytics' title='Аналитика и отчёты' %}
+    {% if perms.identity.view_originals %}{% include 'identity/_nav_item.html' with route='ueba-page' icon='system' title='Поведенческий анализ (UEBA)' %}{% endif %}
     <h3>Анализ и политики</h3>
     {% include 'identity/_nav_item.html' with route='policies-page' icon='policies' title='DLP-политики' %}
     {% include 'identity/_nav_item.html' with route='detectors-page' icon='detectors' title='Детекторы' %}

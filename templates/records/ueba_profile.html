@@ -1,0 +1,41 @@
+{% extends 'identity/base.html' %}
+{% block body %}
+<main class="management">
+  <header class="ui-page-header">
+    <div><h1>{{ profile.label }}</h1><p class="muted">{{ profile.kind_label }}{% if profile.department %} · {{ profile.department }}{% endif %}</p></div>
+    <a class="action-button" href="{% url 'ueba-page' %}?tab=profiles&amp;generation={{ profile.generation }}">К профилям</a>
+  </header>
+  <section class="ui-panel">
+    <header><h2>Поведенческий профиль</h2>{% if profile.identity_id %}<a href="{% url 'employee-edit' profile.identity_id %}">Сотрудник</a>{% endif %}</header>
+    {% if not current_generation %}<p class="muted">Историческая область наблюдения №{{ profile.generation }}.</p>{% endif %}
+    <div class="cards management-stats">
+      <article><span>Индекс отклонения</span><strong>{{ profile.score|default_if_none:'—' }}{% if profile.score != None %}/100{% endif %}</strong></article>
+      <article><span>Активных дней</span><strong>{{ profile.observed_days }}</strong></article>
+      <article><span>Исходящих в истории</span><strong>{{ profile.observed_messages }}</strong></article>
+    </div>
+    <p><strong>{{ profile.state_label }}</strong> · {{ profile.baseline_source }} · допустимых исторических дней: {{ profile.baseline.eligible_days|default:0 }}</p>
+    <label>Ориентир готовности (дни и исходящие письма)<progress value="{{ profile.progress }}" max="100">{{ profile.progress }}%</progress></label>
+    <p class="muted">Готовность дополнительно зависит от числа допустимых наблюдений. Индекс отражает отклонение, а не виновность сотрудника.</p>
+    {% if profile.baseline.provisional or profile.baseline.coverage_incomplete %}<p role="status" class="muted">Последняя оценка предварительная: текущий день или неполные метаданные.</p>{% endif %}
+    {% if profile.baseline.forest %}<p>Isolation Forest: {% if profile.baseline.forest.status == 'ready' %}оценён{% elif profile.baseline.forest.status == 'disabled' %}выключен{% elif profile.baseline.forest.status == 'insufficient_variation' %}недостаточно разнообразия{% else %}накопление данных{% endif %}{% if profile.baseline.forest.reference_days %} · {{ profile.baseline.forest.reference_days }} образцов{% endif %}</p>{% endif %}
+    {% if messages_url %}<a class="action-button" href="{{ messages_url }}">Письма профиля</a>{% endif %}
+    <p class="muted">Отправитель взят из почтовых метаданных; заголовок From не удостоверяет автора сообщения.</p>
+  </section>
+  <section class="ui-panel">
+    <h2>Дневная активность</h2>
+    <div class="ui-table-scroll" role="region" aria-label="Дневная активность" tabindex="0"><table class="ui-data-table"><thead><tr><th>Дата</th><th>Исходящие</th><th>Внешние контакты</th><th>Вложения</th><th>Входящие</th><th>Спам</th><th>Рассылки</th><th>В обучение</th></tr></thead>
+    <tbody>{% for row in rows %}<tr><td>{{ row.day.date }}{% if not row.day.closed or row.day.stage != 'complete' %} · предварительно{% endif %}</td><td>{{ row.values.outgoing|default:0 }} <meter min="0" max="100" value="{{ row.width }}" aria-label="Относительный объём исходящих"></meter></td><td>{{ row.values.external_contacts|default:0 }}{% if row.values.peer_overflow %}+{% endif %}</td><td>{{ row.values.attachment_bytes|default:0|filesizeformat }}</td><td>{{ row.values.incoming|default:0 }}</td><td>{{ row.values.incoming_spam|default:0 }}</td><td>{{ row.values.incoming_auto|default:0 }}</td><td>{% if row.training_allowed and row.day.stage == 'complete' %}Да{% else %}Нет{% endif %}</td></tr>{% empty %}<tr><td colspan="8">Нет дневных наблюдений.</td></tr>{% endfor %}</tbody></table></div>
+  </section>
+  <section class="ui-panel">
+    <h2>Отклонения и решения аналитика</h2>
+    {% for signal in signals %}
+    <article class="policy-row"><div class="policy-info"><strong>{{ signal.detector_label }}</strong><p>{{ signal.daily.day.date }} · {{ signal.status_label }} · {{ signal.score }}/100 {% if not signal.current %}· исторический{% endif %}</p>{% include 'records/_ueba_reason.html' %}</div>
+      {% if can_review %}<form method="post" action="{% url 'ueba-feedback' signal.pk %}" hx-boost="false">{% csrf_token %}
+        <label>Решение<select name="status"><option value="new"{% if signal.status == 'new' %} selected{% endif %}>Не рассмотрен</option><option value="allowed"{% if signal.status == 'allowed' %} selected{% endif %}>Допустимая активность</option><option value="confirmed"{% if signal.status == 'confirmed' %} selected{% endif %}>Подтверждённое отклонение</option></select></label>
+        <button type="submit">Сохранить</button>
+      </form>{% endif %}
+    </article>
+    {% empty %}<p>Нет наблюдавшихся отклонений; это не подтверждает отсутствие нарушений.</p>{% endfor %}
+  </section>
+</main>
+{% endblock %}

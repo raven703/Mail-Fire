@@ -1,0 +1,7 @@
+{% if perms.identity.view_originals and ueba_signals %}
+<section class="ui-panel">
+  <h3>Почтовое поведение за день поступления сообщения</h3>
+  <p class="muted">Связанные поведенческие сигналы отправителя. Не являются основаниями этого DLP-инцидента или доказательством нарушения конкретным письмом.</p>
+  <ul>{% for signal in ueba_signals %}<li><a href="{% url 'ueba-profile' signal.daily.profile_id %}">{{ signal.detector_label }}</a> · {{ signal.score }}/100 · {{ signal.status_label }}</li>{% endfor %}</ul>
+</section>
+{% endif %}

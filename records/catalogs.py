@@ -213,6 +213,10 @@ def catalog(request, kind, object_id=None):
         context.update(aliases=aliases, days=days, periods=PERIODS, detail_params=detail.urlencode())
         if kind == "addresses":
             row.kind_label = KIND_LABELS.get(row.kind, row.kind)
+        if can_analytics:
+            from records.ueba_views import catalog_profile
+            context["ueba_profile"] = catalog_profile(identity=row if kind == "employees" else None,
+                                                      email=row.email if kind == "addresses" else "")
         if can_analytics and emails:
             report = activity(emails, days, start=start, end=end)
             for peer in report["top"]:

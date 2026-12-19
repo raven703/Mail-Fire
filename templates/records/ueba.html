@@ -1,0 +1,87 @@
+{% extends 'identity/base.html' %}
+{% block body %}
+<main class="management">
+  <header class="ui-page-header">
+    <h1>Поведенческий анализ (UEBA)</h1>
+    {% if can_config %}<a class="action-button" href="{% url 'ueba-settings' %}">Настройки</a>{% endif %}
+  </header>
+  <nav class="tabs" aria-label="Поведенческий анализ">
+    <a href="?tab=signals&amp;generation={{ generation }}"{% if tab == 'signals' %} aria-current="page"{% endif %}>Отклонения</a>
+    <a href="?tab=profiles&amp;generation={{ generation }}"{% if tab == 'profiles' %} aria-current="page"{% endif %}>Профили</a>
+    <a href="?tab=detectors"{% if tab == 'detectors' %} aria-current="page"{% endif %}>Детекторы</a>
+    <a href="?tab=state&amp;generation={{ generation }}"{% if tab == 'state' %} aria-current="page"{% endif %}>Состояние</a>
+  </nav>
+  {% if not enabled %}<section class="ui-panel"><p role="status">{% if not config.scope_valid %}Корпоративный периметр изменён; требуется повторное подтверждение настроек.{% else %}UEBA отключена или область наблюдения не задана.{% endif %} Сбор, обучение и обнаружение остановлены. Сохранённая история доступна. {% if can_config %}<a href="{% url 'ueba-settings' %}">Указать корпоративные домены и включить</a>{% endif %}</p></section>{% endif %}
+  {% if not current_generation %}<p class="muted">Исторический профиль области наблюдения №{{ generation }}. Текущая конфигурация №{{ config.generation }}.</p>{% endif %}
+  {% if tab == 'signals' %}
+  <section class="ui-panel">
+    <form method="get" class="filters" data-live-filter="ueba-signals">
+      <input type="hidden" name="tab" value="signals">
+      <label>Область наблюдения<select name="generation">{% for gen in generations %}<option value="{{ gen }}"{% if gen == generation %} selected{% endif %}>№{{ gen }}{% if gen == config.generation %} · текущая{% endif %}</option>{% endfor %}</select></label>
+      <label>Поиск<input name="q" value="{{ query }}" placeholder="Сотрудник, адрес, подразделение"></label>
+      <label>Статус<select name="status"><option value="all"{% if selected_status == 'all' %} selected{% endif %}>Все</option>{% for key,label in signal_statuses.items %}<option value="{{ key }}"{% if key == selected_status %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <label>Детектор<select name="detector"><option value="">Все</option>{% for key,label in detector_labels.items %}<option value="{{ key }}"{% if key == selected_detector %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      <button data-live-submit>Найти</button>
+    </form>
+    <p class="muted">Индекс отражает степень поведенческого отклонения, не вероятность нарушения. Сигналы не создают DLP-инциденты автоматически.</p>
+    <div class="ui-table-scroll" role="region" aria-label="Поведенческие отклонения" tabindex="0">
+      <table class="ui-data-table"><thead><tr><th>Дата</th><th>Субъект</th><th>Детектор</th><th>Основание</th><th>Индекс</th><th>Статус</th></tr></thead>
+      <tbody>{% for signal in page %}
+      <tr><td>{{ signal.daily.day.date }}{% if not signal.daily.day.closed or signal.daily.day.stage != 'complete' %} <span class="muted">· предварительно</span>{% endif %}</td>
+      <td><a href="{% url 'ueba-profile' signal.daily.profile_id %}">{{ signal.daily.profile.label }}</a><div class="muted">{{ signal.daily.profile.department }}</div></td>
+      <td>{{ signal.detector_label }}</td><td>{% include 'records/_ueba_reason.html' %}</td>
+      <td><strong>{{ signal.score }}/100</strong></td><td>{{ signal.status_label }}{% if not signal.current %} · исторический{% endif %}</td></tr>
+      {% empty %}<tr><td colspan="6">Нет сигналов по выбранным условиям. Готовность профилей см. во вкладке «Состояние».</td></tr>{% endfor %}</tbody></table>
+    </div>
+    {% include 'records/_pagination.html' %}
+  </section>
+  {% elif tab == 'profiles' %}
+  <section class="ui-panel">
+    <form method="get" class="filters" data-live-filter="ueba-profiles">
+      <input type="hidden" name="tab" value="profiles">
+      <label>Область наблюдения<select name="generation">{% for gen in generations %}<option value="{{ gen }}"{% if gen == generation %} selected{% endif %}>№{{ gen }}{% if gen == config.generation %} · текущая{% endif %}</option>{% endfor %}</select></label>
+      <label>Поиск<input name="q" value="{{ query }}" placeholder="Сотрудник, адрес, подразделение"></label>
+      <label>Тип<select name="kind"><option value="">Все</option>{% for key,label in kinds.items %}<option value="{{ key }}"{% if key == selected_kind %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+      {% if department %}<input type="hidden" name="department" value="{{ department }}"><a href="?tab=profiles&amp;generation={{ generation }}">{{ department }} ×</a>{% endif %}
+      <button data-live-submit>Найти</button>
+    </form>
+    <div class="ui-table-scroll" role="region" aria-label="Профили" tabindex="0"><table class="ui-data-table"><thead><tr><th>Субъект</th><th>Подразделение</th><th>Тип</th><th>Готовность</th><th>Индекс</th><th>Последняя активность</th></tr></thead>
+    <tbody>{% for profile in page %}<tr><td><a href="{% url 'ueba-profile' profile.pk %}">{{ profile.label }}</a></td><td>{{ profile.department|default:'—' }}</td><td>{{ profile.kind_label }}</td>
+    <td>{{ profile.state_label }}<div class="muted">{{ profile.observed_days }} активных дней, {{ profile.observed_messages }} исходящих писем</div></td><td>{{ profile.score|default_if_none:'—' }}{% if profile.score != None %}/100{% endif %}</td><td>{{ profile.last_activity|default_if_none:'—' }}</td></tr>
+    {% empty %}<tr><td colspan="6">Нет наблюдавшихся профилей.</td></tr>{% endfor %}</tbody></table></div>
+    {% include 'records/_pagination.html' %}
+  </section>
+  {% if groups %}<section class="ui-panel"><h2>Подразделения</h2><p class="muted">Для предварительного сравнения используются допустимые дневные наблюдения коллег, без суммирования всего подразделения как одного сотрудника.</p>
+    <div class="ui-table-scroll"><table class="ui-data-table"><thead><tr><th>Подразделение</th><th>Наблюдаемые профили</th><th>Сформировано</th></tr></thead><tbody>{% for group in groups %}<tr><td><a href="?tab=profiles&amp;generation={{ generation }}&amp;department={{ group.department|urlencode }}">{{ group.department }}</a></td><td>{{ group.total }}</td><td>{{ group.ready }}</td></tr>{% endfor %}</tbody></table></div>
+  </section>{% endif %}
+  {% elif tab == 'detectors' %}
+  <section class="ui-panel">
+    <header><h2>Поведенческие детекторы</h2>{% if can_config %}<a class="action-button" href="{% url 'ueba-settings' %}">Изменить настройки</a>{% endif %}</header>
+    <div class="ui-table-scroll"><table class="ui-data-table"><thead><tr><th>Детектор</th><th>Состояние</th><th>Режим</th><th>Чувствительность</th><th>Ручной порог</th></tr></thead>
+      <tbody>{% for d in detectors %}<tr><td>{{ d.label }}</td><td>{{ d.enabled|yesno:"Включён,Отключён" }}</td><td>{% if d.mode == 'auto' %}Автоматический{% elif d.mode == 'manual' %}Ручной{% else %}Комбинированный{% endif %}</td><td>{% if d.sensitivity == 'low' %}Низкая{% elif d.sensitivity == 'high' %}Высокая{% else %}Средняя{% endif %}</td><td>{% if d.mode != 'auto' %}{{ d.threshold }} {{ d.unit }}{% else %}—{% endif %}</td></tr>{% endfor %}
+      <tr><td>Isolation Forest</td><td>{{ config.forest_enabled|yesno:"Включён,Отключён" }}</td><td>Автоматический · CPU</td><td>{% if config.forest_sensitivity == 'low' %}Низкая{% elif config.forest_sensitivity == 'high' %}Высокая{% else %}Средняя{% endif %}</td><td>—</td></tr></tbody></table></div>
+  </section>
+  {% else %}
+  <section class="ui-panel">
+    <h2>Состояние профилей</h2>
+    <p>Покрытие архива: {{ complete_days }}/{{ expected_days }} дней без известных пробелов. <progress value="{{ archive_progress }}" max="100">{{ archive_progress }}%</progress></p>
+    <div class="cards management-stats">
+      <article><span>Наблюдаемых профилей</span><strong>{{ counts.total }}</strong></article>
+      <article><span>Сформировано</span><strong>{{ counts.ready }}</strong></article>
+      <article><span>Предварительных</span><strong>{{ counts.preliminary }}</strong></article>
+      <article><span>Накопление данных</span><strong>{{ counts.collecting }}</strong></article>
+    </div>
+    {% if counts.in_scope != None %}<p>Сотрудников в заданных доменах: {{ counts.in_scope }}. Без наблюдавшегося профиля: {{ counts.unobserved }}.</p>{% endif %}
+    <dl class="catalog-details"><dt>Область наблюдения</dt><dd>{{ config.domains|join:", "|default:"Не задана" }}</dd><dt>Период базовой истории</dt><dd>{{ config.history_days }} дней</dd><dt>Часовой пояс</dt><dd>{{ config.timezone }}</dd>
+      <dt>Дней с неполными метаданными</dt><dd>{{ unresolved }}</dd><dt>Активных отклонений</dt><dd>{{ current_open }}</dd></dl>
+    <p>Статистические профили: {{ counts.ready }} сформировано, {{ counts.preliminary }} предварительных. Isolation Forest: {% if config.forest_enabled %}{{ counts.forest_ready }} профилей с вычисленной оценкой{% else %}отключён{% endif %}.</p>
+    {% if progress %}<p role="status">{% if progress.stage == 'collecting' %}Сбор данных{% else %}Расчёт профилей и сигналов{% endif %} за {{ progress.date }}. Обработано сообщений: {{ progress.processed }}; неполных: {{ progress.unparsed }}.</p>{% else %}<p role="status">{% if day_stats.complete %}Завершённых дневных проходов: {{ day_stats.complete }}{% else %}Фоновая обработка пока не выполнялась{% endif %}. Наблюдавшиеся активные дни не равны календарным.</p>{% endif %}
+    <p class="muted">Фоновый сбор использует время поступления в MICE. Закрытые дни повторно проверяются ограниченными партиями; поздние результаты и удаления учитываются после повторного прохода. Профили без достаточных наблюдений не считаются нормальными; текущий день, пересчитываемый архив и неполные данные предварительны. From не удостоверяет автора.</p>
+  </section>
+  <section class="ui-panel"><h2>Обработка архива</h2><div class="ui-table-scroll"><table class="ui-data-table"><thead><tr><th>Дата</th><th>Этап</th><th>Прочитано писем</th><th>Неполные метаданные</th><th>Обновлено</th></tr></thead><tbody>
+    {% for day in recent_days %}<tr><td>{{ day.date }}</td><td>{% if day.stage == 'collecting' %}Сбор{% elif day.stage == 'scoring' %}Расчёт{% elif day.closed %}Завершён{% else %}Предварительный{% endif %}</td><td>{{ day.processed }}</td><td>{{ day.unparsed }}</td><td>{{ day.updated_at }}</td></tr>
+    {% empty %}<tr><td colspan="5">Нет фоновых проходов.</td></tr>{% endfor %}
+  </tbody></table></div></section>
+  {% endif %}
+</main>
+{% endblock %}

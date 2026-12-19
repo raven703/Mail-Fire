@@ -12,7 +12,7 @@ from records.models import Audit, Setting
 @require_http_methods(["GET", "POST"])
 def login_page(request):
     if request.user.is_authenticated:
-        return redirect("overview-page")
+        return redirect("analytics-page")
     error = ""
     if request.method == "POST":
         username, password = request.POST.get("username", ""), request.POST.get("password", "")
@@ -25,7 +25,7 @@ def login_page(request):
             login(request, user)
             request.session["mice_access_version"] = user.access_version
             Audit.objects.create(actor=user.pk, action="login", target=user.pk)
-            return redirect("overview-page")
+            return redirect("analytics-page")
         error = "Неверные учётные данные"
     return render(request, "identity/login.html", {"error": error})
 

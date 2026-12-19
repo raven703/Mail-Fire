@@ -1,0 +1,31 @@
+{% extends 'records/settings_base.html' %}
+{% block settings_content %}
+<form method="post" hx-boost="false">{% csrf_token %}
+  <section class="ui-panel">
+    <header><h2>Поведенческий анализ</h2>{% if perms.identity.view_originals %}<a class="action-button" href="{% url 'ueba-page' %}?tab=state">Состояние</a>{% endif %}</header>
+    <p>UEBA независима от DLP. Без явного списка корпоративных доменов сбор не запускается. Отключение останавливает сбор и расчёт, история сохраняется. <a href="{% url 'smtp-settings-page' %}">Единый список внутренних доменов MICE</a>.</p>
+    {% if not config.scope_valid %}<p role="alert" class="error">Корпоративный периметр изменён. Сбор приостановлен. Заново подтвердите контролируемые домены.</p>{% endif %}
+    {{ form.non_field_errors }}
+    <div class="ui-filter-fields">
+      {% for field in base_fields %}<div>{{ field.label_tag }}{{ field }}{{ field.errors }}{% if field.help_text %}<p class="muted">{{ field.help_text }}</p>{% endif %}</div>{% endfor %}
+    </div>
+    <p class="muted">Внешние адресаты входят в коммуникационную статистику, но не получают собственных профилей. Антиспам-заголовки учитываются только для входящих писем от указанных шлюзов. Время определяется по поступлению письма в MICE.</p>
+  </section>
+  <section class="ui-panel">
+    <h2>Статистические детекторы</h2>
+    {% for detector in detector_forms %}
+      <div class="policy-row">
+        <div class="policy-info"><strong>{{ detector.label }}</strong></div>
+        <div class="ui-filter-fields">{% for field in detector.fields %}<div>{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}</div>
+      </div>
+    {% endfor %}
+    <div class="actions"><button type="submit" class="primary">Сохранить</button></div>
+  </section>
+</form>
+{% if enabled %}
+<section class="ui-panel"><h2>Пересчёт архива</h2>
+  <p>Новый расчёт создаст отдельное поколение профилей с текущей областью наблюдения. Предыдущая история и решения аналитиков не удаляются.</p>
+  <form method="post" hx-boost="false">{% csrf_token %}<button name="action" value="rebuild" data-confirm="Создать новое поколение поведенческих профилей из архива?">Пересчитать из архива</button></form>
+</section>
+{% endif %}
+{% endblock %}
