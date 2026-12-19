@@ -1,9 +1,17 @@
-from django.test import SimpleTestCase, TestCase
+from datetime import timedelta
+from time import perf_counter
+from types import SimpleNamespace
+
+from django.db import connection
+from django.http import QueryDict
+from django.test import RequestFactory, SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.template.loader import get_template
 from django.utils import timezone
 
-from records.communications import activity, index_message, pairs
-from records.models import Address, Blob, CommunicationEdge, Identity, Message
+from records.communications import activity, index_message, index_status, pairs, refresh_batch
+from records.catalogs import AddressForm, catalog, employee_search, filtered_rows
+from records.models import Address, Blob, CommunicationEdge, CommunicationProjection, DirectoryEmployee, Identity, Message
 
 
 class CommunicationTests(SimpleTestCase):
@@ -17,6 +25,89 @@ class CommunicationTests(SimpleTestCase):
 
 
 class CommunicationDatabaseTests(TestCase):
+    def request(self, path, originals=True, admin=True):
+        request = RequestFactory().get(path)
+        request.user = SimpleNamespace(is_authenticated=True, pk="admin", has_perm=lambda perm:
+            admin if perm == "identity.administer" else originals)
+        return request
+
+    def test_exact_filters_pin_and_period_navigation(self):
+        employee = Identity.objects.create(name="Один", department="", active=False)
+        Identity.objects.create(name="Один Другой", department="ИТ")
+        DirectoryEmployee.objects.create(source_key="source:key", identity=employee)
+        params = QueryDict("department=__empty__&source=directory&status=inactive&filter=Один&filter=Один")
+        self.assertEqual(list(filtered_rows("employees", params)), [employee])
+        response = catalog(self.request("/employees/?filter=Один&q=ИТ&pin=1&days=7&page=2"), "employees")
+        values = QueryDict(response.url.split("?", 1)[1])
+        self.assertEqual(values.getlist("filter"), ["Один", "ИТ"])
+        self.assertEqual(values["days"], "7")
+        self.assertNotIn("page", values)
+        self.assertEqual(catalog(self.request("/employees/", originals=False, admin=False), "employees").status_code, 403)
+        response = catalog(self.request("/employees/", originals=False), "employees", employee.pk)
+        self.assertNotIn("Почтовая активность".encode(), response.content)
+        self.assertEqual(employee_search(self.request("/api/employees/search/", admin=False)).status_code, 403)
+
+    def test_repair_empty_invalid_no_original_custom_period_and_stale_job(self):
+        from pipeline.services import StaleAttempt
+        from records.communications import maintain
+        from unittest.mock import patch
+
+        blob = Blob.objects.create(sha="b" * 64, data=b"", size=0)
+        message = Message.objects.create(original_sha_ref=blob, format="eml", sender="sender@example.org", recipients=[])
+        self.assertEqual(index_status()["pending"], 1)
+        self.assertEqual(refresh_batch(2)["changed"], 1)
+        self.assertEqual(index_status()["pending"], 0)
+        self.assertEqual(activity([message.sender])["outgoing"], 1)
+        self.assertEqual(activity([message.sender], start=timezone.now() - timedelta(days=10),
+                                  end=timezone.now() - timedelta(days=1))["outgoing"], 0)
+        message.recipients = ["bad", "recipient@example.org", "RECIPIENT@example.org"]
+        message.save(update_fields=["recipients"])
+        refresh_batch(2)
+        self.assertEqual(CommunicationEdge.objects.count(), 1)
+        with patch("pipeline.services.locked_current", side_effect=StaleAttempt):
+            with self.assertRaises(StaleAttempt):
+                maintain(SimpleNamespace(pk="unused", token="stale"))
+        message.delete()
+        self.assertFalse(index_message(message))
+
+    def test_synthetic_catalog_5000_and_archive_100000(self):
+        started = perf_counter()
+        people = [Identity(name=f"Synthetic {i:05d}", department="Synthetic") for i in range(5000)]
+        Identity.objects.bulk_create(people, batch_size=500)
+        Address.objects.bulk_create([Address(email=f"person{i}@example.org", identity=person)
+                                     for i, person in enumerate(people)], batch_size=500)
+        blobs = [Blob(sha=f"{i:064x}", data=b"", size=0) for i in range(100000)]
+        Blob.objects.bulk_create(blobs, batch_size=1000)
+        messages = [Message(original_sha_ref=blob, format="eml", sender="person0@example.org", recipients=["outside@example.org"])
+                    for blob in blobs]
+        Message.objects.bulk_create(messages, batch_size=1000)
+        CommunicationProjection.objects.bulk_create([CommunicationProjection(message=m, fingerprint="synthetic")
+                                                     for m in messages], batch_size=1000)
+        CommunicationEdge.objects.bulk_create([
+            CommunicationEdge(projection_id=m.pk, sender=m.sender, recipient="outside@example.org", observed_at=m.created_at)
+            for m in messages], batch_size=1000)
+        loaded = perf_counter()
+        with CaptureQueriesContext(connection) as queries:
+            response = employee_search(self.request("/api/employees/search/?q=Synthetic"))
+        import json
+        self.assertEqual(len(json.loads(response.content)["results"]), 20)
+        self.assertEqual(len(queries), 1)
+        with CaptureQueriesContext(connection) as queries:
+            html = AddressForm().as_p()
+        self.assertNotIn("Synthetic 04999", html)
+        self.assertEqual(len(queries), 0)
+        with CaptureQueriesContext(connection) as queries:
+            response = catalog(self.request("/employees/"), "employees")
+        self.assertEqual(response.status_code, 200)
+        self.assertLess(len(queries), 12)
+        page_queries = len(queries)
+        with CaptureQueriesContext(connection) as queries:
+            report = activity(["person0@example.org"])
+        self.assertEqual(report["outgoing"], 100000)
+        self.assertLess(len(queries), 14)
+        print(f"Synthetic: setup={loaded-started:.3f}s, lookup/page/card={perf_counter()-loaded:.3f}s; "
+              f"page_queries={page_queries}, card_queries={len(queries)}")
+
     def test_reanalysis_alias_deduplication_and_retention(self):
         owner = Identity.objects.create(name="Сотрудник")
         Address.objects.create(email="one@example.org", identity=owner)

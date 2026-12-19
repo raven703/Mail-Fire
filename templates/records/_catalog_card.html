@@ -27,7 +27,7 @@
           <article><span>Писем с вложениями</span><strong>{{ report.attachments }}</strong></article>
         </div>
         <dl class="catalog-details"><dt>Первая активность</dt><dd>{{ report.first|default_if_none:'—' }}</dd><dt>Последняя активность</dt><dd>{{ report.last|default_if_none:'—' }}</dd></dl>
-        <p class="muted">{% if report.index_updated %}Статистика по наблюдавшимся письмам; индекс обновляется в фоне.{% else %}Фоновая индексация ещё не выполнялась. Нулевые значения не означают отсутствие переписки.{% endif %}</p>
+        <p class="muted">Статистика по наблюдавшимся письмам; индекс обновляется в фоне. Не проиндексировано писем: {{ report.index_status.pending }}. {% if report.index_status.pending %}Статистика неполная. Нулевые значения не означают отсутствие переписки.{% endif %}</p>
         <div class="detail-toolbar"><a class="action-button" href="{{ messages_url }}">Письма</a><a class="action-button" href="{{ incidents_url }}">Инциденты</a></div>
         {% if report.top %}
         <h3>Граф коммуникаций</h3>
