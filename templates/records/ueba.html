@@ -64,6 +64,7 @@
   {% else %}
   <section class="ui-panel">
     <h2>Состояние профилей</h2>
+    <p>Покрытие архива: {{ complete_days }}/{{ expected_days }} дней без известных пробелов. <progress value="{{ archive_progress }}" max="100">{{ archive_progress }}%</progress></p>
     <div class="cards management-stats">
       <article><span>Наблюдаемых профилей</span><strong>{{ counts.total }}</strong></article>
       <article><span>Сформировано</span><strong>{{ counts.ready }}</strong></article>
@@ -75,7 +76,7 @@
       <dt>Дней с неполными метаданными</dt><dd>{{ unresolved }}</dd><dt>Активных отклонений</dt><dd>{{ current_open }}</dd></dl>
     <p>Статистические профили: {{ counts.ready }} сформировано, {{ counts.preliminary }} предварительных. Isolation Forest: {% if config.forest_enabled %}{{ counts.forest_ready }} профилей с вычисленной оценкой{% else %}отключён{% endif %}.</p>
     {% if progress %}<p role="status">{% if progress.stage == 'collecting' %}Сбор данных{% else %}Расчёт профилей и сигналов{% endif %} за {{ progress.date }}. Обработано сообщений: {{ progress.processed }}; неполных: {{ progress.unparsed }}.</p>{% else %}<p role="status">{% if day_stats.complete %}Завершённых дневных проходов: {{ day_stats.complete }}{% else %}Фоновая обработка пока не выполнялась{% endif %}. Наблюдавшиеся активные дни не равны календарным.</p>{% endif %}
-    <p class="muted">Фоновый сбор использует время поступления в MICE. Профили без достаточных наблюдений не считаются нормальными; текущий день и неполные данные предварительны.</p>
+    <p class="muted">Фоновый сбор использует время поступления в MICE. Закрытые дни повторно проверяются ограниченными партиями; поздние результаты и удаления учитываются после повторного прохода. Профили без достаточных наблюдений не считаются нормальными; текущий день, пересчитываемый архив и неполные данные предварительны. From не удостоверяет автора.</p>
   </section>
   <section class="ui-panel"><h2>Обработка архива</h2><div class="ui-table-scroll"><table class="ui-data-table"><thead><tr><th>Дата</th><th>Этап</th><th>Прочитано писем</th><th>Неполные метаданные</th><th>Обновлено</th></tr></thead><tbody>
     {% for day in recent_days %}<tr><td>{{ day.date }}</td><td>{% if day.stage == 'collecting' %}Сбор{% elif day.stage == 'scoring' %}Расчёт{% elif day.closed %}Завершён{% else %}Предварительный{% endif %}</td><td>{{ day.processed }}</td><td>{{ day.unparsed }}</td><td>{{ day.updated_at }}</td></tr>

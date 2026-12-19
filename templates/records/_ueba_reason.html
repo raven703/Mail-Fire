@@ -1,6 +1,6 @@
 {% if signal.engine == 'isolation_forest' %}
   Оценка изоляции {{ signal.details.raw_score }} · порог {{ signal.details.threshold }}<br>
-  <span class="muted">Образцов: {{ signal.details.reference_days }}</span>
+  <span class="muted">{% if signal.details.reference == 'department' %}Подразделение{% else %}Индивидуальный профиль{% endif %} · образцов: {{ signal.details.reference_days }}. Признаки: {{ signal.details.features|join:", " }}. Это индекс отклонения, не вероятность.</span>
 {% else %}
   {{ signal.details.observed }} {{ signal.details.unit }} · порог {{ signal.details.threshold }}<br>
   <span class="muted">{% if signal.details.reference == 'department' %}Профиль подразделения{% elif signal.details.reference == 'manual' %}Ручной порог{% else %}Индивидуальный профиль{% endif %}{% if signal.details.median != None %} · медиана {{ signal.details.median }}{% endif %}</span>

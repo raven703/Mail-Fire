@@ -2,10 +2,16 @@
 import random
 import unittest
 
-from records.ueba_engine import default_detectors, forest_signals, path_adjustment, robust_bound, statistical_signals
+from records.ueba_engine import default_detectors, forest_signals, path_adjustment, robust_bound, statistical_signals, vector
 
 
 class UebaEngineTests(unittest.TestCase):
+    def test_vectors_ignore_incoming_and_forest_degenerate_samples(self):
+        row = {"outgoing": 10, "external_contacts": 2, "new_external_known": True}
+        self.assertEqual(vector(row), vector({**row, "incoming_spam": 1000, "incoming": 1000}))
+        self.assertEqual(forest_signals(row, [row] * 30)[1]["status"], "insufficient_variation")
+        self.assertEqual(forest_signals({**row, "peer_overflow": True}, [row] * 30)[0], [])
+
     def test_cold_start_manual_and_combined(self):
         config = default_detectors()
         sample = {"outgoing": 500}

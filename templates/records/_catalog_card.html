@@ -24,6 +24,8 @@
           <p>Индекс отклонения: {{ ueba_profile.score|default_if_none:'Недостаточно данных' }}{% if ueba_profile.score != None %}/100{% endif %}</p>
           <a class="action-button" href="{% url 'ueba-profile' ueba_profile.pk %}">Поведенческий профиль</a>
         </section>
+      {% elif can_analytics %}
+        <p class="muted">UEBA: профиль ещё не наблюдался; готовность не определена. Отключение модуля и область наблюдения проверяются в настройках UEBA.</p>
       {% endif %}
       {% if report %}
         <hr>

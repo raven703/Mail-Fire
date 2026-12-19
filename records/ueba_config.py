@@ -125,6 +125,8 @@ def save(form, actor):
     scope_fields = {"domains", "trusted_peers", "include_unlinked", "include_employees", "include_service",
                     "exclude_spam", "history_days", "timezone", "work_start", "work_end"}
     values["generation"] = old["generation"] + int(any(old[key] != values[key] for key in scope_fields))
+    if old.get("peer_key"):
+        values["peer_key"] = old["peer_key"]
     row.value = values
     row.save(update_fields=["value"])
     PeriodicSchedule.objects.filter(pk=SCHEDULE).update(enabled=active(with_registry(values)), next_due=timezone.now())

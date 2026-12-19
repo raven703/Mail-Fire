@@ -318,6 +318,7 @@ class UebaDay(models.Model):
     score_after = models.BigIntegerField(default=0)
     processed = models.PositiveBigIntegerField(default=0)
     unparsed = models.PositiveBigIntegerField(default=0)
+    sweep = models.PositiveIntegerField(default=1)
     updated_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
@@ -353,9 +354,24 @@ class UebaDaily(models.Model):
     values = models.JSONField(default=dict)
     peer_hashes = models.JSONField(default=list)
     training_allowed = models.BooleanField(default=False)
+    sweep = models.PositiveIntegerField(default=0)
+    pending_values = models.JSONField(default=dict)
+    pending_peers = models.JSONField(default=list)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["day", "profile"], name="ueba_daily_profile_day")]
+
+
+class UebaObservation(models.Model):
+    """Historical attribution only; repaired metadata never reassigns an owner."""
+
+    day = models.ForeignKey(UebaDay, on_delete=models.CASCADE, related_name="observations")
+    message_id = models.CharField(max_length=36)
+    entities = models.JSONField(default=dict)
+    profile_keys = models.JSONField(default=list)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["day", "message_id"], name="ueba_observation_day_message")]
 
 
 class UebaSignal(models.Model):

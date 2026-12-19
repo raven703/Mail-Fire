@@ -6,6 +6,7 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.db.models.functions import Lower
 from django.http import HttpResponseBadRequest
+from django.http import QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -46,8 +47,8 @@ def signal_label(row):
 def profile_context(profile, today):
     profile.state_label = profile_label(profile, today)
     profile.kind_label = KIND_LABELS.get(profile.kind, profile.kind)
-    profile.progress = min(100, round(profile.observed_days * 100 / 30),
-                           round(profile.observed_messages * 100 / 100))
+    profile.progress = min(100, round(profile.baseline.get("eligible_days", 0) * 100 / 30),
+                           round(profile.baseline.get("eligible_messages", 0) * 100 / 100))
     profile.baseline_source = {"individual": "Индивидуальный", "department": "Подразделение"}.get(
         profile.baseline.get("reference"), "Недостаточно данных")
     return profile
@@ -137,6 +138,14 @@ def dashboard(request):
                 kind="employee").values("identity_id")).count()
         context.update(counts=counts, recent_days=recent, day_stats=statuses, progress=progress,
             unresolved=days.filter(unparsed__gt=0).count(), current_open=signals.filter(status="new", current=True).count())
+        from records.models import Message
+        first = Message.objects.filter(created_at__gte=timezone.now() - timedelta(days=config["history_days"])
+            ).order_by("created_at").values_list("created_at", flat=True).first()
+        expected = (today - local_day(first, config)).days + 1 if first else 1
+        complete = days.filter(stage="complete", unparsed=0, date__lte=today,
+            date__gte=today - timedelta(days=config["history_days"])).count()
+        context.update(expected_days=expected, complete_days=complete,
+                       archive_progress=min(100, round(100 * complete / max(1, expected))))
     return render(request, "records/ueba.html", context)
 
 
@@ -189,13 +198,13 @@ def profile_page(request, profile_id):
         row.width = min(100, round(row.values.get("outgoing", 0) * 100 / top))
     signals = [signal_label(row) for row in UebaSignal.objects.filter(daily__profile=profile).select_related(
         "daily__day").order_by("-daily__day__date", "-score", "-pk")[:50]]
-    aliases = contacts(Address.objects.filter(identity_id=profile.identity_id).values_list("email", flat=True)) if profile.identity_id else contacts([profile.label])
-    # Scope used to collect earlier generations may differ; drilldown is
-    # limited to the currently associated addresses and labelled accordingly.
-    messages_url = ""
-    if aliases:
-        from records.catalogs import links
-        messages_url = links(aliases, config["history_days"])["messages_url"]
+    # Historical messages are linked through stored observation IDs, not today's
+    # aliases, which may have changed owner. The list applies the same ACL.
+    params = QueryDict(mutable=True)
+    now = timezone.now()
+    params.update({"ueba_profile": str(profile.pk), "range": "custom", "start": (
+        now - timedelta(days=config["history_days"])).isoformat(), "end": now.isoformat()})
+    messages_url = reverse("messages-page") + "?" + params.urlencode()
     return render(request, "records/ueba_profile.html", {"profile": profile, "rows": rows, "signals": signals,
                   "messages_url": messages_url, "can_review": request.user.has_perm("identity.investigate"),
                   "current_generation": profile.generation == config["generation"]})
@@ -225,6 +234,20 @@ def feedback(request, signal_id):
     return redirect("ueba-profile", profile_id=daily.profile_id)
 
 
+def profile_message_ids(request):
+    from records.models import UebaObservation
+    rows = UebaObservation.objects.none()
+    if not request.user.has_perm("identity.view_originals"):
+        return rows.values("message_id")
+    try:
+        profile_id = int(request.GET["ueba_profile"])
+    except (ValueError, TypeError):
+        return rows.values("message_id")
+    profile = get_object_or_404(UebaProfile, pk=profile_id)
+    return UebaObservation.objects.filter(day__generation=profile.generation,
+        profile_keys__contains=[profile.key]).values("message_id")
+
+
 def catalog_profile(identity=None, email=""):
     """Read-only integration, caller must already have view_originals."""
     config = configuration()
@@ -239,7 +262,9 @@ def catalog_profile(identity=None, email=""):
         entity = scoped_entity(email, candidates, config)
         key = entity["key"] if entity else "address:" + email
     row = UebaProfile.objects.filter(generation=config["generation"], key=key).select_related("identity").first()
-    return profile_context(row, local_day(timezone.now(), config)) if row else None
+    if row:
+        return profile_context(row, local_day(timezone.now(), config))
+    return None
 
 
 def message_context(message):
@@ -248,9 +273,10 @@ def message_context(message):
     sender = canonical(message.sender)
     if not inside(sender, config["domains"]):
         return []
-    candidates = list(Address.objects.annotate(canonical_email=Lower("email")).filter(
-        canonical_email=sender).select_related("identity"))
-    entity = scoped_entity(sender, candidates, config)
+    from records.models import UebaObservation
+    snapshot = UebaObservation.objects.filter(day__generation=config["generation"],
+        message_id=message.pk).values_list("entities", flat=True).first()
+    entity = snapshot.get(sender) if snapshot else None
     if not entity:
         return []
     rows = UebaSignal.objects.filter(daily__day__generation=config["generation"],

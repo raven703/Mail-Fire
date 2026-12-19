@@ -136,11 +136,11 @@ def tree_path(tree, row, depth=0):
     return tree_path(left if row[i] < cut else right, row, depth + 1)
 
 
-def forest_signals(current, history, *, sensitivity="medium"):
+def forest_signals(current, history, *, sensitivity="medium", reference="individual"):
     """Train a bounded deterministic forest on eligible past vectors only."""
     if len(history) < 20 or current.get("peer_overflow") or not current.get("new_external_known"):
         return [], {"status": "collecting", "reference_days": len(history)}
-    rows = [vector(row) for row in history if not row.get("peer_overflow") and row.get("new_external_known")]
+    rows = [vector(row) for row in history[-512:] if not row.get("peer_overflow") and row.get("new_external_known")]
     if len(rows) < 20:
         return [], {"status": "collecting", "reference_days": len(rows)}
     # Degenerate data cannot support a multivariate isolation model. Keep the
@@ -174,4 +174,6 @@ def forest_signals(current, history, *, sensitivity="medium"):
         return [], state
     score = min(100, round(50 + 50 * (observed - threshold) / max(.05, 1 - threshold)))
     return [{"detector": "isolation_forest", "engine": "isolation_forest", "score": score,
-             "details": {**state, "reference": "individual"}}], state
+             "details": {**state, "reference": reference,
+                         "observed": {key: current.get(key, 0) for key in VECTOR_FIELDS},
+                         "features": [FEATURES[key][0] for key in VECTOR_FIELDS]}}], state

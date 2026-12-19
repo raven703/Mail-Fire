@@ -18,7 +18,8 @@
     <p class="muted">Готовность дополнительно зависит от числа допустимых наблюдений. Индекс отражает отклонение, а не виновность сотрудника.</p>
     {% if profile.baseline.provisional or profile.baseline.coverage_incomplete %}<p role="status" class="muted">Последняя оценка предварительная: текущий день или неполные метаданные.</p>{% endif %}
     {% if profile.baseline.forest %}<p>Isolation Forest: {% if profile.baseline.forest.status == 'ready' %}оценён{% elif profile.baseline.forest.status == 'disabled' %}выключен{% elif profile.baseline.forest.status == 'insufficient_variation' %}недостаточно разнообразия{% else %}накопление данных{% endif %}{% if profile.baseline.forest.reference_days %} · {{ profile.baseline.forest.reference_days }} образцов{% endif %}</p>{% endif %}
-    {% if messages_url %}<a class="action-button" href="{{ messages_url }}">Письма текущих адресов</a>{% endif %}
+    {% if messages_url %}<a class="action-button" href="{{ messages_url }}">Письма профиля</a>{% endif %}
+    <p class="muted">Отправитель взят из почтовых метаданных; заголовок From не удостоверяет автора сообщения.</p>
   </section>
   <section class="ui-panel">
     <h2>Дневная активность</h2>
