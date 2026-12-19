@@ -44,6 +44,7 @@
       </details>{% endif %}
       <h2 class="section-divider">Сведения о письме</h2>
       {% include 'records/_incident_mail_context.html' with source_link_already_shown=True %}
+    {% include 'records/_ueba_message_context.html' %}
     </div>
   <section><details class="dlp-disclosure" open><summary>Комментарии</summary>{% for comment in comments %}<article><strong>{{ comment.account.username }}</strong> · {{ comment.created_at|date:'d.m.Y H:i' }}<p>{{ comment.text|linebreaksbr }}</p></article>{% empty %}<p>Нет комментариев</p>{% endfor %}</details></section>
   <section><details class="dlp-disclosure"><summary>История расследования</summary>{% include 'records/_workflow_history.html' %}</details></section>

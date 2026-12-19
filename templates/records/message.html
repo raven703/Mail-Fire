@@ -6,6 +6,7 @@
   <link rel="stylesheet" href="{% versioned_static 'mice/diagnostic_cards.css' %}">
   <section class="detail">
     {% include 'records/_message_tabs.html' with sticky_card=True %}
+    {% include 'records/_ueba_message_context.html' %}
 
   </section>
   {% if perms.identity.administer %}

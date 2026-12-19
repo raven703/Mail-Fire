@@ -350,7 +350,9 @@ def incident_detail(request, incident_id):
     if can_view_originals and entries:
         from policy_engine.trial_presentation import trace_sections
         grouped_trace = risk_history[0]["sections"]
+    from records.ueba_views import message_context
     return render(request, "records/incident.html", {
+        "ueba_signals": message_context(row.message) if can_view_originals else [],
         "risk_history": risk_history,
         "latest_assessment": latest_assessment, "risk_provisional": risk_provisional,
         "grouped_trace": grouped_trace,
@@ -481,7 +483,9 @@ def message_detail(request, message_id):
     for attachment in attachments:
         attachment.processing_reason = attachment_reason(attachment)
     from records.thread_presentation import conversation_context
+    from records.ueba_views import message_context
     return render(request, "records/message.html", {
+        "ueba_signals": message_context(row) if request.user.has_perm("identity.view_originals") else [],
         **conversation_context(request, row),
         "processing": processing,
         "message": row, "events": MailEvent.objects.filter(message=row).order_by("created_at"),

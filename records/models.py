@@ -306,6 +306,77 @@ class CommunicationEdge(models.Model):
         ]
 
 
+class UebaDay(models.Model):
+    """Checkpointed, local-day feature collection for one configuration generation."""
+
+    generation = models.PositiveIntegerField()
+    date = models.DateField()
+    stage = models.CharField(max_length=16, default="collecting")
+    closed = models.BooleanField(default=False)
+    cursor_at = models.DateTimeField(null=True, blank=True)
+    cursor_pk = models.CharField(max_length=36, blank=True, default="")
+    score_after = models.BigIntegerField(default=0)
+    processed = models.PositiveBigIntegerField(default=0)
+    unparsed = models.PositiveBigIntegerField(default=0)
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["generation", "date"], name="ueba_day_generation_date")]
+
+
+class UebaProfile(models.Model):
+    """Stable employee ID (aliases) or scoped internal mailbox; never an account."""
+
+    generation = models.PositiveIntegerField()
+    key = models.CharField(max_length=350)
+    identity = models.ForeignKey(Identity, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    label = models.CharField(max_length=320)
+    department = models.CharField(max_length=200, blank=True, default="")
+    kind = models.CharField(max_length=16, default="employee")
+    status = models.CharField(max_length=20, default="collecting")
+    observed_days = models.PositiveIntegerField(default=0)
+    observed_messages = models.PositiveBigIntegerField(default=0)
+    last_activity = models.DateTimeField(null=True, blank=True)
+    evaluated_day = models.DateField(null=True, blank=True)
+    score = models.PositiveSmallIntegerField(null=True, blank=True)
+    baseline = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["generation", "key"], name="ueba_profile_generation_key")]
+        indexes = [models.Index(fields=["generation", "status"], name="ueba_profile_status_idx")]
+
+
+class UebaDaily(models.Model):
+    day = models.ForeignKey(UebaDay, on_delete=models.CASCADE, related_name="features")
+    profile = models.ForeignKey(UebaProfile, on_delete=models.CASCADE, related_name="days")
+    department = models.CharField(max_length=200, blank=True, default="")
+    values = models.JSONField(default=dict)
+    peer_hashes = models.JSONField(default=list)
+    training_allowed = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["day", "profile"], name="ueba_daily_profile_day")]
+
+
+class UebaSignal(models.Model):
+    """Explainable behavioral finding, deliberately separate from DLP incidents."""
+
+    daily = models.ForeignKey(UebaDaily, on_delete=models.CASCADE, related_name="signals")
+    detector = models.CharField(max_length=48)
+    engine = models.CharField(max_length=16)
+    score = models.PositiveSmallIntegerField()
+    details = models.JSONField(default=dict)
+    status = models.CharField(max_length=16, default="new")
+    current = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(default=timezone.now)
+    reviewed_by = models.CharField(max_length=36, blank=True, default="")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["daily", "detector"], name="ueba_signal_daily_detector")]
+        indexes = [models.Index(fields=["status", "-updated_at"], name="ueba_signal_status_idx")]
+
+
 class MessageSummary(models.Model):
     """Rebuildable UI projection; never an input to DLP or investigation writes."""
     message_id = models.CharField(max_length=36, primary_key=True)

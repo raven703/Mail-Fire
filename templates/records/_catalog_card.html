@@ -17,6 +17,14 @@
         <h3>{% if kind == 'employees' %}Почтовые адреса{% else %}Адреса сотрудника{% endif %}</h3>
         <ul class="catalog-aliases">{% for alias in aliases %}<li><a href="{% url 'address-edit' alias.pk %}">{{ alias.email }}</a>{% if alias.is_primary %} <span class="muted">· основной</span>{% endif %}</li>{% endfor %}</ul>
       {% endif %}
+      {% if can_analytics and ueba_profile %}
+        <section class="ui-panel">
+          <h3>Поведение</h3>
+          <p>Профиль: {{ ueba_profile.state_label }} · {{ ueba_profile.observed_days }} наблюдавшихся активных дней</p>
+          <p>Индекс отклонения: {{ ueba_profile.score|default_if_none:'Недостаточно данных' }}{% if ueba_profile.score != None %}/100{% endif %}</p>
+          <a class="action-button" href="{% url 'ueba-profile' ueba_profile.pk %}">Поведенческий профиль</a>
+        </section>
+      {% endif %}
       {% if report %}
         <hr>
         <div class="catalog-heading"><h3>Почтовая активность</h3><nav class="tabs" aria-label="Период">{% for period in periods %}<a href="?{{ detail_params }}&amp;days={{ period }}"{% if days == period %} aria-current="page"{% endif %}>{{ period }} дн.</a>{% endfor %}</nav></div>

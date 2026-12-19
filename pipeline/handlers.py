@@ -67,6 +67,12 @@ def directory_operation(job):
     run(job)
 
 
+def process_ueba(job):
+    from records.ueba import maintain
+
+    maintain(job)
+
+
 def index_communications(job):
     from records.communications import maintain
 
@@ -263,6 +269,7 @@ handlers = {
     "maintenance.retention": ("maintenance", cleanup_retention),
     "maintenance.mail_threads": ("maintenance", index_mail_threads),
     "maintenance.communications": ("maintenance", index_communications),
+    "maintenance.ueba": ("maintenance", process_ueba),
     "maintenance.directory_sync": ("maintenance", sync_directory_sources),
     "maintenance.directory_operation": ("maintenance", directory_operation),
     TECHNICAL_RETENTION_KIND: ("maintenance", cleanup_technical_retention),
