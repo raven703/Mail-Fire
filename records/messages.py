@@ -97,6 +97,11 @@ def filtered_messages(request):
         events = events.filter(source=source)
     if direction or source and source not in {"eml", "msg"}:
         rows = rows.filter(pk__in=events.values("message_id"))
+    if request.GET.getlist("contact") and request.user.has_perm("identity.view_originals"):
+        from records.communications import contacts, message_ids
+        addresses = contacts(request.GET.getlist("contact")[:100])
+        peers = contacts(request.GET.getlist("peer")[:100])
+        rows = rows.filter(pk__in=message_ids(addresses, peers))
     query, status = request.GET.get("q", "").strip()[:500], request.GET.get("status", "")
     if query:
         criteria = Q(pk=query)

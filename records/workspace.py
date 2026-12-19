@@ -157,6 +157,11 @@ def incidents(request):
             events = events.filter(**{key: request.GET[key]})
     if request.GET.get("direction") or request.GET.get("source"):
         rows = rows.filter(message_id__in=events.values("message_id"))
+    if request.GET.getlist("contact") and request.user.has_perm("identity.view_originals"):
+        from records.communications import contacts, message_ids
+        addresses = contacts(request.GET.getlist("contact")[:100])
+        peers = contacts(request.GET.getlist("peer")[:100])
+        rows = rows.filter(message_id__in=message_ids(addresses, peers))
     if request.user.has_perm("identity.view_originals"):
         if request.GET.get("sender"):
             rows = rows.filter(message__sender__unicode_icontains=request.GET["sender"])

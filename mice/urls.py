@@ -15,7 +15,7 @@ from records import mail_exclusions, workspace
 from records.ad_directory import page as ad_directory_page
 from records.analytics import overview
 from records.attachments import attachment
-from records.catalogs import catalog as identity_catalog
+from records.catalogs import catalog as identity_catalog, employee_search
 from records.datasets import datasets
 from records.bulk_training import bulk_training
 from records.detectors import detectors
@@ -54,7 +54,9 @@ urlpatterns = [
     path("imports/", imports, name="imports-page"),
     path("retention/", retention, name="retention-page"),
     path("messages/<str:message_id>/hold/", legal_hold, name="message-hold"),
+    path("departments/", identity_catalog, {"kind": "departments"}, name="departments-page"),
     path("employees/", identity_catalog, {"kind": "employees"}, name="employees-page"),
+    path("api/employees/search/", employee_search, name="employee-search"),
     path("employees/<str:object_id>/", identity_catalog, {"kind": "employees"}, name="employee-edit"),
     path("addresses/", identity_catalog, {"kind": "addresses"}, name="addresses-page"),
     path("addresses/<str:object_id>/", identity_catalog, {"kind": "addresses"}, name="address-edit"),

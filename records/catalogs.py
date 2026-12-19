@@ -1,14 +1,26 @@
-"""Native employee and email-address catalog with auditable changes."""
+"""Employee and email-address catalog with cards, filters and analytics."""
+from datetime import timedelta
 
 from django import forms
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
+from django.http import JsonResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from records.models import Address, Audit, Identity
+from records.communications import activity, canonical, contacts, index_status, page_address_stats, PERIODS
+from records.models import Address, Audit, DirectoryEmployee, Identity
 from records.operations import admin_access
-from records.ui_filters import pagination_query
+from records.ui_filters import pagination_query, period_bounds
+from records.workspace import access
+
+ADDRESS_KINDS = (("unknown", "Не определён"), ("internal", "Внутренний"), ("external", "Внешний"),
+                 ("shared", "Общий ящик"), ("group", "Группа рассылки"), ("service", "Служебный"))
+KIND_LABELS = dict(ADDRESS_KINDS)
 
 
 class EmployeeForm(forms.ModelForm):
@@ -17,20 +29,27 @@ class EmployeeForm(forms.ModelForm):
 
     class Meta:
         model = Identity
-        fields = ["name", "department"]
+        fields = ["name", "department", "position", "login", "phone", "organization", "manager", "active"]
+        labels = {"position": "Должность", "login": "Логин", "phone": "Телефон", "organization": "Организация",
+                  "manager": "Руководитель", "active": "Активен"}
 
 
 class AddressForm(forms.ModelForm):
-    email = forms.EmailField(max_length=320)
-    kind = forms.ChoiceField(choices=[(value, value) for value in ("unknown", "internal", "external")])
+    email = forms.EmailField(max_length=320, label="Email")
+    kind = forms.ChoiceField(choices=ADDRESS_KINDS, label="Тип адреса")
 
     class Meta:
         model = Address
-        fields = ["email", "identity", "kind"]
+        fields = ["email", "identity", "kind", "is_primary"]
+        labels = {"identity": "Сотрудник", "is_primary": "Основной адрес"}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["identity"].label_from_instance = lambda row: row.name
+        selected = self.data.get("identity") if self.is_bound else self.instance.identity_id
+        self.fields["identity"].queryset = Identity.objects.filter(pk=selected) if selected else Identity.objects.none()
+        self.fields["identity"].widget.attrs["data-employee-select"] = reverse("employee-search")
+        self.fields["identity"].label_from_instance = lambda row: row.name + (" · " + row.department if row.department else "")
+        self.fields["identity"].required = False
 
     def clean_email(self):
         value = self.cleaned_data["email"].strip().lower()
@@ -38,17 +57,99 @@ class AddressForm(forms.ModelForm):
             raise forms.ValidationError("Адрес уже существует")
         return value
 
+    def clean(self):
+        data = super().clean()
+        if data.get("is_primary") and not data.get("identity"):
+            self.add_error("is_primary", "Выберите сотрудника для основного адреса.")
+        return data
 
+
+def terms(params):
+    return list(dict.fromkeys(x.strip()[:200] for x in params.getlist("filter")[:12] if x.strip()))
+
+
+def filtered_rows(kind, params):
+    query = params.get("q", "").strip()[:200]
+    rows = (Identity.objects.all() if kind != "addresses" else Address.objects.select_related("identity"))
+    if kind == "addresses":
+        fields = ("email", "identity__name", "identity__department", "identity__position")
+    else:
+        fields = ("department",) if kind == "departments" else ("name", "department", "position", "login", "organization")
+    for term in terms(params) + ([query] if query else []):
+        q = Q()
+        for field in fields:
+            q |= Q(**{field + "__unicode_icontains": term})
+        if kind == "employees":
+            q |= Q(pk__in=Address.objects.filter(email__unicode_icontains=term).values("identity_id"))
+        rows = rows.filter(q)
+    if kind == "addresses" and params.get("address_kind") in KIND_LABELS:
+        rows = rows.filter(kind=params["address_kind"])
+    prefix = "identity__" if kind == "addresses" else ""
+    if params.get("status") in {"active", "inactive"}:
+        rows = rows.filter(**{prefix + "active": params["status"] == "active"})
+    if params.get("source") in {"directory", "manual"}:
+        imported = DirectoryEmployee.objects.values("identity_id")
+        condition = Q(**{("identity_id" if kind == "addresses" else "pk") + "__in": imported})
+        rows = rows.filter(condition if params["source"] == "directory" else ~condition)
+    if params.get("department") == "__empty__":
+        rows = rows.filter(**{prefix + "department": ""})
+    elif params.get("department"):
+        rows = rows.filter(**{("identity__department" if kind == "addresses" else "department"): params["department"][:200]})
+    if kind == "departments":
+        return rows.values("department").annotate(total=Count("pk"), active_total=Count("pk", filter=Q(active=True))).order_by("department")
+    return rows.order_by("email" if kind == "addresses" else "name", "pk")
+
+
+def links(addresses, days, peer=(), start=None, end=None):
+    now = timezone.now()
+    query = QueryDict(mutable=True)
+    query.setlist("contact", addresses)
+    query.setlist("peer", peer)
+    query.update({"range": "custom", "start": (start or now - timedelta(days=days)).isoformat(), "end": (end or now).isoformat()})
+    return {"messages_url": reverse("messages-page") + "?" + query.urlencode(),
+            "incidents_url": reverse("incidents-page") + "?" + query.urlencode() + "&status="}
+
+
+@never_cache
+@require_http_methods(["GET"])
+def employee_search(request):
+    denied = admin_access(request)
+    if denied is not None:
+        return denied
+    query = request.GET.get("q", "").strip()[:200]
+    rows = Identity.objects.all()
+    if query:
+        rows = rows.filter(
+            Q(name__unicode_icontains=query) | Q(department__unicode_icontains=query) |
+            Q(pk__in=Address.objects.filter(email__unicode_icontains=query).values("identity_id")))
+    return JsonResponse({"results": [{"id": row.pk, "label": row.name + (" · " + row.department if row.department else "")}
+                                     for row in rows.order_by("name", "pk")[:20]]})
+
+
+@never_cache
 @require_http_methods(["GET", "POST"])
 def catalog(request, kind, object_id=None):
-    error = admin_access(request)
-    if error is not None:
-        return error
+    admin = request.user.has_perm("identity.administer")
+    denied = admin_access(request) if request.method == "POST" or request.GET.get("new") or request.GET.get("edit") else (None if admin else access(request, originals=True))
+    if denied is not None:
+        return denied
+    page_name = {"employees": "employees-page", "addresses": "addresses-page", "departments": "departments-page"}[kind]
+    if kind == "departments" and request.method == "POST":
+        return redirect(page_name)
     model, form_class = (Identity, EmployeeForm) if kind == "employees" else (Address, AddressForm)
     row = get_object_or_404(model, pk=object_id) if object_id else None
-    page_name = "employees-page" if kind == "employees" else "addresses-page"
-    editing = bool(row or request.GET.get("new") or request.method == "POST")
+    editing = bool(request.GET.get("edit") or request.GET.get("new") or request.method == "POST")
     form = form_class(request.POST if request.method == "POST" else None, instance=row) if editing else None
+    params = request.GET.copy()
+    for key in ("new", "edit", "pin"):
+        params.pop(key, None)
+    if request.GET.get("pin") and request.GET.get("q"):
+        values = terms(request.GET) + [request.GET["q"].strip()[:200]]
+        params.setlist("filter", list(dict.fromkeys(values))[:12])
+        params.pop("q", None)
+        params.pop("page", None)
+        return redirect(reverse(page_name) + "?" + params.urlencode())
+    close_url = reverse(page_name) + "?" + params.urlencode()
     if request.method == "POST" and form.is_valid():
         try:
             with transaction.atomic():
@@ -59,14 +160,62 @@ def catalog(request, kind, object_id=None):
         except IntegrityError:
             form.add_error(None, "Запись конфликтует с существующей.")
         else:
-            return redirect(page_name)
-    query = request.GET.get("q", "").strip()
-    rows = model.objects.order_by("name" if kind == "employees" else "email")
-    if query:
-        rows = rows.filter(**{("name__unicode_icontains" if kind == "employees" else "email__unicode_icontains"): query})
-    if kind != "employees":
-        rows = rows.select_related("identity")
-    return render(request, "records/catalog.html", {
-        "kind": kind, "form": form, "query": query, "page_name": page_name, "editing_row": row,
-        "pagination_query": pagination_query(request.GET), "page": Paginator(rows, 50).get_page(request.GET.get("page")),
-    }, status=400 if request.method == "POST" else 200)
+            return redirect(close_url)
+
+    rows = filtered_rows(kind, params)
+    page = Paginator(rows, 50).get_page(params.get("page"))
+    can_analytics = request.user.has_perm("identity.view_originals")
+    start, end = period_bounds(params)
+    if not start or not end or start >= end:
+        start, end = None, None
+    try:
+        days = int(request.GET.get("days", 30))
+    except ValueError:
+        days = 30
+    if days not in PERIODS:
+        days = 30
+    chips = []
+    for value in terms(params):
+        without = params.copy()
+        without.setlist("filter", [term for term in terms(params) if term != value])
+        without.pop("page", None)
+        chips.append({"text": value, "href": reverse(page_name) + "?" + without.urlencode()})
+    if params.get("department"):
+        without = params.copy()
+        without.pop("department", None)
+        without.pop("page", None)
+        chips.append({"text": "Подразделение: " + params["department"], "href": reverse(page_name) + "?" + without.urlencode()})
+    stats = page_address_stats(contacts([item.email for item in page]), days=30) if kind == "addresses" and can_analytics else {}
+    if kind == "addresses":
+        for item in page:
+            item.activity = stats.get(canonical(item.email), {})
+            item.kind_label = KIND_LABELS.get(item.kind, item.kind)
+    if kind == "employees":
+        alias_counts = dict(Address.objects.filter(identity_id__in=[item.pk for item in page])
+                            .values("identity_id").annotate(n=Count("pk")).values_list("identity_id", "n"))
+        for item in page:
+            item.alias_count = alias_counts.get(item.pk, 0)
+    context = {"kind": kind, "form": form, "query": params.get("q", ""), "page_name": page_name,
+               "editing_row": row if editing else None, "card_row": row if not editing else None,
+               "close_url": close_url, "chips": chips, "filters": terms(params), "admin": admin,
+               "can_analytics": can_analytics, "address_kinds": ADDRESS_KINDS, "address_kind": params.get("address_kind", ""),
+               "department": params.get("department", ""), "page": page,
+                "status_filter": params.get("status", ""), "source_filter": params.get("source", ""),
+                "start": params.get("start", ""), "end": params.get("end", ""),
+                "index_status": index_status() if can_analytics else None,
+               "pagination_query": pagination_query(params), "list_query": params.urlencode()}
+    if row and not editing:
+        aliases = list(Address.objects.filter(identity=row if kind == "employees" else row.identity).order_by("-is_primary", "email")) if (kind == "employees" or row.identity_id) else []
+        emails = contacts([item.email for item in aliases]) if kind == "employees" else contacts([row.email])
+        detail = params.copy()
+        for key in ("days", "range", "start", "end"):
+            detail.pop(key, None)
+        context.update(aliases=aliases, days=days, periods=PERIODS, detail_params=detail.urlencode())
+        if kind == "addresses":
+            row.kind_label = KIND_LABELS.get(row.kind, row.kind)
+        if can_analytics and emails:
+            report = activity(emails, days, start=start, end=end)
+            for peer in report["top"]:
+                peer.update(links(emails, days, peer["aliases"], start=start, end=end))
+            context.update(report=report, **links(emails, days, start=start, end=end))
+    return render(request, "records/catalog.html", context, status=400 if request.method == "POST" else 200)
