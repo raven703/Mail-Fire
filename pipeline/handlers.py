@@ -55,6 +55,18 @@ def index_mail_threads(job):
     maintain(job)
 
 
+def sync_directory_sources(job):
+    from records.directory_scheduler import maintain
+
+    maintain(job)
+
+
+def directory_operation(job):
+    from records.directory_jobs import run
+
+    run(job)
+
+
 def index_communications(job):
     from records.communications import maintain
 
@@ -251,6 +263,8 @@ handlers = {
     "maintenance.retention": ("maintenance", cleanup_retention),
     "maintenance.mail_threads": ("maintenance", index_mail_threads),
     "maintenance.communications": ("maintenance", index_communications),
+    "maintenance.directory_sync": ("maintenance", sync_directory_sources),
+    "maintenance.directory_operation": ("maintenance", directory_operation),
     TECHNICAL_RETENTION_KIND: ("maintenance", cleanup_technical_retention),
     "ingestion.bundle": ("ingestion", expand_bundle),
     "detection.detect": ("detection", detect_message),

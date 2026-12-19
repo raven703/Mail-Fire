@@ -119,11 +119,49 @@ class Identity(models.Model):
         db_table = "identities"
 
 
+class DirectorySource(models.Model):
+    """Admin-configured read-only directory; not an authentication backend."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=120, unique=True)
+    provider = models.CharField(max_length=16, default="ad")
+    host = models.CharField(max_length=253)
+    port = models.PositiveIntegerField(default=636)
+    protocol = models.CharField(max_length=16, default="ldaps")
+    bind_dn = models.CharField(max_length=512)
+    encrypted_password = models.TextField()
+    ca_pem = models.TextField(blank=True, default="")
+    base_dn = models.CharField(max_length=1024)
+    search_filter = models.CharField(max_length=2048, blank=True, default="")
+    attribute_map = models.JSONField(default=dict, blank=True)
+    enabled = models.BooleanField(default=True)
+    auto_sync = models.BooleanField(default=False)
+    interval_minutes = models.PositiveIntegerField(default=60)
+    revision = models.PositiveIntegerField(default=1)
+    last_attempt = models.DateTimeField(null=True, blank=True)
+    last_success = models.DateTimeField(null=True, blank=True)
+    last_result = models.JSONField(default=dict, blank=True)
+
+
 class DirectoryEmployee(models.Model):
-    """Stable AD identity link. Unrelated to login accounts and permissions."""
+    """Stable directory identity link; unrelated to login accounts and roles."""
 
     source_key = models.CharField(max_length=73, primary_key=True)
     identity = models.OneToOneField(Identity, on_delete=models.CASCADE, related_name="directory_employee")
+    source = models.ForeignKey(DirectorySource, null=True, blank=True, on_delete=models.PROTECT,
+                               related_name="employees")
+    last_seen = models.DateTimeField(null=True, blank=True)
+    active = models.BooleanField(default=True)
+
+
+class DirectorySyncRun(models.Model):
+    source = models.ForeignKey(DirectorySource, on_delete=models.CASCADE, related_name="runs")
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    status = models.CharField(max_length=16)
+    summary = models.JSONField(default=dict)
+
+    class Meta:
+        indexes = [models.Index(fields=["source", "-created_at"], name="directory_run_date_idx")]
 
 
 class Job(models.Model):

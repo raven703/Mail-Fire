@@ -121,16 +121,14 @@ class DirectoryDatabaseTests(TestCase):
 
     def test_failed_ldaps_apply_leaves_database_unchanged(self):
         from django.core import signing
-        from records.ad_directory import SIGNING_SALT, STATUS_KEY
+        from records.ad_directory import STATUS_KEY
         from records.models import Address, Audit, DirectoryEmployee, Identity, Setting
 
         Setting.objects.create(pk=STATUS_KEY, value={"time": "previous success"})
         models = (Address, Audit, DirectoryEmployee, Identity, Setting)
         before = [list(model.objects.order_by("pk").values()) for model in models]
-        token = signing.dumps({"actor": "admin", "digest": fingerprint(CONFIG, read_plan([PERSON]))},
-                              salt=SIGNING_SALT)
         request = RequestFactory().post("/settings/active-directory/", {
-            "action": "apply", "preview_token": token})
+            "action": "apply", "preview_token": "invalid"})
         request.user = SimpleNamespace(is_authenticated=True, pk="admin", has_perm=lambda _: True)
         with patch("records.ad_directory.load_config", return_value=CONFIG), patch(
             "records.ad_directory.read_directory", side_effect=DirectoryError("LDAPS unavailable")

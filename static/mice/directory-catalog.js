@@ -65,4 +65,18 @@
   document.addEventListener('DOMContentLoaded', initializeEmployees);
   document.addEventListener('htmx:load', initializeEmployees);
   initializeEmployees();
+  document.addEventListener('change', event => {
+    const field = event.target;
+    if (field.matches('[data-directory-mappings]')) {
+      const mapping = JSON.parse(field.dataset.directoryMappings)[field.value];
+      for (const [key, value] of Object.entries(mapping)) {
+        const input = field.form.elements['attribute_' + key];
+        if (input) input.value = value;
+      }
+    }
+    if (field.matches('[data-directory-protocol]')) {
+      const port = field.form.elements.port;
+      if (port && ['389', '636', ''].includes(port.value)) port.value = field.value === 'ldaps' ? '636' : '389';
+    }
+  });
 })();
