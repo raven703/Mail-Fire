@@ -18,6 +18,15 @@ def maintain(job):
         if source is None:
             finish(job.pk, job.token, {"status": "idle"})
             return
+        # Share the source lock with HTTP submissions; never overlap imports.
+        source = DirectorySource.objects.select_for_update().get(pk=source.pk)
+        from records.directory_jobs import busy
+        if busy(source, exclude=job.pk):
+            finish(job.pk, job.token, {"status": "busy"})
+            return
+        current = locked_current(job.pk, job.token)
+        current.payload = {**current.payload, "source": str(source.pk)}
+        current.save(update_fields=["payload"])
         updated = DirectorySource.objects.filter(pk=source.pk, revision=source.revision,
                                                 last_attempt=source.last_attempt,
                                                 enabled=True, auto_sync=True).update(last_attempt=timezone.now())

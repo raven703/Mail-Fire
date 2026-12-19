@@ -61,6 +61,12 @@ def sync_directory_sources(job):
     maintain(job)
 
 
+def directory_operation(job):
+    from records.directory_jobs import run
+
+    run(job)
+
+
 def index_communications(job):
     from records.communications import maintain
 
@@ -258,6 +264,7 @@ handlers = {
     "maintenance.mail_threads": ("maintenance", index_mail_threads),
     "maintenance.communications": ("maintenance", index_communications),
     "maintenance.directory_sync": ("maintenance", sync_directory_sources),
+    "maintenance.directory_operation": ("maintenance", directory_operation),
     TECHNICAL_RETENTION_KIND: ("maintenance", cleanup_technical_retention),
     "ingestion.bundle": ("ingestion", expand_bundle),
     "detection.detect": ("detection", detect_message),

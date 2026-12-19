@@ -6,6 +6,7 @@
     <a class="action-button" href="{% url 'ad-directory-page' %}?new=1">{% include 'ui/toolbar_icon.html' with icon='add' only %}Добавить</a>
   </header>
   {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+  {% if operation %}<p role="status">Операция: {% if operation.status == 'PENDING' %}В очереди{% elif operation.status == 'RUNNING' %}{{ operation.output.phase|default:'Обработка каталога' }}{% elif operation.status == 'DONE' %}Завершена{% else %}Остановлена. Повторите операцию.{% endif %}</p><a class="action-button" href="?{% if source %}source={{ source.pk }}&amp;{% endif %}operation={{ operation.pk }}">Обновить состояние</a>{% endif %}
   <div class="ui-table-scroll" role="region" aria-label="Источники каталогов" tabindex="0">
     <table class="ui-data-table">
       <thead><tr><th>Название</th><th>Сервер</th><th>Состояние</th><th>Сотрудников</th><th>Последняя синхронизация</th><th></th></tr></thead>
@@ -28,6 +29,7 @@
   </header>
   {% if source.protocol == 'ldap' %}<p class="error" role="alert">LDAP без TLS: учётные данные и сведения передаются без шифрования. Используйте только в изолированной тестовой сети.</p>{% endif %}
   {% if connected_config %}
+  {% if not source %}<form method="post" hx-boost="false">{% csrf_token %}<button name="action" value="adopt_local">Подключить локальный источник к настройкам</button><p class="muted">Сохраняет source_id и существующие связи сотрудников. Автосинхронизация останется выключенной.</p></form>{% endif %}
   <form method="post" hx-boost="false" class="detail-toolbar">{% csrf_token %}
     {% if source %}<input type="hidden" name="source" value="{{ source.pk }}">{% endif %}
     <button name="action" value="test">Проверить подключение</button>
@@ -52,7 +54,7 @@
     Добавить связей: {{ preview.summary.addresses_added }} · Конфликты: {{ preview.summary.conflicts }} ·
     Отметить неактивными: {{ preview.summary.employees_deactivated|default:0 }}</p>
   {% if preview.people %}
-  <p class="muted">Показано не более 200 изменённых записей; счётчики отражают весь результат.</p>
+  <p class="muted">Всего изменённых записей: {{ preview.people.paginator.count }}. Страница {{ preview.people.number }} из {{ preview.people.paginator.num_pages }}.</p>
   <div class="ui-table-scroll" role="region" aria-label="Изменения справочника" tabindex="0">
     <table class="ui-data-table">
       <thead><tr><th>Сотрудник</th><th>Подразделение</th><th>Действие</th><th>Адреса</th></tr></thead>
@@ -62,6 +64,7 @@
       {% endfor %}</tbody>
     </table>
   </div>
+  <nav aria-label="Страницы предпросмотра">{% if preview.people.has_previous %}<a href="?{% if source %}source={{ source.pk }}&amp;{% endif %}operation={{ operation.pk }}&amp;page={{ preview.people.previous_page_number }}">Назад</a>{% endif %} {% if preview.people.has_next %}<a href="?{% if source %}source={{ source.pk }}&amp;{% endif %}operation={{ operation.pk }}&amp;page={{ preview.people.next_page_number }}">Далее</a>{% endif %}</nav>
   {% else %}<p>Нет изменений для импорта.</p>{% endif %}
   {% if preview_token %}
   <form method="post" hx-boost="false">{% csrf_token %}

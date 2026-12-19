@@ -1,5 +1,6 @@
 """Forms and persistence for administrator-owned directory connection profiles."""
 import ipaddress
+import json
 import re
 import ssl
 from datetime import timedelta
@@ -29,9 +30,7 @@ class SourceForm(forms.ModelForm):
     ca_pem = forms.CharField(label="Доверенный CA (PEM)", required=False, max_length=65536,
                              widget=forms.Textarea(attrs={"rows": 3}),
                              help_text="Необязательно, если сертификат сервера доверен системному хранилищу.")
-    attribute_map = forms.JSONField(label="Сопоставление LDAP-атрибутов", required=False,
-        help_text="Пустой объект — стандартные атрибуты выбранного типа. Доступные ключи: " + ", ".join(ATTRIBUTE_KEYS),
-        widget=forms.Textarea(attrs={"rows": 5}))
+    attribute_map = forms.JSONField(required=False, widget=forms.HiddenInput)
 
     class Meta:
         model = DirectorySource
@@ -40,6 +39,20 @@ class SourceForm(forms.ModelForm):
         labels = {"name": "Название", "host": "Сервер (DNS или IP)", "bind_dn": "Служебная учётная запись (DN/UPN)",
                   "base_dn": "Base DN / OU", "search_filter": "LDAP-фильтр (необязательно)", "enabled": "Подключение включено",
                   "auto_sync": "Автоматическая синхронизация после подтверждённого импорта"}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        provider = self.data.get("provider", self.instance.provider or "ad")
+        mapping = {**default_mapping(provider), **self.instance.attribute_map}
+        self.fields["provider"].widget.attrs["data-directory-mappings"] = json.dumps(
+            {key: default_mapping(key) for key, _ in PROVIDERS})
+        self.fields["protocol"].widget.attrs["data-directory-protocol"] = "1"
+        labels = {"id": "Стабильный ID", "name": "ФИО", "department": "Подразделение", "mail": "Email",
+                  "aliases": "Алиасы", "position": "Должность", "login": "Логин", "phone": "Телефон",
+                  "organization": "Организация", "manager": "Руководитель"}
+        for key in ATTRIBUTE_KEYS:
+            self.fields["attribute_" + key] = forms.CharField(label="LDAP: " + labels[key], required=False,
+                max_length=81, initial=mapping[key], help_text="Пусто — стандартный атрибут выбранного типа.")
 
     def clean_host(self):
         value = self.cleaned_data["host"].strip().rstrip(".")
@@ -66,7 +79,10 @@ class SourceForm(forms.ModelForm):
         return pem
 
     def clean_attribute_map(self):
-        mapping = self.cleaned_data.get("attribute_map") or {}
+        # Explicit fields take precedence; preserve old API submissions.
+        mapping = {key: self.data.get("attribute_" + key, "").strip() for key in ATTRIBUTE_KEYS
+                   if self.data.get("attribute_" + key, "").strip()}
+        mapping = mapping or self.cleaned_data.get("attribute_map") or {}
         if not isinstance(mapping, dict) or set(mapping) - set(ATTRIBUTE_KEYS):
             raise forms.ValidationError("Допустимы только перечисленные поля.")
         forbidden = {"userpassword", "unicodepwd", "supplementalcredentials", "ms-mcs-admpwd", "mslaps-password"}
@@ -117,7 +133,7 @@ def save_source(form, actor):
     if form.cleaned_data["password"]:
         row.encrypted_password = encrypt_password(form.cleaned_data["password"])
     elif old:
-        row.encrypted_password = old.encrypted_password
+        row.encrypted_password = encrypt_password(decrypt_password(old.encrypted_password))
     else:
         raise DirectoryError("Введите пароль.")
     if old:
@@ -147,3 +163,37 @@ def due_source(now=None):
         if (source.last_attempt or source.last_success) + timedelta(minutes=source.interval_minutes) <= now:
             return source
     return None
+
+
+@transaction.atomic
+def adopt_local(actor):
+    """Explicitly preserve the legacy namespace and its existing identity links."""
+    from pathlib import Path
+    from records.ad_client import load_config
+    from records.models import DirectoryEmployee
+
+    config = load_config()
+    if config is None:
+        raise DirectoryError("Локальная конфигурация отсутствует.")
+    from records.directory_jobs import busy
+    from records.models import Setting
+    Setting.objects.get_or_create(pk="directory_local_operation", defaults={"value": {}})
+    Setting.objects.select_for_update().get(pk="directory_local_operation")
+    if busy(None):
+        raise DirectoryError("Дождитесь завершения операции локального источника.")
+    if DirectorySource.objects.filter(pk=config.source).exists():
+        raise DirectoryError("Локальный источник уже подключён.")
+    try:
+        with Path(config.ca_file).open(encoding="utf-8") as stream:
+            ca = stream.read(65537)
+        if len(ca) > 65536:
+            raise ValueError()
+        ssl.create_default_context(cadata=ca)
+    except (OSError, ValueError, ssl.SSLError):
+        raise DirectoryError("Не удалось прочитать публичный CA локального источника.") from None
+    source = DirectorySource.objects.create(id=config.source, name="Локальный AD", host=config.host,
+        protocol=config.protocol, port=config.port, bind_dn=config.bind_dn, base_dn=config.base_dn,
+        ca_pem=ca, encrypted_password=encrypt_password(config.password), auto_sync=False)
+    DirectoryEmployee.objects.filter(source__isnull=True, source_key__startswith=config.source + ":").update(source=source)
+    Audit.objects.create(actor=actor, action="directory_source_adopt", target=str(source.pk))
+    return source

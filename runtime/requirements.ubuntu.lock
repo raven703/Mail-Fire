@@ -11,7 +11,7 @@ billiard==4.3.2
 celery==5.7.0
 certifi==2026.11.20
 cffi==2.1.1
-cryptography==50.0.0
+cryptography==50.0.2
 clamd==1.0.2
 click==8.5.1
 click-didyoumean==0.3.1

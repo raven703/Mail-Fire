@@ -5,6 +5,7 @@ import hashlib
 import json
 
 from django.core import signing
+from django.core.paginator import Paginator
 from django.db import IntegrityError, connection, transaction
 from django.db.models import Count
 from django.db.models.functions import Lower
@@ -33,6 +34,12 @@ def build_plan(people, existing, known_addresses):
     plan = []
     for person in people:
         identity = existing.get(person.key)
+        profile = asdict(person)
+        if identity:
+            # Missing optional LDAP attributes must not erase manual enrichment.
+            for field in ("position", "login", "phone", "organization", "manager"):
+                if not profile[field]:
+                    profile[field] = identity.get(field, "")
         rows = []
         for alias in person.addresses:
             candidates = known_addresses.get(alias, [])
@@ -50,11 +57,11 @@ def build_plan(people, existing, known_addresses):
                 action = "conflict"
             rows.append({"email": alias, "action": action, "address": address, "matches": len(candidates)})
         if identity:
-            changed = any(identity.get(field, getattr(person, field)) != getattr(person, field) for field in PROFILE_FIELDS)
+            changed = any(identity.get(field, profile[field]) != profile[field] for field in PROFILE_FIELDS)
             action = "update" if changed else "unchanged"
         else:
             action = "create" if not rows or any(row["action"] != "conflict" for row in rows) else "conflict"
-        plan.append({"person": asdict(person), "identity": identity, "action": action, "addresses": rows})
+        plan.append({"person": profile, "identity": identity, "action": action, "addresses": rows})
     return plan
 
 
@@ -227,36 +234,20 @@ def page(request):
     editing = bool(request.GET.get("new") or request.GET.get("edit") or action == "save")
     if editing:
         form = SourceForm(request.POST if action == "save" else None, instance=source)
-    test_result = None
+    test_result, operation = None, None
     try:
-        if action == "save":
+        if action == "adopt_local":
+            from records.directory_sources import adopt_local
+            return redirect(source_url(adopt_local(request.user.pk)))
+        elif action == "save":
             if form.is_valid():
                 saved = save_source(form, request.user.pk)
                 return redirect(source_url(saved))
             error = "Проверьте параметры подключения."
         elif request.method == "POST":
-            config = source_config(source) if source else load_config()
-            if config is None or (source and not source.enabled):
-                raise DirectoryError("Сначала настройте и включите источник каталога.")
-            if action == "test":
-                test_result = len(read_directory(config))
-            elif action == "apply":
-                try:
-                    value = signing.loads(request.POST.get("preview_token", ""), salt=SIGNING_SALT,
-                                          max_age=PREVIEW_SECONDS)
-                    if value["actor"] != str(request.user.pk):
-                        raise signing.BadSignature()
-                except (signing.BadSignature, KeyError, TypeError):
-                    raise DirectoryError("Предварительный просмотр истёк. Выполните его снова.") from None
-                apply_plan(config, read_directory(config), value["digest"], request.user.pk)
-                return redirect(source_url(source) if source else "ad-directory-page")
-            elif action == "preview":
-                plan = read_plan(read_directory(config), source=config.source if config.revision else None)
-                preview = {"summary": summarize(plan), "people": list(visible_changes(plan))[:200]}
-                # A successful confirmed no-op establishes auto-sync eligibility.
-                token = signing.dumps({"actor": str(request.user.pk), "digest": fingerprint(config, plan)}, salt=SIGNING_SALT)
-            else:
-                raise DirectoryError("Неизвестное действие.")
+            from records.directory_jobs import submit
+            operation = submit(source, request.user.pk, action, request.POST.get("preview_token", ""))
+            return redirect((source_url(source) if source else reverse("ad-directory-page") + "?local=1") + "&operation=" + str(operation.pk))
         elif not source and not editing:
             config = load_config()
     except DirectoryError as exc:
@@ -265,9 +256,27 @@ def page(request):
             record_run(source, "error", {"reason": error})
     except IntegrityError:
         error = "Записи изменились во время операции. Выполните предварительный просмотр снова."
+    if request.GET.get("operation"):
+        from uuid import UUID
+        from pipeline.models import WorkItem
+        from records.directory_jobs import KIND, SALT, namespace
+        try:
+            operation = get_object_or_404(WorkItem, pk=UUID(request.GET["operation"]), kind=KIND,
+                                         payload__source=namespace(source), payload__actor=str(request.user.pk))
+        except ValueError:
+            from django.http import Http404
+            raise Http404() from None
+        if operation.status == WorkItem.Status.DONE:
+            error = operation.output.get("reason", error)
+            if operation.payload["action"] == "preview" and operation.output.get("digest"):
+                preview = {"summary": operation.output["summary"],
+                           "people": Paginator(operation.output["people"], 100).get_page(request.GET.get("page"))}
+                token = signing.dumps({"job": str(operation.pk)}, salt=SALT)
+            elif operation.payload["action"] == "test" and operation.output.get("status") == "ok":
+                test_result = operation.output["total"]
     sources = DirectorySource.objects.defer("encrypted_password", "ca_pem").annotate(employee_count=Count("employees")).order_by("name")
     return render(request, "records/ad_directory.html", {
-        "sources": sources, "source": source, "form": form,
+        "sources": sources, "source": source, "form": form, "operation": operation,
         "connected_config": bool(config) if not source else source.enabled,
         "error": error, "preview": preview, "preview_token": token, "test_result": test_result,
         "runs": source.runs.order_by("-created_at")[:20] if source else [],
