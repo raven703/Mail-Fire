@@ -40,7 +40,12 @@ def pairs(sender, recipients):
     return [(sender, recipient) for recipient in recipients] if recipients else ([(sender, "")] if sender else [])
 
 
+@transaction.atomic
 def index_message(message):
+    # Retention and concurrent repair must serialize on the same parent row.
+    message = Message.objects.select_for_update().filter(pk=message.pk).first()
+    if message is None:
+        return False
     edges = pairs(message.sender, message.recipients)
     fingerprint = hashlib.sha256(json.dumps([edges, message.created_at.isoformat()]).encode()).hexdigest()
     item = CommunicationProjection.objects.filter(pk=message.pk).first()
@@ -98,12 +103,19 @@ def message_ids(addresses, peer=()):
     return edges_for(addresses, peer=peer).values("projection_id")
 
 
-def activity(addresses, days=30, now=None):
+def index_status():
+    pending = Message.objects.filter(communication_projection__isnull=True)
+    return {"pending": pending.count(), "oldest": pending.aggregate(oldest=Min("created_at"))["oldest"],
+            "updated": Setting.objects.filter(pk=CURSOR).values_list("value", flat=True).first()}
+
+
+def activity(addresses, days=30, now=None, start=None, end=None):
     now = now or timezone.now()
     days = days if days in PERIODS else 30
+    start, now = start or now - timedelta(days=days), end or now
     rows = edges_for(addresses)
     dates = rows.aggregate(first=Min("observed_at"), last=Max("observed_at"))
-    current = rows.filter(observed_at__gte=now - timedelta(days=days), observed_at__lt=now)
+    current = rows.filter(observed_at__gte=start, observed_at__lt=now)
     ids = current.values("projection_id")
     counts = current.aggregate(
         incoming=Count("projection_id", filter=Q(recipient__in=addresses), distinct=True),
@@ -132,8 +144,8 @@ def activity(addresses, days=30, now=None):
             FROM peers p LEFT JOIN owners o ON o.email = p.email
             GROUP BY o.identity_id, CASE WHEN o.identity_id IS NULL THEN p.email ELSE '' END
             ORDER BY n DESC, min(p.email) LIMIT 10
-        """, [list(addresses), list(addresses), now - timedelta(days=days), now,
-              list(addresses), list(addresses), now - timedelta(days=days), now])
+        """, [list(addresses), list(addresses), start, now,
+              list(addresses), list(addresses), start, now])
         ranked = cursor.fetchall()
     known = Address.objects.select_related("identity").in_bulk([row[2] for row in ranked if row[2]])
     aliases_by_identity = {}
@@ -158,7 +170,7 @@ def activity(addresses, days=30, now=None):
     return {**dates, **counts, "days": days, "top": top,
             "incidents": Incident.objects.filter(message_id__in=ids).count(),
             "attachments": Attachment.objects.filter(message_id__in=ids).values("message_id").distinct().count(),
-            "index_updated": Setting.objects.filter(pk=CURSOR).values_list("value", flat=True).first()}
+            "index_status": index_status()}
 
 
 def page_address_stats(addresses, days=30):

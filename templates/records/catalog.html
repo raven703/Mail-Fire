@@ -22,10 +22,15 @@
         </div>
       </div>
       {% if kind == 'addresses' %}<label>Тип адреса<select name="address_kind"><option value="">Все</option>{% for value,label in address_kinds %}<option value="{{ value }}"{% if value == address_kind %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% endif %}
+      <label>Статус<select name="status"><option value="">Все</option><option value="active"{% if status_filter == 'active' %} selected{% endif %}>Активные</option><option value="inactive"{% if status_filter == 'inactive' %} selected{% endif %}>Неактивные</option></select></label>
+      <label>Источник<select name="source"><option value="">Все</option><option value="directory"{% if source_filter == 'directory' %} selected{% endif %}>Служба каталогов</option><option value="manual"{% if source_filter == 'manual' %} selected{% endif %}>Локальные записи</option></select></label>
+      <label>Начало периода<input type="datetime-local" name="start" value="{{ start }}"></label>
+      <label>Конец периода<input type="datetime-local" name="end" value="{{ end }}"></label>
       <button data-live-submit>Найти</button>
       <button type="submit" data-catalog-pin name="pin" value="1">Закрепить</button>
       <a class="action-button" href="{% url page_name %}">Сбросить</a>
     </form>
+    {% if can_analytics %}<p class="muted">Индекс обновляется в фоне. Не проиндексировано писем: {{ index_status.pending }}.{% if index_status.pending %} Статистика неполная; нулевые значения не означают отсутствие переписки. Самое раннее: {{ index_status.oldest }}.{% endif %}</p>{% endif %}
     <div class="table"><div class="ui-table-scroll" role="region" aria-label="Данные справочника" tabindex="0"><table class="ui-data-table">
       <thead>
       {% if kind == 'employees' %}<tr><th>ФИО</th><th>Подразделение</th><th>Должность</th><th>Адресов</th><th>Статус</th></tr>
@@ -36,7 +41,7 @@
       {% if kind == 'employees' %}
         <td><a href="{% url 'employee-edit' row.pk %}?{{ list_query }}">{{ row.name }}</a></td><td>{{ row.department|default:'—' }}</td><td>{{ row.position|default:'—' }}</td><td>{{ row.alias_count }}</td><td>{% if row.active %}Активен{% else %}Неактивен{% endif %}</td>
       {% elif kind == 'departments' %}
-        <td>{% if row.department %}<a href="{% url 'employees-page' %}?department={{ row.department|urlencode }}">{{ row.department }}</a>{% else %}Не указано{% endif %}</td><td>{{ row.total }}</td><td>{{ row.active_total }}</td>
+        <td><a href="{% url 'employees-page' %}?department={% if row.department %}{{ row.department|urlencode }}{% else %}__empty__{% endif %}">{{ row.department|default:'Не указано' }}</a></td><td>{{ row.total }}</td><td>{{ row.active_total }}</td>
       {% else %}
         <td><a href="{% url 'address-edit' row.pk %}?{{ list_query }}">{{ row.email }}</a>{% if row.is_primary %} <span class="muted">· основной</span>{% endif %}</td>
         <td>{% if row.identity %}<a href="{% url 'employee-edit' row.identity_id %}">{{ row.identity.name }}</a>{% else %}—{% endif %}</td>

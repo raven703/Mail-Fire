@@ -30,4 +30,39 @@
     event.preventDefault();
     pin(button.form);
   });
+  function initializeEmployees() {
+    document.querySelectorAll('select[data-employee-select]').forEach(select => {
+      if (select.dataset.initialized) return;
+      select.dataset.initialized = '1';
+      const input = document.createElement('input');
+      input.type = 'search';
+      input.placeholder = 'Найти сотрудника по имени или адресу';
+      input.setAttribute('aria-label', 'Поиск сотрудника');
+      select.before(input);
+      let timer, controller;
+      input.addEventListener('input', () => {
+        clearTimeout(timer);
+        if (controller) controller.abort();
+        timer = setTimeout(async () => {
+          controller = new AbortController();
+          try {
+            const response = await fetch(select.dataset.employeeSelect + '?q=' + encodeURIComponent(input.value), {signal: controller.signal});
+            if (!response.ok) return;
+            const data = await response.json();
+            const chosen = select.selectedOptions[0]?.cloneNode(true);
+            select.replaceChildren(new Option('---------', ''));
+            if (chosen?.value) select.append(chosen);
+            for (const row of data.results) {
+              if (row.id !== chosen?.value) select.append(new Option(row.label, row.id));
+            }
+          } catch (error) {
+            if (error.name !== 'AbortError') input.setAttribute('title', 'Поиск недоступен. Повторите запрос.');
+          }
+        }, 250);
+      });
+    });
+  }
+  document.addEventListener('DOMContentLoaded', initializeEmployees);
+  document.addEventListener('htmx:load', initializeEmployees);
+  initializeEmployees();
 })();
