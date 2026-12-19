@@ -1,29 +1,58 @@
 {% extends 'records/settings_base.html' %}
 {% block settings_content %}
 <section class="ui-panel">
-  <h2>Сотрудники из Active Directory</h2>
-  <p>Импорт имён, подразделений и почтовых адресов по LDAPS. Вход в MICE и роли не меняются.</p>
-  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-  {% if not connected_config %}
-  <p>Подключение не настроено. Адрес контроллера, OU, сертификат и учётная запись задаются в локальной конфигурации сервера.</p>
-  {% else %}
-  <p>Конфигурация загружена. Связь с AD проверяется при предварительном просмотре.</p>
-  <form method="post" hx-boost="false">{% csrf_token %}
-    {% include 'ui/button.html' with type='submit' name='action' value='preview' text='Предварительный просмотр' only %}
+  <header class="ui-page-header">
+    <div><h2>Службы каталогов</h2><p class="muted">Импорт сотрудников и почтовых адресов. Вход в MICE и роли не меняются.</p></div>
+    <a class="action-button" href="{% url 'ad-directory-page' %}?new=1">{% include 'ui/toolbar_icon.html' with icon='add' only %}Добавить</a>
+  </header>
+  {% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+  <div class="ui-table-scroll" role="region" aria-label="Источники каталогов" tabindex="0">
+    <table class="ui-data-table">
+      <thead><tr><th>Название</th><th>Сервер</th><th>Состояние</th><th>Сотрудников</th><th>Последняя синхронизация</th><th></th></tr></thead>
+      <tbody>{% for item in sources %}
+      <tr>
+        <td><a href="?source={{ item.pk }}">{{ item.name }}</a></td><td>{{ item.host }}:{{ item.port }} · {{ item.protocol|upper }}</td>
+        <td>{% if not item.enabled %}Отключён{% elif item.last_result.status == 'error' %}Ошибка{% elif item.last_success %}Синхронизирован{% else %}Не проверен{% endif %}</td>
+        <td>{{ item.employee_count }}</td><td>{{ item.last_success|default_if_none:'—' }}</td>
+        <td><a class="action-button" href="?source={{ item.pk }}&amp;edit=1">Настройки</a></td>
+      </tr>
+      {% empty %}<tr><td colspan="6">Нет настроенных подключений.</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</section>
+{% if source or connected_config %}
+<section class="ui-panel">
+  <header class="ui-page-header">
+    <h3>{% if source %}{{ source.name }}{% else %}Локальная конфигурация AD (совместимость){% endif %}</h3>
+    {% if source %}<a class="action-button" href="?source={{ source.pk }}&amp;edit=1">Настройки</a>{% endif %}
+  </header>
+  {% if source.protocol == 'ldap' %}<p class="error" role="alert">LDAP без TLS: учётные данные и сведения передаются без шифрования. Используйте только в изолированной тестовой сети.</p>{% endif %}
+  {% if connected_config %}
+  <form method="post" hx-boost="false" class="detail-toolbar">{% csrf_token %}
+    {% if source %}<input type="hidden" name="source" value="{{ source.pk }}">{% endif %}
+    <button name="action" value="test">Проверить подключение</button>
+    <button name="action" value="preview">Предварительный просмотр</button>
   </form>
-  {% endif %}
+  {% else %}<p>Подключение отключено. Включите источник в настройках.</p>{% endif %}
+  {% if test_result != None %}<p role="status">Подключение успешно. Прочитано записей: {{ test_result }}.</p>{% endif %}
+  {% if source and source.auto_sync %}<p>Автоматическая синхронизация каждые {{ source.interval_minutes }} мин. После изменения настройки требуется подтверждённый импорт.</p>{% endif %}
   {% if last_import %}
-  <p>Последний импорт: {{ last_import.time }}. Добавлено сотрудников: {{ last_import.employees_added }}.
-    Обновлено: {{ last_import.employees_updated }}. Добавлено связей: {{ last_import.addresses_added }}.
-    Конфликтов: {{ last_import.conflicts }}.</p>
+  <p>{% if source %}Последний успешный импорт: {{ source.last_success|default_if_none:"—" }}{% else %}Последний импорт: {{ last_import.time }}{% endif %}.
+    Добавлено сотрудников: {{ last_import.employees_added|default:0 }}.
+    Обновлено: {{ last_import.employees_updated|default:0 }}. Добавлено связей: {{ last_import.addresses_added|default:0 }}.
+    Конфликтов: {{ last_import.conflicts|default:0 }}.</p>
+  {% if last_import.reason %}<p role="alert">{{ last_import.reason }}</p>{% endif %}
   {% endif %}
 </section>
+{% endif %}
 {% if preview %}
 <section class="ui-panel">
   <h3>Предварительный просмотр</h3>
   <p>Добавить сотрудников: {{ preview.summary.employees_added }} · Обновить: {{ preview.summary.employees_updated }} ·
-    Добавить связей: {{ preview.summary.addresses_added }} · Пропустить конфликтных адресов: {{ preview.summary.conflicts }}</p>
+    Добавить связей: {{ preview.summary.addresses_added }} · Конфликты: {{ preview.summary.conflicts }} ·
+    Отметить неактивными: {{ preview.summary.employees_deactivated|default:0 }}</p>
   {% if preview.people %}
+  <p class="muted">Показано не более 200 изменённых записей; счётчики отражают весь результат.</p>
   <div class="ui-table-scroll" role="region" aria-label="Изменения справочника" tabindex="0">
     <table class="ui-data-table">
       <thead><tr><th>Сотрудник</th><th>Подразделение</th><th>Действие</th><th>Адреса</th></tr></thead>
@@ -36,10 +65,33 @@
   {% else %}<p>Нет изменений для импорта.</p>{% endif %}
   {% if preview_token %}
   <form method="post" hx-boost="false">{% csrf_token %}
+    {% if source %}<input type="hidden" name="source" value="{{ source.pk }}">{% endif %}
     <input type="hidden" name="preview_token" value="{{ preview_token }}">
-    {% include 'ui/button.html' with type='submit' variant='primary' name='action' value='apply' text='Применить импорт' only %}
+    {% include 'ui/button.html' with type='submit' variant='primary' name='action' value='apply' text='Подтвердить импорт' only %}
   </form>
   {% endif %}
 </section>
+{% endif %}
+{% if source %}
+<section class="ui-panel">
+  <h3>Журнал синхронизации</h3>
+  <div class="ui-table-scroll" role="region" aria-label="Журнал синхронизации" tabindex="0"><table class="ui-data-table">
+    <thead><tr><th>Дата</th><th>Результат</th><th>Сотрудники</th><th>Адреса</th><th>Конфликты</th></tr></thead>
+    <tbody>{% for run in runs %}<tr><td>{{ run.created_at }}</td><td>{% if run.status == 'ok' %}Успешно{% else %}{{ run.summary.reason|default:'Ошибка' }}{% endif %}</td><td>+{{ run.summary.employees_added|default:0 }} / {{ run.summary.employees_updated|default:0 }} обновлено</td><td>+{{ run.summary.addresses_added|default:0 }}</td><td>{{ run.summary.conflicts|default:0 }}</td></tr>{% empty %}<tr><td colspan="5">Синхронизация ещё не выполнялась.</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+{% if form %}
+<dialog class="editor-dialog editor-dialog-wide" data-editor data-close-url="{% url 'ad-directory-page' %}{% if source %}?source={{ source.pk }}{% endif %}" aria-labelledby="directory-form-title">
+  <form class="editor-dialog-layout" method="post" hx-boost="false">{% csrf_token %}
+    <header class="editor-dialog-header"><h2 id="directory-form-title">{% if source %}Настройки подключения{% else %}Добавить службу каталогов{% endif %}</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
+    <div class="editor-dialog-body">
+      {% if source %}<input type="hidden" name="source" value="{{ source.pk }}">{% endif %}
+      {{ form.as_p }}
+      <p class="muted">Для LDAPS и StartTLS клиентский сертификат не обязателен. Проверка сертификата сервера не отключается. Не используйте привилегированную учётную запись AD.</p>
+    </div>
+    <footer class="editor-dialog-footer catalog-footer"><button type="button" data-dialog-close>Отмена</button><button class="primary" name="action" value="save">Сохранить</button></footer>
+  </form>
+</dialog>
 {% endif %}
 {% endblock %}

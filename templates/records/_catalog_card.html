@@ -9,7 +9,7 @@
     </header>
     <div class="editor-dialog-body">
       {% if kind == 'employees' %}
-      <dl class="catalog-details"><dt>Подразделение</dt><dd>{{ card_row.department|default:'—' }}</dd><dt>Организация</dt><dd>{{ card_row.organization|default:'—' }}</dd><dt>Логин</dt><dd>{{ card_row.login|default:'—' }}</dd><dt>Телефон</dt><dd>{{ card_row.phone|default:'—' }}</dd><dt>Руководитель</dt><dd>{{ card_row.manager|default:'—' }}</dd><dt>Статус</dt><dd>{% if card_row.active %}Активен{% else %}Неактивен{% endif %}</dd></dl>
+      <dl class="catalog-details"><dt>Подразделение</dt><dd>{{ card_row.department|default:'—' }}</dd><dt>Организация</dt><dd>{{ card_row.organization|default:'—' }}</dd><dt>Логин</dt><dd>{{ card_row.login|default:'—' }}</dd><dt>Телефон</dt><dd>{{ card_row.phone|default:'—' }}</dd><dt>Руководитель</dt><dd>{{ card_row.manager|default:'—' }}</dd><dt>Статус</dt><dd>{% if card_row.active %}Активен{% else %}Неактивен{% endif %}</dd><dt>Источник</dt><dd>{% if card_row.directory_employee.source %}{{ card_row.directory_employee.source.name }}{% elif card_row.directory_employee %}Локальная конфигурация AD{% else %}Вручную{% endif %}</dd><dt>Последнее обновление из каталога</dt><dd>{{ card_row.directory_employee.last_seen|default_if_none:"—"|default:"—" }}</dd></dl>
       {% else %}
       <dl class="catalog-details"><dt>Сотрудник</dt><dd>{% if card_row.identity %}<a href="{% url 'employee-edit' card_row.identity_id %}">{{ card_row.identity.name }}</a>{% else %}Не установлен{% endif %}</dd><dt>Подразделение</dt><dd>{{ card_row.identity.department|default:'—' }}</dd><dt>Добавлен</dt><dd>{{ card_row.created_at }}</dd></dl>
       {% endif %}
