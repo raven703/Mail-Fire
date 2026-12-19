@@ -1,3 +1,6 @@
+{% if perms.identity.view_originals and request.GET.contact %}
+<div class="catalog-chip">Почтовые связи{% for key, values in request.GET.lists %}{% if key == 'contact' or key == 'peer' %}{% for value in values %}<input type="hidden" name="{{ key }}" value="{{ value }}"><span>{{ value }}</span>{% endfor %}{% endif %}{% endfor %}</div>
+{% endif %}
 {% if related_message_id %}<input type="hidden" name="message_id" value="{{ related_message_id }}">{% endif %}
 {% if request.GET.policy_exact == '1' %}<input type="hidden" name="policy_exact" value="1">{% endif %}
 <input type="hidden" name="sort" value="{{ request.GET.sort|default:'date' }}"><input type="hidden" name="order" value="{{ request.GET.order|default:'desc' }}">

@@ -106,6 +106,12 @@ class Diagnostic(models.Model):
 class Identity(models.Model):
     name = models.CharField()
     department = models.CharField(default="")
+    position = models.CharField(max_length=200, blank=True, default="")
+    login = models.CharField(max_length=200, blank=True, default="")
+    phone = models.CharField(max_length=100, blank=True, default="")
+    organization = models.CharField(max_length=200, blank=True, default="")
+    manager = models.CharField(max_length=300, blank=True, default="")
+    active = models.BooleanField(default=True)
     id = models.CharField(max_length=36, primary_key=True, default=record_id)
     created_at = models.DateTimeField(db_index=True, default=timezone.now)
 
@@ -196,11 +202,16 @@ class Address(models.Model):
         "Identity", on_delete=models.PROTECT, db_column="identity_id", related_name="+", null=True
     )
     kind = models.CharField(default="unknown")
+    is_primary = models.BooleanField(default=False)
     id = models.CharField(max_length=36, primary_key=True, default=record_id)
     created_at = models.DateTimeField(db_index=True, default=timezone.now)
 
     class Meta:
         db_table = "addresses"
+        constraints = [
+            models.UniqueConstraint(fields=["identity"], condition=models.Q(is_primary=True, identity__isnull=False),
+                                    name="address_one_primary_per_identity"),
+        ]
 
 
 class MailThread(models.Model):
@@ -232,6 +243,29 @@ class Message(models.Model):
 
     class Meta:
         db_table = "messages"
+
+
+class CommunicationProjection(models.Model):
+    """Rebuildable per-message navigation index, never used for DLP."""
+    message = models.OneToOneField(Message, primary_key=True, on_delete=models.CASCADE,
+                                   related_name="communication_projection")
+    fingerprint = models.CharField(max_length=64)
+
+
+class CommunicationEdge(models.Model):
+    projection = models.ForeignKey(CommunicationProjection, on_delete=models.CASCADE, related_name="edges")
+    sender = models.CharField(max_length=320, blank=True, default="")
+    recipient = models.CharField(max_length=320, blank=True, default="")
+    observed_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["projection", "sender", "recipient"], name="comm_edge_message_pair"),
+        ]
+        indexes = [
+            models.Index(fields=["sender", "-observed_at"], name="comm_sender_date_idx"),
+            models.Index(fields=["recipient", "-observed_at"], name="comm_recipient_date_idx"),
+        ]
 
 
 class MessageSummary(models.Model):

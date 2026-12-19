@@ -54,6 +54,7 @@ urlpatterns = [
     path("imports/", imports, name="imports-page"),
     path("retention/", retention, name="retention-page"),
     path("messages/<str:message_id>/hold/", legal_hold, name="message-hold"),
+    path("departments/", identity_catalog, {"kind": "departments"}, name="departments-page"),
     path("employees/", identity_catalog, {"kind": "employees"}, name="employees-page"),
     path("employees/<str:object_id>/", identity_catalog, {"kind": "employees"}, name="employee-edit"),
     path("addresses/", identity_catalog, {"kind": "addresses"}, name="addresses-page"),

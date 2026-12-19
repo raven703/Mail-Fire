@@ -1,0 +1,24 @@
+/* Directory cards share MICE's existing button, table and modal tokens. */
+.directory-catalog .catalog-search { flex: 1 1 260px; min-width: 0; }
+.catalog-chips { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; }
+.catalog-chips input { flex: 1 1 200px; min-width:0; }
+.catalog-chip { display:inline-flex; align-items:center; gap:8px; max-width:100%; overflow-wrap:anywhere; background:var(--selected); border:1px solid var(--border); border-radius:999px; padding:4px 10px; }
+.catalog-chip a { color:var(--text); font-weight:600; padding:2px 3px; }
+.catalog-drawer.editor-dialog { width:min(660px,100vw); max-width:660px; height:100dvh; max-height:100dvh; margin:0 0 0 auto; border-radius:16px 0 0 16px; }
+.catalog-drawer .editor-dialog-layout { max-height:100dvh; height:100%; }
+.catalog-drawer h2, .catalog-drawer dd, .catalog-peer-label, .catalog-aliases { overflow-wrap:anywhere; }
+.catalog-details { display:grid; grid-template-columns:minmax(100px, 1fr) minmax(0,2fr); gap:8px 14px; }
+.catalog-details dt { color:var(--muted); }
+.catalog-details dd { margin:0; }
+.catalog-aliases { padding-inline-start:18px; }
+.catalog-heading, .catalog-peer-label { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.catalog-stats.cards { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.catalog-peer { padding:8px 0; border-bottom:1px solid var(--border); }
+.catalog-peer meter { width:100%; display:block; height:10px; margin:6px 0; accent-color:var(--accent); }
+.catalog-footer.editor-dialog-footer { justify-content:flex-end; }
+
+.catalog-graph { width:100%; color:var(--text); overflow:visible; font-size:12px; }
+.catalog-graph text { fill:currentColor; }
+.catalog-graph-center { fill:var(--selected); stroke:var(--border); }
+.catalog-graph-peer { fill:var(--card); stroke:var(--text); stroke-opacity:.35; }
+.catalog-graph-peer.external { stroke-dasharray:4 2; stroke-opacity:.8; }

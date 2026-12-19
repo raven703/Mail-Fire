@@ -1,0 +1,178 @@
+"""Read-only communication navigation backed by bounded maintenance indexing."""
+import hashlib
+import json
+import math
+from datetime import timedelta
+
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+from django.db import connection, transaction
+from django.db.models import Count, Max, Min, Q
+from django.utils import timezone
+
+from records.models import Address, Attachment, CommunicationEdge, CommunicationProjection, Incident, Message, Setting
+
+CURSOR = "communication_index_cursor"
+BATCH_SIZE = 200
+PERIODS = (7, 30, 90)
+
+
+def canonical(value):
+    if not isinstance(value, str):
+        return ""
+    value = value.strip().lower()
+    if not value or len(value) > 320:
+        return ""
+    try:
+        validate_email(value)
+    except ValidationError:
+        return ""
+    return value
+
+
+def contacts(values):
+    return tuple(sorted({email for value in values if (email := canonical(value))}))
+
+
+def pairs(sender, recipients):
+    sender = canonical(sender)
+    recipients = contacts(recipients if isinstance(recipients, list) else [])
+    return [(sender, recipient) for recipient in recipients] if recipients else ([(sender, "")] if sender else [])
+
+
+def index_message(message):
+    edges = pairs(message.sender, message.recipients)
+    fingerprint = hashlib.sha256(json.dumps([edges, message.created_at.isoformat()]).encode()).hexdigest()
+    item = CommunicationProjection.objects.filter(pk=message.pk).first()
+    if item and item.fingerprint == fingerprint:
+        return False
+    item, _ = CommunicationProjection.objects.update_or_create(message=message, defaults={"fingerprint": fingerprint})
+    item.edges.all().delete()
+    CommunicationEdge.objects.bulk_create([
+        CommunicationEdge(projection=item, sender=sender, recipient=recipient, observed_at=message.created_at)
+        for sender, recipient in edges
+    ], batch_size=500)
+    return True
+
+
+@transaction.atomic
+def refresh_batch(limit=BATCH_SIZE):
+    # Missing messages first; a rotating cursor repairs existing projections
+    # after parse/reanalysis. No original blobs, no LDAP, no DLP callbacks.
+    Setting.objects.get_or_create(pk=CURSOR, defaults={"value": {}})
+    state = Setting.objects.select_for_update().get(pk=CURSOR)
+    base = Message.objects.only("id", "sender", "recipients", "created_at")
+    pending = list(base.filter(communication_projection__isnull=True).order_by("created_at", "pk")[:limit // 2])
+    after = state.value.get("after", "")
+    revisit = list(base.filter(pk__gt=after, communication_projection__isnull=False)
+                   .order_by("pk")[:limit - len(pending)])
+    changed = 0
+    for message in pending + revisit:
+        current = base.select_for_update(skip_locked=True).filter(pk=message.pk).first()
+        if current:
+            changed += index_message(current)
+    state.value = {"after": revisit[-1].pk if len(revisit) == limit - len(pending) and revisit else "",
+                   "updated_at": timezone.now().isoformat()}
+    state.save(update_fields=["value"])
+    return {"checked": len(pending) + len(revisit), "changed": changed}
+
+
+def maintain(job):
+    from pipeline.services import finish, locked_current
+
+    with transaction.atomic():
+        locked_current(job.pk, job.token)
+        result = refresh_batch()
+        finish(job.pk, job.token, result)
+
+
+def edges_for(addresses, *, peer=()):
+    rows = CommunicationEdge.objects.filter(Q(sender__in=addresses) | Q(recipient__in=addresses))
+    if peer:
+        rows = rows.filter(Q(sender__in=addresses, recipient__in=peer) |
+                           Q(recipient__in=addresses, sender__in=peer))
+    return rows
+
+
+def message_ids(addresses, peer=()):
+    return edges_for(addresses, peer=peer).values("projection_id")
+
+
+def activity(addresses, days=30, now=None):
+    now = now or timezone.now()
+    days = days if days in PERIODS else 30
+    rows = edges_for(addresses)
+    dates = rows.aggregate(first=Min("observed_at"), last=Max("observed_at"))
+    current = rows.filter(observed_at__gte=now - timedelta(days=days), observed_at__lt=now)
+    ids = current.values("projection_id")
+    counts = current.aggregate(
+        incoming=Count("projection_id", filter=Q(recipient__in=addresses), distinct=True),
+        outgoing=Count("projection_id", filter=Q(sender__in=addresses), distinct=True),
+    )
+    # Resolve one unambiguous owner per canonical email and rank the exact
+    # peer groups in SQL. Distinct message IDs prevent alias/To+Cc inflation.
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            WITH peers AS (
+                SELECT recipient AS email, projection_id
+                FROM records_communicationedge
+                WHERE sender = ANY(%s) AND recipient <> '' AND NOT recipient = ANY(%s)
+                  AND observed_at >= %s AND observed_at < %s
+                UNION ALL
+                SELECT sender AS email, projection_id
+                FROM records_communicationedge
+                WHERE recipient = ANY(%s) AND sender <> '' AND NOT sender = ANY(%s)
+                  AND observed_at >= %s AND observed_at < %s
+            ), owners AS (
+                SELECT lower(email) AS email, min(identity_id) AS identity_id, min(id) AS address_id
+                FROM addresses WHERE lower(email) IN (SELECT email FROM peers)
+                GROUP BY lower(email) HAVING count(*) = 1
+            )
+            SELECT min(p.email), o.identity_id, min(o.address_id), count(DISTINCT p.projection_id) AS n
+            FROM peers p LEFT JOIN owners o ON o.email = p.email
+            GROUP BY o.identity_id, CASE WHEN o.identity_id IS NULL THEN p.email ELSE '' END
+            ORDER BY n DESC, min(p.email) LIMIT 10
+        """, [list(addresses), list(addresses), now - timedelta(days=days), now,
+              list(addresses), list(addresses), now - timedelta(days=days), now])
+        ranked = cursor.fetchall()
+    known = Address.objects.select_related("identity").in_bulk([row[2] for row in ranked if row[2]])
+    aliases_by_identity = {}
+    for row in Address.objects.filter(identity_id__in=[r[1] for r in ranked if r[1]]).values("email", "identity_id"):
+        aliases_by_identity.setdefault(row["identity_id"], []).append(row["email"])
+    top = []
+    for email, identity_id, address_id, count in ranked:
+        address = known.get(address_id)
+        top.append({"email": email, "label": address.identity.name if address and identity_id else email,
+                    "identity_id": identity_id, "address_id": address_id,
+                    "kind": address.kind if address else "unknown", "count": count,
+                    "aliases": contacts(aliases_by_identity.get(identity_id, [email]))})
+    for index, peer in enumerate(top):
+        peer["width"] = round(peer["count"] * 100 / max(1, top[0]["count"]))
+        if index < 8:
+            angle = 2 * math.pi * index / min(8, len(top)) - math.pi / 2
+            peer.update(graph_x=round(300 + 210 * math.cos(angle)),
+                        graph_y=round(186 + 140 * math.sin(angle)),
+                        graph_width=round(1 + 5 * peer["width"] / 100),
+                        graph_label=peer["label"][:19] + ("…" if len(peer["label"]) > 19 else ""))
+
+    return {**dates, **counts, "days": days, "top": top,
+            "incidents": Incident.objects.filter(message_id__in=ids).count(),
+            "attachments": Attachment.objects.filter(message_id__in=ids).values("message_id").distinct().count(),
+            "index_updated": Setting.objects.filter(pk=CURSOR).values_list("value", flat=True).first()}
+
+
+def page_address_stats(addresses, days=30):
+    """Two aggregate queries for the visible page, never N+1 per address."""
+    result = {email: {"incoming": 0, "outgoing": 0, "last": None} for email in addresses}
+    now = timezone.now()
+    for field, key in (("sender", "outgoing"), ("recipient", "incoming")):
+        rows = (CommunicationEdge.objects.filter(**{field + "__in": addresses})
+                .values(field).annotate(last=Max("observed_at"),
+                    n=Count("projection_id", distinct=True,
+                            filter=Q(observed_at__gte=now - timedelta(days=days), observed_at__lt=now))))
+        for row in rows:
+            stats = result[row[field]]
+            stats[key] = row["n"]
+            if stats["last"] is None or row["last"] > stats["last"]:
+                stats["last"] = row["last"]
+    return result
