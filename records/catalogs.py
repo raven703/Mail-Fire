@@ -1,4 +1,5 @@
 """Employee and email-address catalog with cards, filters and analytics."""
+import json
 from datetime import timedelta
 
 from django import forms
@@ -8,6 +9,7 @@ from django.db.models import Count, Q
 from django.db.models.functions import Lower
 from django.http import HttpResponseBadRequest, HttpResponseForbidden, JsonResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
@@ -137,6 +139,21 @@ def network(request, row, kind, start, end, params):
         return HttpResponseForbidden()
     if not start or not end:
         return HttpResponseBadRequest()
+    partial = request.GET.get("card_data") == "1"
+    if partial:
+        try:
+            limit = int(request.GET.get("limit", 10))
+        except ValueError:
+            return HttpResponseBadRequest()
+        if limit not in (10, 20, 50):
+            return HttpResponseBadRequest()
+        original = (contacts(Address.objects.filter(identity=row).values_list("email", flat=True))
+                    if kind == "employees" else contacts([row.email]))
+        report = activity(original, start=start, end=end, limit=0 if request.GET.get("focus") else limit)
+        activity_html = render_to_string("records/_catalog_activity.html", {
+            "report": report, "custom": request.GET.get("range") == "custom",
+            "period_start": start, "period_end": end, **links(original, start, end),
+        }, request)
     if request.GET.get("focus"):
         label, emails = resolve_peer(request.GET["focus"])
     elif kind == "employees":
@@ -163,8 +180,14 @@ def network(request, row, kind, start, end, params):
         return HttpResponseBadRequest()
     if limit not in (10, 20, 50) or not 0 <= offset < 2**31:
         return HttpResponseBadRequest()
-    top, more = correspondents(emails, start, end, limit, offset)
-    return JsonResponse(network_data(params, label, emails, start, end, top, more))
+    if partial and not request.GET.get("focus"):
+        top, more = report["top"], report["more"]
+    else:
+        top, more = correspondents(emails, start, end, limit, offset)
+    result = network_data(params, label, emails, start, end, top, more)
+    if partial:
+        result.update(activity=activity_html, query=params.urlencode())
+    return JsonResponse(result)
 
 
 @never_cache
@@ -201,9 +224,16 @@ def catalog(request, kind, object_id=None):
     for key in ("new", "edit", "pin"):
         params.pop(key, None)
     if row and request.GET.get("network") and request.method == "GET":
-        for key in ("network", "focus", "other", "limit", "offset"):
+        for key in ("network", "focus", "other", "limit", "offset", "card_data"):
             params.pop(key, None)
         start, end = period_bounds(params)
+        if request.GET.get("card_data") == "1":
+            if params.get("days") in {str(n) for n in PERIODS} and not params.get("range"):
+                end = timezone.now()
+                start = end - timedelta(days=int(params["days"]))
+            if not start or not end:
+                return HttpResponseBadRequest()
+            params["range"], params["start"], params["end"] = "custom", start.isoformat(), end.isoformat()
         if start and end and start >= end:
             return HttpResponseBadRequest()
         return network(request, row, kind, start, end, params)
@@ -291,6 +321,6 @@ def catalog(request, kind, object_id=None):
         if can_analytics and emails:
             report = activity(emails, days, start=start, end=end, index=context["index_status"])
             label = row.name if kind == "employees" else row.email
-            context["network"] = network_data(frozen, label, emails, start, end, report["top"], report["more"])
+            context["network_json"] = json.dumps(network_data(frozen, label, emails, start, end, report["top"], report["more"]), ensure_ascii=False)
             context.update(report=report, **links(emails, start, end))
     return render(request, "records/catalog.html", context, status=400 if request.method == "POST" else 200)
