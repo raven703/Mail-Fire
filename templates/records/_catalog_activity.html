@@ -1,0 +1,11 @@
+<h3>Почтовая активность</h3>
+{% if custom %}<p>{{ period_start|date:"d.m.Y H:i" }} — {{ period_end|date:"d.m.Y H:i" }}</p>{% endif %}
+<div class="catalog-stats">
+  <a href="{{ messages_url }}&amp;contact_side=in"><span>Получено</span><strong>{{ report.incoming }}</strong></a>
+  <a href="{{ messages_url }}&amp;contact_side=out"><span>Отправлено</span><strong>{{ report.outgoing }}</strong></a>
+  <a href="{{ incidents_url }}"><span>Инциденты</span><strong>{{ report.incidents }}</strong></a>
+  <a href="{{ messages_url }}&amp;attachments=yes"><span>Писем с вложениями</span><strong>{{ report.attachments }}</strong></a>
+</div>
+<dl class="catalog-details"><dt>Первая активность</dt><dd>{{ report.first|default_if_none:'—' }}</dd><dt>Последняя активность</dt><dd>{{ report.last|default_if_none:'—' }}</dd></dl>
+<p class="muted">Статистика по наблюдавшимся письмам; индекс обновляется в фоне. Не проиндексировано писем: {{ report.index_status.pending }}. {% if report.index_status.pending %}Статистика неполная. Нулевые значения не означают отсутствие переписки.{% endif %}</p>
+<div class="detail-toolbar"><a class="action-button" href="{{ messages_url }}">Письма</a><a class="action-button" href="{{ incidents_url }}">Инциденты</a></div>

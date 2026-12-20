@@ -18,26 +18,87 @@
 .catalog-stats a:is(:hover,:focus-visible) { background:var(--selected); }
 .catalog-stats strong { font-size:1.55rem; }
 .catalog-stats span { color:var(--muted); }
-.network-grid { grid-template-columns:minmax(0,1fr) minmax(260px,28%); }
-.network-grid aside { max-height:560px; overflow:auto; overflow-wrap:anywhere; padding:0 12px; }
-.network-grid [data-connection] { border-left:3px solid var(--accent); padding-left:12px; }
-.network-grid [data-connection] a { display:block; margin-block:8px; }
+.network-grid { grid-template-columns:minmax(0,1fr) minmax(325px,30%); }
 .network-grid [data-more] { margin-top:12px; }
 @media(max-width:850px) { .catalog-overview, .network-grid { grid-template-columns:minmax(0,1fr); } }
 .catalog-modal .editor-dialog-footer { flex-shrink:0; flex-wrap:wrap; }
 .catalog-modal [data-network] .detail-toolbar { flex-wrap:wrap; }
 .catalog-graph [role=link], .catalog-graph [role=button] { cursor:pointer; }
-.catalog-graph [role=link]:is(:hover,:focus) { text-decoration:underline; }
-.catalog-graph circle:is(:hover,:focus) { stroke:var(--accent); stroke-width:3; stroke-opacity:1; }
 .catalog-graph text { font-weight:600; paint-order:stroke; stroke:var(--card); stroke-width:3px; }
 .catalog-graph .catalog-graph-center-label { stroke:var(--selected); }
 .catalog-graph:active { cursor:grabbing; }
-.catalog-peer { padding:8px 0; border-bottom:1px solid var(--border); }
-.catalog-peer meter { width:100%; display:block; height:10px; margin:6px 0; accent-color:var(--accent); }
 .catalog-footer.editor-dialog-footer { justify-content:flex-end; }
 
-.catalog-graph { width:100%; color:var(--text); height:clamp(360px,60vh,560px); overflow:hidden; font-size:15px; touch-action:none; user-select:none; cursor:grab; border:1px solid var(--border); border-radius:12px; }
+.catalog-graph { width:100%; color:var(--text); height:100%; overflow:hidden; font-size:15px; touch-action:none; user-select:none; cursor:grab; border:1px solid var(--border); border-radius:12px; }
 .catalog-graph text { fill:currentColor; }
 .catalog-graph-center { fill:var(--selected); stroke:var(--border); }
 .catalog-graph-peer { fill:var(--card); stroke:var(--text); stroke-opacity:.35; }
 .catalog-graph-peer.external { stroke-dasharray:4 2; stroke-opacity:.8; }
+
+.catalog-modal .editor-dialog-layout[data-tabs] { height:min(92dvh,980px); }
+.catalog-modal .card-controls {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; padding:10px 24px;
+  border-bottom:1px solid var(--border); position:relative; flex:none;
+}
+.catalog-modal .tabs { margin:0; flex-wrap:wrap; }
+.catalog-modal .ui-period { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.catalog-modal .ui-period .range { align-items:center; }
+.catalog-modal .ui-period label { flex:0 1 auto; }
+.catalog-modal .ui-period [data-timezone] { font-size:.8rem; }
+.catalog-modal [data-feedback]:empty { display:none; }
+.catalog-modal [data-feedback]:not(:empty) {
+  position:absolute; top:100%; right:24px; padding:4px 10px; background:var(--card);
+  border:1px solid var(--border); border-radius:8px; z-index:2; color:var(--muted);
+}
+.catalog-modal .catalog-heading { margin-bottom:12px; }
+.catalog-modal [data-center] { min-width:0; max-width:100%; margin:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.catalog-modal .network-grid { --graph-height:clamp(300px,calc(92dvh - 340px),620px); }
+.graph-canvas { position:relative; min-width:0; height:var(--graph-height); }
+.graph-canvas [data-empty] { position:absolute; bottom:10%; width:100%; text-align:center; color:var(--muted); }
+.network-grid aside { display:flex; flex-direction:column; min-width:0; height:var(--graph-height); gap:8px; }
+.network-grid aside h4 { margin:0; }
+.network-grid [data-peer-list] { overflow:auto; min-height:100px; }
+.network-grid [data-more] { align-self:start; }
+.network-grid [data-connection] { padding:12px; border-radius:12px; background:var(--selected); overflow:auto; flex:none; max-height:58%; }
+.network-grid [data-connection] :is(strong,small) { display:block; overflow-wrap:break-word; }
+.network-grid [data-connection] small { color:var(--muted); }
+.connection-counts { display:flex; flex-wrap:wrap; gap:6px 12px; margin:10px 0; }
+.network-grid a, .catalog-graph [role=link] { text-decoration:none; }
+.connection-counts a:hover { color:var(--accent); }
+.catalog-peer {
+  display:grid; grid-template-columns:20px minmax(0,1fr) auto; gap:10px; align-items:center;
+  padding:10px; border-radius:9px; cursor:pointer; font-size:.94rem;
+}
+.catalog-peer svg { width:20px; height:20px; color:var(--muted); }
+.catalog-peer span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.catalog-peer b { font-variant-numeric:tabular-nums; }
+.catalog-peer:hover { background:color-mix(in srgb,var(--accent) 8%,var(--card)); }
+.catalog-peer[aria-selected=true] { background:var(--selected); }
+.catalog-peer:focus-visible { outline:2px dashed var(--muted); outline-offset:-3px; }
+.catalog-modal .catalog-graph [tabindex] { outline:none; }
+.catalog-graph g:hover circle { fill:color-mix(in srgb,var(--accent) 12%,var(--card)); }
+.catalog-graph g.chosen circle {
+  fill:color-mix(in srgb,var(--accent) 22%,var(--card)); stroke:var(--border);
+  filter:drop-shadow(0 3px 5px rgb(0 0 0 / .2));
+}
+.catalog-graph g:has(:focus-visible) circle { stroke:var(--text); stroke-dasharray:4 4; stroke-opacity:.85; stroke-width:2; }
+.catalog-graph [role=link]:is(:focus-visible,:hover) { fill:var(--accent); }
+.graph-tip {
+  position:fixed; z-index:5; pointer-events:none; padding:9px 13px; max-width:min(340px,78vw);
+  background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px;
+  box-shadow:0 4px 16px rgb(0 0 0 / .18); overflow-wrap:break-word; font-size:.88rem;
+}
+@media(max-width:850px) {
+  .catalog-modal .card-controls, .catalog-modal .editor-dialog-body { padding:10px 12px; }
+  .catalog-modal .ui-period { margin:0; }
+  .catalog-modal .ui-period .range { justify-content:flex-start; }
+  .catalog-modal .card-controls { max-height:34dvh; overflow:auto; }
+  .catalog-modal .network-grid { --graph-height:clamp(250px,calc(92dvh - 470px),410px); }
+  .catalog-modal .card-controls [data-feedback]:not(:empty) { position:static; }
+}
+.catalog-modal :is(.card-controls, [data-network]) :is(select,input) {
+  background-color:var(--card); color:var(--text); border-color:var(--border);
+}
+.catalog-modal [data-connection] :is(strong,small) {
+  display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}

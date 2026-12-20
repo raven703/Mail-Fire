@@ -44,38 +44,49 @@
     const width = center ? 156 : 128;
     const line = svgNode(parent, 'text', {y: center ? -5 : 47, 'text-anchor': 'middle',
       class: center ? 'catalog-graph-center-label' : '', ...action});
-    let rest = Array.from(label);
-    for (let i = 0; i < 2 && rest.length; i++) {
+    const words = label.trim().split(/\s+/);
+    for (let i = 0; i < 2 && words.length; i++) {
       const part = svgNode(line, 'tspan', {x: 0, dy: i ? 18 : 0});
-      let used = 0;
-      while (used < rest.length) {
-        part.textContent = rest.slice(0, used + 1).join('') + (i && used + 1 < rest.length ? '…' : '');
+      let text = '';
+      while (words.length) {
+        part.textContent = text ? text + ' ' + words[0] : words[0];
         if (part.getComputedTextLength() > width) break;
-        used++;
+        text = part.textContent;
+        words.shift();
       }
-      part.textContent = rest.splice(0, used).join('') + (i && rest.length ? '…' : '');
+      if (!text || (i && words.length)) {
+        const chars = Array.from(text || words[0]);
+        do { part.textContent = chars.join('') + '…'; chars.pop(); }
+        while (chars.length && part.getComputedTextLength() > width);
+        break;
+      }
+      part.textContent = text;
     }
   }
 
   function setup(root) {
     const find = selector => root.querySelector(selector);
     const svg = find('svg'), list = find('[data-peer-list]'), panel = find('[data-connection]');
-    const limit = find('[data-limit]'), feedback = find('[data-feedback]');
+    const dialog = root.closest('dialog'), form = dialog.querySelector('[data-card-period]');
+    const limit = find('[data-limit]'), feedback = dialog.querySelector('[data-feedback]');
+    const tip = dialog.querySelector('.graph-tip'), graph = root.closest('[role=tabpanel]');
+    const key = peer => peer.identity_id || peer.email;
+    let selected, drawn = [], dirty = true, saved = new Map(), frame;
     const back = find('[data-back]'), more = find('[data-more]');
     const history = [];
-    let data = JSON.parse(find('#catalog-network').textContent);
+    let data = JSON.parse(find('[data-network-json]').textContent);
     let center = {email: ''}, offset, points, nodes, lines, view, gesture, controller;
     const title = peer => peer.label + ' · ' + peer.aliases.join(', ') + ' · писем ' + peer.count;
 
-    async function request(values, apply) {
+    async function request(values, apply, query = root.dataset.query) {
       controller?.abort();
       const current = new AbortController();
       controller = current;
       feedback.textContent = 'Загрузка…';
-      const params = new URLSearchParams(root.dataset.query);
+      const params = new URLSearchParams(query);
       for (const [key, value] of Object.entries({network: 1, focus: center.email, ...values})) params.set(key, value);
       try {
-        const response = await fetch('?' + params, {signal: current.signal, cache: 'no-store'});
+        const response = await fetch(location.pathname + '?' + params, {signal: current.signal, cache: 'no-store'});
         if (!response.ok) throw Error();
         const result = await response.json();
         if (root.isConnected && current === controller) {
@@ -83,7 +94,9 @@
           apply(result);
         }
       } catch (error) {
-        if (error.name !== 'AbortError') feedback.textContent = 'Не удалось загрузить связи. Повторите запрос.';
+        if (current === controller && error.name !== 'AbortError') feedback.textContent = 'Не удалось загрузить связи. Повторите запрос.';
+      } finally {
+        if (current === controller) root.inert = false;
       }
     }
 
@@ -93,23 +106,38 @@
         if (direction < 0) history.pop();
         center = next;
         data = result;
-        render();
+        render(false);
       });
     }
 
-    function details(peer) {
+    function highlight() {
+      list.querySelectorAll('[role=option]').forEach(row =>
+        row.setAttribute('aria-selected', String(row.dataset.key === selected)));
+      nodes?.forEach((node, i) => node.classList.toggle('chosen', !!i && drawn[i - 1] === selected));
+    }
+
+    function details(peer, preserve = false) {
+      selected = key(peer);
+      highlight();
       request({other: peer.email}, result => {
         panel.replaceChildren();
         panel.hidden = false;
-        html(panel, 'strong', data.label + ' ↔ ' + peer.label);
-        html(panel, 'p', peer.aliases.join(', '));
-        html(panel, 'a', 'Входящие · ' + result.incoming, result.messages_url + '&contact_side=in');
-        html(panel, 'a', 'Исходящие · ' + result.outgoing, result.messages_url + '&contact_side=out');
-        html(panel, 'a', 'Инциденты · ' + result.incidents, result.incidents_url);
-        const show = html(panel, 'button', 'Показать его связи');
+        html(panel, 'strong', peer.label);
+        panel.dataset.tip = title(peer);
+        html(panel, 'small', peer.aliases.join(', '));
+        const counts = html(panel, 'div', '');
+        counts.className = 'connection-counts';
+        html(counts, 'a', 'Входящие · ' + result.incoming, result.messages_url + '&contact_side=in');
+        html(counts, 'a', 'Исходящие · ' + result.outgoing, result.messages_url + '&contact_side=out');
+        html(counts, 'a', 'Инциденты · ' + result.incidents, result.incidents_url);
+        const actions = html(panel, 'div', '');
+        actions.className = 'detail-toolbar';
+        html(actions, 'a', 'Открыть переписку', result.messages_url).className = 'action-button';
+        if (peer.card) html(actions, 'a', 'Карточка корреспондента', peer.card).className = 'action-button';
+        const show = html(actions, 'button', 'Показать его связи');
         show.type = 'button';
         show.addEventListener('click', () => load({email: peer.email, card: peer.card}, 1));
-        panel.parentElement.scrollTop = 0;
+        if (!preserve) panel.parentElement.scrollTop = 0;
       });
     }
 
@@ -117,18 +145,74 @@
       for (const peer of page.top) {
         const row = html(list, 'div', '');
         row.className = 'catalog-peer';
-        row.title = title(peer);
-        const head = html(row, 'div', '');
-        head.className = 'catalog-peer-label';
-        if (peer.card) html(head, 'a', peer.label, peer.card);
-        else html(head, 'span', peer.label);
-        html(head, 'a', peer.count, peer.messages_url).setAttribute('aria-label', 'Переписка · ' + title(peer));
-        const show = html(row, 'button', 'Сведения о связи');
-        show.type = 'button';
-        show.addEventListener('click', () => details(peer));
+        row.setAttribute('role', 'option');
+        row.setAttribute('aria-selected', String(key(peer) === selected));
+        row.dataset.key = key(peer);
+        row.tabIndex = 0;
+        row.dataset.tip = title(peer);
+        const icon = svgNode(row, 'svg', {viewBox: '0 0 24 24', 'aria-hidden': 'true', fill: 'none',
+          stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round'});
+        if (peer.identity_id) {
+          svgNode(icon, 'circle', {cx:12, cy:7, r:4});
+          svgNode(icon, 'path', {d:'M4 21v-2a8 6 0 0 1 16 0v2'});
+        } else {
+          svgNode(icon, 'rect', {x:2, y:5, width:20, height:14, rx:3});
+          svgNode(icon, 'path', {d:'M3 7l9 6 9-6'});
+        }
+        html(row, 'span', peer.label);
+        html(row, 'b', peer.count);
+        row.addEventListener('click', () => {
+          if (!data.top.some(item => key(item) === key(peer))) {
+            data.top[data.top.length - 1] = peer;
+            scheduleDraw(true);
+          }
+          details(peer);
+        });
+        row.addEventListener('keydown', event => {
+          if (['Enter', ' '].includes(event.key)) { event.preventDefault(); row.click(); }
+          if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
+            event.preventDefault();
+            (event.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling)?.focus();
+          }
+        });
       }
       offset += page.top.length;
       more.hidden = !page.more;
+    }
+
+    function scheduleDraw(preserve) {
+      if (!dirty && preserve && points) {
+        saved = new Map(drawn.map((id, i) => [id, points[i + 1]]));
+      }
+      if (!preserve) { saved.clear(); view = null; }
+      dirty = true;
+      queueDraw();
+    }
+
+    function queueDraw() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!dirty || !svg.isConnected || !svg.clientWidth || !svg.clientHeight) return;
+        draw();
+        dirty = false;
+      });
+    }
+
+    function restore() {
+      const slots = positions(data.top.length);
+      const next = [points[0], ...drawn.map(id => saved.get(id))];
+      for (let i = 1; i < next.length; i++) {
+        if (next[i]) continue;
+        const available = next.filter(Boolean);
+        let point = slots.slice(1).find(p => free(available, available.length, p.x, p.y));
+        if (!point) {
+          point = {...slots[i]};
+          while (!free(available, available.length, point.x, point.y)) point.y += 180;
+        }
+        next[i] = point;
+      }
+      points = next;
+      place();
     }
 
     function place() {
@@ -160,20 +244,30 @@
       viewport();
     }
 
-    function render() {
+    function render(preserve = false) {
       back.disabled = !history.length;
-      panel.hidden = true;
-      panel.parentElement.scrollTop = 0;
+      find('[data-center]').textContent = data.label;
+      find('[data-empty]').hidden = data.top.length > 0;
+      const scroll = preserve ? list.scrollTop : 0;
+      const match = preserve && data.top.find(peer => key(peer) === selected);
+      if (!match) { panel.hidden = true; selected = null; }
       list.replaceChildren();
       offset = 0;
       appendPeers(data);
+      list.scrollTop = scroll;
+      scheduleDraw(preserve);
+      if (match) details(match, true);
+    }
+
+    function draw() {
+      drawn = data.top.map(key);
       svg.replaceChildren();
       lines = data.top.map(peer => svgNode(svg, 'line', {stroke: 'currentColor', opacity: .3,
         'stroke-width': 1 + 5 * peer.width / 100}));
       nodes = [null, ...data.top].map((peer, i) => {
         const group = svgNode(svg, 'g', {'data-index': i});
         const label = peer ? title(peer) : data.label + ' · ' + data.emails.join(', ');
-        svgNode(group, 'title', {}, label);
+        group.dataset.tip = label;
         if (!peer) {
           svgNode(group, 'circle', {r: 88, class: 'catalog-graph-center'});
           caption(group, data.label, true, center.card ?
@@ -189,7 +283,8 @@
         }
         return group;
       });
-      reset();
+      if (view) restore(); else reset();
+      highlight();
     }
 
     function activate(target) {
@@ -239,6 +334,7 @@
     });
     svg.addEventListener('lostpointercapture', () => { gesture = null; });
     svg.addEventListener('wheel', event => {
+      if (!event.ctrlKey || !view) return;
       event.preventDefault();
       const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse());
       zoom(event.deltaY < 0 ? 1.15 : 1 / 1.15, p.x, p.y);
@@ -249,6 +345,76 @@
     limit.addEventListener('change', () => load(center));
     back.addEventListener('click', () => load(history.at(-1), -1));
     more.addEventListener('click', () => request({limit: 50, offset}, appendPeers));
+    function hideTip() { tip.hidden = true; }
+    function showTip(event) {
+      const target = event.target.closest('[data-tip]');
+      if (!target || gesture) return hideTip();
+      tip.textContent = target.dataset.tip;
+      tip.hidden = false;
+      const box = target.getBoundingClientRect();
+      const bounds = dialog.getBoundingClientRect();
+      const x = event.clientX || box.left + box.width / 2;
+      const y = event.clientY || box.bottom;
+      tip.style.left = Math.max(bounds.left + 8, Math.min(x + 12, bounds.right - tip.offsetWidth - 8)) + 'px';
+      tip.style.top = (y + tip.offsetHeight + 20 < bounds.bottom ? y + 12 : y - tip.offsetHeight - 12) + 'px';
+    }
+    root.addEventListener('pointerover', showTip);
+    root.addEventListener('focusin', showTip);
+    for (const event of ['pointerout', 'pointerdown', 'focusout', 'scroll']) root.addEventListener(event, hideTip, true);
+
+    function rememberTab() {
+      const url = new URL(location.href);
+      if (graph.hidden) url.searchParams.delete('card_tab');
+      else url.searchParams.set('card_tab', 'graph');
+      window.history.replaceState(window.history.state, '', url);
+      hideTip();
+      queueDraw();
+    }
+    graph.addEventListener('mice:tab', rememberTab);
+    const period = form.elements.days;
+    const apply = form.querySelector('[data-apply]');
+    function custom() {
+      apply.hidden = period.value !== 'custom';
+      form.elements.start.required = form.elements.end.required = !apply.hidden;
+    }
+    custom();
+    period.addEventListener('change', () => {
+      custom();
+      if (apply.hidden) form.requestSubmit();
+      else {
+        controller?.abort();
+        root.inert = false;
+        feedback.textContent = '';
+      }
+    });
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const url = new URL(location.href);
+      for (const name of ['range', 'days', 'start', 'end', 'start_offset', 'end_offset']) url.searchParams.delete(name);
+      for (const [name, value] of new FormData(form)) {
+        if (name === 'days' && value === 'custom') url.searchParams.set('range', 'custom');
+        else url.searchParams.set(name, value);
+      }
+      root.inert = true;
+      request({card_data: 1, limit: limit.value}, result => {
+        root.dataset.query = result.query;
+        dialog.querySelector('[data-activity]').innerHTML = result.activity;
+        const links = dialog.querySelectorAll('.catalog-overview a[href^="/employees/"], .catalog-aliases a');
+        for (const a of links) a.search = result.query;
+        if (center.card) center.card = new URL(center.card, location.href).pathname + '?' + result.query;
+        for (const entry of history) if (entry.card) entry.card = new URL(entry.card, location.href).pathname + '?' + result.query;
+        const edit = dialog.querySelector('.catalog-footer a');
+        if (edit) edit.search = url.search + '&edit=1';
+        const close = new URL(dialog.dataset.closeUrl, location.href);
+        close.search = url.search;
+        close.searchParams.delete('card_tab');
+        dialog.dataset.closeUrl = close.pathname + close.search;
+        window.history.replaceState(window.history.state, '', url);
+        data = result;
+        render(true);
+      }, url.search);
+    });
+    dialog.addEventListener('close', () => { controller?.abort(); cancelAnimationFrame(frame); });
     render();
   }
 
@@ -263,4 +429,6 @@
   }
   document.addEventListener('DOMContentLoaded', initialize);
   document.addEventListener('htmx:afterSettle', initialize);
+  document.addEventListener('htmx:historyRestore', initialize);
+  window.addEventListener('pageshow', initialize);
 })();

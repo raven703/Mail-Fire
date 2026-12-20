@@ -114,7 +114,7 @@ def index_status():
             "updated": Setting.objects.filter(pk=CURSOR).values_list("value", flat=True).first()}
 
 
-def activity(addresses, days=30, now=None, start=None, end=None, index=None):
+def activity(addresses, days=30, now=None, start=None, end=None, index=None, limit=10):
     now = now or timezone.now()
     days = days if days in PERIODS else 30
     start, now = start or now - timedelta(days=days), end or now
@@ -126,7 +126,7 @@ def activity(addresses, days=30, now=None, start=None, end=None, index=None):
         incoming=Count("projection_id", filter=Q(recipient__in=addresses), distinct=True),
         outgoing=Count("projection_id", filter=Q(sender__in=addresses), distinct=True),
     )
-    top, more = correspondents(addresses, start, now)
+    top, more = correspondents(addresses, start, now, limit) if limit else ([], False)
     return {**dates, **counts, "days": days, "top": top, "more": more,
             "incidents": Incident.objects.filter(message_id__in=ids).count(),
             "attachments": Attachment.objects.filter(message_id__in=ids).values("message_id").distinct().count(),

@@ -1,5 +1,5 @@
 <dialog class="editor-dialog catalog-modal" data-editor data-close-url="{{ close_url }}" aria-labelledby="catalog-card-title">
-  <div class="editor-dialog-layout">
+  <div class="editor-dialog-layout"{% if report %} data-tabs data-initial-tab="{% if request.GET.card_tab == 'graph' %}card-network{% else %}card-general{% endif %}"{% endif %}>
     <header class="editor-dialog-header">
       <div class="editor-dialog-title">
         <h2 id="catalog-card-title">{% if kind == 'employees' %}{{ card_row.name }}{% else %}{{ card_row.email }}{% endif %}</h2>
@@ -7,7 +7,20 @@
       </div>
       <button type="button" data-dialog-close aria-label="Закрыть" class="editor-dialog-close">×</button>
     </header>
-    <div class="editor-dialog-body">
+    {% if report %}
+    <div class="card-controls">
+      <nav class="tabs" role="tablist" aria-label="Карточка">
+        <button type="button" role="tab" id="tab-general" data-tab="card-general" aria-controls="card-general">Общие сведения</button>
+        <button type="button" role="tab" id="tab-network" data-tab="card-network" aria-controls="card-network">Граф коммуникаций</button>
+      </nav>
+      <form class="ui-period" data-card-period hx-boost="false" method="get">
+        {% include 'records/_date_filters.html' with card_period=True %}
+        <button type="submit" data-apply hidden>Применить</button>
+      </form>
+      <span data-feedback role="status"></span>
+    </div>
+    {% endif %}
+    <div id="card-general" class="editor-dialog-body"{% if report %} role="tabpanel" aria-labelledby="tab-general"{% endif %}>
       <div class="catalog-overview"><div>
       {% if kind == 'employees' %}
       <dl class="catalog-details"><dt>Подразделение</dt><dd>{{ card_row.department|default:'—' }}</dd><dt>Организация</dt><dd>{{ card_row.organization|default:'—' }}</dd><dt>Логин</dt><dd>{{ card_row.login|default:'—' }}</dd><dt>Телефон</dt><dd>{{ card_row.phone|default:'—' }}</dd><dt>Руководитель</dt><dd>{{ card_row.manager|default:'—' }}</dd><dt>Статус</dt><dd>{% if card_row.active %}Активен{% else %}Неактивен{% endif %}</dd><dt>Источник</dt><dd>{% if card_row.directory_employee.source %}{{ card_row.directory_employee.source.name }}{% elif card_row.directory_employee %}Локальная конфигурация AD{% else %}Вручную{% endif %}</dd><dt>Последнее обновление из каталога</dt><dd>{{ card_row.directory_employee.last_seen|default_if_none:"—"|default:"—" }}</dd></dl>
@@ -30,23 +43,14 @@
         <p class="muted">UEBA: профиль ещё не наблюдался; готовность не определена. Отключение модуля и область наблюдения проверяются в настройках UEBA.</p>
       {% endif %}
       </div></div>
-      {% if report %}
-        <hr>
-        <div class="catalog-heading"><h3>Почтовая активность</h3><nav class="tabs" aria-label="Период">{% for period in periods %}<a href="?{{ detail_params }}&amp;days={{ period }}"{% if days == period %} aria-current="page"{% endif %}>{{ period }} дн.</a>{% endfor %}</nav></div>
-        {% if custom %}<p>{{ period_start|date:"d.m.Y H:i" }} — {{ period_end|date:"d.m.Y H:i" }}</p>{% endif %}
-        <div class="catalog-stats">
-          <a href="{{ messages_url }}&amp;contact_side=in"><span>Получено</span><strong>{{ report.incoming }}</strong></a>
-          <a href="{{ messages_url }}&amp;contact_side=out"><span>Отправлено</span><strong>{{ report.outgoing }}</strong></a>
-          <a href="{{ incidents_url }}"><span>Инциденты</span><strong>{{ report.incidents }}</strong></a>
-          <a href="{{ messages_url }}&amp;attachments=yes"><span>Писем с вложениями</span><strong>{{ report.attachments }}</strong></a>
-        </div>
-        <dl class="catalog-details"><dt>Первая активность</dt><dd>{{ report.first|default_if_none:'—' }}</dd><dt>Последняя активность</dt><dd>{{ report.last|default_if_none:'—' }}</dd></dl>
-        <p class="muted">Статистика по наблюдавшимся письмам; индекс обновляется в фоне. Не проиндексировано писем: {{ report.index_status.pending }}. {% if report.index_status.pending %}Статистика неполная. Нулевые значения не означают отсутствие переписки.{% endif %}</p>
-        <div class="detail-toolbar"><a class="action-button" href="{{ messages_url }}">Письма</a><a class="action-button" href="{{ incidents_url }}">Инциденты</a></div>
-        {% if report.top %}
-        <section data-network data-query="{{ graph_query }}">
-          {{ network|json_script:"catalog-network" }}
-          <div class="catalog-heading"><h3>Граф коммуникаций</h3>
+      {% if report %}<div data-activity>{% include 'records/_catalog_activity.html' %}</div>{% endif %}
+    </div>
+    {% if report %}
+    <div id="card-network" class="editor-dialog-body" role="tabpanel" aria-labelledby="tab-network" hidden>
+      <section data-network data-query="{{ graph_query }}">
+        <div hidden data-network-json>{{ network_json }}</div>
+        <div class="catalog-heading">
+          <h3 data-center></h3>
             <div class="detail-toolbar">
               <button type="button" data-back disabled>Назад</button>
               <label>Связи <select data-limit><option>10</option><option>20</option><option>50</option></select></label>
@@ -55,21 +59,24 @@
               <button type="button" data-reset>Сбросить расположение</button>
             </div>
           </div>
-          <p data-feedback role="status"></p>
+
           <div class="network-grid">
-            <svg class="catalog-graph" aria-label="Граф переписки" role="group"></svg>
+            <div class="graph-canvas">
+              <svg class="catalog-graph" aria-label="Граф переписки" role="group"></svg>
+              <p data-empty hidden>Нет связей за выбранный период.</p>
+            </div>
             <aside>
               <div data-connection hidden></div>
               <h4>Корреспонденты</h4>
-              <div data-peer-list></div>
+              <div data-peer-list role="listbox" aria-label="Корреспонденты"></div>
               <button type="button" data-more hidden>Ещё корреспонденты</button>
             </aside>
           </div>
-          <p class="muted">Кружок открывает сведения о связи, число — переписку, имя — карточку. Перетаскивайте узлы или фон. Масштаб меняется кнопками или колёсиком.</p>
+          <p class="muted">Кружок открывает сведения о связи, число — переписку, имя — карточку. Перетаскивайте узлы или фон. Масштаб меняется кнопками или Ctrl + колёсико.</p>
         </section>
-        {% else %}<p class="empty">Нет связей за выбранный период.</p>{% endif %}
-      {% endif %}
     </div>
+    {% endif %}
+    <div class="graph-tip" role="tooltip" hidden></div>
     <footer class="editor-dialog-footer catalog-footer">
       <button type="button" data-dialog-close>Закрыть</button>
       {% if admin %}<a class="action-button primary" href="?{{ card_params }}&amp;edit=1">Редактировать</a>{% endif %}
