@@ -1,3 +1,5 @@
+import json
+import time
 from datetime import timedelta
 from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.utils import timezone
@@ -60,8 +62,19 @@ class PeriodPageTests(TestCase):
         self.assertEqual(overview.context['analytics_total'], 1)
         self.assertEqual(self.client.get('/incidents/').context['page'].paginator.count, 1)
         self.assertEqual(self.client.get('/messages/').context['page'].paginator.count, 1)
-        self.assertEqual(self.client.get('/analytics/').context['analytics_total'], 1)
-        self.assertEqual(self.client.get('/analytics/').context['analytics_total'], 1)
+        # Execute the deferred calculation against this transaction's fixture.
+        from unittest.mock import patch
+        with patch("records.analytics_cache.schedule") as schedule:
+            with self.captureOnCommitCallbacks(execute=True):
+                page = self.client.get('/analytics/')
+            self.assertContains(page, 'range=168')
+            schedule.assert_called_once()
+            result = schedule.call_args.args[2]()
+            self.assertEqual(result["total"], 1)
+            with patch("records.analytics_cache.read", return_value={"data": result, "updated": time.time()}):
+                fragment = self.client.get('/analytics/?aggregates=1', HTTP_HX_REQUEST="true")
+                self.assertContains(fragment, 'mice-analytics-data')
+                self.assertEqual(json.loads(fragment.context["dashboard_json"])["total"], 1)
         self.assertEqual(self.client.get('/analytics/?export=timeline')['Content-Type'], 'text/csv; charset=utf-8')
         self.assertEqual(self.client.get('/incidents/?range=720').context['page'].paginator.count, 2)
     def test_risk_drilldown_and_incomplete_mail_counter(self):

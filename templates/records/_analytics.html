@@ -7,10 +7,11 @@
     <a href="?{{ date_query }}&amp;tab=investigations"{% if dashboard_tab == 'investigations' %} aria-current="page"{% endif %}>Расследования</a>
     <a href="?{{ date_query }}&amp;tab=reports"{% if dashboard_tab == 'reports' %} aria-current="page"{% endif %}>Отчёты</a>
   </nav>
-  <div id="mice-analytics-data" hidden>{{ dashboard_json }}</div>
+  {% include 'records/_analytics_data.html' %}
+  <div data-analytics-charts hidden>
   {% if dashboard_tab == 'live' %}
   <section class="analytics-live" data-live-screen>
-    <header class="analytics-live-head"><div><h2>MICE — мониторинг безопасности</h2><p>Оперативное наблюдение за почтовым трафиком · сегодня (UTC)</p></div><div class="analytics-live-actions"><span class="analytics-live-status" data-live-status role="status">● LIVE</span><button type="button" data-live-fullscreen title="Полноэкранный режим" aria-label="Полноэкранный режим"><svg class="toolbar-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button></div></header>
+    <header class="analytics-live-head"><div><h2>MICE — мониторинг безопасности</h2><p>Оперативное наблюдение за почтовым трафиком · сегодня (UTC)</p></div><div class="analytics-live-actions"><span class="analytics-live-status" data-live-status role="status">{% if updating %}● Обновление…{% else %}● LIVE{% endif %}</span><button type="button" data-live-fullscreen title="Полноэкранный режим" aria-label="Полноэкранный режим"><svg class="toolbar-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button></div></header>
     <div data-chart="live-kpis" class="analytics-kpis"></div>
     <div class="analytics-chart"><h3>Прохождение почтового трафика</h3><div data-chart="flow" data-logo-light="{% static 'mice/mice-light.webp' %}" data-logo-dark="{% static 'mice/mice-dark.webp' %}"></div><p class="analytics-note">Числа и толщина — уникальные письма за сегодня (UTC); направление первой доставки и текущий сохранённый риск. Частицы — активность за последние 60 секунд: поступления слева, сохранённые результаты оценок справа (включая неполные). Очередь и выполняемые задания — уникальные письма без ограничения по дате. SMTP считает доставки, включая повторные. Отказы 552 по размеру учитываются отдельно, не входят в поступившие письма.</p></div>
     <div class="analytics-chart"><header><h3>Интенсивность почтового трафика</h3><span>Последние 60 минут</span></header><div data-chart="live-timeline"></div><p class="analytics-note">Поступления и сохранённые результаты оценок по минутам; повторные оценки одного письма в пределах минуты не суммируются. Текущая минута неполная.</p></div>
@@ -34,5 +35,6 @@
   <section class="analytics-chart"><header><h2>Отчёт о почтовой безопасности</h2><div class="detail-toolbar"><a class="action-button" href="?{{ date_query }}&amp;tab=reports&amp;export=summary" hx-boost="false">Скачать CSV</a><a class="action-button" href="?{{ date_query }}&amp;export=timeline" hx-boost="false">Динамика CSV</a><button type="button" data-print-report>Печать / PDF</button></div></header><div data-chart="period"></div><div data-chart="kpis" class="analytics-kpis"></div><div data-chart="timeline"></div><div data-chart="policies"></div><div data-chart="categories"></div><p class="analytics-note">CSV совместим с Excel. PDF — через печать браузера.</p></section>
   {% endif %}
   {% if dashboard_tab != 'live' %}<p class="analytics-note">Письма учитываются по времени получения, инциденты — по времени создания. Риски и статусы отражают текущее сохранённое состояние; категории и политики — действующие сохранённые основания (для старых записей без истории — сохранённые находки). Суммы по политикам могут превышать число инцидентов.</p>{% endif %}
+  </div>
   <noscript><p>Для интерактивных SVG-графиков требуется JavaScript. <a href="?{{ date_query }}&amp;export=summary" hx-boost="false">Скачать статистику CSV</a>.</p></noscript>
 </div>

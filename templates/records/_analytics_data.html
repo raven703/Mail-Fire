@@ -1,0 +1,11 @@
+<div id="analytics-result" role="status" class="analytics-note"
+     {% if dashboard_tab != 'live' or not dashboard_json %}
+     hx-boost="false" hx-get="?{{ date_query }}&amp;tab={{ dashboard_tab }}&amp;aggregates=1"
+     hx-headers='{"X-MICE-Period-Poll":"1"}' hx-push-url="false"
+     hx-trigger="every {% if updating %}750ms{% else %}15s{% endif %}"
+     hx-target="this" hx-select="#analytics-result" hx-swap="outerHTML"
+     {% endif %}>
+  {% if updated and dashboard_tab != 'live' %}Обновлено <time datetime="{{ updated|date:'c' }}">{{ updated|date:'d.m.Y H:i:s' }} UTC</time>{% endif %}
+  {% if updating and dashboard_tab != 'live' or not dashboard_json %}<progress aria-label="Загрузка"></progress> {% if updated %}Данные могут быть устаревшими. {% endif %}Обновление статистики…{% endif %}
+  {% if dashboard_json %}<div id="mice-analytics-data" data-refreshing="{{ updating|yesno:'true,false' }}" data-updated="{{ updated|date:'U.u' }}" hidden>{{ dashboard_json }}</div>{% endif %}
+</div>

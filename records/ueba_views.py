@@ -175,10 +175,13 @@ def settings_page(request):
     if request.method == "POST" and form.is_valid():
         save(form, request.user.pk)
         return redirect("ueba-settings")
-    detector_forms = [{"label": spec[0], "fields": [form[key + "_" + field] for field in
+    detector_forms = [{"label": spec[0], "unit": spec[1], "fields": [form[key + "_" + field] for field in
                       ("enabled", "mode", "sensitivity", "threshold")]} for key, spec in FEATURES.items()]
-    base_names = [name for name in form.fields if not any(name.startswith(key + "_") for key in FEATURES)]
-    return render(request, "records/ueba_settings.html", {"form": form, "base_fields": [form[name] for name in base_names],
+    general = ("history_days", "retention_days", "timezone", "work_start", "work_end", "forest_sensitivity")
+    scope = ("include_employees", "include_unlinked", "include_service", "exclude_spam")
+    return render(request, "records/ueba_settings.html", {
+                  "form": form, "base_fields": [form[name] for name in general],
+                  "scope_fields": [form[name] for name in scope],
                   "detector_forms": detector_forms, "config": config, "enabled": active(config)},
                   status=400 if request.method == "POST" else 200)
 

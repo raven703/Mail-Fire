@@ -289,15 +289,23 @@
   let poll=null;
   function initialize(){
     const root=document.querySelector('[data-analytics-root]');
-    if(poll&&(!root||poll.root!==root)){clearInterval(poll.timer);poll.controller?.abort();poll.flow?.destroy();poll=null;}
-    if(!root||root.dataset.analyticsReady)return;
+    if(poll&&(!root||poll.root!==root)){clearInterval(poll.timer);clearTimeout(poll.retry);poll.controller?.abort();poll.flow?.destroy();poll=null;}
+    if(!root)return;
+    const source=root.querySelector('#mice-analytics-data');
+    const charts=root.querySelector('[data-analytics-charts]');
+    charts.hidden=!source;
+    if(!source)return;
+    if(root.dataset.snapshot!==source.dataset.updated){
+      render(root,JSON.parse(source.textContent));
+      root.dataset.snapshot=source.dataset.updated;
+    }
+    if(root.dataset.analyticsReady)return;
     root.dataset.analyticsReady='1';
-    const data=JSON.parse(root.querySelector('#mice-analytics-data').textContent);
-    render(root,data);
     root.querySelector('[data-print-report]')?.addEventListener('click',()=>window.print());
     if(root.dataset.tab!=='live')return;
     const screen=root.querySelector('[data-live-screen]'),status=root.querySelector('[data-live-status]');
     const fullscreen=root.querySelector('[data-live-fullscreen]');
+    status.textContent=source.dataset.refreshing==='true'?'● Обновление…':'● LIVE';
     fullscreen.addEventListener('click',async()=>{
       try{
         if(document.fullscreenElement)await document.exitFullscreen();
@@ -314,10 +322,19 @@
     const state={root,timer:null,controller:null,flow:flowControllers.get(root.querySelector('[data-chart=flow]'))};poll=state;
     async function refresh(){
       if(!root.isConnected||document.hidden||state.controller)return;
+      clearTimeout(state.retry);
       state.controller=new AbortController();
       const timeout=setTimeout(()=>state.controller?.abort(),12000);
       try{
-        const res=await fetch(root.dataset.url+'?live_data=1',{credentials:'same-origin',cache:'no-store',signal:state.controller.signal});
+        const res=await fetch(root.dataset.url+'?live_data=1',{headers:{'X-MICE-Period-Poll':'1'},credentials:'same-origin',cache:'no-store',signal:state.controller.signal});
+        if(res.status===202){
+          const preview=await res.json();
+          if(!root.isConnected)return;
+          if(preview.updated)render(root,preview);
+          status.textContent='● Обновление…';
+          state.retry=setTimeout(refresh,750);
+          return;
+        }
         if(!res.ok||!res.headers.get('content-type')?.includes('application/json'))throw Error('snapshot');
         const next=await res.json();
         if(root.isConnected){render(root,next);status.textContent='● LIVE';status.classList.remove('stale');screen.classList.remove('analytics-stale');state.flow?.setStale(false);}

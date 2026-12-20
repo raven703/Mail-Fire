@@ -135,14 +135,21 @@ def activity(addresses, days=30, now=None, start=None, end=None):
                 FROM records_communicationedge
                 WHERE recipient = ANY(%s) AND sender <> '' AND NOT sender = ANY(%s)
                   AND observed_at >= %s AND observed_at < %s
-            ), owners AS (
-                SELECT lower(email) AS email, min(identity_id) AS identity_id, min(id) AS address_id
-                FROM addresses WHERE lower(email) IN (SELECT email FROM peers)
-                GROUP BY lower(email) HAVING count(*) = 1
+            ), resolved AS MATERIALIZED (
+                -- Bulk imports can leave PostgreSQL estimating only two edges.
+                -- Resolve each distinct peer once, without joining its owner
+                -- list back to every edge in a potentially quadratic loop.
+                SELECT k.email, k.ids, owner.identity_id, owner.address_id
+                FROM (SELECT email, array_agg(projection_id) AS ids FROM peers GROUP BY email) k
+                LEFT JOIN LATERAL (
+                    SELECT min(identity_id) AS identity_id, min(id) AS address_id
+                    FROM addresses WHERE lower(email) = k.email
+                    HAVING count(*) = 1
+                ) owner ON true
             )
-            SELECT min(p.email), o.identity_id, min(o.address_id), count(DISTINCT p.projection_id) AS n
-            FROM peers p LEFT JOIN owners o ON o.email = p.email
-            GROUP BY o.identity_id, CASE WHEN o.identity_id IS NULL THEN p.email ELSE '' END
+            SELECT min(p.email), p.identity_id, min(p.address_id), count(DISTINCT edge.id) AS n
+            FROM resolved p CROSS JOIN LATERAL unnest(p.ids) AS edge(id)
+            GROUP BY p.identity_id, CASE WHEN p.identity_id IS NULL THEN p.email ELSE '' END
             ORDER BY n DESC, min(p.email) LIMIT 10
         """, [list(addresses), list(addresses), start, now,
               list(addresses), list(addresses), start, now])
