@@ -99,9 +99,9 @@ def filtered_messages(request):
         rows = rows.filter(pk__in=events.values("message_id"))
     if request.GET.getlist("contact") and request.user.has_perm("identity.view_originals"):
         from records.communications import contacts, message_ids
-        addresses = contacts(request.GET.getlist("contact")[:100])
-        peers = contacts(request.GET.getlist("peer")[:100])
-        rows = rows.filter(pk__in=message_ids(addresses, peers))
+        addresses = contacts(request.GET.getlist("contact"))
+        peers = contacts(request.GET.getlist("peer"))
+        rows = rows.filter(pk__in=message_ids(addresses, peers, request.GET.get("contact_side")))
     if request.GET.get("ueba_profile"):
         from records.ueba_views import profile_message_ids
         rows = rows.filter(pk__in=profile_message_ids(request))

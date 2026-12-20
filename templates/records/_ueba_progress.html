@@ -1,0 +1,29 @@
+<div id="ueba-progress" hx-boost="false" hx-push-url="false" hx-select="#ueba-progress" hx-target="this"
+     hx-get="{% url 'ueba-page' %}?tab={{ tab }}&amp;generation={{ generation }}&amp;progress=1"
+     hx-trigger="every {% if fast_poll %}10{% else %}45{% endif %}s" hx-sync="this:drop" hx-swap="outerHTML">
+  <section class="ui-panel">
+    <div class="catalog-heading">
+      <strong role="status">UEBA · {{ job_status }}</strong>
+      {% if working %}<progress aria-label="Идёт обработка"></progress>{% endif %}
+      <small class="muted">Обновлено {{ refreshed|date:'d.m.Y H:i:s' }} UTC · Последнее продвижение {% if latest %}{{ latest.updated_at|date:'d.m.Y H:i:s' }} UTC{% else %}—{% endif %}</small>
+    </div>
+    <p>Покрытие архива <progress value="{{ complete_days }}" max="{{ expected_days }}"></progress>
+      <strong>{{ archive_progress }}%</strong> · {{ complete_days }} из {{ expected_days }} дней без известных пробелов</p>
+    {% if progress %}<p>{% if progress.stage == 'complete' %}Последний проход{% else %}Текущий этап{% endif %} · {{ progress.date|date:'d.m.Y' }} · {{ progress.label }} · Прочитано {{ progress.processed }} · Неполные метаданные {{ progress.unparsed }}</p>{% endif %}
+    <p>За период прочитано {{ read_count }} писем · Неполные метаданные {{ incomplete }} · Дней с пробелами {{ unresolved }}</p>
+    {% if tab == 'state' %}
+    <div class="cards management-stats">
+      <article><span>Наблюдаемых профилей</span><strong>{{ counts.total }}</strong></article>
+      <article><span>Сформировано</span><strong>{{ counts.ready }}</strong></article>
+      <article><span>Предварительных</span><strong>{{ counts.preliminary }}</strong></article>
+      <article><span>Накопление данных</span><strong>{{ counts.collecting }}</strong></article>
+    </div>
+    {% else %}<small>Наблюдаемых профилей {{ counts.total }} · Сформировано {{ counts.ready }}</small>{% endif %}
+  </section>
+  {% if tab == 'state' %}
+  <section class="ui-panel"><h2>Обработка архива</h2><div class="ui-table-scroll"><table class="ui-data-table"><thead><tr><th>Дата</th><th>Этап</th><th>Прочитано писем</th><th>Неполные метаданные</th><th>Обновлено</th></tr></thead><tbody>
+    {% for day in recent_days %}<tr><td>{{ day.date }}</td><td>{{ day.label }}</td><td>{{ day.processed }}</td><td>{{ day.unparsed }}</td><td>{{ day.updated_at }}</td></tr>
+    {% empty %}<tr><td colspan="5">Нет фоновых проходов.</td></tr>{% endfor %}
+  </tbody></table></div></section>
+  {% endif %}
+</div>

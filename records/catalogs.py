@@ -5,15 +5,17 @@ from django import forms
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
-from django.http import JsonResponse, QueryDict
+from django.db.models.functions import Lower
+from django.http import HttpResponseBadRequest, HttpResponseForbidden, JsonResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from records.communications import activity, canonical, contacts, index_status, page_address_stats, PERIODS
-from records.models import Address, Audit, DirectoryEmployee, Identity
+from records.communications import (PERIODS, activity, canonical, contacts, correspondents,
+                                    edges_for, index_status, page_address_stats, peer_addresses)
+from records.models import Address, Audit, DirectoryEmployee, Identity, Incident
 from records.operations import admin_access
 from records.ui_filters import pagination_query, period_bounds
 from records.workspace import access
@@ -100,14 +102,69 @@ def filtered_rows(kind, params):
     return rows.order_by("email" if kind == "addresses" else "name", "pk")
 
 
-def links(addresses, days, peer=(), start=None, end=None):
-    now = timezone.now()
+def links(addresses, start, end, peer=()):
     query = QueryDict(mutable=True)
     query.setlist("contact", addresses)
     query.setlist("peer", peer)
-    query.update({"range": "custom", "start": (start or now - timedelta(days=days)).isoformat(), "end": (end or now).isoformat()})
+    query.update({"range": "custom", "start": start.isoformat(), "end": end.isoformat()})
     return {"messages_url": reverse("messages-page") + "?" + query.urlencode(),
-            "incidents_url": reverse("incidents-page") + "?" + query.urlencode() + "&status="}
+            "incidents_url": reverse("incidents-page") + "?" + query.urlencode() + "&status=&mail_period=1"}
+
+
+def resolve_peer(value):
+    email = canonical(value)
+    if not email:
+        return "", ()
+    matches = list(Address.objects.alias(normalized=Lower("email")).filter(
+        normalized=email).select_related("identity")[:2])
+    if len(matches) == 1 and matches[0].identity_id:
+        person = matches[0].identity
+        return person.name, contacts(peer_addresses([person.pk]).values_list("email", flat=True))
+    return email, (email,)
+
+
+def network_data(params, label, emails, start, end, top, more):
+    for peer in top:
+        peer["messages_url"] = links(emails, start, end, peer["aliases"])["messages_url"]
+        if peer["identity_id"] or peer["address_id"]:
+            route = "employee-edit" if peer["identity_id"] else "address-edit"
+            peer["card"] = reverse(route, args=[peer["identity_id"] or peer["address_id"]]) + "?" + params.urlencode()
+    return {"label": label, "emails": emails, "top": top, "more": more}
+
+
+def network(request, row, kind, start, end, params):
+    if not request.user.has_perm("identity.view_originals"):
+        return HttpResponseForbidden()
+    if not start or not end:
+        return HttpResponseBadRequest()
+    if request.GET.get("focus"):
+        label, emails = resolve_peer(request.GET["focus"])
+    elif kind == "employees":
+        label = row.name
+        emails = contacts(Address.objects.filter(identity=row).values_list("email", flat=True))
+    else:
+        label, emails = row.email, contacts([row.email])
+    if not emails:
+        return HttpResponseBadRequest()
+    if request.GET.get("other"):
+        _, aliases = resolve_peer(request.GET["other"])
+        peers = [email for email in aliases if email not in emails]
+        if not peers:
+            return HttpResponseBadRequest()
+        rows = edges_for(emails, peer=peers).filter(observed_at__gte=start, observed_at__lt=end)
+        counts = rows.aggregate(
+            incoming=Count("projection_id", filter=Q(recipient__in=emails), distinct=True),
+            outgoing=Count("projection_id", filter=Q(sender__in=emails), distinct=True))
+        counts["incidents"] = Incident.objects.filter(message_id__in=rows.values("projection_id")).count()
+        return JsonResponse({**counts, **links(emails, start, end, peers)})
+    try:
+        limit, offset = int(request.GET.get("limit", 10)), int(request.GET.get("offset", 0))
+    except ValueError:
+        return HttpResponseBadRequest()
+    if limit not in (10, 20, 50) or not 0 <= offset < 2**31:
+        return HttpResponseBadRequest()
+    top, more = correspondents(emails, start, end, limit, offset)
+    return JsonResponse(network_data(params, label, emails, start, end, top, more))
 
 
 @never_cache
@@ -143,6 +200,13 @@ def catalog(request, kind, object_id=None):
     params = request.GET.copy()
     for key in ("new", "edit", "pin"):
         params.pop(key, None)
+    if row and request.GET.get("network") and request.method == "GET":
+        for key in ("network", "focus", "other", "limit", "offset"):
+            params.pop(key, None)
+        start, end = period_bounds(params)
+        if start and end and start >= end:
+            return HttpResponseBadRequest()
+        return network(request, row, kind, start, end, params)
     if request.GET.get("pin") and request.GET.get("q"):
         values = terms(request.GET) + [request.GET["q"].strip()[:200]]
         params.setlist("filter", list(dict.fromkeys(values))[:12])
@@ -208,9 +272,16 @@ def catalog(request, kind, object_id=None):
         aliases = list(Address.objects.filter(identity=row if kind == "employees" else row.identity).order_by("-is_primary", "email")) if (kind == "employees" or row.identity_id) else []
         emails = contacts([item.email for item in aliases]) if kind == "employees" else contacts([row.email])
         detail = params.copy()
-        for key in ("days", "range", "start", "end"):
+        for key in ("days", "range", "start", "end", "start_offset", "end_offset"):
             detail.pop(key, None)
-        context.update(aliases=aliases, days=days, periods=PERIODS, detail_params=detail.urlencode())
+        custom = bool(start and end)
+        end = end or timezone.now()
+        start = start or end - timedelta(days=days)
+        frozen = params.copy()
+        frozen["range"], frozen["start"], frozen["end"] = "custom", start.isoformat(), end.isoformat()
+        context.update(aliases=aliases, days=None if custom else days, periods=PERIODS, detail_params=detail.urlencode(),
+                       card_params=params.urlencode(), graph_query=frozen.urlencode(), custom=custom,
+                       period_start=start, period_end=end)
         if kind == "addresses":
             row.kind_label = KIND_LABELS.get(row.kind, row.kind)
         if can_analytics:
@@ -218,8 +289,8 @@ def catalog(request, kind, object_id=None):
             context["ueba_profile"] = catalog_profile(identity=row if kind == "employees" else None,
                                                       email=row.email if kind == "addresses" else "")
         if can_analytics and emails:
-            report = activity(emails, days, start=start, end=end)
-            for peer in report["top"]:
-                peer.update(links(emails, days, peer["aliases"], start=start, end=end))
-            context.update(report=report, **links(emails, days, start=start, end=end))
+            report = activity(emails, days, start=start, end=end, index=context["index_status"])
+            label = row.name if kind == "employees" else row.email
+            context["network"] = network_data(frozen, label, emails, start, end, report["top"], report["more"])
+            context.update(report=report, **links(emails, start, end))
     return render(request, "records/catalog.html", context, status=400 if request.method == "POST" else 200)

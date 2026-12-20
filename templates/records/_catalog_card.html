@@ -1,4 +1,4 @@
-<dialog class="editor-dialog catalog-drawer" data-editor data-close-url="{{ close_url }}" aria-labelledby="catalog-card-title">
+<dialog class="editor-dialog catalog-modal" data-editor data-close-url="{{ close_url }}" aria-labelledby="catalog-card-title">
   <div class="editor-dialog-layout">
     <header class="editor-dialog-header">
       <div class="editor-dialog-title">
@@ -8,14 +8,16 @@
       <button type="button" data-dialog-close aria-label="Закрыть" class="editor-dialog-close">×</button>
     </header>
     <div class="editor-dialog-body">
+      <div class="catalog-overview"><div>
       {% if kind == 'employees' %}
       <dl class="catalog-details"><dt>Подразделение</dt><dd>{{ card_row.department|default:'—' }}</dd><dt>Организация</dt><dd>{{ card_row.organization|default:'—' }}</dd><dt>Логин</dt><dd>{{ card_row.login|default:'—' }}</dd><dt>Телефон</dt><dd>{{ card_row.phone|default:'—' }}</dd><dt>Руководитель</dt><dd>{{ card_row.manager|default:'—' }}</dd><dt>Статус</dt><dd>{% if card_row.active %}Активен{% else %}Неактивен{% endif %}</dd><dt>Источник</dt><dd>{% if card_row.directory_employee.source %}{{ card_row.directory_employee.source.name }}{% elif card_row.directory_employee %}Локальная конфигурация AD{% else %}Вручную{% endif %}</dd><dt>Последнее обновление из каталога</dt><dd>{{ card_row.directory_employee.last_seen|default_if_none:"—"|default:"—" }}</dd></dl>
       {% else %}
-      <dl class="catalog-details"><dt>Сотрудник</dt><dd>{% if card_row.identity %}<a href="{% url 'employee-edit' card_row.identity_id %}">{{ card_row.identity.name }}</a>{% else %}Не установлен{% endif %}</dd><dt>Подразделение</dt><dd>{{ card_row.identity.department|default:'—' }}</dd><dt>Добавлен</dt><dd>{{ card_row.created_at }}</dd></dl>
+      <dl class="catalog-details"><dt>Сотрудник</dt><dd>{% if card_row.identity %}<a href="{% url 'employee-edit' card_row.identity_id %}?{{ graph_query }}">{{ card_row.identity.name }}</a>{% else %}Не установлен{% endif %}</dd><dt>Подразделение</dt><dd>{{ card_row.identity.department|default:'—' }}</dd><dt>Добавлен</dt><dd>{{ card_row.created_at }}</dd></dl>
       {% endif %}
+      </div><div>
       {% if aliases %}
         <h3>{% if kind == 'employees' %}Почтовые адреса{% else %}Адреса сотрудника{% endif %}</h3>
-        <ul class="catalog-aliases">{% for alias in aliases %}<li><a href="{% url 'address-edit' alias.pk %}">{{ alias.email }}</a>{% if alias.is_primary %} <span class="muted">· основной</span>{% endif %}</li>{% endfor %}</ul>
+        <ul class="catalog-aliases">{% for alias in aliases %}<li><a href="{% url 'address-edit' alias.pk %}?{{ graph_query }}">{{ alias.email }}</a>{% if alias.is_primary %} <span class="muted">· основной</span>{% endif %}</li>{% endfor %}</ul>
       {% endif %}
       {% if can_analytics and ueba_profile %}
         <section class="ui-panel">
@@ -27,43 +29,50 @@
       {% elif can_analytics %}
         <p class="muted">UEBA: профиль ещё не наблюдался; готовность не определена. Отключение модуля и область наблюдения проверяются в настройках UEBA.</p>
       {% endif %}
+      </div></div>
       {% if report %}
         <hr>
         <div class="catalog-heading"><h3>Почтовая активность</h3><nav class="tabs" aria-label="Период">{% for period in periods %}<a href="?{{ detail_params }}&amp;days={{ period }}"{% if days == period %} aria-current="page"{% endif %}>{{ period }} дн.</a>{% endfor %}</nav></div>
-        <div class="cards catalog-stats">
-          <article><span>Получено</span><strong>{{ report.incoming }}</strong></article>
-          <article><span>Отправлено</span><strong>{{ report.outgoing }}</strong></article>
-          <article><span>Инциденты</span><strong>{{ report.incidents }}</strong></article>
-          <article><span>Писем с вложениями</span><strong>{{ report.attachments }}</strong></article>
+        {% if custom %}<p>{{ period_start|date:"d.m.Y H:i" }} — {{ period_end|date:"d.m.Y H:i" }}</p>{% endif %}
+        <div class="catalog-stats">
+          <a href="{{ messages_url }}&amp;contact_side=in"><span>Получено</span><strong>{{ report.incoming }}</strong></a>
+          <a href="{{ messages_url }}&amp;contact_side=out"><span>Отправлено</span><strong>{{ report.outgoing }}</strong></a>
+          <a href="{{ incidents_url }}"><span>Инциденты</span><strong>{{ report.incidents }}</strong></a>
+          <a href="{{ messages_url }}&amp;attachments=yes"><span>Писем с вложениями</span><strong>{{ report.attachments }}</strong></a>
         </div>
         <dl class="catalog-details"><dt>Первая активность</dt><dd>{{ report.first|default_if_none:'—' }}</dd><dt>Последняя активность</dt><dd>{{ report.last|default_if_none:'—' }}</dd></dl>
         <p class="muted">Статистика по наблюдавшимся письмам; индекс обновляется в фоне. Не проиндексировано писем: {{ report.index_status.pending }}. {% if report.index_status.pending %}Статистика неполная. Нулевые значения не означают отсутствие переписки.{% endif %}</p>
         <div class="detail-toolbar"><a class="action-button" href="{{ messages_url }}">Письма</a><a class="action-button" href="{{ incidents_url }}">Инциденты</a></div>
         {% if report.top %}
-        <h3>Граф коммуникаций</h3>
-        <svg class="catalog-graph" viewBox="0 0 600 372" role="img" aria-label="Наиболее частые корреспонденты; толщина линии соответствует числу писем">
-          {% for peer in report.top|slice:":8" %}<line x1="300" y1="186" x2="{{ peer.graph_x }}" y2="{{ peer.graph_y }}" stroke="currentColor" stroke-width="{{ peer.graph_width }}" opacity=".35"/>{% endfor %}
-          <circle cx="300" cy="186" r="37" class="catalog-graph-center"/><text x="300" y="190" text-anchor="middle" class="catalog-graph-center-label">Выбранный</text>
-          {% for peer in report.top|slice:":8" %}<g><title>{{ peer.label }} · {{ peer.count }} писем</title><circle cx="{{ peer.graph_x }}" cy="{{ peer.graph_y }}" r="25" class="catalog-graph-peer{% if peer.kind == 'external' %} external{% endif %}"/><text x="{{ peer.graph_x }}" y="{{ peer.graph_y }}" dy="4" text-anchor="middle">{{ peer.count }}</text><text x="{{ peer.graph_x }}" y="{{ peer.graph_y }}" dy="42" text-anchor="middle">{{ peer.graph_label }}</text></g>{% endfor %}
-        </svg>
-        <p class="muted">До 8 наиболее частых связей; число — уникальные письма за период.</p>
-        {% endif %}
-        <h3>Наиболее частые корреспонденты</h3>
-        {% for peer in report.top %}
-        <div class="catalog-peer">
-          <div class="catalog-peer-label">
-            {% if peer.identity_id %}<a href="{% url 'employee-edit' peer.identity_id %}">{{ peer.label }}</a>{% elif peer.address_id %}<a href="{% url 'address-edit' peer.address_id %}">{{ peer.label }}</a>{% else %}<span>{{ peer.label }}</span>{% endif %}
-            <a href="{{ peer.messages_url }}" title="Письма между корреспондентами">{{ peer.count }}</a>
+        <section data-network data-query="{{ graph_query }}">
+          {{ network|json_script:"catalog-network" }}
+          <div class="catalog-heading"><h3>Граф коммуникаций</h3>
+            <div class="detail-toolbar">
+              <button type="button" data-back disabled>Назад</button>
+              <label>Связи <select data-limit><option>10</option><option>20</option><option>50</option></select></label>
+              <button type="button" aria-label="Уменьшить" data-zoom="0.8">−</button>
+              <button type="button" aria-label="Увеличить" data-zoom="1.25">+</button>
+              <button type="button" data-reset>Сбросить расположение</button>
+            </div>
           </div>
-          <meter min="0" max="100" value="{{ peer.width }}" aria-label="Относительная интенсивность переписки"></meter>
-          {% if peer.identity_id %}<span class="muted">{{ peer.aliases|join:', ' }}</span>{% endif %}
-        </div>
-        {% empty %}<p class="empty">Нет связей за выбранный период.</p>{% endfor %}
+          <p data-feedback role="status"></p>
+          <div class="network-grid">
+            <svg class="catalog-graph" aria-label="Граф переписки" role="group"></svg>
+            <aside>
+              <div data-connection hidden></div>
+              <h4>Корреспонденты</h4>
+              <div data-peer-list></div>
+              <button type="button" data-more hidden>Ещё корреспонденты</button>
+            </aside>
+          </div>
+          <p class="muted">Кружок открывает сведения о связи, число — переписку, имя — карточку. Перетаскивайте узлы или фон. Масштаб меняется кнопками или колёсиком.</p>
+        </section>
+        {% else %}<p class="empty">Нет связей за выбранный период.</p>{% endif %}
       {% endif %}
     </div>
     <footer class="editor-dialog-footer catalog-footer">
       <button type="button" data-dialog-close>Закрыть</button>
-      {% if admin %}<a class="action-button primary" href="?{{ detail_params }}&amp;edit=1">Редактировать</a>{% endif %}
+      {% if admin %}<a class="action-button primary" href="?{{ card_params }}&amp;edit=1">Редактировать</a>{% endif %}
     </footer>
   </div>
 </dialog>

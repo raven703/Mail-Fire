@@ -26,3 +26,17 @@
   document.addEventListener('htmx:afterSettle', init);
   window.addEventListener('pageshow', init);
 })();
+
+// Let HTMX manage one poll per fragment. A hidden tab never sends a poll.
+document.addEventListener('htmx:beforeRequest', event => {
+  if (event.detail.elt.id === 'ueba-progress' && document.hidden) event.preventDefault();
+});
+document.addEventListener('htmx:beforeSwap', event => {
+  if (event.detail.target?.id !== 'ueba-progress') return;
+  const table = event.detail.target.querySelector('.ui-table-scroll');
+  if (table) event.detail.xhr.uebaScroll = [table.scrollLeft, table.scrollTop];
+});
+document.addEventListener('htmx:afterSwap', event => {
+  const pos = event.detail.xhr?.uebaScroll;
+  if (pos) document.querySelector('#ueba-progress .ui-table-scroll')?.scrollTo(...pos);
+});

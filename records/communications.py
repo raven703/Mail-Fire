@@ -1,13 +1,13 @@
 """Read-only communication navigation backed by bounded maintenance indexing."""
 import hashlib
 import json
-import math
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import connection, transaction
-from django.db.models import Count, Max, Min, Q
+from django.db.models import Count, Exists, Max, Min, OuterRef, Q
+from django.db.models.functions import Lower
 from django.utils import timezone
 
 from records.models import Address, Attachment, CommunicationEdge, CommunicationProjection, Incident, Message, Setting
@@ -99,8 +99,13 @@ def edges_for(addresses, *, peer=()):
     return rows
 
 
-def message_ids(addresses, peer=()):
-    return edges_for(addresses, peer=peer).values("projection_id")
+def message_ids(addresses, peer=(), side=""):
+    rows = edges_for(addresses, peer=peer)
+    if side == "in":
+        rows = rows.filter(recipient__in=addresses)
+    elif side == "out":
+        rows = rows.filter(sender__in=addresses)
+    return rows.values("projection_id")
 
 
 def index_status():
@@ -109,7 +114,7 @@ def index_status():
             "updated": Setting.objects.filter(pk=CURSOR).values_list("value", flat=True).first()}
 
 
-def activity(addresses, days=30, now=None, start=None, end=None):
+def activity(addresses, days=30, now=None, start=None, end=None, index=None):
     now = now or timezone.now()
     days = days if days in PERIODS else 30
     start, now = start or now - timedelta(days=days), end or now
@@ -121,6 +126,21 @@ def activity(addresses, days=30, now=None, start=None, end=None):
         incoming=Count("projection_id", filter=Q(recipient__in=addresses), distinct=True),
         outgoing=Count("projection_id", filter=Q(sender__in=addresses), distinct=True),
     )
+    top, more = correspondents(addresses, start, now)
+    return {**dates, **counts, "days": days, "top": top, "more": more,
+            "incidents": Incident.objects.filter(message_id__in=ids).count(),
+            "attachments": Attachment.objects.filter(message_id__in=ids).values("message_id").distinct().count(),
+            "index_status": index if index is not None else index_status()}
+
+
+def peer_addresses(identity_ids):
+    # Match the SQL ownership rule even for case variants in legacy records.
+    duplicate = Address.objects.alias(normalized=Lower("email")).filter(
+        normalized=Lower(OuterRef("email"))).exclude(pk=OuterRef("pk"))
+    return Address.objects.filter(identity_id__in=identity_ids).filter(~Exists(duplicate))
+
+
+def correspondents(addresses, start, now, limit=10, offset=0):
     # Resolve one unambiguous owner per canonical email and rank the exact
     # peer groups in SQL. Distinct message IDs prevent alias/To+Cc inflation.
     with connection.cursor() as cursor:
@@ -150,13 +170,15 @@ def activity(addresses, days=30, now=None, start=None, end=None):
             SELECT min(p.email), p.identity_id, min(p.address_id), count(DISTINCT edge.id) AS n
             FROM resolved p CROSS JOIN LATERAL unnest(p.ids) AS edge(id)
             GROUP BY p.identity_id, CASE WHEN p.identity_id IS NULL THEN p.email ELSE '' END
-            ORDER BY n DESC, min(p.email) LIMIT 10
+            ORDER BY n DESC, min(p.email) LIMIT %s OFFSET %s
         """, [list(addresses), list(addresses), start, now,
-              list(addresses), list(addresses), start, now])
+              list(addresses), list(addresses), start, now, limit + 1, offset])
         ranked = cursor.fetchall()
+    more = len(ranked) > limit
+    ranked = ranked[:limit]
     known = Address.objects.select_related("identity").in_bulk([row[2] for row in ranked if row[2]])
     aliases_by_identity = {}
-    for row in Address.objects.filter(identity_id__in=[r[1] for r in ranked if r[1]]).values("email", "identity_id"):
+    for row in peer_addresses([r[1] for r in ranked if r[1]]).values("email", "identity_id"):
         aliases_by_identity.setdefault(row["identity_id"], []).append(row["email"])
     top = []
     for email, identity_id, address_id, count in ranked:
@@ -165,19 +187,10 @@ def activity(addresses, days=30, now=None, start=None, end=None):
                     "identity_id": identity_id, "address_id": address_id,
                     "kind": address.kind if address else "unknown", "count": count,
                     "aliases": contacts(aliases_by_identity.get(identity_id, [email]))})
-    for index, peer in enumerate(top):
+    for peer in top:
+        peer["aliases"] = [email for email in peer["aliases"] if email not in addresses]
         peer["width"] = round(peer["count"] * 100 / max(1, top[0]["count"]))
-        if index < 8:
-            angle = 2 * math.pi * index / min(8, len(top)) - math.pi / 2
-            peer.update(graph_x=round(300 + 210 * math.cos(angle)),
-                        graph_y=round(186 + 140 * math.sin(angle)),
-                        graph_width=round(1 + 5 * peer["width"] / 100),
-                        graph_label=peer["label"][:19] + ("…" if len(peer["label"]) > 19 else ""))
-
-    return {**dates, **counts, "days": days, "top": top,
-            "incidents": Incident.objects.filter(message_id__in=ids).count(),
-            "attachments": Attachment.objects.filter(message_id__in=ids).values("message_id").distinct().count(),
-            "index_status": index_status()}
+    return top, more
 
 
 def page_address_stats(addresses, days=30):

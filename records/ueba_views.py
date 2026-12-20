@@ -16,7 +16,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 from records.communications import canonical, contacts
 from records.models import Address, Audit, Setting, UebaDaily, UebaDay, UebaProfile, UebaSignal
 from records.operations import admin_access
-from records.ueba import inside, local_day, scoped_entity, training_ok
+from records.ueba import archive_start, inside, local_day, scoped_entity, training_ok
 from records.ueba_config import KEY, UebaSettingsForm, active, configuration, defaults, save, with_registry
 from records.ueba_engine import FEATURES
 from records.ui_filters import pagination_query
@@ -54,6 +54,62 @@ def profile_context(profile, today):
     return profile
 
 
+STAGES = {"collecting": "Сбор данных", "publishing": "Публикация агрегатов",
+          "scoring": "Расчёт профилей и сигналов", "complete": "Завершён"}
+
+
+def processing_state(config, generation, now):
+    from pipeline.models import PeriodicSchedule, WorkItem
+    from records.ueba_config import SCHEDULE
+
+    current = generation == config["generation"]
+    today = local_day(now, config)
+    days = list(UebaDay.objects.filter(generation=generation).order_by("-date").only(
+        "date", "stage", "updated_at", "processed", "unparsed", "closed"))
+    latest = max(days, key=lambda day: day.updated_at, default=None)
+    pending = next((day for day in reversed(days) if day.stage != "complete"), None)
+    for day in days:
+        day.label = STAGES.get(day.stage, "Ожидание")
+        if day.stage == "complete" and not day.closed:
+            day.label = "Предварительный итог"
+    first = archive_start(config, today) if current else (days[-1].date if days else today)
+    last = today if current or not days else days[0].date
+    window = [day for day in days if first <= day.date <= last]
+    expected = (last - first).days + 1
+    complete = sum(day.stage == "complete" and not day.unparsed and
+                   (day.closed or day.date == today) for day in window)
+    counts = UebaProfile.objects.filter(generation=generation).aggregate(
+        total=Count("pk"), ready=Count("pk", filter=Q(status="ready")),
+        preliminary=Count("pk", filter=Q(status="preliminary")),
+        collecting=Count("pk", filter=Q(status="collecting")))
+    status, working = "Ожидание", False
+    if current and not active(config):
+        status = "Отключено"
+    elif current:
+        job = WorkItem.objects.filter(kind="maintenance.ueba").order_by("-created_at").values(
+            "status", "finished_at", "deadline", "error").first()
+        scheduled = PeriodicSchedule.objects.filter(pk=SCHEDULE, enabled=True).exists()
+        running = job and job["status"] == "RUNNING"
+        if job and (job["status"] == "DEAD" or (running and job["deadline"] and job["deadline"] < now)
+                    or (job["status"] == "PENDING" and job["error"])):
+            status = "Ошибка"
+        elif job and job["status"] in ("CANCELLED", "PENDING"):
+            status = "Ожидание"
+        elif running or (scheduled and job and job["status"] == "DONE" and job["finished_at"]
+                         and job["finished_at"] >= now - timedelta(seconds=60)
+                         and latest and latest.updated_at >= now - timedelta(seconds=60)
+                         and (pending or len(window) < expected)):
+            status, working = "Выполняется", True
+        elif not pending and complete == expected:
+            status = "Завершено"
+    elif not pending and complete == expected:
+        status = "Завершено"
+    return dict(job_status=status, working=working, refreshed=now, latest=latest, progress=pending or latest,
+                expected_days=expected, complete_days=complete, archive_progress=100 * complete // expected,
+                recent_days=days[:30], counts=counts, unresolved=sum(day.unparsed > 0 for day in window),
+                read_count=sum(day.processed for day in window), incomplete=sum(day.unparsed for day in window))
+
+
 @never_cache
 @require_GET
 def dashboard(request):
@@ -80,6 +136,12 @@ def dashboard(request):
                "can_review": request.user.has_perm("identity.investigate"),
                "can_config": request.user.has_perm("identity.administer"),
                "pagination_query": pagination_query(request.GET)}
+    context.update(processing_state(config, generation, timezone.now()))
+    context["fast_poll"] = current and context["enabled"] and (
+        context["working"] or (context["job_status"] == "Ожидание" and
+                               context["progress"] and context["progress"].stage != "complete"))
+    if request.GET.get("progress") == "1":
+        return render(request, "records/_ueba_progress.html", context)
     if tab == "signals":
         query = request.GET.get("q", "").strip()[:200]
         status = request.GET.get("status", "new")
@@ -118,14 +180,8 @@ def dashboard(request):
         context["detectors"] = [{"key": key, "label": spec[0], "unit": spec[1], **config["detectors"][key]}
                                 for key, spec in FEATURES.items()]
     else:
-        days = UebaDay.objects.filter(generation=generation)
-        counts = profiles.aggregate(total=Count("pk"), ready=Count("pk", filter=Q(status="ready")),
-                                    preliminary=Count("pk", filter=Q(status="preliminary")),
-                                    collecting=Count("pk", filter=Q(status="collecting")),
-                                    forest_ready=Count("pk", filter=Q(baseline__forest__status="ready")))
-        recent = days.order_by("-date")[:30]
-        statuses = dict(days.values("stage").annotate(n=Count("pk")).values_list("stage", "n"))
-        progress = days.exclude(stage="complete").order_by("date").first()
+        counts = context["counts"]
+        counts["forest_ready"] = profiles.filter(baseline__forest__status="ready").count()
         if current and config["include_employees"] and config["domains"]:
             perimeter = Q()
             for domain in config["domains"]:
@@ -136,16 +192,7 @@ def dashboard(request):
             counts["in_scope"] = employee_ids.count()
             counts["unobserved"] = employee_ids.exclude(identity_id__in=profiles.filter(
                 kind="employee").values("identity_id")).count()
-        context.update(counts=counts, recent_days=recent, day_stats=statuses, progress=progress,
-            unresolved=days.filter(unparsed__gt=0).count(), current_open=signals.filter(status="new", current=True).count())
-        from records.models import Message
-        first = Message.objects.filter(created_at__gte=timezone.now() - timedelta(days=config["history_days"])
-            ).order_by("created_at").values_list("created_at", flat=True).first()
-        expected = (today - local_day(first, config)).days + 1 if first else 1
-        complete = days.filter(stage="complete", unparsed=0, date__lte=today,
-            date__gte=today - timedelta(days=config["history_days"])).count()
-        context.update(expected_days=expected, complete_days=complete,
-                       archive_progress=min(100, round(100 * complete / max(1, expected))))
+        context["current_open"] = signals.filter(status="new", current=True).count()
     return render(request, "records/ueba.html", context)
 
 
