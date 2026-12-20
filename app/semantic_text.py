@@ -179,8 +179,6 @@ def body_representations(raw):
     from email import policy
     from email.parser import BytesParser
 
-    from bs4 import BeautifulSoup
-
     if not raw or raw.startswith(bytes.fromhex('d0cf11e0a1b11ae1')):
         return '', []
     message = BytesParser(policy=policy.default).parsebytes(raw)
@@ -194,7 +192,16 @@ def body_representations(raw):
             stack.extend(reversed(part.get_payload()))
         elif not part.get_filename() and part.get_content_maintype() == 'text':
             value = (part.get_payload(decode=True) or b'').decode(part.get_content_charset() or 'utf-8', errors='replace')
-            value = BeautifulSoup(value, 'html.parser').get_text(' ') if mime == 'text/html' else value
+            if mime == 'text/html':
+                # Only the parser image includes BeautifulSoup. In a lightweight
+                # worker keep the stored text without guessing MIME offsets.
+                try:
+                    from bs4 import BeautifulSoup
+                except ModuleNotFoundError as exc:
+                    if exc.name != "bs4":
+                        raise
+                    return "", []
+                value = BeautifulSoup(value, 'html.parser').get_text(' ')
             start = sum(map(len, texts)) + len(texts)
             rows.append({'start': start, 'end': start + len(value), 'mime': mime})
             texts.append(value)
