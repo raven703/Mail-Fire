@@ -38,22 +38,23 @@ def direction_rows(messages):
              sum(v for d, v in counts.items() if d not in DIRECTIONS[:3])} for k in DIRECTIONS]
 
 def flow_counts(messages):
-    from records.dlp_completeness import status_message_groups
-    groups = status_message_groups(messages)
-    analyzed = groups["ANALYZED"]
-    # Avoid binding the full set of completed IDs four times in FILTER clauses.
-    completed = set(analyzed)
-    counts = dict(total=0, no_incident=0, high=0, medium=0, low=0, with_incident=0)
-    for pk, risk in messages.values_list("pk", "risk").iterator(chunk_size=2000):
+    from records.dlp_completeness import cohort_statuses
+    counts = dict(total=0, no_incident=0, high=0, medium=0, low=0, with_incident=0,
+                  analyzed=0, pending=0, incomplete=0)
+    # Stream the annotated risk with each status. No ID sets or second archive scan.
+    for message, state in cohort_statuses(messages):
+        risk = message.risk
         counts["total"] += 1
         counts["with_incident"] += risk is not None
-        if pk in completed:
+        if state == "ANALYZED":
+            counts["analyzed"] += 1
             band = ("no_incident" if risk is None else "high" if risk >= HIGH_RISK
                     else "medium" if risk >= MEDIUM_RISK else "low")
             counts[band] += 1
-    counts["analyzed"] = len(analyzed)
-    counts["pending"] = sum(len(groups[state]) for state in ("PENDING", "PROCESSING", "RETRYING"))
-    counts["incomplete"] = sum(len(groups[state]) for state in ("PARTIAL", "FAILED", "UNKNOWN", "REVIEW"))
+        elif state in ("PENDING", "PROCESSING", "RETRYING"):
+            counts["pending"] += 1
+        elif state in ("PARTIAL", "FAILED", "UNKNOWN", "REVIEW"):
+            counts["incomplete"] += 1
     return counts
 
 def band_counts(rows):
@@ -234,20 +235,26 @@ def snapshot(now):
             "activity": live_activity(now, recent),
             "events": sorted(events, key=lambda e: e["time"], reverse=True)[:12]}
 
-def statistics(start, end, originals=False, *, tab=None):
+def statistics(start, end, originals=False, *, tab=None, shared=None):
     messages = cohort(start, end)
     incidents = Incident.objects.filter(created_at__gte=start, created_at__lt=end)
     days = (end - start).total_seconds() / 86400
     bucket = TruncHour if days <= 2 else TruncDay if days <= 120 else TruncWeek if days <= 730 else TruncMonth
     bucket_name = {TruncHour:"hour", TruncDay:"day", TruncWeek:"week", TruncMonth:"month"}[bucket]
     data = {"start": utc_stamp(start), "end": utc_stamp(end), "bucket": bucket_name}
+    def component(name, calculate):
+        if not shared:
+            return calculate()
+        from records.analytics_cache import shared_result
+        return shared_result(shared[name], calculate)
+
     if tab in (None, "summary", "reports", "export"):
-        flow = flow_counts(messages)
+        flow = component("flow", lambda: flow_counts(messages))
         data.update(flow=flow, rate=round(100 * flow["with_incident"] / flow["total"], 2) if flow["total"] else 0)
     if tab != "violations":
         data["total"] = incidents.count()
     if tab != "investigations":
-        data["policies"], data["categories"] = saved_breakdown(start, end)
+        data["policies"], data["categories"] = component("breakdown", lambda: saved_breakdown(start, end))
     if tab in (None, "summary", "reports"):
         data["timeline"] = time_series(incidents, bucket, True)
     if tab in (None, "summary"):
@@ -345,11 +352,16 @@ def dashboard(request):
         period = dates.urlencode()
         lifetime = 240 if dates["range"] == "custom" else 15
 
+    # Never splice rolling windows with different exact cutoffs.
+    reuse = tab in ("summary", "reports", "violations") and dates["range"] == "custom"
+    shared = {} if reuse else None
+    key = cache_key(tab, period, request.user, shared=shared)
+
     def calculate():
-        return snapshot(now) if tab == "live" else statistics(start, end, originals, tab=tab)
+        return snapshot(now) if tab == "live" else statistics(start, end, originals, tab=tab, shared=shared)
 
     wait = tab == "export" or (live_poll and not request.headers.get("X-MICE-Period-Poll"))
-    entry, updating = aggregate(cache_key(tab, period, request.user), lifetime, calculate, wait=wait)
+    entry, updating = aggregate(key, lifetime, calculate, wait=wait, live=tab == "live")
     if tab == "export":
         return export_summary(entry["data"])
     if live_poll:

@@ -198,7 +198,7 @@
   });
   function requestStatus(event, message) {
     const status = document.getElementById('workspace-status');
-    if (status && event.detail.target?.id !== "record-results" && !['monitor-live', 'overview-live', 'my-work-count'].includes(event.detail.elt.id)) status.textContent = message;
+    if (status && event.detail.target?.id !== "record-results" && !['monitor-live', 'overview-live', 'my-work-count', 'analytics-result'].includes(event.detail.elt.id)) status.textContent = message;
   }
   document.addEventListener('htmx:beforeRequest', event => requestStatus(event, 'Загрузка…'));
   document.addEventListener('htmx:afterRequest', event => {
