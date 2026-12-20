@@ -69,6 +69,15 @@ def organization():
             "external": [f"partner{i}@contractor.invalid" for i in range(9)]}
 
 
+def smtp_bytes(message):
+    # The email generator can leave LF-only lines inside base64 message/rfc822
+    # parts. smtplib sends bytes verbatim, so canonicalize before hashing.
+    data = message.as_bytes(policy=policy.SMTP).replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    if any(len(line) > 998 for line in data.split(b"\r\n")):
+        raise ValueError("SMTP line exceeds 998 octets")
+    return data
+
+
 def generate(args):
     from attachments import KINDS, document
 
@@ -166,7 +175,7 @@ def generate(args):
         for part_index, part in enumerate(message.walk()):
             if part.is_multipart():
                 part.set_boundary(f"lab-{identifier}-{part_index}")
-        payload = message.as_bytes()
+        payload = smtp_bytes(message)
         path = f"eml/{i:05d}.eml"
         (destination / path).write_bytes(payload)
         rows.append({"id": identifier, "message_id": str(message["Message-ID"]), "file": path,
