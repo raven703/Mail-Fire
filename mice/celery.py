@@ -88,6 +88,21 @@ app.conf.update(
             "args": ["9f644100-0000-4000-8000-000000000005"],
             "options": {"queue": "maintenance", "routing_key": "maintenance"},
         },
+        "communication-index": {
+            "task": "pipeline.periodic", "schedule": 30.0,
+            "args": ["9f644100-0000-4000-8000-000000000006"],
+            "options": {"queue": "maintenance", "routing_key": "maintenance"},
+        },
+        "directory-sync": {
+            "task": "pipeline.periodic", "schedule": 60.0,
+            "args": ["9f644100-0000-4000-8000-000000000007"],
+            "options": {"queue": "maintenance", "routing_key": "maintenance"},
+        },
+        "ueba": {
+            "task": "pipeline.periodic", "schedule": 20.0,
+            "args": ["9f644100-0000-4000-8000-000000000008"],
+            "options": {"queue": "maintenance", "routing_key": "maintenance"},
+        },
         "resource-samples": {
             "task": "pipeline.periodic",
             "schedule": 30.0,
