@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="{% versioned_static 'mice/security-overview.css' %}"><link rel="stylesheet" href="{% versioned_static 'mice/message-detail.css' %}"><link rel="stylesheet" href="{% versioned_static 'mice/message-selection.css' %}"><link rel="stylesheet" href="{% versioned_static 'mice/system-status.css' %}">
 <link rel="stylesheet" href="{% versioned_static 'mice/risk-controls.css' %}"><link rel="stylesheet" href="{% versioned_static 'mice/rule_groups.css' %}">
 <link rel="stylesheet" href="{% versioned_static 'mice/analyst-dashboard.css' %}">
+<link rel="stylesheet" href="{% versioned_static 'mice/ueba-settings.css' %}">
 <link rel="stylesheet" href="{% versioned_static 'mice/record-sticky.css' %}">
 <link rel="stylesheet" href="{% versioned_static 'mice/directory-catalog.css' %}">
 <link rel="stylesheet" href="{% versioned_static 'mice/button_template_style.css' %}">
@@ -29,6 +30,7 @@
 <script defer src="{% versioned_static 'mice/risk-controls.js' %}"></script>
 <script defer src="{% versioned_static 'mice/workspace-return.js' %}"></script>
 <script defer src="{% versioned_static 'mice/analyst-dashboard.js' %}"></script>
+<script defer src="{% versioned_static 'mice/ueba-settings.js' %}"></script>
 </head><body>
 <div class="{% if request.user.is_authenticated %}layout{% endif %}">
 {% if request.user.is_authenticated %}

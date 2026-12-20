@@ -1,0 +1,19 @@
+.ueba-settings { max-width: 72rem; min-width: 0; }
+.ueba-settings .ueba-grid, .ueba-settings .ueba-scope, .ueba-settings .ueba-options {
+  display: grid; gap: var(--ui-space-3); align-items: end;
+}
+.ueba-settings .ueba-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,18rem),1fr)); }
+.ueba-settings .ueba-scope { grid-template-columns: repeat(auto-fit,minmax(min(100%,24rem),1fr)); align-items: start; }
+.ueba-settings .ueba-flags { display: flex; flex-wrap: wrap; gap: var(--ui-space-4); margin-bottom: var(--ui-space-3); }
+.ueba-settings label:has(input[type=checkbox]) { display: flex; align-items: center; gap: var(--ui-space-2); margin: 0; }
+.ueba-settings :is(input:not([type=checkbox],[type=hidden]),textarea,select) { width: 100%; min-width: 0; box-sizing: border-box; }
+.ueba-settings .ueba-scroll { overflow-x: auto; }
+.ueba-settings table { width: 100%; min-width: 49rem; table-layout: auto; }
+.ueba-settings :is(th,td) { text-align: left; vertical-align: middle; padding: var(--ui-space-2); white-space: normal; }
+.ueba-settings th[scope=row] { width: 35%; }
+.ueba-settings td:nth-child(2) { text-align: center; }
+.ueba-settings td:nth-child(3) { min-width: 12rem; }
+.ueba-settings td:last-child { min-width: 9rem; }
+.ueba-settings :disabled { opacity: .55; cursor: not-allowed; }
+.ueba-settings .ueba-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ueba-settings .actions { display: flex; justify-content: flex-end; }

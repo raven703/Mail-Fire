@@ -41,17 +41,16 @@ def flow_counts(messages):
     from records.dlp_completeness import status_message_groups
     groups = status_message_groups(messages)
     analyzed = groups["ANALYZED"]
-    # An empty IN list inside a filtered aggregate on an annotated queryset
-    # can short-circuit the entire query in Django. Use a valid false predicate.
-    completed = Q(pk__in=analyzed) if analyzed else Q(pk__isnull=True)
-    counts = messages.aggregate(
-        total=Count("pk"),
-        no_incident=Count("pk", filter=completed & Q(risk__isnull=True)),
-        high=Count("pk", filter=completed & Q(risk__gte=HIGH_RISK)),
-        medium=Count("pk", filter=completed & Q(risk__gte=MEDIUM_RISK, risk__lt=HIGH_RISK)),
-        low=Count("pk", filter=completed & Q(risk__lt=MEDIUM_RISK)),
-        with_incident=Count("pk", filter=Q(risk__isnull=False)),
-    )
+    # Avoid binding the full set of completed IDs four times in FILTER clauses.
+    completed = set(analyzed)
+    counts = dict(total=0, no_incident=0, high=0, medium=0, low=0, with_incident=0)
+    for pk, risk in messages.values_list("pk", "risk").iterator(chunk_size=2000):
+        counts["total"] += 1
+        counts["with_incident"] += risk is not None
+        if pk in completed:
+            band = ("no_incident" if risk is None else "high" if risk >= HIGH_RISK
+                    else "medium" if risk >= MEDIUM_RISK else "low")
+            counts[band] += 1
     counts["analyzed"] = len(analyzed)
     counts["pending"] = sum(len(groups[state]) for state in ("PENDING", "PROCESSING", "RETRYING"))
     counts["incomplete"] = sum(len(groups[state]) for state in ("PARTIAL", "FAILED", "UNKNOWN", "REVIEW"))
@@ -235,41 +234,57 @@ def snapshot(now):
             "activity": live_activity(now, recent),
             "events": sorted(events, key=lambda e: e["time"], reverse=True)[:12]}
 
-def statistics(start, end, originals=False):
+def statistics(start, end, originals=False, *, tab=None):
     messages = cohort(start, end)
     incidents = Incident.objects.filter(created_at__gte=start, created_at__lt=end)
     days = (end - start).total_seconds() / 86400
     bucket = TruncHour if days <= 2 else TruncDay if days <= 120 else TruncWeek if days <= 730 else TruncMonth
     bucket_name = {TruncHour:"hour", TruncDay:"day", TruncWeek:"week", TruncMonth:"month"}[bucket]
-    flow = flow_counts(messages)
-    policies, categories = saved_breakdown(start, end)
-    directions = direction_rows(messages)
-    incident_directions = list(incidents.values("event__direction").annotate(count=Count("pk")))
-    directions_risk = [{"key": k, "count": sum(r["count"] for r in incident_directions
-                       if (r["event__direction"] == k if k != "UNKNOWN" else r["event__direction"] not in DIRECTIONS[:3]))} for k in DIRECTIONS]
-    heat = list(incidents.annotate(day=ExtractIsoWeekDay("created_at", tzinfo=UTC), hour=ExtractHour("created_at", tzinfo=UTC))
-                .values("day", "hour").annotate(count=Count("pk")).order_by("day", "hour"))
-    decisions = Audit.objects.filter(action="incident_decision", created_at__gte=start, created_at__lt=end)
-    closed = decisions.filter(details__status="CLOSED").exclude(details__before__status="CLOSED")
-    statuses = [{"key": r["status"], "name": STATUS_LABELS.get(r["status"], r["status"]), "count": r["count"]}
-                for r in incidents.values("status").annotate(count=Count("pk")).order_by("-count", "status")]
-    analysts = [{"name": r["assignee_ref__username"] or "Не назначен", "count": r["count"]}
-                for r in incidents.filter(status__in=OPEN_STATUSES).values("assignee_ref__username").annotate(count=Count("pk")).order_by("-count")[:30]]
-    domains = []
-    if originals:
-        with connection.cursor() as cursor:
-            cursor.execute("""SELECT lower(split_part(m.sender, '@', 2)), count(DISTINCT i.id)
-                FROM incidents i JOIN messages m ON m.id=i.message_id
-                WHERE i.created_at >= %s AND i.created_at < %s AND m.sender LIKE '%%@%%'
-                GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 15""", [start, end])
-            domains = [{"name": n, "count": c} for n, c in cursor.fetchall() if n]
-    return {"start": utc_stamp(start), "end": utc_stamp(end), "bucket": bucket_name, "flow": flow,
-            "directions": directions, "incident_directions": directions_risk, "bands": band_counts(incidents),
-            "total": incidents.count(), "rate": round(100 * flow["with_incident"] / flow["total"], 2) if flow["total"] else 0,
-            "timeline": time_series(incidents, bucket, True), "created": time_series(incidents, bucket),
-            "closed": time_series(closed, bucket), "heat": heat, "policies": policies, "categories": categories,
-            "statuses": statuses, "analysts": analysts, "domains": domains, "open": incidents.filter(status__in=OPEN_STATUSES).count(),
-            "false_positive": incidents.filter(status="FALSE_POSITIVE").count(), "closed_count": closed.count()}
+    data = {"start": utc_stamp(start), "end": utc_stamp(end), "bucket": bucket_name}
+    if tab in (None, "summary", "reports", "export"):
+        flow = flow_counts(messages)
+        data.update(flow=flow, rate=round(100 * flow["with_incident"] / flow["total"], 2) if flow["total"] else 0)
+    if tab != "violations":
+        data["total"] = incidents.count()
+    if tab != "investigations":
+        data["policies"], data["categories"] = saved_breakdown(start, end)
+    if tab in (None, "summary", "reports"):
+        data["timeline"] = time_series(incidents, bucket, True)
+    if tab in (None, "summary"):
+        data["directions"] = direction_rows(messages)
+    if tab in (None, "summary", "violations", "export"):
+        data["bands"] = band_counts(incidents)
+    if tab in (None, "summary", "violations"):
+        incident_directions = list(incidents.values("event__direction").annotate(count=Count("pk")))
+        directions_risk = [{"key": k, "count": sum(r["count"] for r in incident_directions
+                           if (r["event__direction"] == k if k != "UNKNOWN" else r["event__direction"] not in DIRECTIONS[:3]))} for k in DIRECTIONS]
+        heat = list(incidents.annotate(day=ExtractIsoWeekDay("created_at", tzinfo=UTC), hour=ExtractHour("created_at", tzinfo=UTC))
+                    .values("day", "hour").annotate(count=Count("pk")).order_by("day", "hour"))
+        data.update(incident_directions=directions_risk, heat=heat)
+    if tab in (None, "summary", "investigations"):
+        decisions = Audit.objects.filter(action="incident_decision", created_at__gte=start, created_at__lt=end)
+        closed = decisions.filter(details__status="CLOSED").exclude(details__before__status="CLOSED")
+        data.update(created=time_series(incidents, bucket), closed=time_series(closed, bucket))
+    if tab in (None, "investigations", "export"):
+        data["statuses"] = [{"key": r["status"], "name": STATUS_LABELS.get(r["status"], r["status"]), "count": r["count"]}
+                    for r in incidents.values("status").annotate(count=Count("pk")).order_by("-count", "status")]
+    if tab in (None, "investigations"):
+        analysts = [{"name": r["assignee_ref__username"] or "Не назначен", "count": r["count"]}
+                    for r in incidents.filter(status__in=OPEN_STATUSES).values("assignee_ref__username").annotate(count=Count("pk")).order_by("-count")[:30]]
+        data.update(analysts=analysts, open=incidents.filter(status__in=OPEN_STATUSES).count(),
+                    false_positive=incidents.filter(status="FALSE_POSITIVE").count(), closed_count=closed.count())
+    if tab in (None, "violations"):
+        domains = []
+        if originals:
+            with connection.cursor() as cursor:
+                cursor.execute("""SELECT lower(split_part(m.sender, '@', 2)), count(DISTINCT i.id)
+                    FROM incidents i JOIN messages m ON m.id=i.message_id
+                    WHERE i.created_at >= %s AND i.created_at < %s AND m.sender LIKE '%%@%%'
+                    GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 15""", [start, end])
+                domains = [{"name": n, "count": c} for n, c in cursor.fetchall() if n]
+        data["domains"] = domains
+    return data
+
 
 def csv_response(filename):
     response = HttpResponse(content_type="text/csv; charset=utf-8")
@@ -304,31 +319,48 @@ def dashboard(request):
     forbidden = access(request)
     if forbidden is not None:
         return forbidden
+    from records.analytics_cache import aggregate, cache_key
     now = timezone.now()
-    if request.GET.get("live_data") == "1":
-        response = JsonResponse(snapshot(now))
-        response["Cache-Control"] = "no-store"
-        return response
+    live_poll = request.GET.get("live_data") == "1"
     dates = resolve_period(request)
     start, end = period_bounds(dates, now)
-    tab = request.GET.get("tab", "summary")
-    if tab not in TABS: tab = "summary"
-    export = request.GET.get("export")
+    tab = "live" if live_poll else request.GET.get("tab", "summary")
+    if tab not in TABS:
+        tab = "summary"
+    export = None if live_poll else request.GET.get("export")
     if export == "timeline":
         from records.analytics import incident_timeline, export_timeline
         response = export_timeline(incident_timeline(
             Incident.objects.filter(created_at__gte=start, created_at__lt=end), end-start <= timedelta(days=2)))
         response["Cache-Control"] = "no-store"
         return response
-    originals = request.user.has_perm("identity.view_originals")
-    data = snapshot(now) if tab == "live" and not export else statistics(start, end, originals)
     if export == "summary":
-        return export_summary(data)
-    response = render(request, "records/overview.html", {
-        "analytics": True, "dashboard_tab": tab, "dashboard_data": data,
-        "dashboard_json": json.dumps(data, cls=DjangoJSONEncoder),
-        "analytics_total": data.get("total", 0), "date_query": dates.urlencode(),
-        "dashboard_url": reverse("analytics-page"),
-    })
+        tab = "export"
+
+    originals = request.user.has_perm("identity.view_originals")
+    if tab == "live":
+        period = now.date().isoformat()
+        lifetime = 4
+    else:
+        period = dates.urlencode()
+        lifetime = 240 if dates["range"] == "custom" else 15
+
+    def calculate():
+        return snapshot(now) if tab == "live" else statistics(start, end, originals, tab=tab)
+
+    wait = tab == "export" or (live_poll and not request.headers.get("X-MICE-Period-Poll"))
+    entry, updating = aggregate(cache_key(tab, period, request.user), lifetime, calculate, wait=wait)
+    if tab == "export":
+        return export_summary(entry["data"])
+    if live_poll:
+        response = JsonResponse(entry["data"] if entry else {}, status=202 if updating else 200)
+    else:
+        fragment = request.GET.get("aggregates") == "1" and request.headers.get("HX-Request")
+        response = render(request, "records/_analytics_data.html" if fragment else "records/overview.html", {
+            "analytics": True, "dashboard_tab": tab, "updating": updating,
+            "dashboard_json": json.dumps(entry["data"], cls=DjangoJSONEncoder) if entry else None,
+            "updated": timezone.datetime.fromtimestamp(entry["updated"], UTC) if entry else None,
+            "date_query": dates.urlencode(), "dashboard_url": reverse("analytics-page"),
+        })
     response["Cache-Control"] = "no-store"
     return response

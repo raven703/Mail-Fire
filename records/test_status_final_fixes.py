@@ -11,7 +11,8 @@ from records.dlp_completeness import classify_cycle, status_message_groups
 
 
 class FinalStatusFixTests(SimpleTestCase):
-    def test_counters_classify_cohort_once(self):
+    @patch("records.workspace_options.options", return_value={"projection": False})
+    def test_counters_classify_cohort_once(self, _options):
         rows = MagicMock()
         rows.only.return_value.iterator.return_value = iter([
             SimpleNamespace(pk="a", status="ANALYZED", content_id="c"),

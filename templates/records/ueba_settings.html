@@ -1,31 +1,58 @@
 {% extends 'records/settings_base.html' %}
 {% block settings_content %}
-<form method="post" hx-boost="false">{% csrf_token %}
-  <section class="ui-panel">
-    <header><h2>Поведенческий анализ</h2>{% if perms.identity.view_originals %}<a class="action-button" href="{% url 'ueba-page' %}?tab=state">Состояние</a>{% endif %}</header>
-    <p>UEBA независима от DLP. Без явного списка корпоративных доменов сбор не запускается. Отключение останавливает сбор и расчёт, история сохраняется. <a href="{% url 'smtp-settings-page' %}">Единый список внутренних доменов MICE</a>.</p>
-    {% if not config.scope_valid %}<p role="alert" class="error">Корпоративный периметр изменён. Сбор приостановлен. Заново подтвердите контролируемые домены.</p>{% endif %}
+<div class="ueba-settings">
+  <form id="ueba-config" method="post" hx-boost="false">{% csrf_token %}
     {{ form.non_field_errors }}
-    <div class="ui-filter-fields">
-      {% for field in base_fields %}<div>{{ field.label_tag }}{{ field }}{{ field.errors }}{% if field.help_text %}<p class="muted">{{ field.help_text }}</p>{% endif %}</div>{% endfor %}
-    </div>
-    <p class="muted">Внешние адресаты входят в коммуникационную статистику, но не получают собственных профилей. Антиспам-заголовки учитываются только для входящих писем от указанных шлюзов. Время определяется по поступлению письма в MICE.</p>
-  </section>
-  <section class="ui-panel">
-    <h2>Статистические детекторы</h2>
-    {% for detector in detector_forms %}
-      <div class="policy-row">
-        <div class="policy-info"><strong>{{ detector.label }}</strong></div>
-        <div class="ui-filter-fields">{% for field in detector.fields %}<div>{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}</div>
+    <section class="ui-panel">
+      <header><h2>Основные настройки</h2>{% if perms.identity.view_originals %}<a class="action-button" href="{% url 'ueba-page' %}?tab=state">Состояние</a>{% endif %}</header>
+      <div class="ueba-flags">
+        <label title="Отключение останавливает сбор и расчёт, сохраняя историю. UEBA работает независимо от DLP.">{{ form.enabled }} {{ form.enabled.label }}</label>{{ form.enabled.errors }}
+        <label>{{ form.forest_enabled }} {{ form.forest_enabled.label }}</label>{{ form.forest_enabled.errors }}
       </div>
-    {% endfor %}
-    <div class="actions"><button type="submit" class="primary">Сохранить</button></div>
-  </section>
-</form>
-{% if enabled %}
-<section class="ui-panel"><h2>Пересчёт архива</h2>
-  <p>Новый расчёт создаст отдельное поколение профилей с текущей областью наблюдения. Предыдущая история и решения аналитиков не удаляются.</p>
-  <form method="post" hx-boost="false">{% csrf_token %}<button name="action" value="rebuild" data-confirm="Создать новое поколение поведенческих профилей из архива?">Пересчитать из архива</button></form>
-</section>
-{% endif %}
+      <div class="ueba-grid">
+        {% for field in base_fields %}<div>{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}
+      </div>
+    </section>
+    <section class="ui-panel">
+      <h2>Область наблюдения</h2>
+      {% if not config.scope_valid %}<p role="alert" class="error">Корпоративный периметр изменён. Сбор приостановлен. Заново подтвердите контролируемые домены.</p>{% endif %}
+      <div class="ueba-scope">
+        <div>
+          <strong title="{{ form.domains.help_text }}">{{ form.domains.label }}</strong>
+          {{ form.domains }}{{ form.domains.errors }}
+          <p class="muted">Для запуска выберите домены. <a href="{% url 'smtp-settings-page' %}">Список внутренних доменов MICE</a></p>
+          <div title="{{ form.trusted_peers.help_text }}">{{ form.trusted_peers.label_tag }}{{ form.trusted_peers }}{{ form.trusted_peers.errors }}</div>
+        </div>
+        <div class="ueba-options" title="Внешние адресаты учитываются без создания профилей. Антиспам-заголовки учитываются только для входящих писем от доверенных шлюзов. Время определяется по поступлению письма в MICE.">
+          {% for field in scope_fields %}<label>{{ field }} {{ field.label }}</label>{{ field.errors }}{% endfor %}
+        </div>
+      </div>
+    </section>
+    <section class="ui-panel">
+      <h2>Статистические детекторы</h2>
+      <div class="ueba-scroll">
+        <table aria-label="Статистические детекторы">
+          <thead><tr><th scope="col">Название</th><th scope="col">Включён</th><th scope="col">Режим</th><th scope="col">Чувствительность</th><th scope="col">Ручной порог</th></tr></thead>
+          <tbody>{% for detector in detector_forms %}
+            <tr data-detector><th scope="row">{{ detector.label }} <small class="muted">({{ detector.unit }})</small></th>
+              {% for field in detector.fields %}<td>
+                <label class="ueba-label" for="{{ field.id_for_label }}">{{ detector.label }} — {{ field.label }}</label>
+                {{ field }}{{ field.errors }}
+              </td>{% endfor %}
+            </tr>
+          {% endfor %}</tbody>
+        </table>
+      </div>
+    </section>
+  </form>
+  {% if enabled %}
+    <section class="ui-panel">
+      <h2>Пересчёт архива</h2>
+      <form method="post" hx-boost="false">{% csrf_token %}
+        <button type="submit" name="action" value="rebuild" title="Создаётся новое поколение профилей с сохранённой областью наблюдения. История и решения аналитиков сохраняются." data-confirm="Создать новое поколение поведенческих профилей из архива?">Пересчитать из архива</button>
+      </form>
+    </section>
+  {% endif %}
+  <div class="actions"><button type="submit" form="ueba-config" class="primary">Сохранить</button></div>
+</div>
 {% endblock %}

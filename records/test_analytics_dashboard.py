@@ -34,6 +34,62 @@ class AnalyticsDashboardTests(TestCase):
                                     created_at=mail.created_at)
         return mail
 
+    def test_tab_scopes_and_loading_fragment(self):
+        self.mail(1, risk=80)
+        start = self.now - timedelta(days=1)
+        full = statistics(start, self.now, True)
+        for tab in ("summary", "investigations", "violations", "reports", "export"):
+            with patch("records.analytics_dashboard.flow_counts", wraps=flow_counts) as count:
+                data = statistics(start, self.now, True, tab=tab)
+            self.assertEqual(count.call_count, int(tab in ("summary", "reports", "export")))
+            self.assertEqual(data, {k: full[k] for k in data})
+            self.assertEqual("domains" in data, tab == "violations")
+            self.assertEqual("analysts" in data, tab == "investigations")
+        with patch("records.analytics_dashboard.statistics") as calculate:
+            with self.captureOnCommitCallbacks() as callbacks:
+                response = self.client.get("/analytics/?tab=summary&aggregates=1", HTTP_HX_REQUEST="true")
+            self.assertContains(response, "Обновление статистики")
+            self.assertNotContains(response, "mice-analytics-data")
+            self.assertNotContains(response, "mice-content")
+            self.assertTrue(callbacks)
+            calculate.assert_not_called()
+
+    def test_cache_dependencies_and_projection_after_reanalysis(self):
+        from policy_engine.models import AnalysisRevision
+        from records.analytics_cache import cache_key
+        from records.models import Audit, MessageSummary
+        from records.workspace_summary import projection_version
+
+        mail = self.mail(1, risk=80)
+        def key(period="24"):
+            return cache_key("summary", period, self.user)
+
+        initial = key()
+        self.assertNotEqual(initial, key("168"))
+        self.user.role = "observer"
+        self.assertNotEqual(initial, key())
+        self.user.role = "admin"
+        Incident.objects.filter(message=mail).update(status="CLOSED")
+        changed = key()
+        self.assertNotEqual(initial, changed)
+        Audit.objects.create(action="incident_decision", target=mail.pk, actor=self.user.pk,
+                             details={"status": "CLOSED", "before": {"status": "OPEN"}})
+        decision = key()
+        self.assertNotEqual(changed, decision)
+        rows = cohort(self.now - timedelta(days=1), self.now)
+        MessageSummary.objects.filter(message_id=mail.pk).update(
+            valid=True, version=projection_version(), state="ANALYZED")
+        with patch("records.dlp_completeness.cycle_states") as classify:
+            self.assertEqual(flow_counts(rows)["analyzed"], 1)
+            classify.assert_not_called()
+        AnalysisRevision.objects.create(message=mail, fingerprint="updated", detector_version="test",
+                                        message_status="PARTIAL", results={})
+        self.assertNotEqual(decision, key())
+        with patch("records.dlp_completeness.cycle_states", return_value={
+                mail.pk: {"state": "PARTIAL", "label": "Частично", "reason": ""}}) as classify:
+            self.assertEqual(flow_counts(rows)["incomplete"], 1)
+            classify.assert_called_once()
+
     def test_flow_with_only_one_status_group(self):
         message = self.mail(99, status="PENDING", risk=80)
         rows = cohort(self.now-timedelta(days=1), self.now)
