@@ -128,6 +128,21 @@ class UebaRepairTests(TestCase):
         restart_day(self.day); self.complete(); row.refresh_from_db()
         self.assertEqual(row.values["outgoing"], 0)
 
+    def test_new_external_after_seven_eligible_days(self):
+        profile = UebaProfile.objects.create(generation=1, key="employee:" + self.person.pk,
+            identity=self.person, label=self.person.name, kind="employee")
+        for offset in range(1, 8):
+            day = UebaDay.objects.create(generation=1, date=self.day.date - timedelta(days=offset),
+                                         stage="complete", closed=True)
+            UebaDaily.objects.create(day=day, profile=profile, values={"outgoing": 5},
+                                     peer_hashes=[f"known-{offset}"], training_allowed=True)
+        row = UebaDaily.objects.create(day=self.day, profile=profile, values={"outgoing": 3},
+                                       peer_hashes=["known-1", "known-7", "new"])
+        score_rows(self.day, self.config)
+        row.refresh_from_db()
+        self.assertTrue(row.values["new_external_known"])
+        self.assertEqual(row.values["new_external"], 1)
+
     def test_current_future_incomplete_and_department_history_are_excluded(self):
         from records.ueba import group_history
         profile = UebaProfile.objects.create(generation=1, key="employee:" + self.person.pk,
