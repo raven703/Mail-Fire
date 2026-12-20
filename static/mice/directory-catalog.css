@@ -83,11 +83,6 @@
 }
 .catalog-graph g:has(:focus-visible) circle { stroke:var(--text); stroke-dasharray:4 4; stroke-opacity:.85; stroke-width:2; }
 .catalog-graph [role=link]:is(:focus-visible,:hover) { fill:var(--accent); }
-.graph-tip {
-  position:fixed; z-index:5; pointer-events:none; padding:9px 13px; max-width:min(340px,78vw);
-  background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px;
-  box-shadow:0 4px 16px rgb(0 0 0 / .18); overflow-wrap:break-word; font-size:.88rem;
-}
 @media(max-width:850px) {
   .catalog-modal .card-controls, .catalog-modal .editor-dialog-body { padding:10px 12px; }
   .catalog-modal .ui-period { margin:0; }

@@ -69,7 +69,7 @@
     const svg = find('svg'), list = find('[data-peer-list]'), panel = find('[data-connection]');
     const dialog = root.closest('dialog'), form = dialog.querySelector('[data-card-period]');
     const limit = find('[data-limit]'), feedback = dialog.querySelector('[data-feedback]');
-    const tip = dialog.querySelector('.graph-tip'), graph = root.closest('[role=tabpanel]');
+    const graph = root.closest('[role=tabpanel]');
     const key = peer => peer.identity_id || peer.email;
     let selected, drawn = [], dirty = true, saved = new Map(), frame;
     const back = find('[data-back]'), more = find('[data-more]');
@@ -123,7 +123,7 @@
         panel.replaceChildren();
         panel.hidden = false;
         html(panel, 'strong', peer.label);
-        panel.dataset.tip = title(peer);
+
         html(panel, 'small', peer.aliases.join(', '));
         const counts = html(panel, 'div', '');
         counts.className = 'connection-counts';
@@ -149,7 +149,7 @@
         row.setAttribute('aria-selected', String(key(peer) === selected));
         row.dataset.key = key(peer);
         row.tabIndex = 0;
-        row.dataset.tip = title(peer);
+        row.setAttribute("aria-label", title(peer));
         const icon = svgNode(row, 'svg', {viewBox: '0 0 24 24', 'aria-hidden': 'true', fill: 'none',
           stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round'});
         if (peer.identity_id) {
@@ -267,7 +267,7 @@
       nodes = [null, ...data.top].map((peer, i) => {
         const group = svgNode(svg, 'g', {'data-index': i});
         const label = peer ? title(peer) : data.label + ' · ' + data.emails.join(', ');
-        group.dataset.tip = label;
+        group.setAttribute("aria-label", label);
         if (!peer) {
           svgNode(group, 'circle', {r: 88, class: 'catalog-graph-center'});
           caption(group, data.label, true, center.card ?
@@ -345,29 +345,11 @@
     limit.addEventListener('change', () => load(center));
     back.addEventListener('click', () => load(history.at(-1), -1));
     more.addEventListener('click', () => request({limit: 50, offset}, appendPeers));
-    function hideTip() { tip.hidden = true; }
-    function showTip(event) {
-      const target = event.target.closest('[data-tip]');
-      if (!target || gesture) return hideTip();
-      tip.textContent = target.dataset.tip;
-      tip.hidden = false;
-      const box = target.getBoundingClientRect();
-      const bounds = dialog.getBoundingClientRect();
-      const x = event.clientX || box.left + box.width / 2;
-      const y = event.clientY || box.bottom;
-      tip.style.left = Math.max(bounds.left + 8, Math.min(x + 12, bounds.right - tip.offsetWidth - 8)) + 'px';
-      tip.style.top = (y + tip.offsetHeight + 20 < bounds.bottom ? y + 12 : y - tip.offsetHeight - 12) + 'px';
-    }
-    root.addEventListener('pointerover', showTip);
-    root.addEventListener('focusin', showTip);
-    for (const event of ['pointerout', 'pointerdown', 'focusout', 'scroll']) root.addEventListener(event, hideTip, true);
-
     function rememberTab() {
       const url = new URL(location.href);
       if (graph.hidden) url.searchParams.delete('card_tab');
       else url.searchParams.set('card_tab', 'graph');
       window.history.replaceState(window.history.state, '', url);
-      hideTip();
       queueDraw();
     }
     graph.addEventListener('mice:tab', rememberTab);

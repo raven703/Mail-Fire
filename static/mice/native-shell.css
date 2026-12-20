@@ -1,3 +1,5 @@
+html { scrollbar-gutter: stable; }
+#workspace-status:empty { display:none; }
 /* Workspace shell. Page/filter/table layout is owned by ui.css. */
 .layout{display:grid;grid-template-columns:250px minmax(0,1fr);min-height:100vh}
 aside{padding:1.4rem 1rem;background:var(--card);border-right:1px solid var(--border)}

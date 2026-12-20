@@ -27,7 +27,7 @@ class FinalStatusFixTests(SimpleTestCase):
         self.assertEqual(groups["FAILED"], ["b"])
         calculate.assert_called_once()
         rows.only.return_value.iterator.assert_called_once()
-        with patch("records.dlp_completeness.status_message_groups", return_value=groups) as classify:
+        with patch("records.dlp_completeness.cohort_statuses", return_value=[]) as classify:
             flow_counts(rows)
         classify.assert_called_once_with(rows)
 

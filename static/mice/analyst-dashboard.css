@@ -102,3 +102,11 @@ a.analytics-horizontal-row:focus-visible{outline:2px solid var(--accent);outline
 @media(max-width:1350px){.analytics-live .analytics-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:650px){.analytics-live .analytics-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .analytics-stale .analytics-flow-particle{opacity:.25!important}
+
+#analytics-result { min-height:1.75rem; display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.analytics-progress { width:5rem; height:.5rem; accent-color:var(--accent); }
+.mice-analytics:has([data-analytics-charts][hidden])::after {
+  content:""; display:block; min-height:55vh; border-radius:12px;
+  background:linear-gradient(var(--card) 0 6rem, transparent 6rem 7rem, var(--card) 7rem);
+  opacity:.65;
+}

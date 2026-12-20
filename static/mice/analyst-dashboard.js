@@ -35,6 +35,12 @@
     if(picker&&pickerState){picker.querySelector('details').open=pickerState.open;const search=picker.querySelector('[data-category-search]');search.value=pickerState.search;search.dispatchEvent(new Event('input',{bubbles:true}));picker.querySelector('.analyst-category-options').scrollTop=pickerState.scroll;}
     pickerState=null;
   });
+  document.addEventListener('htmx:beforeSwap',event=>{
+    const {target,xhr}=event.detail;
+    if(target?.id==='analytics-result'&&[401,403].includes(xhr.status)){
+      target.closest('[data-analytics-root]')?.remove();
+    }
+  });
   document.addEventListener('DOMContentLoaded',initialize);
 })();
 
@@ -327,9 +333,15 @@
       const timeout=setTimeout(()=>state.controller?.abort(),12000);
       try{
         const res=await fetch(root.dataset.url+'?live_data=1',{headers:{'X-MICE-Period-Poll':'1'},credentials:'same-origin',cache:'no-store',signal:state.controller.signal});
+        if(res.redirected||[401,403].includes(res.status)){
+          charts.hidden=true;
+          clearInterval(state.timer);
+          return;
+        }
         if(res.status===202){
           const preview=await res.json();
           if(!root.isConnected)return;
+          charts.hidden=!preview.updated;
           if(preview.updated)render(root,preview);
           status.textContent='● Обновление…';
           state.retry=setTimeout(refresh,750);
@@ -337,11 +349,17 @@
         }
         if(!res.ok||!res.headers.get('content-type')?.includes('application/json'))throw Error('snapshot');
         const next=await res.json();
-        if(root.isConnected){render(root,next);status.textContent='● LIVE';status.classList.remove('stale');screen.classList.remove('analytics-stale');state.flow?.setStale(false);}
+        if(root.isConnected){charts.hidden=false;render(root,next);status.textContent='● LIVE';status.classList.remove('stale');screen.classList.remove('analytics-stale');state.flow?.setStale(false);}
       }catch(e){if(root.isConnected){status.textContent='● Нет обновления';status.classList.add('stale');screen.classList.add('analytics-stale');state.flow?.setStale(true);}}
       finally{clearTimeout(timeout);state.controller=null;}
     }
     state.timer=setInterval(refresh,5000);
   }
+  document.addEventListener('htmx:beforeSwap',event=>{
+    const {target,xhr}=event.detail;
+    if(target?.id==='analytics-result'&&[401,403].includes(xhr.status)){
+      target.closest('[data-analytics-root]')?.remove();
+    }
+  });
   document.addEventListener('DOMContentLoaded',initialize);document.addEventListener('htmx:afterSettle',initialize);
 })();

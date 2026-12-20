@@ -34,6 +34,29 @@ class AnalyticsDashboardTests(TestCase):
                                     created_at=mail.created_at)
         return mail
 
+    def test_preview_scope_and_removal(self):
+        from records.analytics_cache import aggregate, cache_key, write
+        import time
+
+        mail = self.mail(1, risk=80)
+        def key(period="24"):
+            return cache_key("summary", period, self.user)
+
+        with self.settings(MICE_WORKSPACE_REDIS_URL=""):
+            initial = key()
+            entry = {"data": {"total": 1}, "updated": time.time() - 120}
+            write(initial.rsplit(":", 1)[0], entry)
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT mice_workspace_bump('messages')")
+            self.assertNotEqual(initial, key())
+            self.assertEqual(aggregate(key(), 15, dict), (entry, True))
+            self.assertEqual(aggregate(key("168"), 15, dict), (None, True))
+            self.user.access_version += 1
+            self.assertEqual(aggregate(key(), 15, dict), (None, True))
+            self.user.access_version -= 1
+            Incident.objects.filter(message=mail).delete()
+            self.assertEqual(aggregate(key(), 15, dict), (None, True))
+
     def test_tab_scopes_and_loading_fragment(self):
         self.mail(1, risk=80)
         start = self.now - timedelta(days=1)
@@ -58,7 +81,7 @@ class AnalyticsDashboardTests(TestCase):
         from policy_engine.models import AnalysisRevision
         from records.analytics_cache import cache_key
         from records.models import Audit, MessageSummary
-        from records.workspace_summary import projection_version
+        from records.workspace_summary import SUMMARY_VERSION
 
         mail = self.mail(1, risk=80)
         def key(period="24"):
@@ -78,7 +101,7 @@ class AnalyticsDashboardTests(TestCase):
         self.assertNotEqual(changed, decision)
         rows = cohort(self.now - timedelta(days=1), self.now)
         MessageSummary.objects.filter(message_id=mail.pk).update(
-            valid=True, version=projection_version(), state="ANALYZED")
+            valid=True, version=SUMMARY_VERSION, state="ANALYZED")
         with patch("records.dlp_completeness.cycle_states") as classify:
             self.assertEqual(flow_counts(rows)["analyzed"], 1)
             classify.assert_not_called()

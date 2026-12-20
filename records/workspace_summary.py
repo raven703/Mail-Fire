@@ -10,13 +10,18 @@ from records.models import Message, MessageSummary
 
 @lru_cache(maxsize=1)
 def projection_version():
-    # A release invalidates projections even when a classifier changes without
-    # a database write. The fallback is always the existing exact classifier.
+    # Full HTML fragments remain release-specific.
     return (Path(settings.BASE_DIR) / "VERSION").read_text().strip()[:64]
 
 
+# Bump on changes to status classification or projected fields, not UI releases.
+# These two releases used identical projection logic. Drop both on the next bump.
+SUMMARY_VERSION = "status-v1"
+COMPATIBLE = (SUMMARY_VERSION, "2026.12.20.6", "2026.12.20.7")
+
+
 def valid_summaries():
-    return MessageSummary.objects.filter(valid=True, version=projection_version())
+    return MessageSummary.objects.filter(valid=True, version__in=COMPATIBLE)
 
 
 def apply_status_filter(rows, states):
@@ -33,7 +38,7 @@ def refresh_batch(*, hours=48, limit=50):
     from policy_engine.models import Evaluation
     limit = max(1, min(100, int(limit)))
     dirty = MessageSummary.objects.filter(
-        Q(valid=False) | ~Q(version=projection_version()))
+        Q(valid=False) | ~Q(version__in=COMPATIBLE))
     # Reserve some capacity for cold records. No full-table scan or loading
     # mail bodies. The old exact path handles the rows not yet warmed.
     hot = dirty.filter(created_at__gte=timezone.now() - timedelta(hours=hours))
@@ -59,7 +64,7 @@ def refresh_batch(*, hours=48, limit=50):
         # A stale calculation cannot clear dirty state or overwrite a newer row.
         processing = {key: row.processing[key] for key in ("state", "label", "kind", "reason")}
         saved += MessageSummary.objects.filter(message_id=row.pk, revision=expected[row.pk]).update(
-            valid=True, version=projection_version(), state=processing["state"],
+            valid=True, version=SUMMARY_VERSION, state=processing["state"],
             processing=processing, attachment_count=row.attachment_count,
             incident_count=row.incident_count, assessment_incomplete=latest.get(row.pk),
             updated_at=timezone.now())
@@ -70,6 +75,6 @@ def summary_stats():
     from django.db.models import Count, Q
     values = MessageSummary.objects.aggregate(
         total=Count("pk"),
-        ready=Count("pk", filter=Q(valid=True, version=projection_version())))
+        ready=Count("pk", filter=Q(valid=True, version__in=COMPATIBLE)))
     values["dirty"] = values["total"] - values["ready"]
     return values

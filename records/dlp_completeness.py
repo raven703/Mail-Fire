@@ -197,7 +197,7 @@ def cycle_states(messages):
                                  policies.get(m.pk), evaluations.get(m.pk)) for m in messages}
 
 
-def message_statuses(rows):
+def classified_messages(rows):
     """Yield each message's presentation status in a single bounded pass.
 
     Process bounded batches without loading message bodies or current settings.
@@ -207,11 +207,11 @@ def message_statuses(rows):
     def collect():
         cycles = cycle_states(batch)
         jobs = latest_jobs([m for m in batch if m.status == "PENDING"])
-        return [(m.pk, describe(m, jobs.get(m.pk), cycles.get(m.pk))["state"]) for m in batch]
+        return [(m, describe(m, jobs.get(m.pk), cycles.get(m.pk))["state"]) for m in batch]
 
     for message in rows.only("pk", "status", "content_id").iterator(chunk_size=500):
         if getattr(message, "summary_state", None):
-            yield message.pk, message.summary_state
+            yield message, message.summary_state
             continue
         batch.append(message)
         if len(batch) == 500:
@@ -221,11 +221,16 @@ def message_statuses(rows):
         yield from collect()
 
 
+def message_statuses(rows):
+    for message, state in classified_messages(rows):
+        yield message.pk, state
+
+
 def status_message_ids(rows, states):
     return [pk for pk, state in message_statuses(rows) if state in states]
 
 
-def status_message_groups(rows):
+def cohort_statuses(rows):
     """Classify a cohort once, sharing results between all counters."""
     from django.db.models import OuterRef, Subquery
     from records.workspace_options import options
@@ -234,7 +239,11 @@ def status_message_groups(rows):
     if options()["projection"]:
         states = valid_summaries().filter(message_id=OuterRef("pk")).values("state")
         rows = rows.annotate(summary_state=Subquery(states[:1]))
+    return classified_messages(rows)
+
+
+def status_message_groups(rows):
     groups = defaultdict(list)
-    for pk, state in message_statuses(rows):
-        groups[state].append(pk)
+    for message, state in cohort_statuses(rows):
+        groups[state].append(message.pk)
     return groups
