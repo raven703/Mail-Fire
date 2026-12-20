@@ -127,3 +127,56 @@ class CommunicationDatabaseTests(TestCase):
         self.assertEqual(CommunicationEdge.objects.count(), 1)
         message.delete()
         self.assertFalse(CommunicationEdge.objects.exists())
+
+    def test_network_and_drilldown_use_the_same_messages(self):
+        import json
+        from identity.models import User
+        from records.models import Incident, MailEvent
+        from records.messages import filtered_messages
+        from records.workspace import incidents
+        from unittest.mock import patch
+
+        person = Identity.objects.create(name="Сотрудник")
+        peer = Identity.objects.create(name="Корреспондент")
+        for who, names in ((person, ("a", "b")), (peer, ("c", "d"))):
+            for name in names:
+                Address.objects.create(email=name + "@example.org", identity=who)
+        now = timezone.now()
+        for i, (sender, recipients) in enumerate([("a", ["b", "c", "d"]), ("d", ["a", "b"])]):
+            blob = Blob.objects.create(sha=str(i) * 64, data=b"", size=0)
+            mail = Message.objects.create(original_sha_ref=blob, format="eml", sender=sender+"@example.org",
+                recipients=[r+"@example.org" for r in recipients], created_at=now - timedelta(days=2))
+            index_message(mail)
+        event = MailEvent.objects.create(message=mail, source="test", source_key="pair")
+        Incident.objects.create(message=mail, event=event, risk=60, findings=[], policy_hits=[], status="CLOSED")
+        user = User.objects.create_superuser("network", "test-password-long", originals=True)
+        path = "/employees/" + person.pk + "/"
+        params = dict(network=1, range="custom", start=(now-timedelta(days=3)).isoformat(),
+                      end=(now-timedelta(days=1)).isoformat(), filter=["first", "second"])
+        def call(**kw):
+            request = RequestFactory().get(path, {**params, **kw})
+            request.user = user
+            return catalog(request, "employees", person.pk)
+        self.assertEqual(call(limit=51).status_code, 400)
+        for limit in (10, 20, 50):
+            item, = json.loads(call(limit=limit).content)["top"]
+            self.assertEqual(item["count"], 2)
+            self.assertIn("filter=first&filter=second", item["card"])
+        data = json.loads(call(other=item["email"]).content)
+        self.assertEqual((data["incoming"], data["outgoing"], data["incidents"]), (1, 1, 1))
+        self.assertEqual(json.loads(call(focus=item["email"]).content)["label"], peer.name)
+        for side in ("in", "out"):
+            request = RequestFactory().get(data["messages_url"] + "&contact_side=" + side)
+            request.session, request.user = {}, user
+            rows = filtered_messages(request)[0]
+            self.assertEqual(rows.count(), 1)
+            self.assertEqual(rows.get().pk == mail.pk, side == "in")
+        request = RequestFactory().get(data["incidents_url"])
+        request.session, request.user = {}, user
+        with patch("records.workspace.render") as render:
+            from django.http import HttpResponse
+            render.return_value = HttpResponse()
+            incidents(request)
+            self.assertEqual(render.call_args.args[2]["page"].paginator.count, 1)
+        with patch.object(user, "has_perm", side_effect=lambda perm: perm == "identity.administer"):
+            self.assertEqual(call().status_code, 403)

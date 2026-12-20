@@ -288,3 +288,70 @@ class UebaRepairTests(TestCase):
         signal.refresh_from_db()
         self.assertEqual(signal.status, "allowed")
         self.assertEqual(signal.reviewed_by, "synthetic")
+
+    def test_empty_day_and_repair_are_distinct(self):
+        now = self.stamp + timedelta(days=1)
+        with patch("records.ueba.timezone.now", return_value=now):
+            result = step(self.config, now)
+            self.assertEqual(result["status"], "complete")
+            self.day.refresh_from_db()
+            self.assertTrue(self.day.closed)
+            self.assertEqual(self.day.processed, 0)
+            late = self.message(70)
+            restart_day(self.day)
+            self.complete()
+            self.assertEqual(UebaDaily.objects.get(day=self.day).values["outgoing"], 1)
+            late.delete()
+            restart_day(self.day)
+            self.assertEqual(step(self.config, now)["status"], "publishing")
+            self.assertFalse(self.day.observations.exists())
+            self.assertEqual(step(self.config, now)["status"], "scoring")
+            self.assertEqual(UebaDaily.objects.get(day=self.day).values["outgoing"], 0)
+            self.assertEqual(step(self.config, now)["status"], "scoring")
+            self.assertEqual(step(self.config, now)["status"], "complete")
+            self.day.refresh_from_db()
+            self.assertEqual(self.day.stage, "complete")
+
+    def test_progress_fragment_tracks_actual_job_and_generation(self):
+        from records.ueba_views import dashboard, processing_state
+        from pipeline.models import WorkItem
+
+        now = self.stamp.replace(tzinfo=None)
+        self.message(71)
+        self.day.stage = "publishing"
+        self.day.save()
+        job = WorkItem.objects.create(kind="maintenance.ueba", queue="maintenance",
+            status="RUNNING", deduplication_key="ueba-progress", deadline=now + timedelta(minutes=2))
+        request = RequestFactory().get("/ueba/?tab=state&progress=1&generation=1")
+        request.user = SimpleNamespace(is_authenticated=True, has_perm=lambda perm: True)
+        with patch("records.ueba_views.configuration", return_value=self.config), patch(
+                "records.ueba_views.timezone.now", return_value=now):
+            response = dashboard(request)
+            self.assertContains(response, "Публикация агрегатов")
+            self.assertContains(response, "every 10s")
+            self.assertContains(response, "generation=1")
+            self.assertNotContains(response, "Завершён")
+            self.assertNotContains(response, "mice-content")
+            request.user.has_perm = lambda perm: False
+            self.assertEqual(dashboard(request).status_code, 403)
+        job.status = "DEAD"
+        job.save()
+        self.assertEqual(processing_state(self.config, 1, now)["job_status"], "Ошибка")
+        job.status = "DONE"
+        job.save()
+        self.day.stage, self.day.unparsed = "complete", 1
+        self.day.save()
+        self.assertEqual(processing_state(self.config, 1, now)["complete_days"], 0)
+        self.day.unparsed = 0
+        self.day.save()
+        self.assertEqual(processing_state(self.config, 1, now)["job_status"], "Завершено")
+        self.assertEqual(processing_state({**self.config, "enabled": False}, 1, now)["job_status"], "Отключено")
+
+    def test_empty_tail_still_publishes_full_batch(self):
+        self.message(72)
+        with patch("records.ueba.COLLECT_BATCH", 1):
+            self.assertEqual(collect(self.day, self.config), 1)
+            self.assertEqual(self.day.stage, "collecting")
+            self.assertEqual(collect(self.day, self.config), 0)
+            self.assertEqual(self.day.stage, "publishing")
+            self.assertEqual(self.day.processed, 1)

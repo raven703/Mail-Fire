@@ -115,6 +115,11 @@ def incidents(request):
     )
     if related_message_id:
         rows = rows.filter(message_id=related_message_id)
+    elif (not my_work and request.GET.get("contact") and request.GET.get("mail_period") == "1"
+          and request.user.has_perm("identity.view_originals")):
+        # Card totals count incidents on the selected mail, including late decisions.
+        mail = filter_dates(Message.objects.all(), list_period(request.GET), now=getattr(request, "mice_list_now", None))
+        rows = rows.filter(message_id__in=mail.values("pk"))
     elif not my_work:
         rows = filter_dates(rows, list_period(request.GET), now=getattr(request, "mice_list_now", None))
     query, status, assignee = (request.GET.get(key, "").strip()[:500] for key in ("q", "status", "assignee"))
@@ -159,8 +164,8 @@ def incidents(request):
         rows = rows.filter(message_id__in=events.values("message_id"))
     if request.GET.getlist("contact") and request.user.has_perm("identity.view_originals"):
         from records.communications import contacts, message_ids
-        addresses = contacts(request.GET.getlist("contact")[:100])
-        peers = contacts(request.GET.getlist("peer")[:100])
+        addresses = contacts(request.GET.getlist("contact"))
+        peers = contacts(request.GET.getlist("peer"))
         rows = rows.filter(message_id__in=message_ids(addresses, peers))
     if request.user.has_perm("identity.view_originals"):
         if request.GET.get("sender"):

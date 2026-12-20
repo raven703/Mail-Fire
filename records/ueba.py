@@ -145,7 +145,7 @@ def message_features(sender, recipients, entities, *, trusted, headers, attached
     return result
 
 
-def collect(day, config):
+def collect(day, config, now=None):
     start, end = day_bounds(day.date, config)
     queryset = Message.objects.filter(created_at__gte=start, created_at__lt=end).only(
         "id", "sender", "recipients", "headers", "created_at", "status").order_by("created_at", "pk")
@@ -153,6 +153,20 @@ def collect(day, config):
         queryset = queryset.filter(Q(created_at__gt=day.cursor_at) |
                                    Q(created_at=day.cursor_at, pk__gt=day.cursor_pk))
     messages = list(queryset[:COLLECT_BATCH])
+    # An empty tail after a full batch is not an empty day. Never skip
+    # publication of zeroes and signal repair for previously observed days.
+    if not messages and not day.cursor_at and not day.processed and not day.unparsed:
+        previous = UebaObservation.objects.filter(day=day)
+        if not previous.exists() and not UebaDaily.objects.filter(day=day).exists():
+            day.updated_at = timezone.now()
+            day.closed = day.date < local_day(now or day.updated_at, config)
+            day.stage, day.score_after = "complete", 0
+            day.save(update_fields=["updated_at", "closed", "stage", "score_after"])
+            return 0
+        # The regular maintenance pass continues cleanup in bounded batches.
+        stale = previous.exclude(message_id__in=Message.objects.values("pk")).values("pk")[:COLLECT_BATCH]
+        UebaObservation.objects.filter(pk__in=stale).delete()
+        day.score_after = -1
     ids = [msg.pk for msg in messages]
     envelopes = defaultdict(set)
     peers = set(config["trusted_peers"])
@@ -256,7 +270,7 @@ def collect(day, config):
         day.processed += len(messages)
         day.score_after = -1
     if len(messages) < COLLECT_BATCH:
-        today = local_day(timezone.now(), config)
+        today = local_day(now or timezone.now(), config)
         if day.score_after < 0 or day.date < today:
             day.stage = "publishing"
             day.score_after = 0
@@ -399,12 +413,16 @@ def score_rows(day, config):
     return len(rows)
 
 
+def archive_start(config, today):
+    start = today - timedelta(days=config["history_days"])
+    earliest = Message.objects.filter(created_at__gte=day_bounds(start, config)[0]).order_by("created_at").values_list("created_at", flat=True).first()
+    return min(today, max(start, local_day(earliest, config))) if earliest else today
+
+
 def next_day(config, now):
     generation = config["generation"]
     today = local_day(now, config)
-    start = today - timedelta(days=config["history_days"])
-    earliest = Message.objects.filter(created_at__gte=day_bounds(start, config)[0]).order_by("created_at").values_list("created_at", flat=True).first()
-    start = max(start, local_day(earliest, config)) if earliest else today
+    start = archive_start(config, today)
     days = UebaDay.objects.filter(generation=generation)
     pending = days.exclude(stage="complete").order_by("date").first()
     if pending:
@@ -446,7 +464,7 @@ def step(config, now=None):
     if day is None:
         return {"status": "idle"}
     if day.stage == "collecting":
-        count = collect(day, config)
+        count = collect(day, config, now)
     elif day.stage == "publishing":
         count = publish_rows(day)
     else:

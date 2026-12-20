@@ -13,6 +13,7 @@
   </nav>
   {% if not enabled %}<section class="ui-panel"><p role="status">{% if not config.scope_valid %}Корпоративный периметр изменён; требуется повторное подтверждение настроек.{% else %}UEBA отключена или область наблюдения не задана.{% endif %} Сбор, обучение и обнаружение остановлены. Сохранённая история доступна. {% if can_config %}<a href="{% url 'ueba-settings' %}">Указать корпоративные домены и включить</a>{% endif %}</p></section>{% endif %}
   {% if not current_generation %}<p class="muted">Исторический профиль области наблюдения №{{ generation }}. Текущая конфигурация №{{ config.generation }}.</p>{% endif %}
+  {% include 'records/_ueba_progress.html' %}
   {% if tab == 'signals' %}
   <section class="ui-panel">
     <form method="get" class="filters" data-live-filter="ueba-signals">
@@ -62,26 +63,13 @@
       <tr><td>Isolation Forest</td><td>{{ config.forest_enabled|yesno:"Включён,Отключён" }}</td><td>Автоматический · CPU</td><td>{% if config.forest_sensitivity == 'low' %}Низкая{% elif config.forest_sensitivity == 'high' %}Высокая{% else %}Средняя{% endif %}</td><td>—</td></tr></tbody></table></div>
   </section>
   {% else %}
-  <section class="ui-panel">
-    <h2>Состояние профилей</h2>
-    <p>Покрытие архива: {{ complete_days }}/{{ expected_days }} дней без известных пробелов. <progress value="{{ archive_progress }}" max="100">{{ archive_progress }}%</progress></p>
-    <div class="cards management-stats">
-      <article><span>Наблюдаемых профилей</span><strong>{{ counts.total }}</strong></article>
-      <article><span>Сформировано</span><strong>{{ counts.ready }}</strong></article>
-      <article><span>Предварительных</span><strong>{{ counts.preliminary }}</strong></article>
-      <article><span>Накопление данных</span><strong>{{ counts.collecting }}</strong></article>
-    </div>
+  <section class="ui-panel"><h2>Область наблюдения</h2>
     {% if counts.in_scope != None %}<p>Сотрудников в заданных доменах: {{ counts.in_scope }}. Без наблюдавшегося профиля: {{ counts.unobserved }}.</p>{% endif %}
     <dl class="catalog-details"><dt>Область наблюдения</dt><dd>{{ config.domains|join:", "|default:"Не задана" }}</dd><dt>Период базовой истории</dt><dd>{{ config.history_days }} дней</dd><dt>Часовой пояс</dt><dd>{{ config.timezone }}</dd>
-      <dt>Дней с неполными метаданными</dt><dd>{{ unresolved }}</dd><dt>Активных отклонений</dt><dd>{{ current_open }}</dd></dl>
-    <p>Статистические профили: {{ counts.ready }} сформировано, {{ counts.preliminary }} предварительных. Isolation Forest: {% if config.forest_enabled %}{{ counts.forest_ready }} профилей с вычисленной оценкой{% else %}отключён{% endif %}.</p>
-    {% if progress %}<p role="status">{% if progress.stage == 'collecting' %}Сбор данных{% else %}Расчёт профилей и сигналов{% endif %} за {{ progress.date }}. Обработано сообщений: {{ progress.processed }}; неполных: {{ progress.unparsed }}.</p>{% else %}<p role="status">{% if day_stats.complete %}Завершённых дневных проходов: {{ day_stats.complete }}{% else %}Фоновая обработка пока не выполнялась{% endif %}. Наблюдавшиеся активные дни не равны календарным.</p>{% endif %}
+      <dt>Активных отклонений</dt><dd>{{ current_open }}</dd></dl>
+    <p>Isolation Forest: {% if config.forest_enabled %}{{ counts.forest_ready }} профилей с вычисленной оценкой{% else %}отключён{% endif %}.</p>
     <p class="muted">Фоновый сбор использует время поступления в MICE. Закрытые дни повторно проверяются ограниченными партиями; поздние результаты и удаления учитываются после повторного прохода. Профили без достаточных наблюдений не считаются нормальными; текущий день, пересчитываемый архив и неполные данные предварительны. From не удостоверяет автора.</p>
   </section>
-  <section class="ui-panel"><h2>Обработка архива</h2><div class="ui-table-scroll"><table class="ui-data-table"><thead><tr><th>Дата</th><th>Этап</th><th>Прочитано писем</th><th>Неполные метаданные</th><th>Обновлено</th></tr></thead><tbody>
-    {% for day in recent_days %}<tr><td>{{ day.date }}</td><td>{% if day.stage == 'collecting' %}Сбор{% elif day.stage == 'scoring' %}Расчёт{% elif day.closed %}Завершён{% else %}Предварительный{% endif %}</td><td>{{ day.processed }}</td><td>{{ day.unparsed }}</td><td>{{ day.updated_at }}</td></tr>
-    {% empty %}<tr><td colspan="5">Нет фоновых проходов.</td></tr>{% endfor %}
-  </tbody></table></div></section>
   {% endif %}
 </main>
 {% endblock %}
