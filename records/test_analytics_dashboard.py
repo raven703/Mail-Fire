@@ -34,6 +34,19 @@ class AnalyticsDashboardTests(TestCase):
                                     created_at=mail.created_at)
         return mail
 
+    def test_flow_with_only_one_status_group(self):
+        message = self.mail(99, status="PENDING", risk=80)
+        rows = cohort(self.now-timedelta(days=1), self.now)
+        for status, counter in (("PENDING", "pending"), ("FAILED", "incomplete")):
+            with self.subTest(status=status):
+                Message.objects.filter(pk=message.pk).update(status=status)
+                counts = flow_counts(rows)
+                self.assertEqual(counts["total"], 1)
+                self.assertEqual(counts[counter], 1)
+                self.assertEqual(counts["with_incident"], 1)
+                self.assertEqual(counts["no_incident"], 0)
+                self.assertEqual(counts["high"], 0)
+
     def test_flow_is_disjoint_and_delivery_not_double_counted(self):
         one = self.mail(1, risk=80)
         MailEvent.objects.create(message=one, source="test", source_key="duplicate", direction="OUTBOUND")
@@ -41,7 +54,12 @@ class AnalyticsDashboardTests(TestCase):
         self.mail(3, status="FAILED", risk=75)
         self.mail(4, status="PENDING")
         rows=cohort(self.now-timedelta(days=1), self.now)
-        f=flow_counts(rows)
+        # This fixture has no persisted DLP cycle. Supply its completed states
+        # explicitly rather than treating missing assessments as successful.
+        completed = {pk: {"state": "ANALYZED", "label": "Обработано", "reason": ""}
+                     for pk in rows.filter(status="ANALYZED").values_list("pk", flat=True)}
+        with patch("records.dlp_completeness.cycle_states", return_value=completed):
+            f = flow_counts(rows)
         self.assertEqual((f["total"],f["analyzed"],f["high"],f["no_incident"],f["incomplete"],f["pending"]),(4,2,1,1,1,1))
         self.assertEqual(sum(r["count"] for r in direction_rows(rows)),4)
 
@@ -69,17 +87,27 @@ class AnalyticsDashboardTests(TestCase):
             self.mail(key, risk=80)
         with CaptureQueriesContext(connection) as queries:
             data = snapshot(self.now)
-        self.assertEqual(len(queries), 12)
+        # The unified dashboard also reads the current DLP cycle and latest
+        # analysis jobs for the cohort and the event feed (batched, no N+1).
+        self.assertLessEqual(len(queries), 19)
+        for key in range(21, 41):
+            self.mail(key, risk=80)
+        with CaptureQueriesContext(connection) as more_queries:
+            snapshot(self.now)
+        self.assertEqual(len(queries), len(more_queries))
         self.assertLessEqual(len(data["traffic"]), 61)
         self.assertLessEqual(len(data["events"]), 12)
         self.assertEqual(len({event["id"] for event in data["events"]}), len(data["events"]))
         self.assertTrue(data["updated"].endswith("+00:00"))
         self.assertTrue(all(row["t"].endswith("+00:00") for row in data["traffic"]))
         for query in queries:
-            self.assertTrue(query["sql"].lstrip().upper().startswith("SELECT"))
+            sql = query["sql"].lstrip().upper()
+            self.assertTrue(sql.startswith("SELECT") or
+                            (sql.startswith("DECLARE ") and "CURSOR " in sql and "FOR SELECT " in sql))
             for field in ('"subject"', '"body"', '"results"', '"risk_findings"',
                           '"policy_snapshot"', '"original_sha"'):
-                self.assertNotIn(field, query["sql"])
+                # Allow the scalar cycle identifier, never the full revision.
+                self.assertNotIn(field, query["sql"].replace("\"results\" ->> 'content_id'", ""))
 
     def test_live_rates_queue_and_saved_results_are_real(self):
         from pipeline.models import WorkItem

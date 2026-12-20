@@ -41,18 +41,21 @@ def flow_counts(messages):
     from records.dlp_completeness import status_message_groups
     groups = status_message_groups(messages)
     analyzed = groups["ANALYZED"]
-    pending = [pk for state in ("PENDING", "PROCESSING", "RETRYING") for pk in groups[state]]
-    incomplete = [pk for state in ("PARTIAL", "FAILED", "UNKNOWN", "REVIEW") for pk in groups[state]]
-    return messages.aggregate(
-        total=Count("pk"), analyzed=Count("pk", filter=Q(pk__in=analyzed)),
-        pending=Count("pk", filter=Q(pk__in=pending)),
-        incomplete=Count("pk", filter=Q(pk__in=incomplete)),
-        no_incident=Count("pk", filter=Q(pk__in=analyzed, risk__isnull=True)),
-        high=Count("pk", filter=Q(risk__gte=HIGH_RISK)),
-        medium=Count("pk", filter=Q(risk__gte=MEDIUM_RISK, risk__lt=HIGH_RISK)),
-        low=Count("pk", filter=Q(risk__lt=MEDIUM_RISK)),
+    # An empty IN list inside a filtered aggregate on an annotated queryset
+    # can short-circuit the entire query in Django. Use a valid false predicate.
+    completed = Q(pk__in=analyzed) if analyzed else Q(pk__isnull=True)
+    counts = messages.aggregate(
+        total=Count("pk"),
+        no_incident=Count("pk", filter=completed & Q(risk__isnull=True)),
+        high=Count("pk", filter=completed & Q(risk__gte=HIGH_RISK)),
+        medium=Count("pk", filter=completed & Q(risk__gte=MEDIUM_RISK, risk__lt=HIGH_RISK)),
+        low=Count("pk", filter=completed & Q(risk__lt=MEDIUM_RISK)),
         with_incident=Count("pk", filter=Q(risk__isnull=False)),
     )
+    counts["analyzed"] = len(analyzed)
+    counts["pending"] = sum(len(groups[state]) for state in ("PENDING", "PROCESSING", "RETRYING"))
+    counts["incomplete"] = sum(len(groups[state]) for state in ("PARTIAL", "FAILED", "UNKNOWN", "REVIEW"))
+    return counts
 
 def band_counts(rows):
     return rows.aggregate(high=Count("pk", filter=Q(risk__gte=HIGH_RISK)),
