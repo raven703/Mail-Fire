@@ -2,7 +2,7 @@
 
 import io
 import zipfile
-from xml.sax.saxutils import escape
+import textwrap
 
 
 def archive(files):
@@ -49,7 +49,7 @@ KINDS = ("pdf", "docx", "xlsx", "pptx", "png", "scan", "zip", "eml", "corrupt", 
 
 def document(kind, text):
     import fitz
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFont
 
     if kind in {"docx", "xlsx", "pptx"}:
         return f"document.{kind}", "application/octet-stream", office(kind, text)
@@ -65,8 +65,12 @@ def document(kind, text):
         return "enclosed.eml", "message/rfc822", message.as_bytes()
     if kind == "zip":
         return "documents.zip", "application/zip", archive({"synthetic.txt": text.encode()})
-    image = Image.new("RGB", (1400, 400), "white")
-    ImageDraw.Draw(image).text((40, 40), "SYNTHETIC TEST DOCUMENT\n" + text, fill="black")
+    font = ImageFont.truetype("DejaVuSans.ttf", 28)
+    lines = ["SYNTHETIC TEST DOCUMENT"]
+    for paragraph in text.splitlines():
+        lines.extend(textwrap.wrap(paragraph, width=76))
+    image = Image.new("RGB", (1800, max(400, 90 + len(lines) * 40)), "white")
+    ImageDraw.Draw(image).text((40, 40), "\n".join(lines), font=font, spacing=8, fill="black")
     output = io.BytesIO()
     image.save(output, format="PNG")
     if kind == "png":
@@ -74,10 +78,13 @@ def document(kind, text):
     pdf = fitz.open()
     page = pdf.new_page()
     if kind == "scan":
-        page.insert_image(page.rect, stream=output.getvalue())
+        page.insert_image(fitz.Rect(15, 15, 580, 15 + 565 * image.height / image.width), stream=output.getvalue())
     else:
-        page.insert_textbox(fitz.Rect(35, 35, 560, 800), escape(text), fontname="helv")
-    options = {"no_new_id": True}
+        page.insert_font(fontname="dejavu", fontfile=font.path)
+        if page.insert_textbox(fitz.Rect(35, 35, 560, 800), text, fontname="dejavu") < 0:
+            raise ValueError("Synthetic PDF text exceeds page")
+        pdf.subset_fonts()
+    options = {"no_new_id": True, "deflate": True}
     if kind == "encrypted":
         options.update(encryption=fitz.PDF_ENCRYPT_AES_256, owner_pw="test-lab-owner", user_pw="test-lab-only")
     data = pdf.tobytes(**options)
