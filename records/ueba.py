@@ -336,7 +336,7 @@ def score_rows(day, config):
         # are new. Learn the peer reference separately from the traffic count.
         known = len(own) >= 7 and len(seen) < MAX_PEERS and not any(r.values.get("peer_overflow") for r in eligible)
         row.values["new_external_known"] = known
-        row.values["new_external"] = len(set(row.peer_hashes) - seen) if known else 0
+        row.values["new_external"] = len(set(row.peer_hashes).difference(seen)) if known else 0
         reference, kind = own, "individual"
         if len(own) < 7 or sum(item.get("outgoing", 0) for item in own) < 30:
             group_key = (row.department, profile.pk)
