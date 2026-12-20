@@ -28,6 +28,19 @@ class TestLabTests(unittest.TestCase):
         self.assertNotIn("secret", json.dumps(value))
         self.assertEqual(value["rules"][0]["config"]["threshold"], 3)
 
+    def test_enclosed_mail_has_smtp_line_endings(self):
+        import base64
+        from email.message import EmailMessage
+
+        message = EmailMessage()
+        message.set_content("Test")
+        nested = b"Subject: enclosed\r\n\r\n" + b"short line\r\n" * 150
+        message.add_attachment(nested, "message", "rfc822", filename="enclosed.eml")
+        wire = lab.smtp_bytes(message)
+        self.assertNotIn(b"\n", wire.replace(b"\r\n", b""))
+        self.assertLessEqual(max(map(len, wire.split(b"\r\n"))), 998)
+        self.assertIn(base64.b64encode(nested), wire.replace(b"\r\n", b""))
+
     def test_pilot_manifest_and_tamper_detection(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
