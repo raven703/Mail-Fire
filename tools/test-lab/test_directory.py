@@ -39,7 +39,7 @@ class TestLabDirectoryTests(TestCase):
                         attributes.update(objectClass=["user"], objectCategory="person", objectGUID=key.bytes_le,
                             displayName=attributes["cn"], department="IT", sAMAccountName=attributes["uid"],
                             proxyAddresses=["SMTP:" + email, "smtp:" + alias], userAccountControl=512)
-                    conn.strategy.add_entry(f"cn=employee{number:03d}," + config.base_dn, attributes)
+                    conn.strategy.add_entry(f"uid=employee{number:03d}," + config.base_dn, attributes)
                 return conn
 
             with patch("ldap3.Connection", side_effect=connection_factory):
@@ -59,11 +59,11 @@ class TestLabDirectoryTests(TestCase):
             def updated_connection(*args, **kwargs):
                 conn = connection_factory()
                 login = changed.login
-                dn = f"cn={login}," + config.base_dn
+                dn = f"uid={login}," + config.base_dn
                 for name, value in (("department" if provider == "ad" else "ou", "Финансы"),
                                     ("title", "Руководитель"),
                                     ("proxyAddresses" if provider == "ad" else "mail",
-                                     ["SMTP:" + changed.primary, "smtp:" + f"changed-{provider}@lab.invalid"]
+                                     [("SMTP:" if a == changed.primary else "smtp:") + a for a in changed.addresses]
                                      if provider == "ad" else list(changed.addresses))):
                     from ldap3 import MODIFY_REPLACE
                     conn.bind()

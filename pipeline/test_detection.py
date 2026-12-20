@@ -14,7 +14,7 @@ class DetectionCoordinatorTests(SimpleTestCase):
         extraction = SimpleNamespace(payload={"parse_job_id": "parse"})
         parsed = SimpleNamespace(output={"text": "body"})
         message = SimpleNamespace(
-            pk="message", original_sha_ref=SimpleNamespace(data=b"original"), sender="", recipients=[],
+            pk="message", mail_exclusion={}, original_sha_ref=SimpleNamespace(data=b"original"), sender="", recipients=[],
             save=lambda **kwargs: None,
         )
 
@@ -30,7 +30,7 @@ class DetectionCoordinatorTests(SimpleTestCase):
             patch("pipeline.detection.Message.objects.select_related") as messages,
             patch("pipeline.detection.Message.objects.select_for_update") as locked,
             patch("pipeline.detection.Attachment.objects.filter") as attachments,
-            patch("pipeline.detection.configuration", return_value={"settings": {"detectors": {"antivirus": False}}}),
+            patch("pipeline.detection.configuration", return_value={"groups": [], "settings": {"detectors": {"antivirus": False}}}),
             patch("pipeline.detection.call", side_effect=call),
             patch("pipeline.detection.transaction.atomic"),
             patch("pipeline.detection.locked_current"),

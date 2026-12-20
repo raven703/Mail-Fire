@@ -181,11 +181,21 @@ class ThreadConcurrencyTests(TransactionTestCase):
         message = make_mail(350)
         refresh_batch()
         executor = MigrationExecutor(connection)
-        previous = [("pipeline", "0008_technical_retention"), ("records", "0015_unified_category_stages")]
-        executor.migrate(previous)
+        # Exercise only the two thread migrations. Rolling the whole project
+        # back past later irreversible data migrations is no longer possible.
+        loader = executor.loader
+        keys = [("records", "0016_mailthread_mailthreadentry_mailthreadtoken"),
+                ("pipeline", "0009_mail_thread_schedule")]
+        for key in reversed(keys):
+            state = loader.project_state([key], at_end=False)
+            with connection.schema_editor() as editor:
+                loader.get_migration(*key).unapply(state, editor)
+        self.assertNotIn(MailThread._meta.db_table, connection.introspection.table_names())
         self.assertTrue(Message.objects.filter(pk=message.pk).exists())
-        executor = MigrationExecutor(connection)
-        executor.migrate(executor.loader.graph.leaf_nodes())
+        for key in keys:
+            state = loader.project_state([key], at_end=False)
+            with connection.schema_editor() as editor:
+                loader.get_migration(*key).apply(state, editor)
         self.assertTrue(Message.objects.filter(pk=message.pk).exists())
         self.assertEqual(refresh_batch()["changed"], 1)
 
