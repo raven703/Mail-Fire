@@ -1,0 +1,10 @@
+{% load settings_ui %}
+<div class="settings-field{% if field.widget_type == 'checkbox' %} settings-field-switch{% elif field.widget_type == 'number' %} settings-field-number{% endif %}">
+  <div class="settings-field-label">
+    <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+    {% if field.help_text or hint %}
+      <small id="{{ field.auto_id }}_helptext" class="muted">{% if hint %}{{ hint }}{% else %}{{ field.help_text }}{% endif %}{% if show_range and field.field.min_value is not None and field.field.max_value is not None %} Допустимый диапазон от {{ field.field.min_value }} до {{ field.field.max_value }}.{% endif %}</small>
+    {% endif %}
+  </div>
+  <div class="settings-field-control">{{ field|settings_widget }}{{ field.errors }}</div>
+</div>

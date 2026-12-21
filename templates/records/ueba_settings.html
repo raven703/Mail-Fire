@@ -1,43 +1,49 @@
 {% extends 'records/settings_base.html' %}
+{% load settings_ui %}
 {% block settings_content %}
 <div class="ueba-settings">
   <form id="ueba-config" method="post" hx-boost="false">{% csrf_token %}
     {{ form.non_field_errors }}
-    <section class="ui-panel">
+    <section class="ui-panel settings-panel">
       <header><h2>Основные настройки</h2>{% if perms.identity.view_originals %}<a class="action-button" href="{% url 'ueba-page' %}?tab=state">Состояние</a>{% endif %}</header>
-      <div class="ueba-flags">
-        <label title="Отключение останавливает сбор и расчёт, сохраняя историю. UEBA работает независимо от DLP.">{{ form.enabled }} {{ form.enabled.label }}</label>{{ form.enabled.errors }}
-        <label>{{ form.forest_enabled }} {{ form.forest_enabled.label }}</label>{{ form.forest_enabled.errors }}
-      </div>
-      <div class="ueba-grid">
-        {% for field in base_fields %}<div>{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}
+      <div class="settings-fields">
+        {% include 'records/_settings_field.html' with field=form.enabled hint="Отключение останавливает сбор и расчёт, сохраняя историю. UEBA работает независимо от DLP." only %}
+        {% include 'records/_settings_field.html' with field=form.forest_enabled only %}
+        {% for field in base_fields %}
+          {% include 'records/_settings_field.html' with field=field only %}
+        {% endfor %}
       </div>
     </section>
-    <section class="ui-panel">
-      <h2>Область наблюдения</h2>
+    <section class="ui-panel settings-panel">
+      <header><h2>Область наблюдения</h2></header>
       {% if not config.scope_valid %}<p role="alert" class="error">Корпоративный периметр изменён. Сбор приостановлен. Заново подтвердите контролируемые домены.</p>{% endif %}
-      <div class="ueba-scope">
-        <div>
-          <strong title="{{ form.domains.help_text }}">{{ form.domains.label }}</strong>
-          {{ form.domains }}{{ form.domains.errors }}
-          <p class="muted">Для запуска выберите домены. <a href="{% url 'smtp-settings-page' %}">Список внутренних доменов MICE</a></p>
-          <div title="{{ form.trusted_peers.help_text }}">{{ form.trusted_peers.label_tag }}{{ form.trusted_peers }}{{ form.trusted_peers.errors }}</div>
+      <div class="settings-fields">
+        <div class="settings-field">
+          <div class="settings-field-label">
+            <strong id="ueba-domains-label">{{ form.domains.label }}</strong>
+            <small class="muted">Для запуска выберите домены. <a href="{% url 'smtp-settings-page' %}">Список внутренних доменов MICE</a></small>
+          </div>
+          <div class="settings-field-control ueba-domains" role="group" aria-labelledby="ueba-domains-label" title="{{ form.domains.help_text }}">
+            {{ form.domains|settings_widget }}{{ form.domains.errors }}
+          </div>
         </div>
-        <div class="ueba-options" title="Внешние адресаты учитываются без создания профилей. Антиспам-заголовки учитываются только для входящих писем от доверенных шлюзов. Время определяется по поступлению письма в MICE.">
-          {% for field in scope_fields %}<label>{{ field }} {{ field.label }}</label>{{ field.errors }}{% endfor %}
-        </div>
+        {% include 'records/_settings_field.html' with field=form.trusted_peers only %}
+        {% for field in scope_fields %}
+          {% include 'records/_settings_field.html' with field=field only %}
+        {% endfor %}
       </div>
+      <p class="muted settings-note">Внешние адресаты учитываются без создания профилей. Антиспам-заголовки учитываются только для входящих писем от доверенных шлюзов. Время определяется по поступлению письма в MICE.</p>
     </section>
-    <section class="ui-panel">
-      <h2>Статистические детекторы</h2>
-      <div class="ueba-scroll">
-        <table aria-label="Статистические детекторы">
+    <section class="ui-panel settings-panel">
+      <header><h2>Статистические детекторы</h2></header>
+      <div class="ui-table-scroll">
+        <table class="ui-data-table" aria-label="Статистические детекторы">
           <thead><tr><th scope="col">Название</th><th scope="col">Включён</th><th scope="col">Режим</th><th scope="col">Чувствительность</th><th scope="col">Ручной порог</th></tr></thead>
           <tbody>{% for detector in detector_forms %}
             <tr data-detector><th scope="row">{{ detector.label }} <small class="muted">({{ detector.unit }})</small></th>
               {% for field in detector.fields %}<td>
                 <label class="ueba-label" for="{{ field.id_for_label }}">{{ detector.label }} — {{ field.label }}</label>
-                {{ field }}{{ field.errors }}
+                {{ field|settings_widget }}{{ field.errors }}
               </td>{% endfor %}
             </tr>
           {% endfor %}</tbody>
@@ -46,8 +52,8 @@
     </section>
   </form>
   {% if enabled %}
-    <section class="ui-panel">
-      <h2>Пересчёт архива</h2>
+    <section class="ui-panel settings-panel">
+      <header><h2>Пересчёт архива</h2></header>
       <form method="post" hx-boost="false">{% csrf_token %}
         <button type="submit" name="action" value="rebuild" title="Создаётся новое поколение профилей с сохранённой областью наблюдения. История и решения аналитиков сохраняются." data-confirm="Создать новое поколение поведенческих профилей из архива?">Пересчитать из архива</button>
       </form>
