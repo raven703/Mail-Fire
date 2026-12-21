@@ -26,6 +26,9 @@ from records.workspace import access
 
 
 def snapshot_hash(rows):
+    if rows and "threat_spans" in rows[0]:
+        from app.span_review import digest
+        return digest(rows)
     value = "\n".join(sorted(
         hashlib.sha256(re.sub(r"\s+", " ", row["text"]).strip().lower().encode()).hexdigest()
         + ":" + ",".join(sorted(row["labels"])) for row in rows
@@ -55,8 +58,10 @@ class TrainingForm(forms.Form):
                                      empty_label="Все допущенные к обучению примеры")
     include_added = forms.BooleanField(required=False, initial=True,
         label="Включить допущенные к обучению примеры вне датасетов (из писем, инцидентов и ручной разметки)")
+    head_mode = forms.ChoiceField(required=False, initial="auto", label="Обучение Multi RuBERT", choices=[
+        ("auto", "Автоматически"), ("classification", "Только классификация"), ("both", "Обе головы")])
     engine = forms.ChoiceField(required=False, label="Движок обучения", choices=[
-        ("tfidf", "TF-IDF — лёгкий классификатор"), ("setfit", "SetFit"), ("rubert", "RuBERT-tiny2"),
+        ("tfidf", "TF-IDF — лёгкий классификатор"), ("setfit", "SetFit"), ("rubert", "RuBERT-tiny2"), ("rubert-multitask", "Multi RuBERT · 2-head"),
     ])
     category = forms.ModelChoiceField(queryset=Category.objects.none(), required=False, label="Категория для модели",
                                       empty_label="Выберите категорию")
@@ -72,7 +77,7 @@ class TrainingForm(forms.Form):
         self.fields["dataset"].label_from_instance = lambda row: f"{row.name} (v{row.version})"
         self.fields["category"].queryset = Category.objects.filter(active=True).exclude(mode="label").exclude(pk__in=LEGACY_ALIASES).order_by("name")
         self.fields["category"].label_from_instance = lambda row: row.name
-        self.fields["parent_model"].queryset = MLModel.objects.filter(engine__in=["tfidf", "rubert", "setfit"]).defer("artifact").order_by("-created_at")
+        self.fields["parent_model"].queryset = MLModel.objects.filter(engine__in=["tfidf", "rubert", "setfit", "rubert-multitask"]).defer("artifact").order_by("-created_at")
         self.fields["parent_model"].label_from_instance = lambda row: (
             f"{row.name} · {row.engine} · {row.created_at:%d.%m.%Y %H:%M}"
             + (" · опубликована" if row.active else " · неактивна"))
@@ -94,7 +99,7 @@ class TrainingForm(forms.Form):
                 self.add_error("engine", "Выберите движок обучения")
         if values.get("engine") == "tfidf" and values.get("category"):
             self.add_error("category", "TF-IDF — общая многометочная модель")
-        if values.get("engine") in {"setfit", "rubert"} and not values.get("category"):
+        if values.get("engine") in {"setfit", "rubert", "rubert-multitask"} and not values.get("category"):
             self.add_error("category", "Выберите категорию")
         return values
 
@@ -109,9 +114,13 @@ def selected_examples(dataset_id, include_added=False):
     return rows
 
 
-def corpus(dataset_id, include_added=False):
+def corpus(dataset_id, include_added=False, *, span_category=None):
     rows = selected_examples(dataset_id, include_added).filter(approved=True)
-    result = list(rows.order_by("pk").values("text", "labels")[:10001])
+    if span_category:
+        from records.span_review import annotated_rows
+        result = annotated_rows(rows, span_category)
+    else:
+        result = list(rows.order_by("pk").values("text", "labels")[:10001])
     if not 30 <= len(result) <= 10000:
         raise ValueError(f"Нужно 30–10000 утверждённых примеров; выбрано: {len(result)}")
     return result
@@ -140,7 +149,7 @@ def corpus_summary(rows, category_id=None):
 def training_summary(values):
     dataset = values.get("dataset")
     rows = selected_examples(dataset.pk if dataset else None, values.get("include_added", False))
-    category = values.get("category") if values.get("engine") in {"rubert", "setfit"} else None
+    category = values.get("category") if values.get("engine") in {"rubert", "setfit", "rubert-multitask"} else None
     pending = rows.filter(approved=False).count()
     approved = rows.filter(approved=True)
     count = approved.count()
@@ -149,6 +158,11 @@ def training_summary(values):
                 "binary": bool(category), "category": category.name if category else ""}
     stats = corpus_summary(approved.order_by("pk").values("text", "labels").iterator(chunk_size=32),
                            category.pk if category else None)
+    if category and values.get("engine") == "rubert-multitask":
+        from records.span_review import annotated_rows
+        annotated = annotated_rows(approved, category.pk)
+        stats["span_count"] = sum(bool(r["threat_spans"]) for r in annotated)
+        stats["complete_count"] = sum(r["span_annotation_status"] == "complete" for r in annotated)
     stats.update(pending=pending, category=category.name if category else "")
     return stats
 
@@ -172,7 +186,9 @@ def train_job(job):
     if job.kind != expected:
         raise ValueError("Training engine/queue mismatch")
     # Heavy libraries are loaded only by the dedicated training worker.
-    rows = corpus(job.payload.get("dataset_id"), job.payload.get("include_added", False))
+    multi = job.payload["engine"] == "rubert-multitask"
+    rows = corpus(job.payload.get("dataset_id"), job.payload.get("include_added", False),
+                  span_category=job.payload["category_id"] if multi else None)
     snapshot = snapshot_hash(rows)
     if snapshot != job.payload["snapshot_sha"]:
         raise ValueError("Training corpus changed; queue a new training job")
@@ -188,6 +204,12 @@ def train_job(job):
         from app.ml import train
 
         artifact, metrics, eligible = train(rows, job.payload["min_f1"], **options)
+    elif multi:
+        from app.ml_multitask_train import train_multitask
+
+        artifact, metrics, eligible = train_multitask(
+            rows, engine, job.payload["category_id"], job.payload["min_f1"],
+            mode=job.payload["head_mode"], **options)
     else:
         from app.ml_engines import train_binary
 
@@ -290,16 +312,24 @@ def queue_training(actor, values):
         raise ValueError("Выберите исходную модель")
     engine = parent.engine if parent else values["engine"]
     category = parent.category if parent else values["category"]
-    if engine not in {"tfidf", "rubert", "setfit"} or (engine != "tfidf" and not category):
+    if engine not in {"tfidf", "rubert", "setfit", "rubert-multitask"} or (engine != "tfidf" and not category):
         raise ValueError("Некорректный движок или категория")
     dataset_id = values["dataset"].pk if values["dataset"] else None
-    rows = corpus(dataset_id, values.get("include_added", False))
+    multi = engine == "rubert-multitask"
+    rows = corpus(dataset_id, values.get("include_added", False),
+                  span_category=category.pk if multi else None)
+    if multi:
+        if any(not row["text"].strip() for row in rows):
+            raise ValueError("После подготовки остались пустые примеры. Проверьте выборку.")
+        from app.span_review import training_mode
+        training_mode(values.get("head_mode") or "auto", bool(parent), rows)
     validate_corpus_summary(corpus_summary(rows, category.pk if engine != "tfidf" else None))
     with transaction.atomic():
         kind = "training.model" if engine == "tfidf" else "training.neural"
         job = enqueue(kind, {
             "name": values["name"], "engine": engine, "dataset_id": dataset_id,
             "category_id": category.pk if category else None,
+            "head_mode": values.get("head_mode") or "auto",
             "min_f1": values["min_f1"], "snapshot_sha": snapshot_hash(rows),
             "include_added": values.get("include_added", False), "parent_model_id": parent.pk if parent else None,
             "parent_artifact_sha256": parent.artifact_sha256 if parent else None,
@@ -403,6 +433,12 @@ def models(request):
     if tab in {"examples", "label"} and not can_label:
         return HttpResponseForbidden("Требуется доступ к обучающим примерам")
     action = request.POST.get("action", "")
+    if (request.method == "GET" and "spans" in request.GET) or action in {
+            "span_save", "span_preview", "span_import", "span_export"}:
+        if not can_label:
+            return HttpResponseForbidden("Требуется доступ к обучающим примерам")
+        from records.span_review import handle
+        return handle(request, examples_url(request))
     train_form = example_form = label_form = review_form = review_row = None
     preview_stats = None
     rename_form = rename_row = None
@@ -543,6 +579,8 @@ def models(request):
             review_row = get_object_or_404(TrainingExample, pk=request.GET["edit"], dataset__isnull=True)
             review_form = ReviewExampleForm(initial={"labels": review_row.labels, "approved": review_row.approved})
         names = dict(Category.objects.order_by("name").values_list("pk", "name"))
+        if admin:
+            context["span_categories"] = Category.objects.filter(active=True).exclude(mode="label").order_by("name")
         filters = example_filters(request)
         samples = filtered_examples(filters)
         counts = samples.aggregate(total=Count("pk"), approved=Count("pk", filter=Q(approved=True)))

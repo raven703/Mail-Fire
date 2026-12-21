@@ -13,6 +13,22 @@
       <label>Статус<select name="approval"><option value="">Все статусы</option><option value="approved"{% if example_filters.approval == 'approved' %} selected{% endif %}>Допущено к обучению</option><option value="pending"{% if example_filters.approval == 'pending' %} selected{% endif %}>Ожидает подтверждения</option></select></label>
       <button>Применить</button><a class="action-button" href="?tab=examples">Сбросить</a>
     </form>
+    {% if admin %}
+    <details class="dlp-disclosure"><summary>Обмен разметкой фрагментов · JSONL</summary>
+      <p>Выберите строки ниже и категорию. Файл содержит полный текст. Передавайте его только в разрешённую среду.</p>
+      <form class="filters" method="post" action="{{ examples_url }}" hx-boost="false" data-span-export>{% csrf_token %}
+        <label>Категория<select name="span_category" required><option value="">Выберите категорию</option>
+          {% for category in span_categories %}<option value="{{ category.pk }}"{% if category.pk == example_filters.category %} selected{% endif %}>{{ category.name }}</option>{% endfor %}
+        </select></label>
+        <button name="action" value="span_export">Выгрузить выбранные</button>
+      </form>
+      <p class="muted">Изменяйте только span_annotation_status и threat_spans. Границы считаются в символах Unicode от нуля, конец не включается.</p>
+      <form method="post" action="{{ examples_url }}" enctype="multipart/form-data" hx-boost="false" class="filters">{% csrf_token %}
+        <label>Размеченный JSONL<input type="file" name="file" accept=".jsonl,.ndjson" required></label>
+        <button name="action" value="span_preview">Проверить разметку</button>
+      </form>
+    </details>
+    {% endif %}
     {% if selectable_examples %}
     <form id="approve-examples" method="post" action="{{ examples_url }}" hx-boost="false">{% csrf_token %}
       <div class="message-bulk-bar">
@@ -32,6 +48,7 @@
         <input type="checkbox" form="approve-examples" name="example_ids" value="{{ sample.pk }}" data-example-state="{{ sample.approved|yesno:'approved,pending' }}"{% if sample.dataset_id %} data-example-in-dataset{% endif %} aria-label="Выбрать пример {{ forloop.counter }}">
         <div class="policy-info"><strong>{{ sample.label_names|join:', ' }}</strong><p>{{ sample.preview|truncatechars:280 }}</p><small>{% if sample.source == 'message' %}Из письма{% elif sample.source == 'incident' %}Из инцидента{% elif sample.source == 'manual' %}Добавлен вручную{% else %}Импортирован{% endif %} · {{ sample.created_at|date:'d.m.Y H:i' }}</small></div>
         <span class="badge {% if sample.approved %}OK{% else %}MEDIUM{% endif %}">{{ sample.approved|yesno:'Допущено к обучению,Ожидает подтверждения' }}</span>
+        <a class="action-button" hx-boost="false" href="{{ examples_url }}&amp;spans={{ sample.pk|urlencode }}">Разметить фрагменты</a>
         {% if sample.dataset_id %}<a class="action-button" href="{% url 'dataset-detail' sample.dataset_id %}?edit={{ sample.pk|urlencode }}">Проверить в датасете</a>
         {% else %}<a class="action-button" href="{{ examples_url }}&amp;edit={{ sample.pk|urlencode }}">Изменить разметку</a>{% endif %}
         {% if admin %}<form method="post" action="{{ examples_url }}" data-example-delete hx-confirm="Удалить обучающий пример? Действующие модели сохранятся.">{% csrf_token %}<input type="hidden" name="example_id" value="{{ sample.pk }}"><button name="action" value="delete_example">Удалить</button></form>{% endif %}
@@ -124,6 +141,13 @@
         {% endif %}
       {% endwith %}
     {% endif %}
+    {% if metric_model.metrics.head_mode %}
+    <h3>Фрагменты · {% if metric_model.metrics.head_mode == 'both' %}обучены обе головы{% else %}обучен только классификатор{% endif %}</h3>
+    <p class="muted">Точное совпадение границ по полностью размеченным письмам. Порог допуска F1 относится к классификации писем.</p>
+    <h4>Validation</h4>{% include 'records/_model_scores.html' with scores=metric_model.metrics.spans_validation %}
+    <h4>Test</h4>{% include 'records/_model_scores.html' with scores=metric_model.metrics.spans_test %}
+    <h3>Классификация писем</h3>
+    {% endif %}
     <h3>Validation</h3>{% include 'records/_model_scores.html' with scores=metric_model.metrics.validation %}
     <h3>Test</h3>{% include 'records/_model_scores.html' with scores=metric_model.metrics.test %}
     {% if metric_model.metrics.continuation and not metric_model.metrics.evaluation_history_known %}<p role="alert">История train/validation/test исходной модели неизвестна. Метрики новой версии не гарантируют независимость от её прежних обучающих данных. Проверьте качество на отдельной отложенной выборке перед публикацией.</p>{% endif %}
@@ -162,7 +186,11 @@
         {{ train_form.engine.as_field_group }}<div data-training-category>{{ train_form.category.as_field_group }}</div>
         <p class="muted" data-training-hint>TF-IDF обучается как общая многометочная модель. SetFit и RuBERT обучаются для одной категории.</p>
         {% endif %}
+        <div data-head-mode hidden>{{ train_form.head_mode.as_field_group }}
+          <p class="muted">Автоматически — обе головы при наличии выделенных фрагментов в train. Иначе дообучается только классификатор с замороженным энкодером. Для новой модели требуется разметка фрагментов.</p>
+        </div>
         {{ train_form.dataset.as_field_group }}{{ train_form.include_added.as_field_group }}{{ train_form.min_f1.as_field_group }}
+        {% if preview_stats.span_count != None %}<p>С выделенными фрагментами — {{ preview_stats.span_count }}. Полностью проверено — {{ preview_stats.complete_count }}.</p>{% endif %}
         <p><button type="submit" name="action" value="preview_training" formnovalidate>Проверить выборку</button></p>
         {% if preview_stats %}{% include 'records/_training_corpus_summary.html' %}{% endif %}
         <p class="muted">Без выбора датасета используются все примеры, допущенные к обучению. Результат — новая неактивная версия. Рабочая модель не заменяется; публикация выполняется отдельно после проверки метрик.</p>
