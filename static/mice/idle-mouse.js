@@ -103,7 +103,7 @@
   document.addEventListener('pointermove',e=>{
     if(!enabled)return;
     if(!canvas){reset();return;}
-    if(!hiddenUntil && distance({x:e.clientX,y:e.clientY})<115){
+    if(!hiddenUntil){
       gnawUntil=0;
       goal=holes.reduce((a,b)=>distance(a)<distance(b)?a:b);
     }

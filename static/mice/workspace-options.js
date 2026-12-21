@@ -23,10 +23,13 @@
     if (['scope','message_id','contact','peer','ueba_profile','profile'].some(k => params.has(k))) return;
     const saved = new URLSearchParams();
     for (const [k,v] of params) if (allowed.has(k)) saved.append(k,v);
-    if ([...saved.keys()].some(k => !dateKeys.includes(k))) save(location.pathname, saved.toString());
+    save(location.pathname, saved.toString());
   }
   function restore(link) {
     if (!paths.includes(link.pathname)) return;
+    const explicit = new URL(link.href).searchParams;
+    // Context links and explicitly supplied filters must not inherit saved state.
+    if ([...explicit.keys()].some(key => !dateKeys.includes(key))) return;
     const saved = new URLSearchParams(read(link.pathname) || '');
 
     const params = new URLSearchParams();
