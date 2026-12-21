@@ -23,4 +23,4 @@
     {% include 'records/_investigation_filters.html' with hide_reset=True header_sort=True %}
   </div>
 </details>
-<div class="ui-filter-actions">{% url 'incidents-page' as reset_url %}{% if my_work %}<a class="action-button" href="{{ reset_url }}?scope=mine">Сбросить фильтры</a>{% elif related_message_id %}<a class="action-button" href="{{ reset_url }}?message_id={{ related_message_id|urlencode }}&amp;status=">Сбросить фильтры</a>{% else %}{% include 'ui/button.html' with href=reset_url text='Сбросить фильтры' only %}{% endif %}<button type="submit" class="primary" data-live-submit>Найти</button></div>
+<div class="ui-filter-actions">{% url 'incidents-page' as reset_url %}{% if my_work %}<a class="action-button" href="{{ reset_url }}?scope=mine">Сбросить фильтры</a>{% elif related_message_id %}<a class="action-button" href="{{ reset_url }}?message_id={{ related_message_id|urlencode }}&amp;status=">Сбросить фильтры</a>{% else %}{% include 'ui/button.html' with href=reset_url reset_filters=True text='Сбросить фильтры' only %}{% endif %}<button type="submit" class="primary" data-live-submit>Найти</button></div>

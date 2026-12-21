@@ -128,10 +128,16 @@
       root.querySelectorAll('a[href]').forEach(link => {
         const url = new URL(link.href, location.href);
         if (!['/overview/', '/incidents/', '/messages/', '/analytics/'].includes(url.pathname)) return;
+        const listNav = link.closest('.mice-navigation') && ['/messages/', '/incidents/'].includes(url.pathname);
+        if (listNav) {
+          if (url.search && !link.dataset.periodHref && !link.dataset.restoredHref) return;
+          url.search = '';
+        }
         if (link.closest('.mice-navigation') || (!url.searchParams.has('range') && !url.searchParams.has('start'))) {
           if (link.closest('.mice-navigation')) ['range', 'start', 'end', 'start_offset', 'end_offset'].forEach(key => url.searchParams.delete(key));
           dates.forEach((value, key) => url.searchParams.set(key, value));
           link.href = url.pathname + url.search;
+          if (listNav) link.dataset.periodHref = link.href;
         }
       });
       document.querySelectorAll('#mice-content form[method="get"]:not([data-global-period])').forEach(form => {

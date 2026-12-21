@@ -31,7 +31,7 @@ const target = {id: 'record-results'};
 function start(query, headers = {}) {
   const xhr = {status: 200, abort() { this.aborted = true; }, getResponseHeader: name => headers[name] || null};
   emit('htmx:beforeRequest', {target, elt, xhr,
-    requestConfig: {path: '/messages/', parameters: {q: query}, verb: 'get'}});
+    requestConfig: {path: '/messages/', formData: new URLSearchParams({q: query}), verb: 'get'}});
   return xhr;
 }
 const first = start('старый');
@@ -41,9 +41,15 @@ assert.equal(stale.detail.shouldSwap, false);
 assert.equal(stale.defaultPrevented, true);
 const html = '<div id="record-results">New search</div>';
 emit('htmx:beforeSwap', {target, xhr: second, serverResponse: html, shouldSwap: true});
-const config = {target, elt, verb: 'get', path: '/messages/', parameters: {q: 'новый'}, headers: {}};
+const config = {target, elt, verb: 'get', path: '/messages/', formData: new URLSearchParams({q: 'новый'}), headers: {}};
 emit('htmx:configRequest', config);
 assert.equal(config.headers['X-MICE-List-Token'], 'validated-token');
+const multi = new URLSearchParams('q=новый&category=A&category=B');
+const multiConfig = {...config, formData: multi, headers: {},
+  get parameters() { throw Error('HTMX proxy must not be iterated'); }};
+emit('htmx:configRequest', multiConfig);
+assert.deepEqual(multi.getAll('category'), ['A','B']);
+assert.equal(multiConfig.headers['X-MICE-List-Token'], undefined);
 const reuse = start('новый', {'X-MICE-List-Cache': 'validated', 'X-MICE-List-Token': 'validated-token'});
 reuse.status = 204;
 const cached = emit('htmx:beforeSwap', {target, xhr: reuse, shouldSwap: false});

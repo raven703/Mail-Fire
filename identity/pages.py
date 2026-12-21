@@ -94,9 +94,13 @@ def preferences(request):
         value = value if isinstance(value, dict) else {}
         theme = value.get("theme")
         scale = value.get("font_scale")
+        workspace = value.get("workspace")
+        workspace = workspace.copy() if isinstance(workspace, dict) else {}
+        for path in ("/messages/", "/incidents/"):
+            workspace.pop(path, None)
         return {"theme": theme if theme in ("light", "dark", "system") else "system",
                 "font_scale": scale if type(scale) is int and scale in (90, 100, 110, 120, 130) else 100,
-                "workspace": value.get("workspace", {}) if isinstance(value.get("workspace", {}), dict) else {}}
+                "workspace": workspace}
     if request.method == "POST":
         changes = {}
         if "theme" in request.POST:
@@ -114,8 +118,11 @@ def preferences(request):
                 workspace = json.loads(request.POST["workspace"])
                 if not isinstance(workspace, dict) or len(request.POST["workspace"]) > 65536:
                     raise ValueError
+                # Ignore obsolete fields from tabs opened before the update.
+                for path in ("/messages/", "/incidents/"):
+                    workspace.pop(path, None)
                 for name, value in workspace.items():
-                    option = name in {"remember", "mouse", "minutes", "/messages/", "/incidents/"}
+                    option = name in {"remember", "mouse", "minutes"}
                     table = name.startswith(("table.messages.layout3.", "table.incidents.layout3."))
                     if not (option or table) or (value is not None and not isinstance(value, str)):
                         raise ValueError

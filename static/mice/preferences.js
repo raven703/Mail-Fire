@@ -32,10 +32,16 @@
   let workspace = {}, dirty = {}, saveTimer, workspaceURL, csrfToken, saving = false;
   let readyResolve;
   const ready = new Promise(resolve => { readyResolve = resolve; });
+  function profileOptions(options) {
+    const result = {...options};
+    delete result['/messages/'];
+    delete result['/incidents/'];
+    return result;
+  }
   function cacheWorkspace() {
     try { localStorage.setItem(workspacePrefix + 'cache', JSON.stringify(workspace)); } catch (_) {}
   }
-  try { workspace = JSON.parse(localStorage.getItem(workspacePrefix + 'cache') || '{}'); } catch (_) {}
+  try { workspace = profileOptions(JSON.parse(localStorage.getItem(workspacePrefix + 'cache') || '{}')); } catch (_) {}
   async function flushWorkspace() {
     clearTimeout(saveTimer);
     if (saving || !workspaceURL || !Object.keys(dirty).length) return;
@@ -46,7 +52,7 @@
       const response = await fetch(workspaceURL, {method: 'POST', keepalive: true,
         headers: {'X-CSRFToken': csrfToken}, body: new URLSearchParams({workspace: JSON.stringify(changes)})});
       if (response.status === 400) {
-        // Retrying an invalid batch would also block subsequent filter changes.
+        // Retrying an invalid batch would also block subsequent preference changes.
         const status = document.getElementById('workspace-status');
         if (status) status.textContent = 'Сервер отклонил настройки рабочего места. Изменения не сохранены.';
         return;
@@ -129,11 +135,11 @@
     fetch(select.dataset.url, {cache: 'no-store'}).then(response => response.json()).then(data => {
       if (!changed) set(data.theme);
       if (!fontChanged) setFont(data.font_scale);
-      workspace = {...(data.workspace || {}), ...dirty};
+      workspace = {...profileOptions(data.workspace), ...dirty};
       // Import previous browser-only options once; the server wins thereafter.
       if (!data.workspace || !Object.keys(data.workspace).length) {
         try {
-          for (const key of ['remember','mouse','minutes','/messages/','/incidents/']) {
+          for (const key of ['remember','mouse','minutes']) {
             const value = localStorage.getItem(workspacePrefix + key);
             if (['remember', 'mouse'].includes(key) && !['0', '1'].includes(value)) continue;
             if (key === 'minutes' && (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 120)) continue;
