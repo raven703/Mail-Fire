@@ -3,6 +3,8 @@ import json
 
 from django.core import signing
 from django.db import transaction
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
@@ -15,13 +17,22 @@ SALT = "mice.spans.v1"
 EMPTY = {"span_annotation_status": "unannotated", "threat_spans": []}
 
 
+def prefix(pk):
+    return "training-spans:" + digest(str(pk)) + ":"
+
+
 def key(pk, category):
-    return "training-spans:" + digest([str(pk), category])
+    return prefix(pk) + digest(category)
+
+
+@receiver(post_delete, sender=TrainingExample)
+def clear_reviews(sender, instance, using, **kwargs):
+    Setting.objects.using(using).filter(key__startswith=prefix(instance.pk)).delete()
 
 
 def state(row, category, stored):
     text = str(prepare(row.text))
-    version = digest([VERSION, text, row.text, sorted(row.labels), category])
+    version = digest([VERSION, str(row.pk), text, row.text, sorted(row.labels), category])
     review = stored.get("review", EMPTY) if stored.get("version") == version else EMPTY
     return {"id": str(row.pk), "category": category, "positive": category in row.labels,
             "text": text, "revision": digest([version, review]), **review}, version
@@ -67,7 +78,9 @@ def check(items, *, save=False, actor=None):
         current, version = state(row, category, stored)
         if set(item) - set(current):
             raise ValueError("JSONL содержит неизвестные поля.")
-        if any(item.get(k, current[k]) != current[k] for k in ("text", "positive")) or item.get("revision") != current["revision"]:
+        if (item.get("text", current["text"]) != current["text"]
+                or item.get("positive", current["positive"]) is not current["positive"]
+                or item.get("revision") != current["revision"]):
             raise ValueError("Текст, метка или разметка изменились. Обновите данные.")
         review = validate_review(current["text"], current["positive"], item.get("span_annotation_status"),
                                  item.get("threat_spans"))

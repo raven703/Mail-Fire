@@ -92,8 +92,9 @@
       const panel = form.querySelector('[data-head-mode]');
       if (!selector || !panel) return;
       function update() {
+        const selected = selector.selectedOptions[0];
         const multi = selector.name === 'engine' ? selector.value === 'rubert-multitask' :
-          selector.selectedOptions[0]?.textContent.includes(' · rubert-multitask · ');
+          selected && selected.dataset.engine === 'rubert-multitask';
         panel.hidden = form.elements.head_mode.disabled = !multi;
         if (!form.elements.parent_model) form.elements.head_mode.querySelector('[value="classification"]').disabled = true;
       }

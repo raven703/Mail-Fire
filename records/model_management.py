@@ -48,11 +48,19 @@ class TrainingLabelForm(forms.Form):
         return name
 
 
+class ParentModelSelect(forms.Select):
+    def create_option(self, name, value, *args, **kwargs):
+        option = super().create_option(name, value, *args, **kwargs)
+        if hasattr(value, "instance"):
+            option["attrs"]["data-engine"] = value.instance.engine
+        return option
+
+
 class TrainingForm(forms.Form):
     mode = forms.ChoiceField(choices=[("new", "Обучить новую модель"), ("finetune", "Дообучить существующую")],
                              initial="new", widget=forms.HiddenInput, required=False)
     parent_model = forms.ModelChoiceField(queryset=MLModel.objects.none(), required=False,
-                                         label="Исходная модель", empty_label="Выберите модель")
+                                         widget=ParentModelSelect, label="Исходная модель", empty_label="Выберите модель")
     name = forms.CharField(max_length=100, label="Название версии")
     dataset = forms.ModelChoiceField(queryset=MLDataset.objects.none(), required=False, label="Датасет",
                                      empty_label="Все допущенные к обучению примеры")
@@ -156,13 +164,15 @@ def training_summary(values):
     if count > 10000:
         return {"approved": count, "over_limit": True, "pending": pending,
                 "binary": bool(category), "category": category.name if category else ""}
-    stats = corpus_summary(approved.order_by("pk").values("text", "labels").iterator(chunk_size=32),
-                           category.pk if category else None)
     if category and values.get("engine") == "rubert-multitask":
         from records.span_review import annotated_rows
         annotated = annotated_rows(approved, category.pk)
+        stats = corpus_summary(annotated, category.pk)
         stats["span_count"] = sum(bool(r["threat_spans"]) for r in annotated)
         stats["complete_count"] = sum(r["span_annotation_status"] == "complete" for r in annotated)
+    else:
+        stats = corpus_summary(approved.order_by("pk").values("text", "labels").iterator(chunk_size=32),
+                               category.pk if category else None)
     stats.update(pending=pending, category=category.name if category else "")
     return stats
 

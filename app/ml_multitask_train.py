@@ -68,7 +68,12 @@ def score(tp, fp, fn):
 
 
 def evaluate(model, tokenizer, rows, category, threshold=None):
-    predictions, _, _, fragments = predict_rows(model, tokenizer, rows, max_windows=24)
+    # Evaluation compares decoded boundaries directly, without aligning gold spans.
+    predictions, fragments = [], []
+    for row in rows:
+        scores, _, _, decoded = predict_rows(model, tokenizer, [{"text": row["text"]}], max_windows=24)
+        predictions.append(scores[0])
+        fragments.append(decoded[0])
     positives = {i for i, row in enumerate(rows) if category in row["labels"]}
 
     def classify(cut):
@@ -76,7 +81,7 @@ def evaluate(model, tokenizer, rows, category, threshold=None):
         return score(len(hits & positives), len(hits - positives), len(positives - hits))
 
     if threshold is None:
-        threshold = max((.3, .4, .5, .6, .7), key=lambda t: (classify(t)["f1"], classify(t)["recall"]))
+        threshold = max((.3, .4, .5, .6, .7), key=lambda t: (classify(t)["f1"], classify(t)["recall"], t))
     expected, actual = set(), set()
     complete = 0
     for i, (row, predicted) in enumerate(zip(rows, fragments)):
@@ -90,7 +95,8 @@ def evaluate(model, tokenizer, rows, category, threshold=None):
 
 
 def step(model, tokenizer, row, category, both, device):
-    encoded = encode_row(tokenizer, row, model.config.mice_text_processing, model.config.max_position_embeddings)
+    inputs = row if both else {"text": row["text"]}
+    encoded = encode_row(tokenizer, inputs, model.config.mice_text_processing, model.config.max_position_embeddings)
     windows = encoded["windows"]
     if len(windows) > 24:
         raise ValueError("Пример длиннее 24 окон. Сократите текст перед обучением.")
@@ -130,10 +136,14 @@ def train_multitask(rows, engine, category, min_f1, *, mode="auto", parent_artif
     set_seed(42)
     if engine != ENGINE:
         raise ValueError("Неверный движок.")
+    if not 0 <= min_f1 <= 1:
+        raise ValueError("Недопустимый порог F1.")
     data = {}
     for row in rows:
         key = group_hash(row["text"])
-        if key in data and (row["threat_spans"] or data[key]["threat_spans"]) and row != data[key]:
+        if key in data and row != data[key] and (
+                row["span_annotation_status"] != "unannotated"
+                or data[key]["span_annotation_status"] != "unannotated"):
             raise ValueError("Устраните дубли с разной разметкой фрагментов.")
         data[key] = row
     partitions = _binary_data(rows, category, parent_metrics=parent_metrics)
