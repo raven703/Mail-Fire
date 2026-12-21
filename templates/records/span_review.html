@@ -1,0 +1,54 @@
+{% extends 'records/ml_base.html' %}
+{% block ml_content %}
+<section class="ui-panel">
+  <header><h2>Разметка фрагментов</h2><a class="action-button" href="{{ back }}">К примерам</a></header>
+  {% if error %}<p role="alert" class="error">{{ error }}</p>
+  {% elif preview %}
+    <p>Проверьте {{ preview|length }} примеров. Подтверждение заменит разметку фрагментов выбранной категории. Метки и допуск останутся прежними.</p>
+    {% for item in preview %}
+      <div class="policy-row"><div class="policy-info">
+        <strong>{{ item.category }} · {{ item.id }}</strong>
+        <p>{% if item.span_annotation_status == 'complete' %}Полная разметка{% elif item.span_annotation_status == 'partial' %}Частичная разметка{% else %}Удалить разметку{% endif %}</p>
+        {% for quote in item.quotes %}<p><mark>{{ quote }}</mark></p>{% empty %}<p>Нет выделенных фрагментов</p>{% endfor %}
+        <details><summary>Текст для обучения</summary><pre class="ml-example-text">{{ item.original }}</pre></details>
+      </div></div>
+    {% endfor %}
+    <form method="post" action="{{ back }}" hx-boost="false">{% csrf_token %}
+      <input type="hidden" name="ticket" value="{{ ticket }}">
+      <button class="primary" name="action" value="span_import">Подтвердить импорт</button>
+    </form>
+  {% else %}
+    <form method="get" class="filters" hx-boost="false">
+      <input type="hidden" name="tab" value="examples"><input type="hidden" name="spans" value="{{ sample.pk }}">
+      <label>Категория<select name="span_category" required><option value="">Выберите категорию</option>
+        {% for c in categories %}<option value="{{ c.pk }}"{% if chosen == c.pk %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+      </select></label><button>Открыть категорию</button>
+    </form>
+    {% if annotation %}
+      <p class="muted">Показан текст после подготовки MICE. Разметка не меняет исходное письмо.</p>
+      {{ annotation|json_script:"span-data" }}
+      <form method="post" action="{{ back }}" hx-boost="false" data-span-review>{% csrf_token %}
+        <input type="hidden" name="annotation">
+        {% if annotation.positive %}
+          <p>Выделите фразу в тексте и нажмите «Добавить фрагмент». Для удаления нажмите на подсвеченную фразу.</p>
+        {% else %}
+          <p>Категория не назначена. Отметьте полную проверку только если во всём письме нет фрагментов этой категории.</p>
+        {% endif %}
+        <pre class="ml-example-text" data-source></pre>
+        <div class="actions">
+          {% if annotation.positive %}<button type="button" data-add>Добавить фрагмент</button>{% endif %}
+          <button type="button" data-clear>Очистить выделения</button>
+          <span role="status" data-feedback></span>
+        </div>
+        <label>Степень проверки<select name="coverage">
+          <option value="unannotated">Без разметки</option>
+          {% if annotation.positive %}<option value="partial">Частичная — проверены только выделения</option>{% endif %}
+          <option value="complete">Полная — проверен весь текст</option>
+        </select></label>
+        <div class="actions"><button class="primary" name="action" value="span_save">Сохранить разметку</button>
+        <a class="action-button" href="{{ back }}">Отмена</a></div>
+      </form>
+    {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

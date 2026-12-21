@@ -5,4 +5,4 @@ class RecordsConfig(AppConfig):
     name = 'records'
 
     def ready(self):
-        from records import search  # noqa: F401
+        from records import search, span_review  # noqa: F401

@@ -96,7 +96,7 @@ def export(directory, production=False):
     with transaction.atomic():
         with connection.cursor() as cursor:
             cursor.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
-        keys = set(m.Setting.objects.values_list('pk', flat=True))
+        keys = set(m.Setting.objects.exclude(key__startswith='training-spans:').values_list('pk', flat=True))
         unknown = {k for k in keys - SETTINGS - EPHEMERAL_SETTINGS if not k.startswith('ui:')}
         if unknown:
             raise ValueError('Для новых настроек не указан режим переноса: ' + ', '.join(sorted(unknown)))
