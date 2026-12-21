@@ -1,21 +1,51 @@
 {% extends 'records/settings_base.html' %}
 {% block settings_content %}
 <section class="ui-panel settings-panel">
-  <header><div><h2>Внешний вид</h2><p class="muted">Настройки сохраняются в вашем профиле.</p></div></header>
-  <div class="settings-fields"><div class="settings-field">
-    <div class="settings-field-label"><label for="appearance-font">Размер шрифта</label><small class="muted">Размер текста во всём интерфейсе. Таблицы сохраняют горизонтальную прокрутку; кнопки и формы могут переноситься на следующую строку.</small></div>
-    <div class="settings-field-control"><select id="appearance-font" data-font-scale-setting>
-      {% for scale in font_scales %}<option value="{{ scale }}"{% if scale == font_scale %} selected{% endif %}>{{ scale }} %{% if scale == 100 %} (стандартный){% endif %}</option>{% endfor %}
-    </select></div>
-  </div></div>
-  <div class="settings-actions actions"><button type="button" data-font-scale-reset>По умолчанию</button><span data-font-scale-status role="status" aria-live="polite"></span></div>
-  <p>Пример текста письма: коммерческие условия и результаты анализа.</p>
-  <p class="muted">Дополнительная информация и подписи полей.</p>
+  <header><div><h2>Внешний вид</h2><p class="muted">Изменения сохраняются автоматически.</p></div></header>
   <div class="settings-fields">
-    <label class="settings-field"><input type="checkbox" data-option="remember"> Запоминать фильтры инцидентов и писем в текущем браузере</label>
-    <label class="settings-field"><input type="checkbox" data-option="mouse"> Показывать мышку при бездействии</label>
-    <label class="settings-field">Время бездействия (мин.) <input type="number" min="1" max="120" step="1" value="5" data-option="minutes"></label>
+    <div class="settings-field">
+      <div class="settings-field-label">
+        <label for="appearance-font">Размер шрифта</label>
+        <p class="settings-note">Пример текста письма</p>
+        <small class="muted">Пример подписи к полю</small>
+      </div>
+      <div class="settings-field-control">
+        <select id="appearance-font" data-font-scale-setting>
+          {% for scale in font_scales %}<option value="{{ scale }}"{% if scale == font_scale %} selected{% endif %}>{{ scale }} %{% if scale == 100 %} (стандартный){% endif %}</option>{% endfor %}
+        </select>
+        <div class="settings-actions actions">
+          <button type="button" data-font-scale-reset>По умолчанию</button>
+          <span data-font-scale-status role="status" aria-live="polite"></span>
+        </div>
+      </div>
+    </div>
+    <div class="settings-field settings-field-switch">
+      <div class="settings-field-label">
+        <label for="appearance-remember">Запоминать фильтры инцидентов и писем</label>
+        <small id="appearance-remember-help" class="muted">Фильтры сохраняются в текущем браузере отдельно для каждого списка. При отключении оба набора фильтров удаляются.</small>
+      </div>
+      <div class="settings-field-control">
+        <input id="appearance-remember" type="checkbox" role="switch" data-option="remember" aria-describedby="appearance-remember-help">
+      </div>
+    </div>
+    <div class="settings-field settings-field-switch">
+      <div class="settings-field-label">
+        <label for="appearance-mouse">Показывать мышку при бездействии</label>
+      </div>
+      <div class="settings-field-control">
+        <input id="appearance-mouse" type="checkbox" role="switch" data-option="mouse">
+      </div>
+    </div>
+    <div class="settings-field settings-field-number">
+      <div class="settings-field-label">
+        <label for="appearance-minutes">Время до появления мышки (мин.)</label>
+        <small id="appearance-minutes-help" class="muted">От 1 до 120 минут.</small>
+      </div>
+      <div class="settings-field-control">
+        <input id="appearance-minutes" type="number" min="1" max="120" step="1" value="5" data-option="minutes" aria-describedby="appearance-minutes-help">
+      </div>
+    </div>
   </div>
-  <noscript><p>Для интерактивной настройки размера шрифта требуется JavaScript.</p></noscript>
+  <noscript><p>Для изменения настроек требуется JavaScript.</p></noscript>
 </section>
 {% endblock %}
