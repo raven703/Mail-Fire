@@ -1,15 +1,11 @@
 (() => {
   const user = document.documentElement.dataset.uiUser;
   if (!user) return;
-  const prefix = 'mice.options.' + user + '.';
   function read(key) {
-    try { return localStorage.getItem(prefix + key); } catch (_) { return null; }
+    return window.micePreferences.get(key);
   }
   function save(key, value) {
-    try {
-      if (value === null) localStorage.removeItem(prefix + key);
-      else localStorage.setItem(prefix + key, value);
-    } catch (_) {}
+    window.micePreferences.set(key, value);
   }
   const paths = ['/incidents/', '/messages/'];
   const dateKeys = ['range','start','end','start_offset','end_offset'];
@@ -27,9 +23,13 @@
   }
   function restore(link) {
     if (!paths.includes(link.pathname)) return;
+    if (link.dataset?.rememberedHref === link.href) {
+      link.href = link.dataset.originalHref;
+    }
     const explicit = new URL(link.href).searchParams;
     // Context links and explicitly supplied filters must not inherit saved state.
     if ([...explicit.keys()].some(key => !dateKeys.includes(key))) return;
+    if (link.dataset) link.dataset.originalHref = link.href;
     const saved = new URLSearchParams(read(link.pathname) || '');
 
     const params = new URLSearchParams();
@@ -40,6 +40,7 @@
       saved.getAll(key).forEach(v => params.append(key,v));
     }
     link.search = params.toString();
+    if (link.dataset) link.dataset.rememberedHref = link.href;
   }
   document.addEventListener('click', e => {
     const link = e.target.closest('a[href]');
@@ -68,12 +69,13 @@
       title.before(parent, divider);
       title.textContent = current && current !== label ? current :
         document.querySelector('#mice-content h2')?.textContent.trim() || 'Карточка';
-      htmx.process(parent);
+      window.htmx?.process(parent);
     } else if (label || current) title.textContent = label || current;
   }
   function init() {
     record();
     breadcrumbs();
+    document.querySelectorAll('.mice-navigation a[href],.breadcrumbs a[href]').forEach(restore);
     document.querySelectorAll('[data-option]').forEach(field => {
       const key = field.dataset.option;
       if (key === 'minutes') field.value = read(key) || '5';
@@ -89,11 +91,17 @@
     }
     save(key, key === 'minutes' ? field.value : Number(field.checked));
     if (key === 'remember' && !field.checked) paths.forEach(path => save(path, null));
+    if (key === 'remember') {
+      if (field.checked) record();
+      document.querySelectorAll('.mice-navigation a[href],.breadcrumbs a[href]').forEach(restore);
+    }
     document.dispatchEvent(new Event('mice:preferences'));
   });
-  document.addEventListener('DOMContentLoaded', init);
+  document.addEventListener('mice:preferences-loaded', init);
+  let loaded = false;
+  window.micePreferences.ready.then(() => { loaded = true; });
   document.addEventListener('htmx:afterSettle', event => {
-    if (['mice-content','record-results'].includes(event.detail.target?.id)) init();
+    if (loaded && ['mice-content','record-results'].includes(event.detail.target?.id)) init();
     else if (event.detail.target?.id !== 'my-work-count') breadcrumbs();
   });
 })();

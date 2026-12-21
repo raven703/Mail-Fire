@@ -7,6 +7,8 @@ const store = new Map([['mice.options.u.remember', '1']]);
 const context = {
   document: {documentElement: {dataset: {uiUser: 'u'}}},
   localStorage: {getItem: k => store.get(k) || null, setItem: (k,v) => store.set(k,String(v))},
+  window: {micePreferences: {get: k => store.get('mice.options.u.' + k) || null,
+    set: (k,v) => store.set('mice.options.u.' + k, v === null ? null : String(v))}},
   location: {pathname: '/messages/', search: '?range=all'},
   URL, URLSearchParams
 };
@@ -24,4 +26,13 @@ const link = new URL('http://localhost/messages/');
 context.preferences.restore(link);
 assert.equal(link.searchParams.get('q'), 'old');
 assert.equal(link.searchParams.has('cursor'), false);
+link.dataset = {};
+link.search = '';
+context.preferences.restore(link);
+store.set('mice.options.u./messages/', 'q=new');
+context.preferences.restore(link);
+assert.equal(link.searchParams.get('q'), 'new');
+store.set('mice.options.u.remember', '0');
+context.preferences.restore(link);
+assert.equal(link.searchParams.has('q'), false);
 console.log('Workspace preference regressions passed');

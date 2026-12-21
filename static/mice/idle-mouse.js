@@ -1,7 +1,6 @@
 (() => {
   const user = document.documentElement.dataset.uiUser;
   if (!user) return;
-  const prefix = 'mice.options.' + user + '.';
   let timer, frame, canvas, pen, last = 0, hiddenUntil = 0, gnawUntil = 0;
   let mouse, goal, holes, enabled, delay;
   const point = () => ({x:40+Math.random()*(innerWidth-80), y:38+Math.random()*(innerHeight-76)});
@@ -95,8 +94,8 @@
   }
   function configure(){
     try {
-      enabled=localStorage.getItem(prefix+'mouse')==='1';
-      delay=60000*Math.min(120,Math.max(1,Number(localStorage.getItem(prefix+'minutes'))||5));
+      enabled=window.micePreferences.get('mouse')==='1';
+      delay=60000*Math.min(120,Math.max(1,Number(window.micePreferences.get('minutes'))||5));
     } catch (_) {enabled=false;}
     reset();
   }
@@ -112,6 +111,5 @@
     document.addEventListener(name,name==='mice:preferences'?configure:reset,{capture:true,passive:true});
   }
   window.addEventListener('resize',reset);
-  window.addEventListener('storage',e=>{if(e.key?.startsWith(prefix))configure();});
   configure();
 })();

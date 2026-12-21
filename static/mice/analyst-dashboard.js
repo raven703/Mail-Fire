@@ -186,43 +186,54 @@
       const href=host.dataset[theme==='light'?'logoLight':'logoDark'];
       if(href)append(brand,'image',{href,x:0,y:0,width:98,height:98,preserveAspectRatio:'xMidYMid meet',class:'analytics-brand-'+theme,'aria-hidden':'true'});
     }
-    const cloud=append(svg,'g',{'aria-hidden':'true','pointer-events':'none'});
-    const dots=[];
-    let moving=false;
+    const cloud=append(svg,'foreignObject',{x:396,y:122,width:108,height:120,'aria-hidden':'true','pointer-events':'none'});
+    const canvas=document.createElementNS('http://www.w3.org/1999/xhtml','canvas');
+    canvas.width=432;canvas.height=480;
+    canvas.style.cssText='width:108px;height:120px;display:block';
+    cloud.append(canvas);
+    const pen=canvas.getContext('2d');
+    let moving=false,queueSize=0,queuePhase=0,queuePalette=[];
     function populate(snapshot){
       const rows=flowRows(snapshot);
-      const size=Math.min(180,Math.max(0,Math.floor(snapshot.activity.queue.queued)));
-      while(dots.length>size)dots.pop().node.remove();
-      while(dots.length<size){
-        const i=dots.length;
-        dots.push({node:append(cloud,'circle',{r:1.9}),phase:(i*.618034+.06)%1,
-          bend:Math.sin(i*2.4+.85)*51,speed:.12+.025*(i%5)});
-      }
+      queueSize=Math.max(0,Math.floor(Number(snapshot.activity.queue.queued)||0));
       function palette(left){
         const active=rows.filter(row=>row.left===left&&row.rate>0);
         const total=active.reduce((sum,row)=>sum+row.rate,0);
+        const style=getComputedStyle(host);
+        const ink=row=>style.getPropertyValue(row.ink.slice(4,-1)).trim()||'#94a3b8';
         return f=>{
           let value=f*total;
-          for(const row of active)if((value-=row.rate)<=0)return row.ink;
-          return flowInk.UNKNOWN;
+          for(const row of active)if((value-=row.rate)<=0)return ink(row);
+          return style.getPropertyValue('--live-unknown-ink').trim()||'#94a3b8';
         };
       }
       const input=palette(true),output=palette(false);
-      moving=!!size&&rows.some(row=>row.rate>0);
-      dots.forEach((dot,i)=>{
-        dot.input=input((.37+i*.618034)%1);
-        dot.output=output((.61+i*.414214)%1);
-        dot.node.setAttribute('r',size>80?1.35:2);
-      });
+      moving=!!queueSize&&rows.some(row=>row.rate>0);
+      queuePalette=Array.from({length:32},(_,i)=>[input((i+.5)/32),output((i+.5)/32)]);
       paintQueue(0);
     }
     function paintQueue(dt){
-      for(const dot of dots){
-        if(moving)dot.phase=(dot.phase+dt*dot.speed/1000)%1;
-        const t=dot.phase;
-        dot.node.setAttribute('cx',396+108*t);
-        dot.node.setAttribute('cy',182+dot.bend*Math.sin(t*Math.PI));
-        dot.node.setAttribute('fill',t<.55?dot.input:dot.output);
+      if(!pen)return;
+      if(moving)queuePhase=(queuePhase+dt*.00012)%1;
+      pen.clearRect(0,0,canvas.width,canvas.height);
+      // Exactly one mark per queued message, no SVG nodes or per-message objects.
+      // Batch paths by colour; adapt radius to density rather than truncate counts.
+      const radius=Math.min(8,Math.sqrt(canvas.width*canvas.height/Math.max(1,queueSize))*.24);
+      const buckets=queuePalette.length;
+      for(let bucket=0;bucket<buckets;bucket++){
+        for(let side=0;side<2;side++){
+          pen.beginPath();
+          for(let i=bucket;i<queueSize;i+=buckets){
+            const t=(i*.618033988749895+queuePhase)%1;
+            if((t<.55?0:1)!==side)continue;
+            const x=radius+(canvas.width-2*radius)*t;
+            const y=canvas.height/2+Math.sin(i*2.4+.85)*(canvas.height/2-radius)*Math.sin(t*Math.PI);
+            pen.moveTo(x+radius,y);
+            pen.arc(x,y,radius,0,Math.PI*2);
+          }
+          pen.fillStyle=queuePalette[bucket][side];
+          pen.fill();
+        }
       }
     }
     populate(data);

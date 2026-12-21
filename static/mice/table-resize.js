@@ -1,14 +1,13 @@
-/* Resizable columns on messages/incidents. Preferences stay in this browser,
-   scoped to the logged-in user and table; no server or database writes. */
+/* Layouts use the existing user preferences with debounced profile writes. */
 (() => {
   const selector = 'table[data-resizable-table]';
   const userId = () => document.querySelector('#mice-content')?.dataset.workspaceUser;
-  const keyFor = (user, table) => 'mice.table-widths.v2.' + user + '.' + table;
+  const keyFor = (user, table) => 'table.' + table;
   const clamp = value => Math.max(70, Math.min(1600, Math.round(value)));
 
   function savedWidths(user, key) {
     try {
-      const value = JSON.parse(localStorage.getItem(keyFor(user, key)) || '{}');
+      const value = JSON.parse(window.micePreferences.get(keyFor(user, key)) || '{}');
       if (!value || Array.isArray(value) || typeof value !== 'object') return {};
       return Object.fromEntries(Object.entries(value).filter(([name, width]) =>
         /^c\d+-n\d+$/.test(name) && Number.isInteger(width) && width >= 70 && width <= 1600));
@@ -19,7 +18,7 @@
     const widths = Object.fromEntries(cols.map((col, i) => [
       'c' + col.dataset.column + '-n' + cols.length, clamp(parseFloat(col.style.width))
     ]));
-    try { localStorage.setItem(keyFor(user, key), JSON.stringify(widths)); } catch (_) {}
+    window.micePreferences.set(keyFor(user, key), JSON.stringify(widths));
   }
   function apply(table, widths) {
     const cols = Array.from(table.querySelectorAll(':scope > colgroup > col'));
@@ -69,7 +68,7 @@
         group.append(...order.map(i => columns[i]));
         for (const [row, cells] of rows) row.append(...order.map(i => cells[i]));
       }
-      try { arrange(JSON.parse(localStorage.getItem(orderKey))); } catch (_) {}
+      try { arrange(JSON.parse(window.micePreferences.get(orderKey))); } catch (_) {}
       let dragging = null;
       const reset = document.createElement('button');
       reset.type = 'button';
@@ -78,10 +77,8 @@
       reset.addEventListener('click', () => {
         arrange(originalOrder.slice());
         apply(table, {});
-        try {
-          localStorage.removeItem(orderKey);
-          localStorage.removeItem(keyFor(user, storageName));
-        } catch (_) {}
+        window.micePreferences.set(orderKey, null);
+        window.micePreferences.set(keyFor(user, storageName), null);
       });
       apply(table, savedWidths(user, storageName));
 
@@ -112,7 +109,7 @@
           dragging = null;
           th.classList.remove('column-target');
           arrange(next);
-          try { localStorage.setItem(orderKey, JSON.stringify(order)); } catch (_) {}
+          window.micePreferences.set(orderKey, JSON.stringify(order));
         });
         th.classList.add('table-resizable-heading');
         const handle = document.createElement('span');
@@ -164,6 +161,7 @@
       });
     });
   }
-  document.addEventListener('DOMContentLoaded', initialize);
-  document.addEventListener('htmx:afterSettle', initialize);
+  let loaded = false;
+  window.micePreferences.ready.then(() => { loaded = true; initialize(); });
+  document.addEventListener('htmx:afterSettle', () => { if (loaded) initialize(); });
 })();

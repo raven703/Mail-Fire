@@ -27,9 +27,52 @@
   }
   apply();
   media.addEventListener('change', apply);
+  const user = document.documentElement.dataset.uiUser;
+  const workspacePrefix = 'mice.options.' + user + '.';
+  let workspace = {}, dirty = {}, saveTimer, workspaceURL, csrfToken, saving = false;
+  let readyResolve;
+  const ready = new Promise(resolve => { readyResolve = resolve; });
+  function cacheWorkspace() {
+    try { localStorage.setItem(workspacePrefix + 'cache', JSON.stringify(workspace)); } catch (_) {}
+  }
+  try { workspace = JSON.parse(localStorage.getItem(workspacePrefix + 'cache') || '{}'); } catch (_) {}
+  async function flushWorkspace() {
+    clearTimeout(saveTimer);
+    if (saving || !workspaceURL || !Object.keys(dirty).length) return;
+    const changes = dirty;
+    dirty = {};
+    saving = true;
+    try {
+      const response = await fetch(workspaceURL, {method: 'POST', keepalive: true,
+        headers: {'X-CSRFToken': csrfToken}, body: new URLSearchParams({workspace: JSON.stringify(changes)})});
+      if (!response.ok) throw new Error('preferences');
+    } catch (_) {
+      dirty = {...changes, ...dirty};
+      const status = document.getElementById('workspace-status');
+      if (status) status.textContent = 'Не удалось сохранить настройки в профиле.';
+    } finally {
+      saving = false;
+    }
+    if (Object.keys(dirty).length) saveTimer = setTimeout(flushWorkspace, 3000);
+  }
+  window.micePreferences = {
+    ready,
+    get(key) { return workspace[key] === undefined ? null : workspace[key]; },
+    set(key, value) {
+      value = value === null ? null : String(value);
+      if (workspace[key] === value) return;
+      workspace[key] = dirty[key] = value;
+      cacheWorkspace();
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(flushWorkspace, 600);
+    }
+  };
+  window.addEventListener('pagehide', flushWorkspace);
   document.addEventListener('DOMContentLoaded', () => {
     const select = document.getElementById('theme-preference');
     if (!select) return;
+    workspaceURL = select.dataset.url;
+    csrfToken = document.querySelector('.user-menu [name=csrfmiddlewaretoken]').value;
     let changed = false, fontChanged = false;
     let pending = Promise.resolve();
     const set = value => {
@@ -79,7 +122,27 @@
     fetch(select.dataset.url, {cache: 'no-store'}).then(response => response.json()).then(data => {
       if (!changed) set(data.theme);
       if (!fontChanged) setFont(data.font_scale);
-    }).catch(() => {});
+      workspace = {...(data.workspace || {}), ...dirty};
+      // Import previous browser-only options once; the server wins thereafter.
+      if (!data.workspace || !Object.keys(data.workspace).length) {
+        try {
+          for (const key of ['remember','mouse','minutes','/messages/','/incidents/']) {
+            const value = localStorage.getItem(workspacePrefix + key);
+            if (value !== null && workspace[key] === undefined) window.micePreferences.set(key, value);
+          }
+          const oldPrefix = 'mice.table-widths.v2.' + user + '.';
+          for (let i=0;i<localStorage.length;i++) {
+            const key = localStorage.key(i);
+            if (key.startsWith(oldPrefix)) window.micePreferences.set('table.' + key.slice(oldPrefix.length), localStorage.getItem(key));
+          }
+        } catch (_) {}
+      }
+      cacheWorkspace();
+    }).catch(() => {}).finally(() => {
+      readyResolve();
+      document.dispatchEvent(new Event('mice:preferences-loaded'));
+      document.dispatchEvent(new Event('mice:preferences'));
+    });
     const health = document.querySelector('[data-system-health]');
     const check = async () => {
       if (document.hidden) return;
