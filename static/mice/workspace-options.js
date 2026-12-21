@@ -13,43 +13,98 @@
     'recipient','assignee','source','status','severity','attachments','incidents','mime',
     'view','order','sort','page_size']);
   const remembered = () => read('remember') === '1';
-  function record() {
-    if (!remembered() || !paths.includes(location.pathname)) return;
-    const params = new URLSearchParams(location.search);
-    if (['scope','message_id','contact','peer','ueba_profile','profile'].some(k => params.has(k))) return;
-    const saved = new URLSearchParams();
-    for (const [k,v] of params) if (allowed.has(k)) saved.append(k,v);
-    save(location.pathname, saved.toString());
+  const storageKey = path => 'mice.list-filters.v1.' + user + path;
+  const contextual = params => ['scope','message_id','contact','peer','ueba_profile','profile','id','export']
+    .some(key => params.has(key));
+  function clear(path) {
+    try { localStorage.removeItem(storageKey(path)); } catch (_) {}
   }
-  function restore(link) {
-    if (!paths.includes(link.pathname)) return;
-    if (link.dataset?.rememberedHref === link.href) {
-      link.href = link.dataset.originalHref;
-    }
-    const explicit = new URL(link.href).searchParams;
-    // Context links and explicitly supplied filters must not inherit saved state.
-    if ([...explicit.keys()].some(key => !dateKeys.includes(key))) return;
-    if (link.dataset) link.dataset.originalHref = link.href;
-    const saved = new URLSearchParams(read(link.pathname) || '');
+  function filters(params) {
+    const result = new URLSearchParams();
+    for (const [key, value] of params) if (allowed.has(key)) result.append(key, value);
+    return result;
+  }
+  function saved(path) {
+    if (!remembered()) return '';
+    try { return filters(new URLSearchParams(localStorage.getItem(storageKey(path)) || '')).toString(); }
+    catch (_) { return ''; }
+  }
+  function record(url) {
+    if (!remembered() || contextual(url.searchParams)) return;
+    const value = filters(url.searchParams).toString();
+    if (!value) return clear(url.pathname);
+    try { localStorage.setItem(storageKey(url.pathname), value); } catch (_) {}
+  }
 
-    const params = new URLSearchParams();
-    for (const [k,v] of new URL(link.href).searchParams) if (dateKeys.includes(k)) params.append(k,v);
-    for (const key of new Set(remembered() ? saved.keys() : [])) {
-      if (!allowed.has(key)) continue;
-      params.delete(key);
-      saved.getAll(key).forEach(v => params.append(key,v));
-    }
-    link.search = params.toString();
-    if (link.dataset) link.dataset.rememberedHref = link.href;
+  const navigation = '.mice-navigation a[href],.breadcrumbs a[href]';
+  function restore(link) {
+    if (link.origin !== location.origin || !paths.includes(link.pathname)) return;
+    // The global period supplies the fallback URL. Never combine two date ranges.
+    const base = link.dataset.periodHref || link.pathname;
+    if (!link.dataset.periodHref && link.search && link.href !== link.dataset.restoredHref) return;
+    const query = saved(link.pathname);
+    link.href = query ? link.pathname + '?' + query : base;
+    link.dataset.restoredHref = link.href;
   }
-  document.addEventListener('click', e => {
-    const link = e.target.closest('a[href]');
-    if (!link) return;
-    if (link.closest('.mice-navigation,.breadcrumbs')) restore(link);
-    if (link.closest('form[data-live-filter]') && paths.includes(link.pathname)
-        && link.textContent.trim() === 'Сбросить фильтры'
-        && !new URL(link.href).searchParams.has('scope') && !new URL(link.href).searchParams.has('message_id')) save(link.pathname, null);
+  function refreshLinks() {
+    document.querySelectorAll(navigation).forEach(restore);
+  }
+  document.addEventListener('click', event => {
+    const link = event.target.closest(navigation);
+    if (link) restore(link);
   }, true);
+  // Boosted anchors capture their initial href. Correct the actual request before
+  // list-performance looks up its validation token, including for changed tabs.
+  document.addEventListener('htmx:configRequest', event => {
+    const d = event.detail, link = d.elt;
+    if (d.verb !== 'get' || !d.boosted || !link.matches('a[href]') || !paths.includes(link.pathname)
+        || link.origin !== location.origin) return;
+    if (link.matches(navigation)) restore(link);
+    d.path = link.pathname + link.search + link.hash;
+  }, true);
+
+  // A results-only swap leaves the period form and the message tabs in place.
+  function syncControls(url) {
+    const params = new URLSearchParams(url.search);
+    for (const key of ['page', 'cursor', 'export']) params.delete(key);
+    const period = document.querySelector('[data-global-period]');
+    if (period) {
+      period.querySelectorAll('[data-period-filter]').forEach(node => node.remove());
+      for (const [key, value] of params) {
+        if (dateKeys.includes(key)) continue;
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.dataset.periodFilter = '';
+        input.name = key;
+        input.value = value;
+        period.append(input);
+      }
+    }
+    if (url.pathname === '/messages/') {
+      document.querySelectorAll('#mice-content .tabs a[href]').forEach(link => {
+        const view = new URL(link.href).searchParams.get('view');
+        if (!view || link.pathname !== url.pathname) return;
+        params.set('view', view);
+        link.search = params.toString();
+      });
+    }
+  }
+  document.addEventListener('htmx:afterSwap', event => {
+    const {target, requestConfig, xhr} = event.detail;
+    if (!['mice-content','record-results'].includes(target?.id) || requestConfig?.verb !== 'get'
+        || ![200, 204].includes(xhr.status) || !paths.includes(location.pathname)) return;
+    // HTMX pushes history before swapping. Only persist an applied user action,
+    // never an initial render, ordinary navigation, pagination or a late settle.
+    const url = new URL(location.href);
+    if (target.id === 'record-results') syncControls(url);
+    const source = requestConfig.elt;
+    if (source.matches('form[data-live-filter],form[data-global-period],[data-date-sort],.tabs a[href*="view="]')) {
+      record(url);
+    } else if (source.matches('a[data-reset-filters]') && !contextual(url.searchParams)) {
+      clear(url.pathname);
+    }
+    refreshLinks();
+  });
   function breadcrumbs() {
     const title = document.querySelector('[data-workspace-title]');
     if (!title) return;
@@ -73,9 +128,8 @@
     } else if (label || current) title.textContent = label || current;
   }
   function init() {
-    record();
     breadcrumbs();
-    document.querySelectorAll('.mice-navigation a[href],.breadcrumbs a[href]').forEach(restore);
+    refreshLinks();
     document.querySelectorAll('[data-option]').forEach(field => {
       const key = field.dataset.option;
       if (key === 'minutes') field.value = read(key) || '5';
@@ -90,18 +144,28 @@
       return;
     }
     save(key, key === 'minutes' ? field.value : Number(field.checked));
-    if (key === 'remember' && !field.checked) paths.forEach(path => save(path, null));
     if (key === 'remember') {
-      if (field.checked) record();
-      document.querySelectorAll('.mice-navigation a[href],.breadcrumbs a[href]').forEach(restore);
+      if (!field.checked) paths.forEach(clear);
+      refreshLinks();
     }
     document.dispatchEvent(new Event('mice:preferences'));
   });
-  document.addEventListener('mice:preferences-loaded', init);
+  const initialURL = location.href;
+  document.addEventListener('mice:preferences-loaded', () => {
+    if (read('remember') === '0') paths.forEach(clear);
+    if (location.href === initialURL && paths.includes(location.pathname) && !location.search) {
+      const query = saved(location.pathname);
+      if (query) location.replace(location.pathname + '?' + query + location.hash);
+    }
+    init();
+  });
   let loaded = false;
   window.micePreferences.ready.then(() => { loaded = true; });
   document.addEventListener('htmx:afterSettle', event => {
     if (loaded && ['mice-content','record-results'].includes(event.detail.target?.id)) init();
-    else if (event.detail.target?.id !== 'my-work-count') breadcrumbs();
+    else if (event.detail.target?.id !== 'my-work-count') {
+      breadcrumbs();
+      refreshLinks();
+    }
   });
 })();

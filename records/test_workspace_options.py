@@ -21,7 +21,12 @@ class WorkspaceOptionsDatabaseTests(TestCase):
         from identity.pages import preferences
         from identity.models import User
         from records.models import Setting
-        Setting.objects.create(pk='ui:' + self.admin.pk, value={'theme': 'dark', 'font_scale': 120})
+        Setting.objects.create(pk='ui:' + self.admin.pk, value={
+            'theme': 'dark', 'font_scale': 120, 'workspace': {'/messages/': 'q=old'},
+        })
+        request = self.factory.get('/api/workspace/preferences')
+        request.user = self.admin
+        self.assertEqual(json.loads(preferences(request).content)['workspace'], {})
         updates = [{'remember': '1', '/messages/': 'q=договор+-a.local', 'mouse': '1', 'minutes': '10'},
                    {'table.messages.layout3.1.8': '{"c1-n8":140}'},
                    {'/incidents/': 'status=NEW&category=test'}]
@@ -34,7 +39,10 @@ class WorkspaceOptionsDatabaseTests(TestCase):
         result = json.loads(preferences(request).content)
         self.assertEqual(result['theme'], 'dark')
         self.assertEqual(result['font_scale'], 120)
-        self.assertEqual(result['workspace'], {key: value for update in updates for key, value in update.items()})
+        self.assertEqual(result['workspace'], {
+            'remember': '1', 'mouse': '1', 'minutes': '10', 'table.messages.layout3.1.8': '{"c1-n8":140}',
+        })
+        self.assertEqual(Setting.objects.get(pk='ui:' + self.admin.pk).value, result)
         request.user = User.objects.create_user('other-options')
         self.assertEqual(json.loads(preferences(request).content)['workspace'], {})
         request = self.factory.post('/api/workspace/preferences', {'workspace': '{"minutes":"121"}'})

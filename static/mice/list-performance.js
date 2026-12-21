@@ -16,11 +16,10 @@
   }
   function requestURL(config) {
     const url = new URL(config.path || location.href, location.href);
-    const params = new URLSearchParams();
-    for (const [name, value] of Object.entries(config.parameters || {})) {
-      for (const item of Array.isArray(value) ? value : [value]) params.append(name, item);
-    }
-    if ([...params].length) url.search = params.toString();
+    // HTMX wraps repeated parameters in a proxy whose iterator mutates the
+    // request. Read the underlying FormData so multiselects stay intact.
+    const query = new URLSearchParams(config.formData).toString();
+    if (query) url.search = query;
     return url;
   }
   function key(value) {
