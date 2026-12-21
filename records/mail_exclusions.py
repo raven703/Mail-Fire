@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
-from pipeline.mail_exclusions import KEY, MAX_RULES, normalized_target, trusted_peers
+from pipeline.mail_exclusions import KEY, PEERS_KEY, MAX_RULES, normalized_target, trusted_peers
 from records.models import Audit, Message, Setting
 from records.operations import admin_access
 
@@ -91,9 +91,33 @@ def page(request):
     old = next((row for row in rows if row.get("id") == rule_id), None)
     if rule_id and old is None:
         raise Http404
-    form = ExclusionForm(request.POST if request.method == "POST" else None,
+    stored = Setting.objects.filter(pk=PEERS_KEY).first()
+    current = stored.value if stored else settings.MICE_MAIL_EXCLUSION_TRUSTED_PEERS
+    current = current if isinstance(current, str) else ""
+    peer_action = request.POST.get("action") in ("peers", "environment")
+    error = ""
+    value = current
+    if peer_action:
+        restore = request.POST["action"] == "environment"
+        value = request.POST.get("peers", "").strip()
+        peers = trusted_peers(value)
+        if not restore and ("peers" not in request.POST or len(value) > 4096 or
+                            (value and (not peers or "%" in value))):
+            error = "Укажите отдельные IPv4 или IPv6 через запятую, без масок и имён."
+        else:
+            with transaction.atomic():
+                if restore:
+                    Setting.objects.filter(pk=PEERS_KEY).delete()
+                else:
+                    Setting.objects.update_or_create(pk=PEERS_KEY, defaults={
+                        "value": ",".join(sorted(map(str, peers)))})
+                Audit.objects.create(actor=request.user.pk, action="mail_exclusions_peers",
+                                     target=PEERS_KEY, details={"environment": restore,
+                                                              "count": len(peers)})
+            return redirect("mail-exclusions-page")
+    form = ExclusionForm(request.POST if request.method == "POST" and not peer_action else None,
                          initial=old or {"role": "sender", "kind": "address"})
-    if request.method == "POST":
+    if request.method == "POST" and not peer_action:
         action = request.POST.get("action")
         if (action in {"toggle", "delete"} and rule_id) or (action == "save" and form.is_valid()):
             try:
@@ -107,7 +131,7 @@ def page(request):
             return HttpResponseBadRequest("Неизвестное действие.")
     return render(request, "records/mail_exclusions.html", {
         "form": form, "rows": rows, "editing": old, "configured":
-        bool(trusted_peers(settings.MICE_MAIL_EXCLUSION_TRUSTED_PEERS)),
+        bool(trusted_peers(current)), "peer_value": value, "peer_error": error, "override": stored is not None,
     })
 
 

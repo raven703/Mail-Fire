@@ -1,3 +1,5 @@
+import json
+
 from django.contrib.auth import authenticate, login, logout
 from django.http import JsonResponse
 from django.db import transaction
@@ -93,7 +95,8 @@ def preferences(request):
         theme = value.get("theme")
         scale = value.get("font_scale")
         return {"theme": theme if theme in ("light", "dark", "system") else "system",
-                "font_scale": scale if type(scale) is int and scale in (90, 100, 110, 120, 130) else 100}
+                "font_scale": scale if type(scale) is int and scale in (90, 100, 110, 120, 130) else 100,
+                "workspace": value.get("workspace", {}) if isinstance(value.get("workspace", {}), dict) else {}}
     if request.method == "POST":
         changes = {}
         if "theme" in request.POST:
@@ -106,11 +109,31 @@ def preferences(request):
             if scale not in {"90", "100", "110", "120", "130"}:
                 return JsonResponse({"detail": "Недопустимый размер шрифта"}, status=400)
             changes["font_scale"] = int(scale)
+        if "workspace" in request.POST:
+            try:
+                workspace = json.loads(request.POST["workspace"])
+                if not isinstance(workspace, dict) or len(request.POST["workspace"]) > 65536:
+                    raise ValueError
+                for name, value in workspace.items():
+                    option = name in {"remember", "mouse", "minutes", "/messages/", "/incidents/"}
+                    table = name.startswith(("table.messages.layout3.", "table.incidents.layout3."))
+                    if not (option or table) or (value is not None and not isinstance(value, str)):
+                        raise ValueError
+                    if name in {"remember", "mouse"} and value not in ("0", "1"):
+                        raise ValueError
+                    if name == "minutes" and (not value or not value.isdecimal() or not 1 <= int(value) <= 120):
+                        raise ValueError
+                changes["workspace"] = workspace
+            except (ValueError, TypeError):
+                return JsonResponse({"detail": "Недопустимые настройки рабочего места"}, status=400)
         if not changes:
             return JsonResponse({"detail": "Нет настроек для сохранения"}, status=400)
         with transaction.atomic():
             row, _ = Setting.objects.select_for_update().get_or_create(pk=key, defaults={"value": {}})
-            row.value = {**normalized(row.value), **changes}
+            previous = normalized(row.value)
+            if "workspace" in changes:
+                changes["workspace"] = {**previous["workspace"], **changes["workspace"]}
+            row.value = {**previous, **changes}
             row.save(update_fields=["value"])
             return JsonResponse(row.value)
     row = Setting.objects.filter(pk=key).first()

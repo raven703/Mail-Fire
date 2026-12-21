@@ -17,6 +17,7 @@ from identity.models import User
 from policy_engine.service import EvidenceUnavailable, request_evaluation
 from records.list_performance import list_workspace, list_template, WorkspacePaginator
 from records.models import Address, Attachment, Audit, Category, Comment, Incident, MailEvent, Message, Policy, ReadReceipt
+from records.search_terms import search_conditions
 from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period, date_sort, column_sort
 
 OPEN_STATUSES = ("NEW", "ASSIGNED", "REVIEW", "REOPENED")
@@ -142,14 +143,22 @@ def incidents(request):
             "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE jsonb_typeof(incidents.policy_hits) WHEN 'array' THEN incidents.policy_hits ELSE '[]'::jsonb END) AS hit WHERE hit->>'active' = 'true' AND hit->>'name' " + comparison + ")",
         ], params=[value])
         rows = rows.filter(pk__in=matches.values("pk"))
-    if query:
-        criteria = Q(pk=query) | Q(message_id=query) | Q(policy__name__unicode_icontains=query)
-        number = query.upper().removeprefix("INC-")
+    originals = request.user.has_perm("identity.view_originals")
+    for negative, term, pattern in search_conditions(query):
+        if pattern and originals:
+            rows = rows.alias(recipient_search=Cast("message__recipients", CharField())).exclude(
+                Q(message__sender__iregex=pattern) | Q(recipient_search__iregex=pattern))
+            continue
+        criteria = Q(pk=term) | Q(message_id=term) | Q(policy__name__unicode_icontains=term)
+        number = term.upper().removeprefix("INC-")
         if number.isascii() and number.isdecimal() and len(number) <= 19 and 0 < int(number) <= 2**63 - 1:
             criteria |= Q(number=int(number))
         if request.user.has_perm("identity.view_originals"):
-            criteria |= Q(message__subject__unicode_icontains=query) | Q(message__sender__unicode_icontains=query)
-        rows = rows.filter(criteria)
+            criteria |= Q(message__subject__unicode_icontains=term) | Q(message__sender__unicode_icontains=term)
+            if negative:
+                rows = rows.alias(recipient_search=Cast("message__recipients", CharField()))
+                criteria |= Q(recipient_search__unicode_icontains=term)
+        rows = rows.exclude(criteria) if negative else rows.filter(criteria)
     if my_work:
         status, assignee = "open", "me"
     if status == "open" or ("status" not in request.GET and not related_message_id):

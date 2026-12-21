@@ -6,6 +6,7 @@ from email.parser import BytesHeaderParser
 from ipaddress import ip_address
 
 KEY = "mail_analysis_exclusions"
+PEERS_KEY = "mail_exclusion_trusted_peers"
 MAX_RULES = 500
 DOMAIN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 LOCAL = re.compile(r"[a-z0-9!#$%&'+/=?^_`{|}~.-]{1,64}", re.ASCII | re.IGNORECASE)
@@ -113,10 +114,13 @@ def intake_match(raw, source, envelope):
     from django.conf import settings
     from records.models import Setting
 
-    peers = trusted_peers(settings.MICE_MAIL_EXCLUSION_TRUSTED_PEERS)
-    if source != "smtp" or not peers:
+    if source != "smtp":
         return {}
-    rules = Setting.objects.filter(pk=KEY).values_list("value", flat=True).first()
+    config = dict(Setting.objects.filter(pk__in=[KEY, PEERS_KEY]).values_list("pk", "value"))
+    # An explicit empty override disables trust, even if the environment is populated.
+    raw_peers = config.get(PEERS_KEY, settings.MICE_MAIL_EXCLUSION_TRUSTED_PEERS)
+    peers = trusted_peers(raw_peers) if isinstance(raw_peers, str) else set()
+    rules = config.get(KEY)
     return choose(raw, source, envelope, rules if isinstance(rules, list) else [], peers)
 
 

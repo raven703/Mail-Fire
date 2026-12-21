@@ -66,6 +66,58 @@
       safe.focus();
     });
   }
+  const pendingApproval = new WeakSet();
+  const confirmedApproval = new WeakSet();
+  const submittedApproval = new WeakSet();
+  document.addEventListener('submit', async event => {
+    const form = event.target, button = event.submitter;
+    if (form.id !== 'approve-examples' || button?.name === 'scope') return;
+    if (confirmedApproval.has(form)) {
+      submittedApproval.add(form);
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!button?.dataset.confirm || pendingApproval.has(form) || submittedApproval.has(form)) return;
+    pendingApproval.add(form);
+    try {
+      const ok = await editorNotice('Подтверждение действия', button.dataset.confirm, true,
+        {accept: button.textContent.trim(), cancel: 'Отмена'});
+      if (ok && form.isConnected && !button.disabled) {
+        confirmedApproval.add(form);
+        form.requestSubmit(button);
+      }
+    } finally {
+      confirmedApproval.delete(form);
+      pendingApproval.delete(form);
+    }
+  }, true);
+  const pendingDelete = new WeakSet();
+  const submittedDelete = new WeakSet();
+  document.addEventListener('htmx:confirm', async event => {
+    const {question, elt, issueRequest} = event.detail;
+    if (!question || !elt.closest('[data-example-delete]')) return;
+    event.preventDefault();
+    const form = elt.closest('[data-example-delete]');
+    if (pendingDelete.has(form) || submittedDelete.has(form)) return;
+    pendingDelete.add(form);
+    try {
+      if (await editorNotice('Удаление примера', question, true, {accept:'Удалить', cancel:'Отмена'})
+          && elt.isConnected) {
+        submittedDelete.add(form);
+        issueRequest(true);
+      }
+    } finally { pendingDelete.delete(form); }
+  });
+  document.addEventListener('htmx:afterRequest', event => {
+    if (event.detail.successful) return;
+    const form = event.detail.elt.closest('[data-example-delete]');
+    if (form) submittedDelete.delete(form);
+  });
+  window.addEventListener('pageshow', () => {
+    document.querySelectorAll('#approve-examples').forEach(form => submittedApproval.delete(form));
+  });
+
   function categoryDraft(dialog) {
     if (!dialog.hasAttribute('data-category-save-editor')) return null;
     const form = dialog.querySelector('form.editor-dialog-layout');

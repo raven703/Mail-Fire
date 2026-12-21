@@ -179,10 +179,64 @@
       channels.set(row.key,{state,path,points,particles,count,rateLabel,lastWidth:null,lastOpacity:null,lastDotOpacity:null});
     }
     append(svg,'rect',{x:393,y:119,width:114,height:126,rx:13,fill:'var(--live-node-bg)',stroke:'var(--live-node-border)','stroke-width':1.5});
+    // The existing paths, channel particles and queue counter are independent.
+    // Crop the caption embedded in both brand images inside a nested viewport.
+    const brand=append(svg,'svg',{x:401,y:147,width:98,height:70,style:'width:98px;height:70px;overflow:hidden',opacity:.67});
     for(const theme of ['light','dark']){
       const href=host.dataset[theme==='light'?'logoLight':'logoDark'];
-      if(href)append(svg,'image',{href,x:401,y:133,width:98,height:98,preserveAspectRatio:'xMidYMid meet',class:'analytics-brand-'+theme,'aria-hidden':'true'});
+      if(href)append(brand,'image',{href,x:0,y:0,width:98,height:98,preserveAspectRatio:'xMidYMid meet',class:'analytics-brand-'+theme,'aria-hidden':'true'});
     }
+    const cloud=append(svg,'foreignObject',{x:396,y:122,width:108,height:120,'aria-hidden':'true','pointer-events':'none'});
+    const canvas=document.createElementNS('http://www.w3.org/1999/xhtml','canvas');
+    canvas.width=432;canvas.height=480;
+    canvas.style.cssText='width:108px;height:120px;display:block';
+    cloud.append(canvas);
+    const pen=canvas.getContext('2d');
+    let moving=false,queueSize=0,queuePhase=0,queuePalette=[];
+    function populate(snapshot){
+      const rows=flowRows(snapshot);
+      queueSize=Math.max(0,Math.floor(Number(snapshot.activity.queue.queued)||0));
+      function palette(left){
+        const active=rows.filter(row=>row.left===left&&row.rate>0);
+        const total=active.reduce((sum,row)=>sum+row.rate,0);
+        const style=getComputedStyle(host);
+        const ink=row=>style.getPropertyValue(row.ink.slice(4,-1)).trim()||'#94a3b8';
+        return f=>{
+          let value=f*total;
+          for(const row of active)if((value-=row.rate)<=0)return ink(row);
+          return style.getPropertyValue('--live-unknown-ink').trim()||'#94a3b8';
+        };
+      }
+      const input=palette(true),output=palette(false);
+      moving=!!queueSize&&rows.some(row=>row.rate>0);
+      queuePalette=Array.from({length:32},(_,i)=>[input((i+.5)/32),output((i+.5)/32)]);
+      paintQueue(0);
+    }
+    function paintQueue(dt){
+      if(!pen)return;
+      if(moving)queuePhase=(queuePhase+dt*.00012)%1;
+      pen.clearRect(0,0,canvas.width,canvas.height);
+      // Exactly one mark per queued message, no SVG nodes or per-message objects.
+      // Batch paths by colour; adapt radius to density rather than truncate counts.
+      const radius=Math.min(8,Math.sqrt(canvas.width*canvas.height/Math.max(1,queueSize))*.24);
+      const buckets=queuePalette.length;
+      for(let bucket=0;bucket<buckets;bucket++){
+        for(let side=0;side<2;side++){
+          pen.beginPath();
+          for(let i=bucket;i<queueSize;i+=buckets){
+            const t=(i*.618033988749895+queuePhase)%1;
+            if((t<.55?0:1)!==side)continue;
+            const x=radius+(canvas.width-2*radius)*t;
+            const y=canvas.height/2+Math.sin(i*2.4+.85)*(canvas.height/2-radius)*Math.sin(t*Math.PI);
+            pen.moveTo(x+radius,y);
+            pen.arc(x,y,radius,0,Math.PI*2);
+          }
+          pen.fillStyle=queuePalette[bucket][side];
+          pen.fill();
+        }
+      }
+    }
+    populate(data);
     append(svg,'title',{},'MICE');
     append(svg,'rect',{x:393,y:258,width:114,height:48,rx:7,fill:'var(--live-node-bg)',stroke:'var(--live-medium-ink)','stroke-opacity':.6});
     label(svg,450,275,'В очереди',{'text-anchor':'middle',style:'font-size:11px;fill:var(--muted)'});
@@ -218,7 +272,8 @@
       // Clamp after a suspended/busy frame: do not teleport particles.
       const dt=last===null?0:Math.min(50,Math.max(0,now-last));
       last=now;
-      let active=false;
+      if(moving)paintQueue(dt);
+      let active=moving;
       for(const channel of channels.values()){
         advanceFlow(channel.state,dt);
         draw(channel);
@@ -234,7 +289,7 @@
         for(const channel of channels.values())draw(channel);
       }else{
         for(const channel of channels.values())draw(channel);
-        if(frame===null&&[...channels.values()].some(c=>c.state.particles||c.state.elapsed<FLOW_TWEEN_MS))
+        if(frame===null&&(moving||[...channels.values()].some(c=>c.state.particles||c.state.elapsed<FLOW_TWEEN_MS)))
           frame=window.requestAnimationFrame(tick);
       }
     }
@@ -246,6 +301,7 @@
         channel.rateLabel.textContent=row.left?number(row.rate)+' /мин':row.label+': '+number(row.rate)+' писем/мин';
         retargetFlow(channel.state,row.count,row.rate);
       }
+      populate(next);
       queueLabel.textContent=number(next.activity.queue.queued);
       sync();
     }

@@ -439,13 +439,6 @@
           });
         }
       };
-      if (form.id === 'approve-examples') {
-        form.addEventListener('submit', event => {
-          if (event.submitter?.name === 'scope') return;
-          const message = event.submitter?.dataset.confirm;
-          if (!message || !window.confirm(message)) event.preventDefault();
-        });
-      }
       toggle.addEventListener('change', () => { boxes().forEach(box => box.checked = toggle.checked); update(); });
       boxes().forEach(box => box.addEventListener('change', update));
       form.addEventListener('reset', () => setTimeout(() => { boxes().forEach(box => box.checked = false); update(); }, 0));

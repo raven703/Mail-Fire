@@ -5,7 +5,7 @@
 {% if request.GET.policy_exact == '1' %}<input type="hidden" name="policy_exact" value="1">{% endif %}
 <input type="hidden" name="sort" value="{{ request.GET.sort|default:'date' }}"><input type="hidden" name="order" value="{{ request.GET.order|default:'desc' }}">
 <div class="analyst-filter-top">
-{% include 'ui/input.html' with label='Поиск' name='q' value=query placeholder='Номер, тема, отправитель или политика' only %}
+{% include 'ui/input.html' with label='Поиск' name='q' value=query placeholder='Номер, тема, политика или -домен' only %}
 {% include 'records/_category_filter_picker.html' %}
 </div>
 <div class="analyst-filter-compact">
