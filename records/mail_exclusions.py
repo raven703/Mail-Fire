@@ -15,19 +15,36 @@ from records.models import Audit, Message, Setting
 from records.operations import admin_access
 
 ROLES = [("sender", "Отправитель"), ("recipient", "Получатель")]
-KINDS = [("address", "Адрес"), ("domain", "Домен (точное совпадение)")]
 
 
 class ExclusionForm(forms.Form):
     role = forms.ChoiceField(choices=ROLES, label="Кого исключить")
-    kind = forms.ChoiceField(choices=KINDS, label="Тип")
     target = forms.CharField(max_length=320, label="Адрес или домен")
     comment = forms.CharField(max_length=240, required=False, label="Комментарий")
     enabled = forms.BooleanField(required=False, label="Активно")
 
+    def __init__(self, *args, **kwargs):
+        # The controls occupy separate cells. Their form lives in the actions cell.
+        editing = (kwargs.get("initial") or {}).get("id")
+        self.form_id = "exclusion-edit" if editing else "exclusion-add"
+        super().__init__(*args, auto_id=self.form_id + "-%s", **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs.update({"form": self.form_id, "aria-label": field.label})
+        self.fields["target"].widget.attrs.update({"placeholder": "Адрес или домен", "data-exclusion-target": ""})
+        self.fields["comment"].widget.attrs["placeholder"] = "Комментарий"
+        self.fields["enabled"].widget.attrs["role"] = "switch"
+
+    @property
+    def kind(self):
+        target = (self["target"].value() or "").strip()
+        if not target:
+            return ""
+        return "address" if "@" in target else "domain"
+
     def clean(self):
         data = super().clean()
-        if 'kind' in data and 'target' in data:
+        if "target" in data:
+            data["kind"] = self.kind
             try:
                 data["target"] = normalized_target(data["kind"], data["target"])
             except ValueError:
@@ -116,7 +133,7 @@ def page(request):
                                                               "count": len(peers)})
             return redirect("mail-exclusions-page")
     form = ExclusionForm(request.POST if request.method == "POST" and not peer_action else None,
-                         initial=old or {"role": "sender", "kind": "address"})
+                         initial=old or {"role": "sender"})
     if request.method == "POST" and not peer_action:
         action = request.POST.get("action")
         if (action in {"toggle", "delete"} and rule_id) or (action == "save" and form.is_valid()):
@@ -130,7 +147,8 @@ def page(request):
         elif action != "save":
             return HttpResponseBadRequest("Неизвестное действие.")
     return render(request, "records/mail_exclusions.html", {
-        "form": form, "rows": rows, "editing": old, "configured":
+        "add_form": ExclusionForm() if old else form, "edit_form": form if old else None,
+        "rows": rows, "editing": old, "configured":
         bool(trusted_peers(current)), "peer_value": value, "peer_error": error, "override": stored is not None,
     })
 

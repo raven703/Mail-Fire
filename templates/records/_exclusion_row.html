@@ -1,0 +1,19 @@
+<tr class="exclusion-inputs"{% if row %} id="exclusion-edit-row"{% endif %}>
+  <td>{{ form.target }}{{ form.target.errors }}{{ form.non_field_errors }}</td>
+  <td>{{ form.role }}{{ form.role.errors }}</td>
+  <td data-exclusion-kind>{% if form.kind == 'address' %}Адрес{% elif form.kind == 'domain' %}Домен{% else %}Авто{% endif %}</td>
+  <td>{{ form.comment }}{{ form.comment.errors }}</td>
+  <td>{{ form.enabled }}{{ form.enabled.errors }}</td>
+  <td>
+    <form id="{{ form.form_id }}" class="ui-row-actions" method="post" action="{% url 'mail-exclusions-page' %}" hx-boost="false">
+      {% csrf_token %}
+      {% if row %}
+        <input type="hidden" name="rule_id" value="{{ row.id }}">
+        <button type="submit" name="action" value="save" class="icon-control" aria-label="Сохранить {{ row.target }}">{% include 'ui/toolbar_icon.html' with icon='check' only %}</button>
+        <a class="action-button icon-control" href="{% url 'mail-exclusions-page' %}" aria-label="Отменить редактирование">{% include 'ui/toolbar_icon.html' with icon='close' only %}</a>
+      {% else %}
+        <button type="submit" name="action" value="save" class="primary">{% include 'ui/toolbar_icon.html' with icon='add' only %}Добавить</button>
+      {% endif %}
+    </form>
+  </td>
+</tr>

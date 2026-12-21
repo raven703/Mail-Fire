@@ -49,6 +49,44 @@ class WorkspaceOptionsDatabaseTests(TestCase):
         request.user = self.admin
         self.assertEqual(preferences(request).status_code, 400)
 
+    def test_inline_exclusion_actions(self):
+        from records.mail_exclusions import page
+        from records.models import Audit, Setting
+
+        def submit(action, **fields):
+            request = self.factory.post(reverse('mail-exclusions-page'), {'action': action, **fields})
+            request.user = self.admin
+            return page(request)
+
+        def rules():
+            return Setting.objects.get(pk=KEY).value
+
+        self.assertEqual(submit('save', target='Example.ORG', role='sender').status_code, 302)
+        rule, = rules()
+        self.assertEqual((rule['kind'], rule['target'], rule['enabled']), ('domain', 'example.org', False))
+        self.assertContains(submit('save', target='example.org', role='sender'), 'Такое исключение уже существует.')
+        self.assertContains(submit('save', target='bad@@example.org', role='recipient'),
+                            'Укажите точный адрес или домен без масок.')
+        self.assertEqual(rules(), [rule])
+
+        rule_id = rule['id']
+        request = self.factory.get(reverse('mail-exclusions-page'), {'edit': rule_id})
+        request.user = self.admin
+        response = page(request)
+        self.assertContains(response, 'id="exclusion-add"')
+        self.assertContains(response, 'id="exclusion-edit"')
+        self.assertContains(response, 'form="exclusion-edit"', count=4)
+        self.assertNotContains(response, 'name="kind"')
+        self.assertEqual(submit('save', rule_id=rule_id, target='user@Example.ORG', kind='domain',
+                                role='recipient', comment='Тест', enabled='on').status_code, 302)
+        self.assertEqual(rules(), [{'id': rule_id, 'role': 'recipient', 'target': 'user@example.org',
+                                    'kind': 'address', 'enabled': True, 'comment': 'Тест'}])
+        self.assertEqual(submit('toggle', rule_id=rule_id).status_code, 302)
+        self.assertFalse(rules()[0]['enabled'])
+        self.assertEqual(submit('delete', rule_id=rule_id).status_code, 302)
+        self.assertEqual(rules(), [])
+        self.assertEqual(Audit.objects.filter(action__startswith='mail_exclusions_').count(), 4)
+
     @override_settings(MICE_MAIL_EXCLUSION_TRUSTED_PEERS='192.0.2.1')
     def test_peer_save_disable_reset_and_audit(self):
         from records.mail_exclusions import page

@@ -1,5 +1,12 @@
 /* Accessible progressive tabs: every section remains visible without JavaScript. */
 (() => {
+  document.addEventListener('input', event => {
+    if (!event.target.matches('[data-exclusion-target]')) return;
+    const value = event.target.value.trim();
+    event.target.closest('tr').querySelector('[data-exclusion-kind]').textContent =
+      !value ? 'Авто' : value.includes('@') ? 'Адрес' : 'Домен';
+  });
+
   let recordHeaderObserver;
   function initializeRecordHeaders() {
     recordHeaderObserver?.disconnect();

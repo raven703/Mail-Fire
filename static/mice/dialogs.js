@@ -66,6 +66,16 @@
       safe.focus();
     });
   }
+  document.addEventListener('click', async event => {
+    const button = event.target.closest('[data-delete-exclusion]');
+    if (!button) return;
+    event.preventDefault();
+    const accepted = await editorNotice('Удаление исключения',
+      'Удалить исключение «' + button.dataset.deleteExclusion + '»?', true,
+      {accept: 'Удалить', cancel: 'Отмена'});
+    if (accepted && button.isConnected) button.form.requestSubmit(button);
+  });
+
   const pendingApproval = new WeakSet();
   const confirmedApproval = new WeakSet();
   const submittedApproval = new WeakSet();

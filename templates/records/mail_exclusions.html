@@ -29,33 +29,41 @@
   {% if not configured %}<p role="status">Исключения не применяются: настройте доверенный SMTP-источник выше.</p>{% endif %}
 </section>
 <section class="ui-panel settings-panel">
-  <header><h2>{% if editing %}Изменить исключение{% else %}Новое исключение{% endif %}</h2></header>
-  <form method="post">
-    {% csrf_token %}
-    {% if editing %}<input type="hidden" name="rule_id" value="{{ editing.id }}">{% endif %}
-    {% include 'records/_settings_fields.html' with form=form only %}
-    <div class="actions settings-actions">
-      {% include 'ui/button.html' with type='submit' variant='primary' name='action' value='save' text='Сохранить' only %}
-      {% if editing %}{% url 'mail-exclusions-page' as back %}{% include 'ui/button.html' with href=back text='Закрыть' only %}{% endif %}
-    </div>
-  </form>
-</section>
-<section class="ui-panel settings-panel">
   <header><h2>Список исключений</h2></header>
   <div class="ui-table-scroll">
-    <table class="ui-data-table">
-      <thead><tr><th>Адрес / домен</th><th>Поле</th><th>Тип</th><th>Комментарий</th><th>Состояние</th><th>Действия</th></tr></thead>
-      <tbody>{% for row in rows %}
-      <tr><td><span class="mice-dot{% if row.enabled %} on{% endif %}" title="{{ row.enabled|yesno:'Включено,Выключено' }}"></span>{{ row.target }}</td><td>{% if row.role == "sender" %}Отправитель{% else %}Получатель{% endif %}</td>
-      <td>{% if row.kind == "domain" %}Домен{% else %}Адрес{% endif %}</td>
-      <td>{{ row.comment|default:"—" }}</td><td>{{ row.enabled|yesno:"Включено,Выключено" }}</td>
-      <td><form method="post" hx-boost="false">{% csrf_token %}<input type="hidden" name="rule_id" value="{{ row.id }}">
-        <a class="action-button" href="?edit={{ row.id|urlencode }}">Изменить</a>
-        {% if row.enabled %}{% include 'ui/button.html' with type='submit' name='action' value='toggle' text='Отключить' only %}
-        {% else %}{% include 'ui/button.html' with type='submit' name='action' value='toggle' text='Включить' only %}{% endif %}
-        {% include 'ui/button.html' with type='submit' variant='danger' name='action' value='delete' text='Удалить' only %}
-      </form></td></tr>
-      {% empty %}<tr><td colspan="6">Список исключений пуст.</td></tr>{% endfor %}</tbody>
+    <table class="ui-data-table exclusion-table" aria-label="Список исключений">
+      <thead>
+        <tr><th>Адрес / домен</th><th>Кого исключить</th><th>Тип</th><th>Комментарий</th><th>Активно</th><th>Действия</th></tr>
+      </thead>
+      <tbody>
+        {% include 'records/_exclusion_row.html' with form=add_form csrf_token=csrf_token only %}
+        {% for row in rows %}
+          {% if editing and row.id == editing.id %}
+            {% include 'records/_exclusion_row.html' with form=edit_form row=row csrf_token=csrf_token only %}
+          {% else %}
+            <tr>
+              <td>{{ row.target }}</td>
+              <td>{% if row.role == "sender" %}Отправитель{% else %}Получатель{% endif %}</td>
+              <td>{% if row.kind == "domain" %}Домен{% else %}Адрес{% endif %}</td>
+              <td>{{ row.comment|default:"—" }}</td>
+              <td>
+                <button type="submit" form="exclusion-{{ forloop.counter }}" name="action" value="toggle"
+                        class="toggle{% if row.enabled %} on{% endif %}" role="switch"
+                        aria-checked="{{ row.enabled|yesno:'true,false' }}" aria-label="Активно · {{ row.target }}"></button>
+              </td>
+              <td>
+                <form id="exclusion-{{ forloop.counter }}" class="ui-row-actions" method="post" hx-boost="false">
+                  {% csrf_token %}<input type="hidden" name="rule_id" value="{{ row.id }}">
+                  <a class="action-button icon-control" href="?edit={{ row.id|urlencode }}#exclusion-edit-row" aria-label="Изменить {{ row.target }}">{% include 'ui/icons/pencil.html' %}</a>
+                  <button type="submit" class="icon-control danger" name="action" value="delete" data-delete-exclusion="{{ row.target }}" aria-label="Удалить {{ row.target }}">{% include 'ui/toolbar_icon.html' with icon='trash' only %}</button>
+                </form>
+              </td>
+            </tr>
+          {% endif %}
+        {% empty %}
+          <tr><td class="muted" colspan="6">Список исключений пуст.</td></tr>
+        {% endfor %}
+      </tbody>
     </table>
   </div>
 </section>

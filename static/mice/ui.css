@@ -211,6 +211,20 @@ label :is(input, select, textarea) { color: var(--text); }
 .settings-note { margin: var(--ui-space-3) 0 0; line-height: 1.55; max-width: 940px; }
 .settings-notice { padding: 10px 12px; background: var(--selected); border: 1px solid var(--border); border-radius: var(--ui-radius); margin: 0 0 12px; overflow-wrap: anywhere; }
 .settings-panel .badge { white-space: normal; }
+.exclusion-table .exclusion-inputs { background: var(--bg); }
+.exclusion-table :is(th, td) { vertical-align: middle; }
+.exclusion-table :is(th, td):nth-child(5) { text-align: center; }
+.exclusion-table :is(th, td):last-child { text-align: right; width: 1%; }
+.exclusion-table .ui-row-actions { min-width: max-content; }
+.exclusion-inputs :is(input:not([type="checkbox"]), select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 13rem;
+}
+.exclusion-inputs select { min-width: 12rem; }
+.exclusion-table td:is(:first-child, :nth-child(4)) { width: 34%; }
+.exclusion-table [data-exclusion-kind] { color: var(--muted); white-space: nowrap; }
+#exclusion-edit-row { scroll-margin-block-start: 6rem; }
 .settings-facts {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
   gap: 10px; margin: 0; padding: 0;
