@@ -183,24 +183,29 @@ label :is(input, select, textarea) { color: var(--text); }
   display: block; width: 100%; max-width: 420px; box-sizing: border-box;
 }
 .settings-field-control > input[type="file"] { overflow: hidden; }
-.settings-field-number .settings-field-control > input { max-width: 144px; }
+.settings-page .settings-content input[type="number"] {
+  box-sizing: border-box;
+  width: min(100%, var(--settings-number-width, 9rem));
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
 .settings-field-control > select[multiple] { min-height: 150px; }
 .settings-field-switch { align-items: center; }
 .settings-field-switch .settings-field-label label { margin-top: 0; cursor: pointer; }
 /* Native checkbox retains name, checked/disabled, keyboard and submission. */
-.settings-field-switch input[type="checkbox"] {
+.settings-page input[type="checkbox"] {
   display: inline-flex; align-items: center; justify-content: flex-start;
   box-sizing: border-box; width: 42px; min-width: 42px; height: 24px;
   min-height: 24px; padding: 3px; border: 0; border-radius: 999px;
   background: var(--border); flex: 0 0 42px;
 }
-.settings-field-switch input[type="checkbox"]::after {
+.settings-page input[type="checkbox"]::after {
   content: ""; display: block; width: 18px; height: 18px; border: 0;
   border-radius: 50%; background: #fff; transform: none;
   box-shadow: 0 1px 3px #0002;
 }
-.settings-field-switch input[type="checkbox"]:checked { background: var(--ui-primary); }
-.settings-field-switch input[type="checkbox"]:checked::after { transform: translateX(18px); }
+.settings-page input[type="checkbox"]:checked { background: var(--ui-primary); }
+.settings-page input[type="checkbox"]:checked::after { transform: translateX(18px); }
 .settings-field-control .errorlist, .settings-panel .errorlist { color: var(--high); margin: 6px 0; padding-left: 18px; font-size:0.8571429rem; }
 .settings-actions { margin-top: var(--ui-space-3); align-items: center; }
 .settings-note { margin: var(--ui-space-3) 0 0; line-height: 1.55; max-width: 940px; }
@@ -227,7 +232,6 @@ label :is(input, select, textarea) { color: var(--text); }
 .settings-result { margin-top: var(--ui-space-4); padding-top: var(--ui-space-4); border-top: 1px solid var(--border); }
 .settings-result img { display: block; max-width: 100%; height: auto; }
 .settings-result textarea { box-sizing: border-box; width: 100%; }
-.settings-result input[type="number"] { max-width: 144px; }
 .settings-operation + .settings-operation { border-top: 1px solid var(--border); margin-top: var(--ui-space-4); padding-top: var(--ui-space-4); }
 .settings-operation .settings-confirm { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-top: var(--ui-space-3); }
 .settings-confirm > label { margin: 0; }
@@ -236,10 +240,9 @@ label :is(input, select, textarea) { color: var(--text); }
   .settings-field, .settings-config-grid, .settings-result { grid-template-columns: minmax(0, 1fr); }
   .settings-field-switch { grid-template-columns: minmax(0, 1fr) auto; }
   .settings-field-control > :is(input:not([type="checkbox"]), select, textarea) { max-width: 100%; }
-  .settings-field-number .settings-field-control > input { max-width: 144px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .settings-field-switch input[type="checkbox"]::after { transition: none; }
+  .settings-page input[type="checkbox"]::after { transition: none; }
 }
 
 /* Category rule activity: the existing form checkbox remains authoritative. */

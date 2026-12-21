@@ -1,6 +1,6 @@
 {% extends 'records/settings_base.html' %}
 {% block settings_content %}
-<section class="ui-panel">
+<section class="ui-panel settings-panel">
   <header class="ui-page-header">
     <div><h2>Службы каталогов</h2><p class="muted">Импорт сотрудников и почтовых адресов. Вход в MICE и роли не меняются.</p></div>
     <a class="action-button" href="{% url 'ad-directory-page' %}?new=1">{% include 'ui/toolbar_icon.html' with icon='add' only %}Добавить</a>
@@ -22,7 +22,7 @@
   </div>
 </section>
 {% if source or connected_config %}
-<section class="ui-panel">
+<section class="ui-panel settings-panel">
   <header class="ui-page-header">
     <h3>{% if source %}{{ source.name }}{% else %}Локальная конфигурация AD (совместимость){% endif %}</h3>
     {% if source %}<a class="action-button" href="?source={{ source.pk }}&amp;edit=1">Настройки</a>{% endif %}
@@ -48,7 +48,7 @@
 </section>
 {% endif %}
 {% if preview %}
-<section class="ui-panel">
+<section class="ui-panel settings-panel">
   <h3>Предварительный просмотр</h3>
   <p>Добавить сотрудников: {{ preview.summary.employees_added }} · Обновить: {{ preview.summary.employees_updated }} ·
     Добавить связей: {{ preview.summary.addresses_added }} · Конфликты: {{ preview.summary.conflicts }} ·
@@ -76,7 +76,7 @@
 </section>
 {% endif %}
 {% if source %}
-<section class="ui-panel">
+<section class="ui-panel settings-panel">
   <h3>Журнал синхронизации</h3>
   <div class="ui-table-scroll" role="region" aria-label="Журнал синхронизации" tabindex="0"><table class="ui-data-table">
     <thead><tr><th>Дата</th><th>Результат</th><th>Сотрудники</th><th>Адреса</th><th>Конфликты</th></tr></thead>
@@ -90,7 +90,7 @@
     <header class="editor-dialog-header"><h2 id="directory-form-title">{% if source %}Настройки подключения{% else %}Добавить службу каталогов{% endif %}</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
     <div class="editor-dialog-body">
       {% if source %}<input type="hidden" name="source" value="{{ source.pk }}">{% endif %}
-      {{ form.as_p }}
+      {% include 'records/_settings_fields.html' with form=form only %}
       <p class="muted">Для LDAPS и StartTLS клиентский сертификат не обязателен. Проверка сертификата сервера не отключается. Не используйте привилегированную учётную запись AD.</p>
     </div>
     <footer class="editor-dialog-footer catalog-footer"><button type="button" data-dialog-close>Отмена</button><button class="primary" name="action" value="save">Сохранить</button></footer>

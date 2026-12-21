@@ -1,31 +1,47 @@
 {% extends 'records/settings_base.html' %}
 {% block settings_content %}
-<section class="ui-panel">
-  <h2>Исключения из DLP</h2>
-  <p>Только для новых сообщений с явно доверенного SMTP-источника, проверяющего почтовую идентичность.
+<section class="ui-panel settings-panel">
+  <header><div><h2>Исключения из DLP</h2>
+  <p class="muted">Только для новых сообщений с явно доверенного SMTP-источника, проверяющего почтовую идентичность.
     Сохраняются оригинал и почтовые заголовки; все детекторы, OCR и антивирус пропускаются.
-    Результаты и инциденты старых писем не меняются.</p>
-  <form method="post" hx-boost="false" class="filters">
+    Результаты и инциденты старых писем не меняются.</p></div></header>
+  <form method="post" hx-boost="false">
     {% csrf_token %}
-    <label>IP доверенных SMTP-шлюзов
-      <input name="peers" maxlength="4096" value="{{ peer_value }}" aria-describedby="peer-note">
-    </label>
-    <p id="peer-note">Введите IP через запятую. Пустой список отключает исключения. Изменения действуют для новых писем сразу и не влияют на UEBA.</p>
+    <div class="settings-fields">
+      <div class="settings-field">
+        <div class="settings-field-label">
+          <label for="exclusion-peers">IP доверенных SMTP-шлюзов</label>
+          <small class="muted" id="peer-note">Введите IP через запятую. Пустой список отключает исключения. Изменения действуют для новых писем сразу и не влияют на UEBA.</small>
+        </div>
+        <div class="settings-field-control">
+          <input id="exclusion-peers" name="peers" maxlength="4096" value="{{ peer_value }}" aria-describedby="peer-note">
+          {% if peer_error %}<p role="alert">{{ peer_error }}</p>{% endif %}
+        </div>
+      </div>
+    </div>
     <p><span class="mice-dot{% if configured %} on{% endif %}"></span>
       {% if configured %}Шлюзы настроены{% else %}Нет доверенных шлюзов{% endif %} · {% if override %}Настройки MICE{% else %}Переменная окружения{% endif %}</p>
-    {% if peer_error %}<p role="alert">{{ peer_error }}</p>{% endif %}
-    <button name="action" value="peers">Сохранить шлюзы</button>
-    {% if override %}<button name="action" value="environment">Вернуть настройки из .env</button>{% endif %}
+    <div class="actions settings-actions">
+      <button name="action" value="peers">Сохранить шлюзы</button>
+      {% if override %}<button name="action" value="environment">Вернуть настройки из .env</button>{% endif %}
+    </div>
   </form>
   {% if not configured %}<p role="status">Исключения не применяются: настройте доверенный SMTP-источник выше.</p>{% endif %}
-  <form method="post" class="filters">
+</section>
+<section class="ui-panel settings-panel">
+  <header><h2>{% if editing %}Изменить исключение{% else %}Новое исключение{% endif %}</h2></header>
+  <form method="post">
     {% csrf_token %}
     {% if editing %}<input type="hidden" name="rule_id" value="{{ editing.id }}">{% endif %}
-    {{ form.non_field_errors }}
-    {% for field in form %}<label>{{ field.label }} {{ field }} {{ field.errors }}</label>{% endfor %}
-    {% include 'ui/button.html' with type='submit' variant='primary' name='action' value='save' text='Сохранить' only %}
-    {% if editing %}{% url 'mail-exclusions-page' as back %}{% include 'ui/button.html' with href=back text='Закрыть' only %}{% endif %}
+    {% include 'records/_settings_fields.html' with form=form only %}
+    <div class="actions settings-actions">
+      {% include 'ui/button.html' with type='submit' variant='primary' name='action' value='save' text='Сохранить' only %}
+      {% if editing %}{% url 'mail-exclusions-page' as back %}{% include 'ui/button.html' with href=back text='Закрыть' only %}{% endif %}
+    </div>
   </form>
+</section>
+<section class="ui-panel settings-panel">
+  <header><h2>Список исключений</h2></header>
   <div class="ui-table-scroll">
     <table class="ui-data-table">
       <thead><tr><th>Адрес / домен</th><th>Поле</th><th>Тип</th><th>Комментарий</th><th>Состояние</th><th>Действия</th></tr></thead>

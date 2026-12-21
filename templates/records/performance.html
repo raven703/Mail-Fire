@@ -2,8 +2,8 @@
 {% block settings_content %}
 <section class="ui-panel settings-panel">
 <header><div><h2>Производительность интерфейса и кеширование</h2><p class="muted">Настройки списков и фонового прогрева вступают в силу без пересоздания контейнеров. Сводные данные используются только для представления, не для детекторов и действий расследования.</p></div></header>
-<form method="post">{% csrf_token %}{{ workspace_form.non_field_errors }}<div class="settings-fields">
-{% for field in workspace_form %}<div class="settings-field"><div class="settings-field-label"><label for="{{ field.id_for_label }}">{{ field.label }}</label></div><div class="settings-field-control">{{ field }}{{ field.errors }}</div></div>{% endfor %}</div>
+<form method="post">{% csrf_token %}
+  {% include 'records/_settings_fields.html' with form=workspace_form only %}
 <p class="muted">Redis — штатный кеш страниц и счётчиков. При временной недоступности используются локальный кеш и PostgreSQL. Оригиналы писем в кеше не хранятся.</p>
 <p class="muted">Лимит данных применяется при следующей записи, в том числе после перезапуска Redis. Прогрев соседних страниц и сводных статусов управляется параметрами ниже; тела писем не прогреваются.</p>
 <div class="actions settings-actions"><button class="primary" type="submit" name="action" value="workspace">Сохранить настройки интерфейса</button><button type="submit" name="action" value="workspace-clear" formnovalidate>Очистить кеш страниц и счётчиков</button></div></form></section>
@@ -28,13 +28,7 @@
       {% endfor %}
       <div class="settings-fields">
         {% for field in group.fields %}
-        <div class="settings-field{% if field.widget_type == 'checkbox' %} settings-field-switch{% elif field.widget_type == 'number' %} settings-field-number{% endif %}">
-          <div class="settings-field-label">
-            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
-            {% if field.help_text %}<small id="{{ field.auto_id }}_helptext" class="muted">{{ field.help_text }}{% if field.field.min_value is not None and field.field.max_value is not None %} Допустимый диапазон: {{ field.field.min_value }}–{{ field.field.max_value }}.{% endif %}</small>{% endif %}
-          </div>
-          <div class="settings-field-control">{{ field }}{{ field.errors }}</div>
-        </div>
+          {% include 'records/_settings_field.html' with field=field show_range=True only %}
         {% endfor %}
       </div>
       {% if group.id == 'parser' %}<p class="muted">Расчётный бюджет сохранённой конфигурации parser: {{ parser_budget }} МиБ (включая 1024 МиБ для служебных процессов). Виртуальная память не равна RSS.</p>{% endif %}
