@@ -45,6 +45,12 @@
     try {
       const response = await fetch(workspaceURL, {method: 'POST', keepalive: true,
         headers: {'X-CSRFToken': csrfToken}, body: new URLSearchParams({workspace: JSON.stringify(changes)})});
+      if (response.status === 400) {
+        // Retrying an invalid batch would also block subsequent filter changes.
+        const status = document.getElementById('workspace-status');
+        if (status) status.textContent = 'Сервер отклонил настройки рабочего места. Изменения не сохранены.';
+        return;
+      }
       if (!response.ok) throw new Error('preferences');
     } catch (_) {
       dirty = {...changes, ...dirty};
@@ -52,8 +58,9 @@
       if (status) status.textContent = 'Не удалось сохранить настройки в профиле.';
     } finally {
       saving = false;
+      clearTimeout(saveTimer);
+      if (Object.keys(dirty).length) saveTimer = setTimeout(flushWorkspace, 3000);
     }
-    if (Object.keys(dirty).length) saveTimer = setTimeout(flushWorkspace, 3000);
   }
   window.micePreferences = {
     ready,
@@ -128,12 +135,19 @@
         try {
           for (const key of ['remember','mouse','minutes','/messages/','/incidents/']) {
             const value = localStorage.getItem(workspacePrefix + key);
+            if (['remember', 'mouse'].includes(key) && !['0', '1'].includes(value)) continue;
+            if (key === 'minutes' && (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 120)) continue;
             if (value !== null && workspace[key] === undefined) window.micePreferences.set(key, value);
           }
           const oldPrefix = 'mice.table-widths.v2.' + user + '.';
           for (let i=0;i<localStorage.length;i++) {
             const key = localStorage.key(i);
-            if (key.startsWith(oldPrefix)) window.micePreferences.set('table.' + key.slice(oldPrefix.length), localStorage.getItem(key));
+            if (!key?.startsWith(oldPrefix)) continue;
+            const layout = key.slice(oldPrefix.length);
+            // Older widths (e.g. aligned-20261213) have incompatible column positions.
+            if (layout.startsWith('messages.layout3.') || layout.startsWith('incidents.layout3.')) {
+              window.micePreferences.set('table.' + layout, localStorage.getItem(key));
+            }
           }
         } catch (_) {}
       }
