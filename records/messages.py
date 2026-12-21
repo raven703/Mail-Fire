@@ -15,6 +15,7 @@ from records.list_performance import list_workspace, list_template, WorkspacePag
 from records.processing_status import describe, latest_jobs
 from records.dlp_completeness import LIMITED_LABEL, cycle_states
 from records.models import Attachment, Content, ImportRecord, Incident, MailEvent, Message, ReadReceipt
+from records.search_terms import search_conditions
 from records.ui_filters import filter_dates, list_period, pagination_query, resolve_period, date_sort, column_sort
 from records.workspace import HIGH_RISK, MEDIUM_RISK, access, severity
 
@@ -106,19 +107,24 @@ def filtered_messages(request):
         from records.ueba_views import profile_message_ids
         rows = rows.filter(pk__in=profile_message_ids(request))
     query, status = request.GET.get("q", "").strip()[:500], request.GET.get("status", "")
-    if query:
-        criteria = Q(pk=query)
+    originals = request.user.has_perm("identity.view_originals")
+    for negative, term, pattern in search_conditions(query):
+        if pattern and originals:
+            rows = rows.alias(recipient_search=Cast("recipients", CharField())).exclude(
+                Q(sender__iregex=pattern) | Q(recipient_search__iregex=pattern))
+            continue
+        criteria = Q(pk=term)
         if request.user.has_perm("identity.view_originals"):
             rows = rows.alias(recipient_search=Cast("recipients", CharField()), header_search=Cast("headers", CharField()))
             content = Content.objects.alias(fts=SearchVector("text", config="simple")).filter(
-                Q(text__unicode_icontains=query) | Q(fts=SearchQuery(query, config="simple")),
+                Q(text__unicode_icontains=term) | (Q() if negative else Q(fts=SearchQuery(term, config="simple"))),
             )
-            criteria |= (Q(subject__unicode_icontains=query) | Q(sender__unicode_icontains=query) | Q(recipient_search__unicode_icontains=query)
-                         | Q(header_search__unicode_icontains=query) | Q(content_id__in=content.values("pk"))
+            criteria |= (Q(subject__unicode_icontains=term) | Q(sender__unicode_icontains=term) | Q(recipient_search__unicode_icontains=term)
+                         | Q(header_search__unicode_icontains=term) | Q(content_id__in=content.values("pk"))
                          | Q(pk__in=Attachment.objects.filter(
-                             Q(name__unicode_icontains=query) | Q(text__unicode_icontains=query)
+                             Q(name__unicode_icontains=term) | Q(text__unicode_icontains=term)
                          ).values("message_id")))
-        rows = rows.filter(criteria)
+        rows = rows.exclude(criteria) if negative else rows.filter(criteria)
     for parameter, model in (("attachments", Attachment), ("incidents", Incident)):
         value = request.GET.get(parameter)
         identifiers = model.objects.values("message_id")

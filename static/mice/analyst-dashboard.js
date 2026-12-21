@@ -179,10 +179,53 @@
       channels.set(row.key,{state,path,points,particles,count,rateLabel,lastWidth:null,lastOpacity:null,lastDotOpacity:null});
     }
     append(svg,'rect',{x:393,y:119,width:114,height:126,rx:13,fill:'var(--live-node-bg)',stroke:'var(--live-node-border)','stroke-width':1.5});
+    // The existing paths, channel particles and queue counter are independent.
+    // Crop the caption embedded in both brand images inside a nested viewport.
+    const brand=append(svg,'svg',{x:401,y:147,width:98,height:70,style:'width:98px;height:70px;overflow:hidden',opacity:.67});
     for(const theme of ['light','dark']){
       const href=host.dataset[theme==='light'?'logoLight':'logoDark'];
-      if(href)append(svg,'image',{href,x:401,y:133,width:98,height:98,preserveAspectRatio:'xMidYMid meet',class:'analytics-brand-'+theme,'aria-hidden':'true'});
+      if(href)append(brand,'image',{href,x:0,y:0,width:98,height:98,preserveAspectRatio:'xMidYMid meet',class:'analytics-brand-'+theme,'aria-hidden':'true'});
     }
+    const cloud=append(svg,'g',{'aria-hidden':'true','pointer-events':'none'});
+    const dots=[];
+    let moving=false;
+    function populate(snapshot){
+      const rows=flowRows(snapshot);
+      const size=Math.min(180,Math.max(0,Math.floor(snapshot.activity.queue.queued)));
+      while(dots.length>size)dots.pop().node.remove();
+      while(dots.length<size){
+        const i=dots.length;
+        dots.push({node:append(cloud,'circle',{r:1.9}),phase:(i*.618034+.06)%1,
+          bend:Math.sin(i*2.4+.85)*51,speed:.12+.025*(i%5)});
+      }
+      function palette(left){
+        const active=rows.filter(row=>row.left===left&&row.rate>0);
+        const total=active.reduce((sum,row)=>sum+row.rate,0);
+        return f=>{
+          let value=f*total;
+          for(const row of active)if((value-=row.rate)<=0)return row.ink;
+          return flowInk.UNKNOWN;
+        };
+      }
+      const input=palette(true),output=palette(false);
+      moving=!!size&&rows.some(row=>row.rate>0);
+      dots.forEach((dot,i)=>{
+        dot.input=input((.37+i*.618034)%1);
+        dot.output=output((.61+i*.414214)%1);
+        dot.node.setAttribute('r',size>80?1.35:2);
+      });
+      paintQueue(0);
+    }
+    function paintQueue(dt){
+      for(const dot of dots){
+        if(moving)dot.phase=(dot.phase+dt*dot.speed/1000)%1;
+        const t=dot.phase;
+        dot.node.setAttribute('cx',396+108*t);
+        dot.node.setAttribute('cy',182+dot.bend*Math.sin(t*Math.PI));
+        dot.node.setAttribute('fill',t<.55?dot.input:dot.output);
+      }
+    }
+    populate(data);
     append(svg,'title',{},'MICE');
     append(svg,'rect',{x:393,y:258,width:114,height:48,rx:7,fill:'var(--live-node-bg)',stroke:'var(--live-medium-ink)','stroke-opacity':.6});
     label(svg,450,275,'В очереди',{'text-anchor':'middle',style:'font-size:11px;fill:var(--muted)'});
@@ -218,7 +261,8 @@
       // Clamp after a suspended/busy frame: do not teleport particles.
       const dt=last===null?0:Math.min(50,Math.max(0,now-last));
       last=now;
-      let active=false;
+      if(moving)paintQueue(dt);
+      let active=moving;
       for(const channel of channels.values()){
         advanceFlow(channel.state,dt);
         draw(channel);
@@ -234,7 +278,7 @@
         for(const channel of channels.values())draw(channel);
       }else{
         for(const channel of channels.values())draw(channel);
-        if(frame===null&&[...channels.values()].some(c=>c.state.particles||c.state.elapsed<FLOW_TWEEN_MS))
+        if(frame===null&&(moving||[...channels.values()].some(c=>c.state.particles||c.state.elapsed<FLOW_TWEEN_MS)))
           frame=window.requestAnimationFrame(tick);
       }
     }
@@ -246,6 +290,7 @@
         channel.rateLabel.textContent=row.left?number(row.rate)+' /мин':row.label+': '+number(row.rate)+' писем/мин';
         retargetFlow(channel.state,row.count,row.rate);
       }
+      populate(next);
       queueLabel.textContent=number(next.activity.queue.queued);
       sync();
     }

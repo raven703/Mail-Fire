@@ -34,7 +34,7 @@
         <span class="badge {% if sample.approved %}OK{% else %}MEDIUM{% endif %}">{{ sample.approved|yesno:'Допущено к обучению,Ожидает подтверждения' }}</span>
         {% if sample.dataset_id %}<a class="action-button" href="{% url 'dataset-detail' sample.dataset_id %}?edit={{ sample.pk|urlencode }}">Проверить в датасете</a>
         {% else %}<a class="action-button" href="{{ examples_url }}&amp;edit={{ sample.pk|urlencode }}">Изменить разметку</a>{% endif %}
-        {% if admin %}<form method="post" action="{{ examples_url }}" hx-confirm="Удалить обучающий пример? Действующие модели сохранятся.">{% csrf_token %}<input type="hidden" name="example_id" value="{{ sample.pk }}"><button name="action" value="delete_example">Удалить</button></form>{% endif %}
+        {% if admin %}<form method="post" action="{{ examples_url }}" data-example-delete hx-confirm="Удалить обучающий пример? Действующие модели сохранятся.">{% csrf_token %}<input type="hidden" name="example_id" value="{{ sample.pk }}"><button name="action" value="delete_example">Удалить</button></form>{% endif %}
       </div>
     {% empty %}<p class="empty">По выбранным условиям обучающих примеров нет.</p>{% endfor %}
     {% include 'records/_pagination.html' with page=examples %}

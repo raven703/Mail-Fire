@@ -14,7 +14,9 @@
 <link rel="stylesheet" href="{% versioned_static 'mice/ueba-settings.css' %}">
 <link rel="stylesheet" href="{% versioned_static 'mice/record-sticky.css' %}">
 <link rel="stylesheet" href="{% versioned_static 'mice/directory-catalog.css' %}">
+<link rel="stylesheet" href="{% versioned_static 'mice/workspace-options.css' %}">
 <link rel="stylesheet" href="{% versioned_static 'mice/button_template_style.css' %}">
+<script defer src="{% versioned_static 'mice/idle-mouse.js' %}"></script>
 <meta name="htmx-config" content='{"historyCacheSize":0,"allowEval":false,"allowScriptTags":false}'>
 <script defer src="{% static 'vendor/htmx-2.0.11.min.js' %}" integrity="sha384-2OatzQy1H+Zd/IIrjr1TcuDGqLXeHhbooAyJY1KdQMKnr4LZ22k31GBLdYKHmVjg"></script>
 <script defer src="{% versioned_static 'mice/htmx-workspace.js' %}"></script>
@@ -32,6 +34,7 @@
 <script defer src="{% versioned_static 'mice/workspace-return.js' %}"></script>
 <script defer src="{% versioned_static 'mice/analyst-dashboard.js' %}"></script>
 <script defer src="{% versioned_static 'mice/ueba-settings.js' %}"></script>
+<script defer src="{% versioned_static 'mice/workspace-options.js' %}"></script>
 </head><body>
 <div class="{% if request.user.is_authenticated %}layout{% endif %}">
 {% if request.user.is_authenticated %}
@@ -65,7 +68,7 @@
 <div class="workspace">
 {% if request.user.is_authenticated %}
 <header class="topbar native-topbar" hx-boost="true" hx-target="#mice-content" hx-select="#mice-content" hx-swap="outerHTML">
-  <div class="breadcrumbs">MICE <span>/</span> <b data-workspace-title>Рабочее место аналитика</b></div>
+  <div class="breadcrumbs"><a href="{% url 'analytics-page' %}">MICE</a> <span>/</span> <b data-workspace-title>Рабочее место аналитика</b></div>
   <form data-live-filter="global" class="global-search" method="get" action="{% url 'messages-page' %}"><input aria-label="Глобальный поиск" name="q" placeholder="Поиск писем, адресов, содержимого…"><button data-live-submit>Найти</button></form>
   <a class="system-indicator icon-control" href="{% url 'operations' %}" aria-label="Состояние системы" data-system-health="{% url 'health' %}"><span class="health-dot"></span></a>
   <button type="button" class="theme-toggle" data-theme-toggle aria-label="Переключить тему">

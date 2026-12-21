@@ -66,6 +66,35 @@
       safe.focus();
     });
   }
+  const pendingApproval = new WeakSet();
+  const confirmedApproval = new WeakSet();
+  document.addEventListener('submit', async event => {
+    const form = event.target, button = event.submitter;
+    if (form.id !== 'approve-examples' || button?.name === 'scope' || confirmedApproval.has(form)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!button?.dataset.confirm || pendingApproval.has(form)) return;
+    pendingApproval.add(form);
+    try {
+      const ok = await editorNotice('Подтверждение действия', button.dataset.confirm, true,
+        {accept: button.textContent.trim(), cancel: 'Отмена'});
+      if (ok && form.isConnected && !button.disabled) {
+        confirmedApproval.add(form);
+        form.requestSubmit(button);
+      }
+    } finally {
+      confirmedApproval.delete(form);
+      pendingApproval.delete(form);
+    }
+  }, true);
+  document.addEventListener('htmx:confirm', async event => {
+    const {question, elt, issueRequest} = event.detail;
+    if (!question || !elt.closest('[data-example-delete]')) return;
+    event.preventDefault();
+    if (await editorNotice('Удаление примера', question, true, {accept:'Удалить', cancel:'Отмена'})
+        && elt.isConnected) issueRequest(true);
+  });
+
   function categoryDraft(dialog) {
     if (!dialog.hasAttribute('data-category-save-editor')) return null;
     const form = dialog.querySelector('form.editor-dialog-layout');

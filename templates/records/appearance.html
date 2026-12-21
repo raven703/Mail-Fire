@@ -11,6 +11,11 @@
   <div class="settings-actions actions"><button type="button" data-font-scale-reset>По умолчанию</button><span data-font-scale-status role="status" aria-live="polite"></span></div>
   <p>Пример текста письма: коммерческие условия и результаты анализа.</p>
   <p class="muted">Дополнительная информация и подписи полей.</p>
+  <div class="settings-fields">
+    <label class="settings-field"><input type="checkbox" data-option="remember"> Запоминать фильтры инцидентов и писем в этом браузере</label>
+    <label class="settings-field"><input type="checkbox" data-option="mouse"> Показывать мышку при бездействии</label>
+    <label class="settings-field">Время бездействия (мин.) <input type="number" min="1" max="120" step="1" value="5" data-option="minutes"></label>
+  </div>
   <noscript><p>Для интерактивной настройки размера шрифта требуется JavaScript.</p></noscript>
 </section>
 {% endblock %}

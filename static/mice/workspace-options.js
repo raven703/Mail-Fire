@@ -1,0 +1,96 @@
+(() => {
+  const user = document.documentElement.dataset.uiUser;
+  if (!user) return;
+  const prefix = 'mice.options.' + user + '.';
+  function read(key) {
+    try { return localStorage.getItem(prefix + key); } catch (_) { return null; }
+  }
+  function save(key, value) {
+    try {
+      if (value === null) localStorage.removeItem(prefix + key);
+      else localStorage.setItem(prefix + key, value);
+    } catch (_) {}
+  }
+  const paths = ['/incidents/', '/messages/'];
+  const dateKeys = ['range','start','end','start_offset','end_offset'];
+  const allowed = new Set([...dateKeys, 'q','category','policy','policy_exact','direction','sender',
+    'recipient','assignee','source','status','severity','attachments','incidents','mime',
+    'view','order','sort','page_size']);
+  const remembered = () => read('remember') === '1';
+  function record() {
+    if (!remembered() || !paths.includes(location.pathname)) return;
+    const params = new URLSearchParams(location.search);
+    if (['scope','message_id','contact','peer','ueba_profile','profile'].some(k => params.has(k))) return;
+    const saved = new URLSearchParams();
+    for (const [k,v] of params) if (allowed.has(k)) saved.append(k,v);
+    if ([...saved.keys()].some(k => !dateKeys.includes(k))) save(location.pathname, saved.toString());
+  }
+  function restore(link) {
+    if (!paths.includes(link.pathname)) return;
+    const saved = new URLSearchParams(read(link.pathname) || '');
+
+    const params = new URLSearchParams();
+    for (const [k,v] of new URL(link.href).searchParams) if (dateKeys.includes(k)) params.append(k,v);
+    for (const key of new Set(remembered() ? saved.keys() : [])) {
+      if (!allowed.has(key)) continue;
+      params.delete(key);
+      saved.getAll(key).forEach(v => params.append(key,v));
+    }
+    link.search = params.toString();
+  }
+  document.addEventListener('click', e => {
+    const link = e.target.closest('a[href]');
+    if (!link) return;
+    if (link.closest('.mice-navigation,.breadcrumbs')) restore(link);
+    if (link.closest('form[data-live-filter]') && paths.includes(link.pathname)
+        && link.textContent.trim() === 'Сбросить фильтры'
+        && !new URL(link.href).searchParams.has('scope') && !new URL(link.href).searchParams.has('message_id')) save(link.pathname, null);
+  }, true);
+  function breadcrumbs() {
+    const title = document.querySelector('[data-workspace-title]');
+    if (!title) return;
+    const nav = document.querySelector('.mice-navigation a[aria-current="page"]');
+    const heading = document.querySelector('#mice-content h1, #mice-content .settings-panel h2');
+    const label = nav?.querySelector('.nav-label')?.textContent.trim();
+    const current = document.querySelector('.record-heading-meta strong')?.textContent.trim() ||
+      (location.pathname.startsWith('/messages/') && location.pathname !== '/messages/' ?
+        'Карточка письма' : heading?.firstChild?.textContent.trim());
+    title.parentNode.querySelectorAll('[data-parent-crumb]').forEach(n => n.remove());
+    if (label && nav.pathname !== location.pathname) {
+      const parent = document.createElement('a'), divider = document.createElement('span');
+      parent.dataset.parentCrumb = divider.dataset.parentCrumb = '';
+      parent.href = nav.pathname;
+      parent.textContent = label;
+      divider.textContent = '/';
+      title.before(parent, divider);
+      title.textContent = current && current !== label ? current :
+        document.querySelector('#mice-content h2')?.textContent.trim() || 'Карточка';
+      htmx.process(parent);
+    } else if (label || current) title.textContent = label || current;
+  }
+  function init() {
+    record();
+    breadcrumbs();
+    document.querySelectorAll('[data-option]').forEach(field => {
+      const key = field.dataset.option;
+      if (key === 'minutes') field.value = read(key) || '5';
+      else field.checked = read(key) === '1';
+    });
+  }
+  document.addEventListener('change', e => {
+    const field = e.target, key = field.dataset?.option;
+    if (!key) return;
+    if (key === 'minutes' && (!field.value || !field.checkValidity())) {
+      field.value = read(key) || '5';
+      return;
+    }
+    save(key, key === 'minutes' ? field.value : Number(field.checked));
+    if (key === 'remember' && !field.checked) paths.forEach(path => save(path, null));
+    document.dispatchEvent(new Event('mice:preferences'));
+  });
+  document.addEventListener('DOMContentLoaded', init);
+  document.addEventListener('htmx:afterSettle', event => {
+    if (['mice-content','record-results'].includes(event.detail.target?.id)) init();
+    else if (event.detail.target?.id !== 'my-work-count') breadcrumbs();
+  });
+})();
