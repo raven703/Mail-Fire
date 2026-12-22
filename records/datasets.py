@@ -192,6 +192,9 @@ def datasets(request, dataset_id=None):
             return location
     context = {"bulk_training_notice": getattr(request, "session", {}).pop("bulk_training_notice", ""), "active_count": MLModel.objects.filter(active=True).count(), "datasets": MLDataset.objects.order_by("-created_at")[:100], "dataset": dataset,
                "import_form": import_form, "admin": admin, "review_form": review_form, "review_example": example}
+    if example:
+        from records.span_review import review_fragments
+        context["review_fragments"] = review_fragments(example)
     if dataset:
         examples = TrainingExample.objects.filter(dataset=dataset).defer("text").order_by("created_at", "pk")
         total, approved, labels = dataset_stats(examples)

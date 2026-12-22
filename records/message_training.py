@@ -27,7 +27,7 @@ def save_message_example(actor, message_id, labels, approved=False):
     if TrainingExample.objects.filter(group_sha=digest).exists():
         raise ValueError("Такой текст уже есть в обучающих примерах; проверьте его разметку")
     example = TrainingExample.objects.create(
-        text=text, labels=labels, approved=approved, group_sha=digest, source="message",
+        text=text, labels=labels, approved=approved, group_sha=digest, source="message", source_message=message,
         reviewed_by_ref_id=actor.pk if approved else None,
     )
     Audit.objects.create(actor=actor.pk, action="ml_label_from_message", target=message.pk,

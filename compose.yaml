@@ -1293,6 +1293,7 @@ services:
       MICE_WORKER_GROUP: neural_training
       MICE_TRAINING_TIMEOUT: 7200
       MICE_NEURAL_TRAINING_TIMEOUT: 7200
+      MICE_MULTITASK_TRAIN_MAX_WINDOWS: ${MICE_MULTITASK_TRAIN_MAX_WINDOWS:-0}
       ML_RUBERT_BASE_PATH: /opt/neural-models/rubert
       ML_SETFIT_BASE_PATH: /opt/neural-models/setfit
     command: *id012

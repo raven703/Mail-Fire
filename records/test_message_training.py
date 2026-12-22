@@ -161,7 +161,10 @@ class MessageTrainingTests(TestCase):
         self.assertEqual(example.source, "message")
         self.assertEqual(Incident.objects.count(), 0)
         self.assertTrue(Audit.objects.filter(action="ml_label_from_message", target=self.message.pk).exists())
-        self.assertContains(self.client.get(reverse("models-page") + "?tab=examples"), "Из письма")
+        page = self.client.get(reverse("models-page") + "?tab=examples")
+        self.assertContains(page, "Из письма")
+        self.assertContains(page, 'href="' + reverse("message-detail", args=[self.message.pk]) + '"')
+        self.assertContains(page, 'data-action-tooltip="Перейти к оригиналу письма"')
 
     def test_duplicate_is_rejected(self):
         self.submit()

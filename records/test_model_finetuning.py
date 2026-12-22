@@ -97,13 +97,20 @@ class ModelFinetuningTests(TestCase):
         self.assertEqual(payload["engine"], "rubert")
         self.assertEqual(payload["parent_model_id"], self.parent.pk)
         job = SimpleNamespace(kind="training.neural", payload=payload, pk="test", token="token")
-        train = Mock(return_value=(b"v2", {"test": {}}, True))
+        from app.ml import group_hash
+        keys = [group_hash(row["text"]) for row in examples()] + [group_hash(self.added.text)]
+        splits = {"train": keys[:-2], "validation": keys[-2:-1], "test": keys[-1:]}
+        train = Mock(return_value=(b"v2", {"test": {}, "split_group_hashes": splits}, True))
         with patch.dict("sys.modules", {"app.ml_engines": SimpleNamespace(train_binary=train)}), \
                 patch("records.model_management.locked_current"), patch("records.model_management.finish"):
             train_job(job)
         self.assertEqual(train.call_args.kwargs["parent_artifact"], b"parent")
         self.assertEqual(len(train.call_args.args[0]), 101)
         new = MLModel.objects.get(name="New version")
+        self.assertTrue(new.metrics["example_history_recorded"])
+        self.assertEqual(new.example_uses.filter(role="train").count(), 99)
+        self.assertEqual(new.example_uses.get(role="validation").example.text, examples()[-1]["text"])
+        self.assertEqual(new.example_uses.get(role="test").example_id, self.added.pk)
         self.assertFalse(new.active)
         self.assertEqual(new.metrics["parent_model_id"], self.parent.pk)
         self.parent.refresh_from_db()
@@ -114,6 +121,35 @@ class ModelFinetuningTests(TestCase):
         self.parent.save()
         with self.assertRaisesMessage(ValueError, "Исходная модель"):
             train_job(job)
+
+    @patch("records.model_management.enqueue")
+    def test_multitask_history_tracks_duplicate_and_captured_revision(self, enqueue):
+        from app.ml import group_hash
+        from records.model_management import training_states
+
+        self.parent.engine = "rubert-multitask"
+        self.parent.save(update_fields=["engine"])
+        duplicate = TrainingExample.objects.create(pk="zz", text=self.added.text, labels=self.added.labels,
+                                                   approved=True, group_sha=self.added.group_sha)
+        enqueue.return_value = SimpleNamespace(pk="queued")
+        queue_training(self.user, self.values(head_mode="classification"))
+        job = SimpleNamespace(kind="training.neural", payload=enqueue.call_args.args[1], pk="job", token="token")
+
+        def train(rows, *args, **kwargs):
+            keys = list(dict.fromkeys(group_hash(row["text"]) for row in rows))
+            TrainingExample.objects.filter(pk=duplicate.pk).update(labels=["NORMAL"])
+            splits = {"train": keys[2:], "validation": keys[:1], "test": keys[1:2]}
+            return b"mock", {"split_group_hashes": splits}, True
+
+        with patch.dict("sys.modules", {"app.ml_multitask_train": SimpleNamespace(train_multitask=train)}), \
+                patch("records.model_management.locked_current"), patch("records.model_management.finish"):
+            train_job(job)
+        model = MLModel.objects.get(name="New version")
+        self.assertEqual(model.example_uses.get(role="duplicate").example_id, self.added.pk)
+        self.assertEqual(model.example_uses.get(example=duplicate).revision, duplicate.training_revision)
+        states = training_states(TrainingExample.objects.all(), model.pk)
+        self.assertEqual(states.get(pk=duplicate.pk).training_state, "changed")
+        self.assertEqual(states.get(pk=self.added.pk).training_state, "duplicate")
 
     @patch("records.model_management.enqueue")
     def test_changed_corpus_rejected_and_new_mode_ignores_parent(self, enqueue):

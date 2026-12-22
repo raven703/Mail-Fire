@@ -33,7 +33,8 @@ class BulkTrainingTests(TestCase):
             self.mail(index)
         self.mail(101, "PENDING")
         url = reverse("bulk-training", args=["messages"])
-        response = self.client.post(url + "?status=ANALYZED&range=24", {"scope": "filtered"})
+        # Synthetic messages have no completed policy evaluation.
+        response = self.client.post(url + "?status=UNKNOWN&range=24", {"scope": "filtered"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["selected_count"], 100)
         self.assertContains(response, "Безопасный материал")
@@ -46,6 +47,7 @@ class BulkTrainingTests(TestCase):
         self.assertEqual(dataset.example_count, 100)
         self.assertEqual(dataset.status, "READY")
         self.assertEqual(TrainingExample.objects.filter(dataset=dataset, approved=True, labels=["NORMAL"]).count(), 100)
+        self.assertEqual(TrainingExample.objects.filter(dataset=dataset, source_message__isnull=False).count(), 100)
         self.assertIn("dataset=" + dataset.pk, response["Location"])
         training = self.client.get(response["Location"])
         self.assertEqual(training.context["train_form"].initial["dataset"], dataset.pk)

@@ -11,6 +11,16 @@
       <label>Категория<select name="category"><option value="">Все категории</option>{% for key, name in example_categories %}<option value="{{ key }}"{% if example_filters.category == key %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
       <label>Источник<select name="source"><option value="">Все источники</option>{% for source in example_sources %}<option value="{{ source }}"{% if example_filters.source == source %} selected{% endif %}>{% if source == 'message' %}Из письма{% elif source == 'incident' %}Из инцидента{% elif source == 'manual' %}Вручную{% elif source == 'import' %}Импорт{% else %}{{ source }}{% endif %}</option>{% endfor %}</select></label>
       <label>Статус<select name="approval"><option value="">Все статусы</option><option value="approved"{% if example_filters.approval == 'approved' %} selected{% endif %}>Допущено к обучению</option><option value="pending"{% if example_filters.approval == 'pending' %} selected{% endif %}>Ожидает подтверждения</option></select></label>
+      <label>Модель<select name="training_model"><option value="">Все модели</option>{% for model in training_models %}<option value="{{ model.pk }}"{% if example_filters.training_model == model.pk %} selected{% endif %}>{{ model.name }} · {{ model.engine }} · {{ model.created_at|date:'d.m.y H:i' }}</option>{% endfor %}</select></label>
+      <label>Участие в обучении<select name="training_state">
+        <option value="">Все</option><option value="trained"{% if example_filters.training_state == 'trained' %} selected{% endif %}>Обучено</option>
+        <option value="evaluation"{% if example_filters.training_state == 'evaluation' %} selected{% endif %}>Только контроль</option>
+        <option value="duplicate"{% if example_filters.training_state == 'duplicate' %} selected{% endif %}>Дубликат</option>
+        <option value="changed"{% if example_filters.training_state == 'changed' %} selected{% endif %}>Изменено после обучения</option>
+        <option value="new"{% if example_filters.training_state == 'new' %} selected{% endif %}>Не обучено</option>
+        <option value="unknown"{% if example_filters.training_state == 'unknown' %} selected{% endif %}>История неизвестна</option>
+      </select></label>
+      <label>Сортировка<select name="sort"><option value="">Новые сначала</option><option value="training"{% if example_filters.sort == 'training' %} selected{% endif %}>По участию в обучении</option></select></label>
       <button>Применить</button><a class="action-button" href="?tab=examples">Сбросить</a>
     </form>
     {% if admin %}
@@ -38,6 +48,7 @@
         <button type="submit" name="action" value="unapprove_examples" data-example-approval="approved" data-confirm="Исключить выбранные примеры из будущего обучения? Сами примеры и действующие модели сохранятся." disabled>Исключить из обучения</button>
         <button type="submit" formaction="{% url 'bulk-training' 'examples' %}?{{ request.GET.urlencode }}" name="scope" value="selected" data-bulk-training-selected disabled>Массовая разметка и наборы</button>
         <button type="submit" formaction="{% url 'bulk-training' 'examples' %}?{{ request.GET.urlencode }}" name="scope" value="filtered">Все примеры по фильтру</button>
+        {% if admin %}<button type="submit" class="danger" name="action" value="delete_examples" data-delete-selected data-confirm="Удалить выбранные примеры? Уже созданные модели сохранятся." disabled>Удалить выбранные</button>{% endif %}
         <button type="reset">Снять выбор</button>
         <span class="muted">Выбирайте примеры независимо от статуса. Изменение допуска не удаляет примеры и не меняет уже обученные модели.</span>
       </div>
@@ -48,10 +59,17 @@
         <input type="checkbox" form="approve-examples" name="example_ids" value="{{ sample.pk }}" data-example-state="{{ sample.approved|yesno:'approved,pending' }}"{% if sample.dataset_id %} data-example-in-dataset{% endif %} aria-label="Выбрать пример {{ forloop.counter }}">
         <div class="policy-info"><strong>{{ sample.label_names|join:', ' }}</strong><p>{{ sample.preview|truncatechars:280 }}</p><small>{% if sample.source == 'message' %}Из письма{% elif sample.source == 'incident' %}Из инцидента{% elif sample.source == 'manual' %}Добавлен вручную{% else %}Импортирован{% endif %} · {{ sample.created_at|date:'d.m.Y H:i' }}</small></div>
         <span class="badge {% if sample.approved %}OK{% else %}MEDIUM{% endif %}">{{ sample.approved|yesno:'Допущено к обучению,Ожидает подтверждения' }}</span>
-        <a class="action-button" hx-boost="false" href="{{ examples_url }}&amp;spans={{ sample.pk|urlencode }}">Разметить фрагменты</a>
-        {% if sample.dataset_id %}<a class="action-button" href="{% url 'dataset-detail' sample.dataset_id %}?edit={{ sample.pk|urlencode }}">Проверить в датасете</a>
-        {% else %}<a class="action-button" href="{{ examples_url }}&amp;edit={{ sample.pk|urlencode }}">Изменить разметку</a>{% endif %}
-        {% if admin %}<form method="post" action="{{ examples_url }}" data-example-delete hx-confirm="Удалить обучающий пример? Действующие модели сохранятся.">{% csrf_token %}<input type="hidden" name="example_id" value="{{ sample.pk }}"><button name="action" value="delete_example">Удалить</button></form>{% endif %}
+        <span class="badge {% if sample.training_state == 'trained' %}OK{% elif sample.training_state == 'changed' %}MEDIUM{% endif %}">
+          {% if sample.training_state == 'trained' %}Обучено{% elif sample.training_state == 'evaluation' %}Только контроль{% elif sample.training_state == 'duplicate' %}Дубликат{% elif sample.training_state == 'changed' %}Изменено{% elif sample.training_state == 'unknown' %}История неизвестна{% else %}Не обучено{% endif %}
+        </span>
+        <div class="actions">
+          <a class="action-button" data-action-tooltip="Разметить фрагменты" aria-label="Разметить фрагменты" hx-boost="false" href="{{ examples_url }}&amp;spans={{ sample.pk|urlencode }}">{% include 'ui/toolbar_icon.html' with icon='highlight' %}</a>
+          <a class="action-button" data-action-tooltip="Просмотреть фрагменты" aria-label="Просмотреть фрагменты" hx-boost="false" href="{{ examples_url }}&amp;spans={{ sample.pk|urlencode }}&amp;view_spans=1">{% include 'ui/toolbar_icon.html' with icon='eye' %}</a>
+          {% if sample.dataset_id %}<a class="action-button" data-action-tooltip="Изменить разметку в наборе данных" aria-label="Изменить разметку в наборе данных" href="{% url 'dataset-detail' sample.dataset_id %}?edit={{ sample.pk|urlencode }}">{% include 'ui/toolbar_icon.html' with icon='edit' %}</a>
+          {% else %}<a class="action-button" data-action-tooltip="Изменить разметку" aria-label="Изменить разметку" href="{{ examples_url }}&amp;edit={{ sample.pk|urlencode }}">{% include 'ui/toolbar_icon.html' with icon='edit' %}</a>{% endif %}
+          {% if sample.original_message_id %}<a class="action-button" data-action-tooltip="Перейти к оригиналу письма" aria-label="Перейти к оригиналу письма" href="{% url 'message-detail' sample.original_message_id %}" hx-boost="false">{% include 'ui/toolbar_icon.html' with icon='mail' %}</a>{% endif %}
+          {% if admin %}<form method="post" action="{{ examples_url }}" data-example-delete hx-confirm="Удалить обучающий пример? Действующие модели сохранятся.">{% csrf_token %}<input type="hidden" name="example_id" value="{{ sample.pk }}"><button class="danger" name="action" value="delete_example" data-action-tooltip="Удалить пример" aria-label="Удалить пример">{% include 'ui/toolbar_icon.html' with icon='trash' %}</button></form>{% endif %}
+        </div>
       </div>
     {% empty %}<p class="empty">По выбранным условиям обучающих примеров нет.</p>{% endfor %}
     {% include 'records/_pagination.html' with page=examples %}
@@ -203,7 +221,13 @@
   <dialog class="editor-dialog editor-dialog-wide" data-editor data-close-url="{{ examples_url }}" aria-labelledby="example-review-title">
     <form method="post" action="{{ examples_url }}" class="editor-dialog-layout" hx-boost="false">{% csrf_token %}<input type="hidden" name="action" value="review_example"><input type="hidden" name="example_id" value="{{ review_row.pk }}">
       <header class="editor-dialog-header"><h2 id="example-review-title">Проверить разметку примера</h2><button type="button" class="editor-dialog-close" data-dialog-close aria-label="Закрыть">×</button></header>
-      <div class="editor-dialog-body"><pre class="ml-example-text">{{ review_row.text }}</pre>{{ review_form.as_p }}</div>
+      <div class="editor-dialog-body">
+        {% if review_fragments %}<h3>Сохранённые фрагменты</h3>{% for item in review_fragments %}<div><strong>{{ item.category.name }}</strong>
+          {% for quote in item.quotes %}<p><mark>{{ quote }}</mark></p>{% empty %}<p>Полная проверка без выделенных фрагментов.</p>{% endfor %}
+          <a class="action-button" hx-boost="false" href="{{ examples_url }}&amp;spans={{ review_row.pk|urlencode }}&amp;span_category={{ item.category.pk|urlencode }}">Изменить фрагменты</a>
+        </div>{% endfor %}{% endif %}
+        <pre class="ml-example-text">{{ review_row.text }}</pre>{{ review_form.as_p }}
+      </div>
       <footer class="editor-dialog-footer"><button type="button" data-dialog-close>Отмена</button><button class="primary">Сохранить разметку</button></footer>
     </form>
   </dialog>

@@ -61,7 +61,14 @@ class ReviewTests(TestCase):
         self.assertEqual(self.post("span_import", ticket=ticket).status_code, 302)
         self.assertContains(self.post("span_import", ticket=ticket), "изменились")
         self.assertEqual(Audit.objects.filter(action="training_spans").count(), 2)
-        self.assertEqual(TrainingExample.objects.values().get(pk=self.row.pk), original)
+        updated = TrainingExample.objects.values().get(pk=self.row.pk)
+        self.assertNotEqual(updated.pop("training_revision"), original.pop("training_revision"))
+        self.assertEqual(updated, original)
+        for readonly in ("1", "0"):
+            page = self.client.get(self.url, {"tab": "examples", "spans": self.row.pk, "view_spans": readonly})
+            self.assertContains(page, "<mark>Ёж</mark>")
+            self.assertContains(page, "<mark>кот</mark>")
+            self.assertEqual(b"data-span-review" in page.content, readonly == "0")
         latest = batch([self.row], "tag")[0]
         self.assertEqual(latest["span_annotation_status"], "complete")
         TrainingExample.objects.filter(pk=self.row.pk).update(labels=["NORMAL"])

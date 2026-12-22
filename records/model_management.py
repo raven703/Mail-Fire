@@ -8,7 +8,7 @@ from django import forms
 from django.core.paginator import Paginator
 from django.db import connection, transaction
 from django.db.models.functions import Left
-from django.db.models import Count, Q
+from django.db.models import Case, CharField, Count, Exists, OuterRef, Q, Value, When
 from django.urls import reverse
 from django.http import HttpResponseBadRequest, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
@@ -20,7 +20,7 @@ from pipeline.services import enqueue, finish, locked_current
 from records.category_picker import LabelForm
 from records.datasets import update_dataset
 from records.ml_status import ml_status
-from records.models import Audit, Category, MLDataset, MLModel, TrainingExample
+from records.models import Audit, Category, MLDataset, MLModel, TrainingExample, TrainingExampleUse
 from records.operations import admin_access
 from records.workspace import access
 
@@ -122,15 +122,29 @@ def selected_examples(dataset_id, include_added=False):
     return rows
 
 
-def corpus(dataset_id, include_added=False, *, span_category=None):
+def corpus(dataset_id, include_added=False, *, span_category=None, capture=False):
     rows = selected_examples(dataset_id, include_added).filter(approved=True)
+    rows = rows.order_by("pk")[:10001]
     if span_category:
         from records.span_review import annotated_rows
-        result = annotated_rows(rows, span_category)
+        # Span writers lock the example before updating its separate Setting.
+        # Release these locks as soon as the worker has captured both values.
+        if capture:
+            with transaction.atomic():
+                rows = list(rows.select_for_update(of=("self",)))
+                result = annotated_rows(rows, span_category)
+        else:
+            result = annotated_rows(list(rows), span_category)
+    elif capture:
+        rows = list(rows)
+        result = [{"text": r.text, "labels": r.labels} for r in rows]
     else:
-        result = list(rows.order_by("pk").values("text", "labels")[:10001])
+        result = list(rows.values("text", "labels"))
     if not 30 <= len(result) <= 10000:
         raise ValueError(f"Нужно 30–10000 утверждённых примеров; выбрано: {len(result)}")
+    if capture:
+        from app.ml import group_hash
+        return result, [(r.pk, r.training_revision, group_hash(value["text"])) for r, value in zip(rows, result)]
     return result
 
 
@@ -197,8 +211,8 @@ def train_job(job):
         raise ValueError("Training engine/queue mismatch")
     # Heavy libraries are loaded only by the dedicated training worker.
     multi = job.payload["engine"] == "rubert-multitask"
-    rows = corpus(job.payload.get("dataset_id"), job.payload.get("include_added", False),
-                  span_category=job.payload["category_id"] if multi else None)
+    rows, revisions = corpus(job.payload.get("dataset_id"), job.payload.get("include_added", False),
+                             span_category=job.payload["category_id"] if multi else None, capture=True)
     snapshot = snapshot_hash(rows)
     if snapshot != job.payload["snapshot_sha"]:
         raise ValueError("Training corpus changed; queue a new training job")
@@ -229,6 +243,12 @@ def train_job(job):
                "training_mode": "finetune" if parent else "new", "include_added": job.payload.get("include_added", False),
                "parent_model_id": parent.pk if parent else None, "parent_model_name": parent.name if parent else None,
                "parent_artifact_sha256": job.payload.get("parent_artifact_sha256")}
+    # Each selected text group has one role; parent history is disjoint and
+    # continuation_groups keeps existing group assignments unchanged.
+    roles = {key: role for role in ("train", "validation", "test")
+             for key in metrics.get("split_group_hashes", {}).get(role, [])}
+    representatives = {key: pk for pk, _, key in revisions}
+    metrics["example_history_recorded"] = all(key in roles for _, _, key in revisions)
     with transaction.atomic():
         locked_current(job.pk, job.token)
         dataset_id = job.payload.get("dataset_id")
@@ -237,6 +257,14 @@ def train_job(job):
             name=job.payload["name"], engine=engine, category_id=job.payload.get("category_id"),
             dataset=dataset, artifact=artifact, metrics=metrics, eligible=eligible, active=False,
         )
+        # A concurrent deletion must not prevent publication of a completed
+        # model. Changed examples keep the revision actually used, not today's.
+        existing = set(TrainingExample.objects.select_for_update().filter(
+            pk__in=[pk for pk, _, _ in revisions]).order_by("pk").values_list("pk", flat=True))
+        TrainingExampleUse.objects.bulk_create([
+            TrainingExampleUse(example_id=pk, model=model, revision=revision, role=roles[key] if representatives[key] == pk else "duplicate")
+            for pk, revision, key in revisions if pk in existing and key in roles
+        ], batch_size=500)
         Audit.objects.create(actor="training", action="model_trained", target=model.pk,
                              details={"job": str(job.pk), "snapshot": snapshot, "eligible": eligible})
         finish(job.pk, job.token, {"model_id": model.pk, "eligible": eligible})
@@ -401,10 +429,55 @@ def approve_examples(actor, identifiers, *, approved=True):
     return len(changed)
 
 
+@transaction.atomic
+def remove_examples(actor, identifiers):
+    if not (actor.has_perm("identity.administer") and actor.has_perm("identity.investigate")
+            and actor.has_perm("identity.view_originals")):
+        raise PermissionError("Недостаточно прав")
+    ids = list(dict.fromkeys(identifiers))
+    if not 1 <= len(ids) <= 50 or any(not key or len(key) > 36 for key in ids):
+        raise ValueError("Выберите от 1 до 50 примеров на странице.")
+    selected = TrainingExample.objects.filter(pk__in=ids)
+    datasets = set(selected.exclude(dataset__isnull=True).values_list("dataset_id", flat=True))
+    list(MLDataset.objects.select_for_update().filter(pk__in=datasets).order_by("pk"))
+    rows = list(selected.select_for_update().only("id", "dataset_id", "source").order_by("pk"))
+    if len(rows) != len(ids) or any(row.dataset_id and row.dataset_id not in datasets for row in rows):
+        raise ValueError("Выбор изменился; обновите список.")
+    selected.delete()
+    from records.bulk_training import refresh_datasets
+    refresh_datasets(datasets)
+    Audit.objects.bulk_create([Audit(actor=actor.pk, action="ml_example_delete", target=row.pk,
+                                    details={"source": row.source, "bulk": True}) for row in rows])
+
+
+def training_states(samples, model_id=""):
+    uses = TrainingExampleUse.objects.filter(example_id=OuterRef("pk"))
+    models = MLModel.objects.all()
+    if model_id:
+        uses = uses.filter(model_id=model_id)
+        models = models.filter(pk=model_id)
+        if not models.exists():
+            return samples.annotate(training_state=Value("unknown", output_field=CharField()))
+    current = uses.filter(revision=OuterRef("training_revision"))
+    legacy = models.exclude(metrics__contains={"example_history_recorded": True}).order_by("-created_at").values_list("created_at", flat=True).first()
+    cases = [
+        When(Exists(current.filter(role="train")), then=Value("trained")),
+        When(Exists(current.filter(role__in=["validation", "test"])), then=Value("evaluation")),
+        When(Exists(current.filter(role="duplicate")), then=Value("duplicate")),
+        When(Exists(uses), then=Value("changed")),
+    ]
+    if legacy:
+        cases.append(When(created_at__lte=legacy, then=Value("unknown")))
+    return samples.annotate(training_state=Case(*cases, default=Value("new"), output_field=CharField()))
+
+
 def example_filters(request):
     return {"category": request.GET.get("category", "")[:64],
             "source": request.GET.get("source", "")[:80],
-            "approval": request.GET.get("approval", "")[:16]}
+            "approval": request.GET.get("approval", "")[:16],
+            "training_state": request.GET.get("training_state", "")[:16],
+            "training_model": request.GET.get("training_model", "")[:36],
+            "sort": request.GET.get("sort", "")[:16]}
 
 
 def filtered_examples(filters):
@@ -415,6 +488,9 @@ def filtered_examples(filters):
         samples = samples.filter(source=filters["source"])
     if filters["approval"] in {"approved", "pending"}:
         samples = samples.filter(approved=filters["approval"] == "approved")
+    samples = training_states(samples, filters.get("training_model", ""))
+    if filters.get("training_state") in {"trained", "evaluation", "duplicate", "changed", "unknown", "new"}:
+        samples = samples.filter(training_state=filters["training_state"])
     return samples
 
 
@@ -517,12 +593,19 @@ def models(request):
                             train_form.add_error(None, str(exc))
                         else:
                             return tab_redirect(tab)
-            elif action == "delete_example":
+            elif action in {"delete_example", "delete_examples"}:
                 denied = access(request, originals=True)
                 if denied is not None:
                     return denied
-                remove_example(request.user, request.POST.get("example_id"))
-                return redirect(examples_url(request))
+                try:
+                    if action == "delete_examples":
+                        remove_examples(request.user, request.POST.getlist("example_ids"))
+                    else:
+                        remove_example(request.user, request.POST.get("example_id"))
+                except (ValueError, PermissionError) as exc:
+                    tab, error = "examples", str(exc)
+                else:
+                    return redirect(examples_url(request))
             elif action == "rename_model":
                 tab = "models"
                 rename_row = get_object_or_404(MLModel.objects.only("id", "name"), pk=request.POST.get("model_id"))
@@ -595,9 +678,14 @@ def models(request):
         samples = filtered_examples(filters)
         counts = samples.aggregate(total=Count("pk"), approved=Count("pk", filter=Q(approved=True)))
         counts["pending"] = counts["total"] - counts["approved"]
-        page = Paginator(samples.defer("text").annotate(preview=Left("text", 281)).order_by("-created_at", "-pk"), 50).get_page(request.GET.get("page"))
+        ordering = ["training_state", "-created_at", "-pk"] if filters["sort"] == "training" else ["-created_at", "-pk"]
+        page = Paginator(samples.defer("text").annotate(preview=Left("text", 281)).select_related("source_incident").order_by(*ordering), 50).get_page(request.GET.get("page"))
         for sample in page:
             sample.label_names = [names.get(label, label) for label in sample.labels]
+            sample.original_message_id = sample.source_message_id or (sample.source_incident.message_id if sample.source_incident else None)
+        from records.span_review import review_fragments
+        context["review_fragments"] = review_fragments(review_row) if review_row else []
+        context["training_models"] = MLModel.objects.only("pk", "name", "engine", "created_at").order_by("-created_at")
         context.update(examples=page, example_counts=counts, example_filters=filters,
                        selectable_examples=bool(page.object_list),
                        example_categories=list(names.items()),
