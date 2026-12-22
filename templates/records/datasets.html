@@ -55,7 +55,7 @@
     <form method="post" class="editor-dialog-layout">{% csrf_token %}
       <input type="hidden" name="action" value="review"><input type="hidden" name="example_id" value="{{ review_example.pk }}">
       <header class="editor-dialog-header"><h2 id="dataset-review-title">Проверить разметку</h2><button type="button" data-dialog-close aria-label="Закрыть">×</button></header>
-      <div class="editor-dialog-body"><pre class="ml-example-text">{{ review_example.text }}</pre>{% include 'ui/form_fields.html' with form=review_form %}</div>
+      <div class="editor-dialog-body">{% if review_fragments %}<h3>Сохранённые фрагменты</h3>{% for item in review_fragments %}<p><strong>{{ item.category.name }}</strong></p>{% for quote in item.quotes %}<p><mark>{{ quote }}</mark></p>{% empty %}<p>Полная проверка без выделенных фрагментов.</p>{% endfor %}<a class="action-button" hx-boost="false" href="{% url 'models-page' %}?tab=examples&amp;spans={{ review_example.pk|urlencode }}&amp;span_category={{ item.category.pk|urlencode }}">Изменить фрагменты</a>{% endfor %}{% endif %}<pre class="ml-example-text">{{ review_example.text }}</pre>{% include 'ui/form_fields.html' with form=review_form %}</div>
       <footer class="editor-dialog-footer"><button type="button" data-dialog-close>Отмена</button><button class="primary">Сохранить разметку</button></footer>
     </form>
   </dialog>

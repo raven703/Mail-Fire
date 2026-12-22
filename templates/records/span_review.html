@@ -1,7 +1,7 @@
 {% extends 'records/ml_base.html' %}
 {% block ml_content %}
 <section class="ui-panel">
-  <header><h2>Разметка фрагментов</h2><a class="action-button" href="{{ back }}">К примерам</a></header>
+  <header><h2>{% if readonly %}Просмотр фрагментов{% else %}Разметка фрагментов{% endif %}</h2><a class="action-button" href="{{ back }}">К примерам</a></header>
   {% if error %}<p role="alert" class="error">{{ error }}</p>
   {% elif preview %}
     <p>Проверьте {{ preview|length }} примеров. Подтверждение заменит разметку фрагментов выбранной категории. Метки и допуск останутся прежними.</p>
@@ -19,13 +19,18 @@
     </form>
   {% else %}
     <form method="get" class="filters" hx-boost="false">
-      <input type="hidden" name="tab" value="examples"><input type="hidden" name="spans" value="{{ sample.pk }}">
+      <input type="hidden" name="tab" value="examples"><input type="hidden" name="spans" value="{{ sample.pk }}">{% if readonly %}<input type="hidden" name="view_spans" value="1">{% endif %}
       <label>Категория<select name="span_category" required><option value="">Выберите категорию</option>
         {% for c in categories %}<option value="{{ c.pk }}"{% if chosen == c.pk %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
       </select></label><button>Открыть категорию</button>
     </form>
     {% if annotation %}
       <p class="muted">Показан текст после подготовки MICE. Разметка не меняет исходное письмо.</p>
+      {% if readonly %}
+      <p>{% if annotation.span_annotation_status == 'complete' %}Полная разметка{% elif annotation.span_annotation_status == 'partial' %}Частичная разметка{% else %}Без разметки{% endif %} · Фрагментов: {{ annotation.threat_spans|length }}</p>
+      <pre class="ml-example-text">{% for part in marked_parts %}{% if part.marked %}<mark>{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</pre>
+      <a class="action-button" hx-boost="false" href="{{ back }}&amp;spans={{ sample.pk|urlencode }}&amp;span_category={{ chosen|urlencode }}">Изменить фрагменты</a>
+      {% else %}
       {{ annotation|json_script:"span-data" }}
       <form method="post" action="{{ back }}" hx-boost="false" data-span-review>{% csrf_token %}
         <input type="hidden" name="annotation">
@@ -34,7 +39,7 @@
         {% else %}
           <p>Категория не назначена. Отметьте полную проверку только если во всём письме нет фрагментов этой категории.</p>
         {% endif %}
-        <pre class="ml-example-text" data-source></pre>
+        <pre class="ml-example-text" data-source>{% for part in marked_parts %}{% if part.marked %}<mark>{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</pre>
         <div class="actions">
           {% if annotation.positive %}<button type="button" data-add>Добавить фрагмент</button>{% endif %}
           <button type="button" data-clear>Очистить выделения</button>
@@ -48,6 +53,7 @@
         <div class="actions"><button class="primary" name="action" value="span_save">Сохранить разметку</button>
         <a class="action-button" href="{{ back }}">Отмена</a></div>
       </form>
+      {% endif %}
     {% endif %}
   {% endif %}
 </section>

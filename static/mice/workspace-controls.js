@@ -437,6 +437,7 @@
           reanalysis.disabled = count === 0 || count > 50;
           reanalysis.title = count > 50 ? 'Для переанализа выберите не более 50 писем; массовая разметка доступна.' : '';
         }
+        form.querySelectorAll('[data-delete-selected]').forEach(button => button.disabled = count === 0 || count > 50);
         const approvalActions = form.querySelectorAll('[data-example-approval]');
         if (approvalActions.length) {
           toggle.disabled = items.length === 0;

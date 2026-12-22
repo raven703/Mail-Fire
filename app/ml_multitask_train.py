@@ -1,6 +1,8 @@
 """Local two-head training, using the same model and windows as inference."""
 import io
 import json
+import logging
+import os
 import random
 import tempfile
 import zipfile
@@ -22,6 +24,41 @@ from app.semantic_text import VERSION
 from app.span_review import training_mode
 
 ENGINE = "rubert-multitask"
+logger = logging.getLogger(__name__)
+
+
+class TrainingWindowLimitError(ValueError):
+    """Deterministic limit failure; cannot be repaired by retrying."""
+
+
+def training_window_limit():
+    try:
+        cap = int(os.environ.get("MICE_MULTITASK_TRAIN_MAX_WINDOWS", "0"))
+    except ValueError:
+        raise TrainingWindowLimitError("MICE_MULTITASK_TRAIN_MAX_WINDOWS должен быть целым числом >= 0.") from None
+    if cap < 0:
+        raise TrainingWindowLimitError("MICE_MULTITASK_TRAIN_MAX_WINDOWS должен быть >= 0.")
+    return cap or None
+
+
+def check_window_limit(count, cap):
+    if cap is not None and count > cap:
+        raise TrainingWindowLimitError(f"Пример содержит {count} окон; лимит {cap}. Увеличьте MICE_MULTITASK_TRAIN_MAX_WINDOWS.")
+
+
+def preflight_windows(model, tokenizer, splits, both):
+    cap = training_window_limit()
+    for name, rows in splits.items():
+        maximum = total = 0
+        for row in rows:
+            inputs = row if name == "train" and both else {"text": row["text"]}
+            encoded = encode_row(tokenizer, inputs, model.config.mice_text_processing,
+                                 model.config.max_position_embeddings)
+            count = len(encoded["windows"])
+            check_window_limit(count, cap)
+            maximum, total = max(maximum, count), total + count
+        logger.info("Training preflight split=%s examples=%s windows=%s max_windows=%s configured_cap=%s",
+                    name, len(rows), total, maximum, cap if cap is not None else "unlimited")
 
 
 def initialize(category, parent):
@@ -71,7 +108,7 @@ def evaluate(model, tokenizer, rows, category, threshold=None):
     # Evaluation compares decoded boundaries directly, without aligning gold spans.
     predictions, fragments = [], []
     for row in rows:
-        scores, _, _, decoded = predict_rows(model, tokenizer, [{"text": row["text"]}], max_windows=24)
+        scores, _, _, decoded = predict_rows(model, tokenizer, [{"text": row["text"]}], max_windows=training_window_limit())
         predictions.append(scores[0])
         fragments.append(decoded[0])
     positives = {i for i, row in enumerate(rows) if category in row["labels"]}
@@ -98,8 +135,7 @@ def step(model, tokenizer, row, category, both, device):
     inputs = row if both else {"text": row["text"]}
     encoded = encode_row(tokenizer, inputs, model.config.mice_text_processing, model.config.max_position_embeddings)
     windows = encoded["windows"]
-    if len(windows) > 24:
-        raise ValueError("Пример длиннее 24 окон. Сократите текст перед обучением.")
+    check_window_limit(len(windows), training_window_limit())
     # One message target for the strongest window. Recompute just that window
     # with gradients. Backpropagate token losses one window at a time.
     def forward(w):
@@ -152,6 +188,7 @@ def train_multitask(rows, engine, category, min_f1, *, mode="auto", parent_artif
     selected = training_mode(mode, parent_artifact is not None, train)
     both = selected == "both"
     manifest, model, tokenizer = initialize(category, parent_artifact)
+    preflight_windows(model, tokenizer, splits, both)
     manifest["text_preparation_version"] = model.config.mice_text_preparation_version = VERSION
     if not both:
         model.requires_grad_(False)

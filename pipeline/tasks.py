@@ -99,6 +99,15 @@ def execute(self, job_id):
                         reject(job.pk, job.token, message[:160])
                     else:
                         fail(job.pk, job.token, message[:160])
+            elif job.kind in {"training.model", "training.neural"}:
+                from app.training_diagnostics import training_error
+                message, stack, deterministic = training_error(exc)
+                logger.error("Training failed job=%s attempt=%s reason=%s stack=%s",
+                             job.pk, job.attempts, message, stack)
+                if deterministic:
+                    reject(job.pk, job.token, message)
+                else:
+                    fail(job.pk, job.token, message)
             elif job.kind == "models.onnx_export":
                 from traceback import extract_tb
                 from records.onnx_models import export_error_detail

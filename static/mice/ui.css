@@ -360,3 +360,17 @@ label :is(input, select, textarea) { color: var(--text); }
 .badge.message-processing-badge[data-status-kind="limited"],
 .badge.message-processing-badge[data-status-kind="partial"] { color: var(--medium); background: var(--medium-bg); }
 .badge.message-processing-badge[data-status-kind="failed"] { color: var(--high); background: var(--high-bg); }
+
+/* Accessible action labels; delay hover only, keyboard focus stays immediate. */
+[data-action-tooltip] { position: relative; }
+[data-action-tooltip]::after {
+  content: attr(data-action-tooltip); position: absolute; z-index: 20;
+  bottom: calc(100% + 6px); right: 0; white-space: nowrap;
+  padding: 5px 8px; border-radius: 4px; background: var(--surface, #253245);
+  color: var(--text, #fff); border: 1px solid var(--border, #677583);
+  font-size: .82rem; font-weight: normal;
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity .12s, visibility 0s .12s;
+}
+[data-action-tooltip]:hover::after { opacity: 1; visibility: visible; transition-delay: .5s; }
+[data-action-tooltip]:focus-visible::after { opacity: 1; visibility: visible; transition-delay: 0s; }

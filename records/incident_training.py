@@ -21,7 +21,7 @@ def save_incident_example(actor, incident_id, labels, approved=False):
     text = content.text[:100000]
     example = TrainingExample.objects.create(text=text, labels=sorted(set(labels)), approved=approved,
         group_sha=hashlib.sha256(" ".join(text.lower().split()).encode()).hexdigest(),
-        source_incident=incident, source="incident", reviewed_by_ref_id=actor.pk if approved else None)
+        source_incident=incident, source_message=incident.message, source="incident", reviewed_by_ref_id=actor.pk if approved else None)
     Audit.objects.create(actor=actor.pk, action="ml_label_from_incident", target=incident.pk,
                          details={"categories": example.labels, "approved": approved})
     return example

@@ -1,5 +1,6 @@
 """Human-reviewed, category-specific span annotations. No external API calls."""
 import json
+from uuid import uuid4
 
 from django.core import signing
 from django.db import transaction
@@ -44,7 +45,7 @@ def batch(rows, category):
 
 
 def annotated_rows(queryset, category):
-    rows = list(queryset.order_by("pk")[:10001])
+    rows = queryset if isinstance(queryset, list) else list(queryset.order_by("pk")[:10001])
     return [{"text": data["text"], "labels": r.labels, **validate_review(
         data["text"], data["positive"], data["span_annotation_status"], data["threat_spans"])}
         for r, data in zip(rows, batch(rows, category))]
@@ -85,6 +86,8 @@ def check(items, *, save=False, actor=None):
         review = validate_review(current["text"], current["positive"], item.get("span_annotation_status"),
                                  item.get("threat_spans"))
         if save:
+            if review != {k: current[k] for k in EMPTY}:
+                TrainingExample.objects.filter(pk=row.pk).update(training_revision=uuid4())
             if review == EMPTY:
                 Setting.objects.filter(pk=name).delete()
             else:
@@ -95,6 +98,29 @@ def check(items, *, save=False, actor=None):
         preview.append({"original": current["text"], "id": row.pk, "category": category, "revision": current["revision"], **review,
                         "quotes": [current["text"][s["start"]:s["end"]] for s in review["threat_spans"]]})
     return preview
+
+
+def marked_parts(text, spans):
+    parts, start = [], 0
+    for span in sorted(spans, key=lambda x: x["start"]):
+        parts.extend([{"text": text[start:span["start"]], "marked": False},
+                      {"text": text[span["start"]:span["end"]], "marked": True}])
+        start = span["end"]
+    parts.append({"text": text[start:], "marked": False})
+    return parts
+
+
+def review_fragments(row):
+    stored = dict(Setting.objects.filter(pk__startswith=prefix(row.pk)).values_list("pk", "value"))
+    result = []
+    for category in Category.objects.exclude(mode="label").only("pk", "name").order_by("name"):
+        value = stored.get(key(row.pk, category.pk))
+        if not value:
+            continue
+        data, _ = state(row, category.pk, value)
+        if data["span_annotation_status"] != "unannotated":
+            result.append({"category": category, "quotes": [data["text"][s["start"]:s["end"]] for s in data["threat_spans"]]})
+    return result
 
 
 @never_cache
@@ -143,9 +169,15 @@ def handle(request, back):
                 return response
             row = get_object_or_404(TrainingExample, pk=request.GET.get("spans"))
             category = request.GET.get("span_category") or categories.filter(pk__in=row.labels).values_list("pk", flat=True).first()
-            context.update(sample=row, categories=categories, chosen=category)
+            readonly = request.GET.get("view_spans") == "1"
+            if not request.GET.get("span_category"):
+                reviewed = review_fragments(row)
+                if reviewed and categories.filter(pk=reviewed[0]["category"].pk).exists():
+                    category = reviewed[0]["category"].pk
+            context.update(sample=row, categories=categories, chosen=category, readonly=readonly)
             if category:
-                context["annotation"] = batch([row], get_object_or_404(categories, pk=category).pk)[0]
+                annotation = batch([row], get_object_or_404(categories, pk=category).pk)[0]
+                context.update(annotation=annotation, marked_parts=marked_parts(annotation["text"], annotation["threat_spans"]))
     except (signing.BadSignature, ValueError, RecursionError) as exc:
         context["error"] = str(exc) if type(exc) is ValueError else "Проверьте JSONL или повторите предпросмотр."
     return render(request, "records/span_review.html", context)

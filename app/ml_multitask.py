@@ -56,8 +56,10 @@ def encode_row(tokenizer, row, options, limit):
         raise ValueError("Multi-task requires windows within model/tokenizer capacity")
     if not tokenizer.is_fast or tokenizer.num_special_tokens_to_add(pair=False) != 2:
         raise ValueError("Multi-task requires a fast BERT tokenizer with two special tokens")
+    # This call intentionally tokenizes the full message before windowing.
+    # Suppress only the tokenizer length warning for this call, not model errors.
     encoded = tokenizer(row["text"], add_special_tokens=False, truncation=False,
-                        return_offsets_mapping=True)
+                        return_offsets_mapping=True, verbose=False)
     ids, offsets = encoded["input_ids"], encoded["offset_mapping"]
     targets = token_targets(offsets, row)
     windows, seen = [], set()
@@ -67,6 +69,8 @@ def encode_row(tokenizer, row, options, limit):
         labels = [targets[i] if i not in seen else IGNORE for i in indices]
         seen.update(indices)
         sequence = [tokenizer.cls_token_id, *ids[start:start + budget], tokenizer.sep_token_id]
+        if len(sequence) > min(size, limit, tokenizer.model_max_length):
+            raise ValueError("Multi-task window exceeds model capacity")
         windows.append({"input_ids": sequence, "attention_mask": [1] * len(sequence),
                         "token_labels": [IGNORE, *labels, IGNORE],
                         "token_indices": [-1, *indices, -1]})

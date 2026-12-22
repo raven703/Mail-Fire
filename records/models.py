@@ -683,6 +683,8 @@ class OCRTestDocument(models.Model):
 
 
 class TrainingExample(models.Model):
+    training_revision = models.UUIDField(default=uuid.uuid4, editable=False)
+    source_message = models.ForeignKey("Message", null=True, on_delete=models.SET_NULL, related_name="+")
     dataset = models.ForeignKey(
         "MLDataset", on_delete=models.SET_NULL, db_column="dataset_id", related_name="+", null=True
     )
@@ -702,6 +704,16 @@ class TrainingExample(models.Model):
 
     class Meta:
         db_table = "training_examples"
+
+
+class TrainingExampleUse(models.Model):
+    example = models.ForeignKey(TrainingExample, on_delete=models.CASCADE, related_name="training_uses")
+    model = models.ForeignKey(MLModel, on_delete=models.CASCADE, related_name="example_uses")
+    revision = models.UUIDField()
+    role = models.CharField(max_length=16, choices=[("train", "Train"), ("validation", "Validation"), ("test", "Test"), ("duplicate", "Duplicate")])
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["example", "model"], name="training_example_model_unique")]
 
 
 class VisualIndex(models.Model):

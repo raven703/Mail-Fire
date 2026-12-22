@@ -198,7 +198,7 @@ def apply_selection(actor, source, ids, values, *, dataset_id=None, go_training=
                 continue
             seen.add(digest)
             approved = approval == "approve"
-            sample = TrainingExample(text=text, labels=labels, group_sha=digest, source="message",
+            sample = TrainingExample(text=text, labels=labels, group_sha=digest, source="message", source_message=message,
                 dataset=target, approved=approved, reviewed_by_ref_id=actor.pk if approved else None)
             batch.append(sample)
             audits.append(Audit(actor=actor.pk, action="ml_label_from_message", target=message.pk,
