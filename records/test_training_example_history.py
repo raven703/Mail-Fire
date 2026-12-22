@@ -1,4 +1,5 @@
 from django.test import TestCase
+from django.urls import reverse
 
 from identity.models import User
 from records.model_management import remove_examples, training_states
@@ -25,6 +26,35 @@ class ExampleHistoryTests(TestCase):
         self.assertEqual(self.state(), "trained")
         TrainingExample.objects.filter(pk=self.example.pk).update(labels=["different"])
         self.assertEqual(self.state(), "changed")
+
+    def test_model_filter_and_revision(self):
+        other = MLModel.objects.create(name="other", artifact=b"x", metrics={"example_history_recorded": True})
+        for model, role in [(self.model, "test"), (other, "train")]:
+            TrainingExampleUse.objects.create(example=self.example, model=model,
+                                              revision=self.example.training_revision, role=role)
+        self.assertEqual(self.state(), "evaluation")
+        self.assertEqual(training_states(TrainingExample.objects.all()).get().training_state, "trained")
+        self.assertEqual(training_states(TrainingExample.objects.all(), "removed").get().training_state, "unknown")
+        TrainingExample.objects.filter(pk=self.example.pk).update(approved=True)
+        self.assertEqual(self.state(), "evaluation")
+        TrainingExample.objects.filter(pk=self.example.pk).update(text="Changed text")
+        self.assertEqual(self.state(), "changed")
+
+    def test_bulk_delete_http(self):
+        self.client.force_login(self.actor)
+        session = self.client.session
+        session["mice_access_version"] = self.actor.access_version
+        session.save()
+        url = reverse("models-page") + "?tab=examples&training_model=" + self.model.pk
+        rows = [TrainingExample(text=str(i), labels=["NORMAL"], group_sha="b"*64) for i in range(50)]
+        TrainingExample.objects.bulk_create(rows)
+        ids = [row.pk for row in rows]
+        for invalid in [ids + [self.example.pk], [self.example.pk, "missing"]]:
+            self.client.post(url, {"action": "delete_examples", "example_ids": invalid})
+            self.assertEqual(TrainingExample.objects.count(), 51)
+        response = self.client.post(url, {"action": "delete_examples", "example_ids": ids})
+        self.assertRedirects(response, url, fetch_redirect_response=False)
+        self.assertEqual(TrainingExample.objects.get().pk, self.example.pk)
 
     def test_legacy_is_not_guessed(self):
         model = MLModel.objects.create(name="legacy", artifact=b"m", metrics={})

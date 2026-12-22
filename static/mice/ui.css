@@ -366,7 +366,7 @@ label :is(input, select, textarea) { color: var(--text); }
 [data-action-tooltip]::after {
   content: attr(data-action-tooltip); position: absolute; z-index: 20;
   bottom: calc(100% + 6px); right: 0; white-space: nowrap;
-  padding: 5px 8px; border-radius: 4px; background: var(--surface, #253245);
+  padding: 5px 8px; border-radius: 4px; background: var(--card);
   color: var(--text, #fff); border: 1px solid var(--border, #677583);
   font-size: .82rem; font-weight: normal;
   opacity: 0; visibility: hidden; pointer-events: none;

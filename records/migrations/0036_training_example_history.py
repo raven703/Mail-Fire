@@ -1,5 +1,6 @@
 import uuid
 
+from django.contrib.postgres.functions import RandomUUID
 from django.db import migrations, models
 import django.db.models.deletion
 
@@ -8,6 +9,11 @@ class Migration(migrations.Migration):
     dependencies = [("records", "0035_analytics_removals")]
     operations = [
         migrations.AddField(
+            model_name="trainingexample", name="training_revision",
+            # PostgreSQL evaluates the volatile default separately for each legacy row.
+            field=models.UUIDField(db_default=RandomUUID(), editable=False),
+        ),
+        migrations.AlterField(
             model_name="trainingexample", name="training_revision",
             field=models.UUIDField(default=uuid.uuid4, editable=False),
         ),

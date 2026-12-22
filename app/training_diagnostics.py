@@ -33,6 +33,12 @@ def training_error(exc):
                     "Исходная модель удалена или изменена; создайте новое задание",
                     "Training engine/queue mismatch",
                     "Устраните дубли с разной разметкой фрагментов.",
+                    "Для новой двухголовой модели нужны размеченные фрагменты в train.",
+                    "В train нет размеченных положительных фрагментов.",
+                    "Span is unalignable or shares a subword with another span",
+                    "Multi-task requires windows within model/tokenizer capacity",
+                    "Multi-task requires a fast BERT tokenizer with two special tokens",
+                    "Multi-task window exceeds model capacity",
                     "Несовместимая исходная модель.",
                     "Неверный движок.", "Недопустимый порог F1.",
                 }

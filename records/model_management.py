@@ -124,13 +124,22 @@ def selected_examples(dataset_id, include_added=False):
 
 def corpus(dataset_id, include_added=False, *, span_category=None, capture=False):
     rows = selected_examples(dataset_id, include_added).filter(approved=True)
-    if capture:
-        rows = list(rows.order_by("pk")[:10001])
+    rows = rows.order_by("pk")[:10001]
     if span_category:
         from records.span_review import annotated_rows
-        result = annotated_rows(rows, span_category)
+        # Span writers lock the example before updating its separate Setting.
+        # Release these locks as soon as the worker has captured both values.
+        if capture:
+            with transaction.atomic():
+                rows = list(rows.select_for_update(of=("self",)))
+                result = annotated_rows(rows, span_category)
+        else:
+            result = annotated_rows(list(rows), span_category)
+    elif capture:
+        rows = list(rows)
+        result = [{"text": r.text, "labels": r.labels} for r in rows]
     else:
-        result = [{"text": r.text, "labels": r.labels} for r in rows] if capture else list(rows.order_by("pk").values("text", "labels")[:10001])
+        result = list(rows.values("text", "labels"))
     if not 30 <= len(result) <= 10000:
         raise ValueError(f"Нужно 30–10000 утверждённых примеров; выбрано: {len(result)}")
     if capture:
@@ -447,6 +456,8 @@ def training_states(samples, model_id=""):
     if model_id:
         uses = uses.filter(model_id=model_id)
         models = models.filter(pk=model_id)
+        if not models.exists():
+            return samples.annotate(training_state=Value("unknown", output_field=CharField()))
     current = uses.filter(revision=OuterRef("training_revision"))
     legacy = models.exclude(metrics__contains={"example_history_recorded": True}).order_by("-created_at").values_list("created_at", flat=True).first()
     cases = [
@@ -674,7 +685,7 @@ def models(request):
             sample.original_message_id = sample.source_message_id or (sample.source_incident.message_id if sample.source_incident else None)
         from records.span_review import review_fragments
         context["review_fragments"] = review_fragments(review_row) if review_row else []
-        context["training_models"] = MLModel.objects.only("pk", "name", "engine", "created_at").order_by("-created_at")[:100]
+        context["training_models"] = MLModel.objects.only("pk", "name", "engine", "created_at").order_by("-created_at")
         context.update(examples=page, example_counts=counts, example_filters=filters,
                        selectable_examples=bool(page.object_list),
                        example_categories=list(names.items()),

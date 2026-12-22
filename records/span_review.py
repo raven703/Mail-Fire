@@ -1,5 +1,6 @@
 """Human-reviewed, category-specific span annotations. No external API calls."""
 import json
+from urllib.parse import parse_qsl, urlsplit
 from uuid import uuid4
 
 from django.core import signing
@@ -113,7 +114,7 @@ def marked_parts(text, spans):
 def review_fragments(row):
     stored = dict(Setting.objects.filter(pk__startswith=prefix(row.pk)).values_list("pk", "value"))
     result = []
-    for category in Category.objects.exclude(mode="label").only("pk", "name").order_by("name"):
+    for category in Category.objects.filter(active=True).exclude(mode="label").only("pk", "name").order_by("name"):
         value = stored.get(key(row.pk, category.pk))
         if not value:
             continue
@@ -172,9 +173,10 @@ def handle(request, back):
             readonly = request.GET.get("view_spans") == "1"
             if not request.GET.get("span_category"):
                 reviewed = review_fragments(row)
-                if reviewed and categories.filter(pk=reviewed[0]["category"].pk).exists():
+                if reviewed:
                     category = reviewed[0]["category"].pk
-            context.update(sample=row, categories=categories, chosen=category, readonly=readonly)
+            context.update(sample=row, categories=categories, chosen=category, readonly=readonly,
+                           return_filters=parse_qsl(urlsplit(back).query))
             if category:
                 annotation = batch([row], get_object_or_404(categories, pk=category).pk)[0]
                 context.update(annotation=annotation, marked_parts=marked_parts(annotation["text"], annotation["threat_spans"]))

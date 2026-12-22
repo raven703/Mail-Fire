@@ -19,7 +19,8 @@
     </form>
   {% else %}
     <form method="get" class="filters" hx-boost="false">
-      <input type="hidden" name="tab" value="examples"><input type="hidden" name="spans" value="{{ sample.pk }}">{% if readonly %}<input type="hidden" name="view_spans" value="1">{% endif %}
+      {% for name, value in return_filters %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+      <input type="hidden" name="spans" value="{{ sample.pk }}">{% if readonly %}<input type="hidden" name="view_spans" value="1">{% endif %}
       <label>Категория<select name="span_category" required><option value="">Выберите категорию</option>
         {% for c in categories %}<option value="{{ c.pk }}"{% if chosen == c.pk %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
       </select></label><button>Открыть категорию</button>
