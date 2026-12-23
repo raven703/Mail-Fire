@@ -35,7 +35,7 @@ def restrict(scan=False, unified=False, analysis=False, ocr=False):
     cpu_limit = cpu_seconds(provider) if ocr and provider != "disabled" else 1200 if provider == "surya" else 90
     resource.setrlimit(resource.RLIMIT_CPU, (cpu_limit, cpu_limit))
     # Preserve existing static-scan address-space and cgroup protections.
-    address_limit = (8 if scan else 3) * 1024**3
+    address_limit = (8 if scan or ocr else 3) * 1024**3
     if settings().ocr_backend == "surya":
         address_limit = 24 * 1024**3
     if analysis:
