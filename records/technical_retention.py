@@ -31,7 +31,7 @@ PERIODIC = {
 # These keys are generated only by fenced upstream handlers, in the same
 # transaction that finishes the parent. UI and import request keys stay intact.
 INTERNAL_STAGES = {
-    "extraction.extract": "extract:", "ocr.complete": "ocr:", "detection.detect": "detect:",
+    "extraction.extract": "extract:", "ocr.complete": "ocr:", "ocr.deep": "ocr-deep:", "detection.detect": ("detect:", "detect-native:"),
     "visual.detect": "visual-detect:", "semantic.detect": "semantic-detect:", "horizon.infer": "horizon:", "ml.infer": "inference:",
     "neural.infer": "inference:", "llm.infer": ("inference:", "llm:"),
 }
@@ -124,7 +124,7 @@ def protected_jobs(identifiers):
     protected = set(Audit.objects.filter(target__in=keys).values_list("target", flat=True))
     # The successful/failed stages for one message are already protected as a
     # chain. Also honor explicit upstream pointers in old or unresolved jobs.
-    links = ("parse_job_id", "extraction_job_id", "ocr_job_id")
+    links = ("parse_job_id", "analysis_job_id", "extraction_job_id", "ocr_job_id")
     linked = Q()
     for link in links:
         linked |= Q(**{f"payload__{link}__in": keys})

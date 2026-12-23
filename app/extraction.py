@@ -5,22 +5,7 @@ from pathlib import PurePosixPath
 from bs4 import BeautifulSoup
 
 from app.config import settings
-
-
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tiff", ".tif", ".bmp", ".webp", ".gif"}
-IMAGE_MIME_SUFFIX = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif",
-                     "image/tiff": ".tiff", "image/bmp": ".bmp", "image/x-ms-bmp": ".bmp",
-                     "image/webp": ".webp"}
-
-
-def ocr_filename(name, mime):
-    """Preserve routing of unnamed MIME attachments across the OCR broker."""
-    suffix = PurePosixPath(name.lower()).suffix
-    if mime == "message/rfc822" and suffix != ".eml":
-        return name + ".eml"
-    if mime in IMAGE_MIME_SUFFIX and suffix not in IMAGE_SUFFIXES:
-        return name + IMAGE_MIME_SUFFIX[mime]
-    return name
+from app.ocr_formats import IMAGE_MIME_SUFFIX, IMAGE_SUFFIXES, ocr_filename as ocr_filename
 
 
 def _archive_members(archive, budget, include=None):
@@ -60,19 +45,19 @@ def _shift_provenance(details, offset):
     return native, records
 
 
-def _extract_children(children, depth, budget, use_ocr, force_ocr):
-    from app.advanced_detectors import static_scan
-
+def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=None):
     texts, states, findings, ocr_records, native = [], [], [], [], []
     offset = 0
-    ocr_required = incomplete = ocr_failed = False
+    ocr_required = incomplete = ocr_failed = native_page_limit = False
     for name, mime, data in children:
         if data is None:
             states.append("ENCRYPTED")
             incomplete = True
             continue
         text, state, details = extract(data, name, depth + 1, budget, mime=mime,
-                                       use_ocr=use_ocr, force_ocr=force_ocr)
+                                       use_ocr=use_ocr, force_ocr=force_ocr, page_work=page_work)
+        if page_work is not None and page_work.target and len(page_work.documents) > page_work.target[0]:
+            break
         if texts:
             offset += 1
         ranges, records = _shift_provenance(details, offset)
@@ -81,23 +66,29 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr):
         texts.append(text)
         offset += len(text)
         states.append(state)
-        findings.extend(static_scan(data, name)["findings"])
+        if page_work is None:
+            from app.advanced_detectors import static_scan
+
+            findings.extend(static_scan(data, name)["findings"])
         findings.extend(details.get("findings", []))
         needs_ocr = state == "PARTIAL" and details.get("ocr_required") is True
         ocr_required |= needs_ocr
         ocr_failed |= details.get("ocr_failed") is True
+        native_page_limit |= details.get("native_page_limit") is True
         incomplete |= state != "ANALYZED" and (not needs_ocr or bool(details.get("error")))
     details = {"children": states, "ocr": ocr_records, "findings": findings,
                "native_text_ranges": native}
     details["ocr_required"] = ocr_required
     if ocr_failed:
         details["ocr_failed"] = True
+    if native_page_limit:
+        details["native_page_limit"] = True
     if incomplete:
         details["error"] = "nested attachment extraction incomplete"
     return "\n".join(texts), "PARTIAL" if incomplete or ocr_required else "ANALYZED", details
 
 
-def _office_media(data, text, prefix, depth, budget, use_ocr, force_ocr):
+def _office_media(data, text, prefix, depth, budget, use_ocr, force_ocr, page_work=None):
     """Native Office text plus only embedded supported raster images."""
     native = [[0, len(text)]] if text else []
 
@@ -111,7 +102,7 @@ def _office_media(data, text, prefix, depth, budget, use_ocr, force_ocr):
             if depth >= settings().max_archive_depth:
                 return text, "PARTIAL", {"native_text_ranges": native, "error": "office media depth"}
             child, status, details = _extract_children(_archive_members(archive, budget, media),
-                                                       depth, budget, use_ocr, force_ocr)
+                                                       depth, budget, use_ocr, force_ocr, page_work)
         offset = len(text) + 1 if text and child else len(text)
         ranges, records = _shift_provenance(details, offset)
         details["native_text_ranges"] = native + ranges
@@ -137,9 +128,9 @@ def _pdf_ocr_regions(page, native, force):
     return regions
 
 
-def extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_ocr=False):
+def extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_ocr=False, page_work=None):
     text, status, details = _extract(data, name, depth, budget, mime=mime,
-                                     use_ocr=use_ocr, force_ocr=force_ocr)
+                                     use_ocr=use_ocr, force_ocr=force_ocr, page_work=page_work)
     if "native_text_ranges" not in details:
         # Simple native formats have no OCR. Never infer native provenance
         # from a successful image extraction or an unknown/failed parser.
@@ -149,7 +140,7 @@ def extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_oc
     return text, status, details
 
 
-def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_ocr=False):
+def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_ocr=False, page_work=None):
     budget = budget if budget is not None else [0, 0]
     budget[0] += 1
     budget[1] += len(data)
@@ -163,7 +154,7 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
             if depth >= settings().max_archive_depth:
                 return "", "PARTIAL", {"error": "mail depth"}
             mail = parse_mail(data)
-            text, status, details = _extract_children(mail["attachments"], depth, budget, use_ocr, force_ocr)
+            text, status, details = _extract_children(mail["attachments"], depth, budget, use_ocr, force_ocr, page_work)
             body = mail["text"]
             offset = len(body) + 1 if body and text else len(body)
             native, records = _shift_provenance(details, offset)
@@ -171,13 +162,16 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
             details["ocr"] = records
             return "\n".join(filter(None, (body, text))), status, details
         if data.startswith(b"%PDF"):
+            if page_work is not None:
+                return page_work.visit(data, name, pdf=True)
             import pymupdf
 
             with pymupdf.open(stream=data, filetype="pdf") as doc:
                 if doc.needs_pass:
                     return "", "ENCRYPTED", {}
                 if len(doc) > 200:
-                    return "", "PARTIAL", {"error": "page limit"}
+                    return "", "PARTIAL", {"ocr_required": True, "native_page_limit": True,
+                                           **({"error": "page limit"} if use_ocr else {})}
                 parts, ocr_pages, native = [], [], []
                 offset = 0
                 failed = required = False
@@ -224,6 +218,8 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
                 data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a",
                                  b"II*\x00", b"MM\x00*")) or
                 data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
+            if page_work is not None:
+                return page_work.visit(data, name, pdf=False)
             if not use_ocr or settings().ocr_backend == "disabled":
                 return "", "PARTIAL", {"ocr_required": True}
             from app.ocr import recognize
@@ -257,13 +253,17 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
                 **({"ocr_failed": True, "ocr_required": True, "error": "OCR image extraction failed"} if failed else {}),
             }
         if suffix == ".docx":
+            if page_work is not None:
+                return _office_media(data, "", "word", depth, budget, False, False, page_work)
             from docx import Document
 
             doc = Document(io.BytesIO(data))
             text = "\n".join([p.text for p in doc.paragraphs]
                              + [" ".join(c.text for c in r.cells) for t in doc.tables for r in t.rows])
-            return _office_media(data, text, "word", depth, budget, use_ocr, force_ocr)
+            return _office_media(data, text, "word", depth, budget, use_ocr, force_ocr, page_work)
         if suffix == ".xlsx":
+            if page_work is not None:
+                return _office_media(data, "", "xl", depth, budget, False, False, page_work)
             from openpyxl import load_workbook
 
             book = load_workbook(io.BytesIO(data), read_only=True, data_only=False)
@@ -272,18 +272,22 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
                                  for sheet in book for row in sheet.values)
             finally:
                 book.close()
-            return _office_media(data, text, "xl", depth, budget, use_ocr, force_ocr)
+            return _office_media(data, text, "xl", depth, budget, use_ocr, force_ocr, page_work)
         if suffix == ".pptx":
+            if page_work is not None:
+                return _office_media(data, "", "ppt", depth, budget, False, False, page_work)
             from pptx import Presentation
 
             text = "\n".join(s.text for slide in Presentation(io.BytesIO(data)).slides
                              for s in slide.shapes if s.has_text_frame)
-            return _office_media(data, text, "ppt", depth, budget, use_ocr, force_ocr)
+            return _office_media(data, text, "ppt", depth, budget, use_ocr, force_ocr, page_work)
         if zipfile.is_zipfile(io.BytesIO(data)):
             if depth >= settings().max_archive_depth:
                 return "", "PARTIAL", {"error": "archive depth"}
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
-                return _extract_children(_archive_members(archive, budget), depth, budget, use_ocr, force_ocr)
+                return _extract_children(_archive_members(archive, budget), depth, budget, use_ocr, force_ocr, page_work)
+        if page_work is not None:
+            return "", "ANALYZED", {}
         if suffix in {
             ".txt",
             ".csv",

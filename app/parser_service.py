@@ -9,6 +9,8 @@ import logging
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 
+from app.ocr_limits import request_seconds
+
 def local_call(*args, **kwargs):
     # Keep HTTP admission tests and the coordinator free of parser-only imports.
     from app.sandbox import local_call as sandbox_call
@@ -36,6 +38,7 @@ if not 1 <= CONCURRENCY <= 32 or not 0 <= WAITING <= 32 or not 0 <= WAIT <= 30:
     raise ValueError("Invalid parser admission limits")
 slots = threading.BoundedSemaphore(CONCURRENCY)
 admission = threading.BoundedSemaphore(CONCURRENCY + WAITING)
+background = threading.BoundedSemaphore(max(1, CONCURRENCY - 1))
 broker = None
 
 def busy(handler):
@@ -129,12 +132,19 @@ class Handler(BaseHTTPRequestHandler):
             self.parser_error(429, "queue_full")
             return
         # Short bounded wait absorbs contention without allocating request bodies.
-        if not slots.acquire(timeout=WAIT):
+        deep = self.headers.get("X-Mice-OCR-Priority") == "background"
+        if deep and not background.acquire(blocking=False):
+            admission.release()
+            self.parser_error(429, "queue_full")
+            return
+        if not slots.acquire(timeout=0 if deep else WAIT):
+            if deep:
+                background.release()
             admission.release()
             self.parser_error(503, "busy")
             return
         try:
-            self.connection.settimeout(650)
+            self.connection.settimeout(request_seconds(OCR_BACKEND) if OCR_BACKEND != "disabled" else 650)
             body = self.rfile.read(size)
             request = json.loads(body)
             if not isinstance(request, dict):
@@ -188,6 +198,7 @@ class Handler(BaseHTTPRequestHandler):
                 "scan_configured",
                 "preview",
                 "visual_pages",
+                "ocr_page",
             }:
                 raise ValueError("Unsupported operation")
             data = base64.b64decode(request["data"], validate=True)
@@ -197,8 +208,19 @@ class Handler(BaseHTTPRequestHandler):
                 allowed = {"surya"} if settings().ocr_backend == "surya" else {"rapidocr", "tesseract"}
                 if provider not in allowed:
                     raise ValueError("Unsupported provider")
-            result = local_call(request["operation"], data, request.get("name", "")[:1024],
-                                provider=provider, force_ocr=request.get("force_ocr") is True)
+            kwargs = {"provider": provider, "force_ocr": request.get("force_ocr") is True}
+            if request["operation"] == "ocr_page":
+                if OCR_BACKEND not in {"rapidocr", "tesseract", "surya"} or provider is None:
+                    raise ValueError("OCR service required")
+                seconds = request.get("page_seconds")
+                options = request.get("options")
+                if type(seconds) is not int or not 1 <= seconds <= 120 or not isinstance(options, dict):
+                    raise ValueError("Invalid OCR limits")
+                cpu = options.get("cpu_budget")
+                if type(cpu) is not int or not 1 <= cpu <= 1200:
+                    raise ValueError("Invalid OCR CPU limit")
+                kwargs.update(timeout=seconds, options=options)
+            result = local_call(request["operation"], data, request.get("name", "")[:1024], **kwargs)
             if request["operation"] == "mail":
                 result["attachments"] = [
                     [n, m, base64.b64encode(d).decode()] for n, m, d in result["attachments"]
@@ -225,6 +247,8 @@ class Handler(BaseHTTPRequestHandler):
             self.parser_error(500, "internal_error")
         finally:
             slots.release()
+            if deep:
+                background.release()
             admission.release()
 
     def log_message(self, *args):

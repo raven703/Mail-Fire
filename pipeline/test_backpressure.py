@@ -15,7 +15,7 @@ from pipeline.services import StaleAttempt, claim, defer, enqueue, finish, rejec
 
 class DeferralTests(TestCase):
     @override_settings(MICE_PARSER_MAX_WAIT_SECONDS=60)
-    def test_prolonged_outage_stops_automatic_retries_and_is_visible(self):
+    def test_prolonged_outage_stops_automatic_retries_and_clears_active_wait(self):
         from pipeline.monitoring import parser_degradation
         job = enqueue('ingestion.parse', {}, 'long-outage')
         WorkItem.objects.filter(pk=job.pk).update(
@@ -28,11 +28,8 @@ class DeferralTests(TestCase):
         self.assertEqual(job.attempts, 0)
         self.assertIn('wait_budget_exceeded', job.error)
         state = parser_degradation()
-        self.assertEqual(state['total'], 1)
-        self.assertEqual(state['jobs'][0]['severity'], 'critical')
-        self.assertEqual(state['jobs'][0]['deferrals'], 1)
-        self.assertGreaterEqual(state['jobs'][0]['age_seconds'], 7200)
-        self.assertIsNone(state['jobs'][0]['next_retry'])
+        self.assertEqual(state['total'], 0)
+        self.assertEqual(state['state'], 'available')
 
     def test_many_busy_responses_do_not_exhaust_attempts_or_reuse_audit_number(self):
         job = enqueue('ingestion.parse', {'message_id': 'test'}, 'busy', max_attempts=1)

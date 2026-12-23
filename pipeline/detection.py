@@ -17,22 +17,39 @@ from records.models import Address, Attachment, Content, Message
 
 
 def detect(job):
-    upstream = WorkItem.objects.get(pk=job.payload["ocr_job_id"], status="DONE")
-    if upstream.kind != "ocr.complete" or upstream.payload["message_id"] != job.payload["message_id"]:
+    native = "extraction_job_id" in job.payload
+    if native:
+        upstream = WorkItem.objects.get(pk=job.payload["extraction_job_id"], kind="extraction.extract", status="DONE")
+        parsed = WorkItem.objects.get(pk=upstream.payload["parse_job_id"], status="DONE").output
+        from records.ocr_settings import configuration as ocr_configuration
+
+        ocr = ocr_configuration()
+    else:
+        upstream = WorkItem.objects.get(pk=job.payload["ocr_job_id"], kind__in=["ocr.complete", "ocr.deep"])
+        revision = job.payload.get("ocr_revision")
+        if revision is not None and (revision != upstream.output.get("ocr_revision")
+                                     or upstream.status not in {"DONE", "DEAD"}):
+            finish(job.pk, job.token, {"superseded": True})
+            return
+        if upstream.status not in {"DONE", "DEAD"}:
+            raise ValueError("OCR dependency is not complete")
+        from pipeline.ocr import source
+
+        _, parsed = source(upstream)
+        ocr = upstream.output.get("ocr_configuration", {"enabled": settings.MICE_OCR_ENABLED})
+    if upstream.payload["message_id"] != job.payload["message_id"]:
         raise ValueError("Invalid detection dependency")
     text = upstream.output["text"]
     message = Message.objects.select_related("original_sha_ref").get(pk=job.payload["message_id"])
-    attachments = list(Attachment.objects.filter(
-        pk__in=upstream.output["attachment_ids"], message=message,
-    ).select_related("blob_sha_ref"))
-    if len(attachments) != len(upstream.output["attachment_ids"]):
+    ordered_ids = upstream.output["attachment_ids"]
+    by_id = Attachment.objects.filter(pk__in=ordered_ids, message=message).select_related("blob_sha_ref").in_bulk()
+    if len(by_id) != len(ordered_ids):
         raise ValueError("Missing detection attachment evidence")
+    attachments = [by_id[identifier] for identifier in ordered_ids]
     if finish_excluded(job, message):
         return
     config = configuration()
-    extraction = WorkItem.objects.get(pk=upstream.payload["extraction_job_id"], status="DONE")
-    parsed = WorkItem.objects.get(pk=extraction.payload["parse_job_id"], status="DONE")
-    documents = [{"id": "body", "text": parsed.output["text"]}] + [
+    documents = [{"id": "body", "text": parsed["text"]}] + [
         {"id": row.pk, "text": row.text} for row in attachments
     ]
     result = call("detection_evidence", json.dumps({
@@ -71,7 +88,7 @@ def detect(job):
                 errors.append({"engine": "antivirus", "error": type(exc).__name__})
     else:
         skipped.add("antivirus")
-    for document_id, name, data in [("body", "body.txt", parsed.output["text"].encode())] + [
+    for document_id, name, data in [("body", "body.txt", parsed["text"].encode())] + [
         (row.pk, row.name, bytes(row.blob_sha_ref.data)) for row in attachments
     ]:
         if not enabled.get("static_files", True) and not enabled.get("secrets", True):
@@ -107,7 +124,7 @@ def detect(job):
     status, status_skipped = classify_analysis(
         [(row.status, row.details) for row in attachments], av_states, [], [],
         antivirus_enabled=enabled.get("antivirus", True), ml_enabled=False,
-        ocr_enabled=upstream.output.get("ocr_configuration", {}).get("enabled", settings.MICE_OCR_ENABLED),
+        ocr_enabled=ocr["enabled"],
     )
     if errors:
         status = "PARTIAL"
@@ -117,8 +134,9 @@ def detect(job):
         "normalization": result.get("normalization", {}),
         "configuration_snapshot": config, 'analysis_generation':str(job.pk),
         "configuration_sha256": config_sha,
-        "semantic_body_length": len(parsed.output["text"]),
-        "body_representations": parsed.output.get("body_representations", []),
+        "semantic_body_length": len(parsed["text"]),
+        "body_representations": parsed.get("body_representations", []),
+        "core_analysis_status": status,
         "grouped_detection_pending": len(without_grouped(config)["groups"]) != len(config["groups"]),
     }
     with transaction.atomic():
@@ -138,6 +156,14 @@ def detect(job):
         from pipeline.inference import route
 
         evaluation = route(message, "analysis:" + str(job.pk))
+        if native and ocr["enabled"] and any(row.details.get("ocr_required") for row in attachments):
+            from pipeline.ocr import enqueue_initial
+
+            enqueue_initial(upstream, ocr)
+        if upstream.output.get("needs_deep"):
+            from pipeline.ocr import enqueue_deep
+
+            enqueue_deep(upstream)
         finish(
             job.pk,
             job.token,

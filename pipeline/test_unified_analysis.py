@@ -39,19 +39,24 @@ class UnifiedPipelineTests(TestCase):
         self.assertEqual(job.status, 'DONE')
         self.assertEqual(Attachment.objects.filter(message_id=record.message_id).count(), 1)
 
-    def test_live_ocr_configuration_is_sent_to_remote(self):
+    def test_live_ocr_configuration_is_snapshotted_for_async_ocr(self):
         import json
         from records.models import Setting
         Setting.objects.create(pk='ocr', value={'enabled': True, 'provider': 'tesseract'})
         _, job = self.make_job()
         config = {'settings': {'detectors': {'antivirus': False}}, 'groups': [], 'references': []}
+        response = self.response()
+        response["attachments"][0].update(status="PARTIAL", details={"ocr_required": True})
         with patch('pipeline.analysis.configuration', return_value=config), patch(
-            'pipeline.analysis.call', return_value=self.response()
+            'pipeline.analysis.call', return_value=response
         ) as remote:
             analyze(job)
         request = json.loads(remote.call_args.args[1])
-        self.assertTrue(request['ocr_enabled'])
-        self.assertEqual(request['ocr_provider'], 'tesseract')
+        self.assertFalse(request['ocr_enabled'])
+        ocr = WorkItem.objects.get(kind="ocr.complete")
+        self.assertEqual(ocr.payload["ocr_configuration"]["provider"], "tesseract")
+        self.assertEqual(ocr.payload["ocr_configuration"]["mode"], "adaptive")
+        self.assertEqual(Attachment.objects.get(pk=response["attachments"][0]["id"]).details["ocr_state"], "pending")
 
     def make_job(self):
         record = accept(b"Subject: test\r\n\r\nbody", "upload", "unified-test", "test.eml")

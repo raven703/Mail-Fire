@@ -1,0 +1,190 @@
+from unittest.mock import patch
+
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
+
+from app.ocr_limits import sampled_pages
+from pipeline.ingestion import accept
+from pipeline.models import WorkItem
+from pipeline.ocr import complete, enqueue_deep, enqueue_initial
+from pipeline.ocr_monitoring import recent_attachments
+from pipeline.parser_errors import ParserUnavailable
+from pipeline.services import claim, retry
+from records.models import Attachment
+from records.ocr_settings import defaults
+
+
+class SamplingTests(SimpleTestCase):
+    def test_sizes_and_endpoints(self):
+        for total, count in [(0, 0), (1, 1), (10, 10), (11, 10), (30, 10), (31, 15),
+                             (100, 15), (101, 20), (601, 20)]:
+            selected = sampled_pages(total)
+            self.assertEqual(len(selected), count)
+            if total:
+                self.assertEqual((selected[0], selected[-1]), (1, total))
+                self.assertEqual(selected, sorted(set(selected)))
+            if count > 1:
+                gaps = [b - a for a, b in zip(selected, selected[1:])]
+                self.assertLessEqual(max(gaps) - min(gaps), 1)
+
+
+@override_settings(MICE_UNIFIED_ANALYSIS_ENABLED=True, MICE_OCR_ENABLED=True)
+class OCRCheckpointTests(TestCase):
+    def setUp(self):
+        self.mail = accept(b"Subject: OCR\r\n\r\nbody", "upload", "ocr-test", "test.eml").message
+        self.row = Attachment.objects.create(
+            message=self.mail, blob_sha_ref=self.mail.original_sha_ref, name="scan.pdf", mime="application/pdf",
+            text="native", status="PARTIAL", details={
+                "ocr_required": True, "native_text_ranges": [[0, 6]], "text_provenance_version": 1,
+            },
+        )
+        self.upstream = WorkItem.objects.get(kind="analysis.analyze", payload__message_id=self.mail.pk)
+        self.upstream.status = "DONE"
+        self.upstream.output = {"text": "body", "attachment_ids": [self.row.pk]}
+        self.upstream.save()
+        self.plan = {"documents": [{"name": "scan.pdf", "pages": 11, "required": list(range(1, 12))}],
+                     "incomplete": False}
+
+    def run_ocr(self, job, handler):
+        with patch("pipeline.ocr.call", side_effect=handler):
+            complete(claim(job.pk, "ocr-test"))
+        job.refresh_from_db()
+        self.row.refresh_from_db()
+
+    @staticmethod
+    def result(page):
+        text = f"ocr-{page}"
+        return {"regions": [{"text": text, "record": {"engine": "rapidocr", "page": page,
+                             "blocks": [{"text": text, "confidence": .99}]}}]}
+
+    def test_fast_finishes_with_sample_and_preserves_partial_coverage(self):
+        enqueue_initial(self.upstream, defaults() | {"mode": "fast"})
+        job = WorkItem.objects.get(kind="ocr.complete")
+        pages = []
+
+        def parser(*args, options, **kwargs):
+            if options["target"] is None:
+                return self.plan
+            page = options["target"][1]
+            pages.append(page)
+            return self.result(page)
+
+        self.run_ocr(job, parser)
+        self.assertEqual(pages, sampled_pages(11))
+        self.assertEqual(self.row.status, "PARTIAL")
+        self.assertEqual(self.row.details["ocr_state"], "sampled")
+        self.assertFalse(job.output["needs_deep"])
+
+    def test_timeout_keeps_successes_and_adaptive_background_revisits_only_missing_pages(self):
+        enqueue_initial(self.upstream, defaults())
+        foreground = WorkItem.objects.get(kind="ocr.complete")
+        timed_out = ParserUnavailable("ocr_page", "ocr-parser", "sandbox_timeout", 504)
+
+        def parser(*args, options, **kwargs):
+            if options["target"] is None:
+                return self.plan
+            page = options["target"][1]
+            if page == 2:
+                raise timed_out
+            return self.result(page)
+
+        self.run_ocr(foreground, parser)
+        self.assertIn("ocr-1", self.row.text)
+        self.assertTrue(foreground.output["needs_deep"])
+        self.assertEqual(self.row.details["ocr_progress"]["pages"]["0:2"]["state"], "retry")
+        enqueue_deep(foreground)
+        deep = WorkItem.objects.get(kind="ocr.deep")
+        pages = []
+
+        def remaining(*args, options, background, **kwargs):
+            self.assertTrue(background)
+            pages.append(options["target"][1])
+            return parser(*args, options=options, **kwargs)
+
+        self.run_ocr(deep, remaining)
+        self.assertEqual(set(pages), set(range(2, 12)))
+        self.assertEqual(deep.status, "DEAD")
+        self.assertEqual(self.row.status, "PARTIAL")
+        self.assertEqual(self.row.details["ocr_progress"]["pages"]["0:2"]["attempts"], 2)
+        monitor = recent_attachments()[0]
+        self.assertEqual((monitor["done"], monitor["total"]), (10, 11))
+        self.assertIn("sandbox_timeout", [failure["reason"] for failure in monitor["failures"]])
+        self.assertTrue(self.row.text.startswith("native\nocr-1\n"))
+        for record in self.row.details["ocr"]:
+            self.assertEqual(self.row.text[record["text_start"]:record["text_end"]], record["blocks"][0]["text"])
+        self.assertEqual(bytes(self.mail.original_sha_ref.data), b"Subject: OCR\r\n\r\nbody")
+
+        WorkItem.objects.filter(kind="detection.detect", payload__message_id=self.mail.pk).update(status="DONE")
+        retry(deep.pk)
+        self.run_ocr(deep, lambda *args, options, **kwargs: self.result(options["target"][1]))
+        self.assertEqual((deep.status, self.row.status), ("DONE", "ANALYZED"))
+        self.assertEqual(len(self.row.details["ocr"]), 11)
+
+    def test_full_runs_in_deep_queue_and_bounds_service_outage(self):
+        enqueue_initial(self.upstream, defaults() | {"mode": "full", "service_attempts": 2})
+        job = WorkItem.objects.get(kind="ocr.deep")
+        self.assertEqual(job.queue, "ocr_deep")
+
+        def unavailable(*args, **kwargs):
+            raise ParserUnavailable("ocr_page", "ocr-parser", "busy", 503)
+
+        self.run_ocr(job, unavailable)
+        self.assertEqual(job.status, "PENDING")
+        self.assertEqual(self.row.details["ocr_progress"]["service_attempts"], 1)
+        WorkItem.objects.filter(pk=job.pk).update(available_at=timezone.now())
+        self.run_ocr(job, unavailable)
+        self.assertEqual(job.status, "DEAD")
+        self.assertEqual(self.row.details["ocr_progress"]["error"], "busy")
+        self.assertEqual(self.row.details["ocr_progress"]["pages"], {})
+
+
+class BulkRetryTests(TestCase):
+    def test_selected_retry_restores_dead_and_cancelled(self):
+        from identity.models import User
+
+        user = User.objects.create_superuser("ocr-admin", "test-password")
+        self.client.force_login(user)
+        session = self.client.session
+        session["mice_access_version"] = user.access_version
+        session.save()
+        jobs = [WorkItem.objects.create(kind="extraction.extract", queue="extraction", deduplication_key=f"test:{status}",
+                                        status=status) for status in ("DEAD", "CANCELLED")]
+        response = self.client.post("/api/jobs/retry-dead", {"scope": "selected",
+                                                           "job_ids": [str(job.pk) for job in jobs]})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.client.session["job_retry_result"], {"restored": 2, "skipped": 0})
+        for job in jobs:
+            job.refresh_from_db()
+            self.assertEqual(job.status, "PENDING")
+            self.assertEqual(job.dispatches.count(), 1)
+
+
+@override_settings(MICE_UNIFIED_ANALYSIS_ENABLED=False, MICE_OCR_ENABLED=True)
+class NativeFirstTests(TestCase):
+    def test_legacy_pipeline_publishes_native_analysis_before_enqueuing_ocr(self):
+        from pipeline.detection import detect
+        from pipeline.extraction import extract
+        from pipeline.ingestion import parse
+
+        record = accept(b"Subject: OCR\r\n\r\nbody", "upload", "ocr-legacy-test", "test.eml")
+        with patch("pipeline.parser_client.call", return_value={
+            "subject": "OCR", "sender": "", "recipients": [], "headers": {},
+            "text": "body", "attachments": [("scan.pdf", "application/pdf", b"%PDF-test")],
+        }):
+            parse(claim(WorkItem.objects.get(kind="ingestion.parse").pk, "test"))
+        with patch("pipeline.extraction.call", return_value={
+            "text": "native", "status": "PARTIAL", "details": {"ocr_required": True},
+        }):
+            extract(claim(WorkItem.objects.get(kind="extraction.extract").pk, "test"))
+        self.assertFalse(WorkItem.objects.filter(kind="ocr.complete").exists())
+        detection = WorkItem.objects.get(kind="detection.detect")
+        with (
+            patch("pipeline.detection.configuration", return_value={"groups": [], "settings": {"detectors": {
+                "antivirus": False, "static_files": False, "secrets": False,
+            }}}),
+            patch("pipeline.detection.call", return_value={"findings": [], "version": "test"}),
+        ):
+            detect(claim(detection.pk, "test"))
+        record.message.refresh_from_db()
+        self.assertEqual((record.message.status, record.message.content.text), ("PARTIAL", "body\nnative"))
+        self.assertEqual(WorkItem.objects.get(kind="ocr.complete").status, "PENDING")

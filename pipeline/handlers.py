@@ -276,6 +276,7 @@ handlers = {
     "ingestion.bundle": ("ingestion", expand_bundle),
     "detection.detect": ("detection", detect_message),
     "ocr.complete": ("ocr", complete_ocr),
+    "ocr.deep": ("ocr_deep", complete_ocr),
     "extraction.extract": ("extraction", extract_message),
     "ingestion.parse": ("ingestion", parse_message),
     "policy.evaluate": ("policy", evaluate_policy),

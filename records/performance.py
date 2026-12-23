@@ -230,7 +230,7 @@ def declared():
         "MICE_SANDBOX_ADDRESS_LIMIT_MIB": int(os.environ.get("MICE_SANDBOX_ADDRESS_LIMIT_MIB", "1024")),
         "MICE_PARSER_MEMORY": memory_mib(os.environ.get("MICE_PARSER_MEMORY", "3g"), 3072),
         "MICE_PARSER_CPUS": cpu_value(os.environ.get("MICE_PARSER_CPUS", "2"), 2),
-        "MICE_ANALYSIS_MEMORY": memory_mib(os.environ.get("MICE_ANALYSIS_MEMORY", "1g"), 1024),
+        "MICE_ANALYSIS_MEMORY": memory_mib(os.environ.get("MICE_ANALYSIS_MEMORY", "4g"), 4096),
         "MICE_ANALYSIS_CPUS": cpu_value(os.environ.get("MICE_ANALYSIS_CPUS", "1"), 1),
     }
     # Old offline Compose files may not expose these settings to Web.

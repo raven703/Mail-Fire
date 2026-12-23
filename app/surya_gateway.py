@@ -9,6 +9,8 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 
+from app.ocr_limits import request_seconds
+
 LIMIT = 70 * 1024**2
 # This gateway buffers requests; bound simultaneous large bodies separately
 # from the backend's waiting queue. Health checks have their own small pool.
@@ -59,7 +61,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         try:
-            self.connection.settimeout(650)
+            self.connection.settimeout(request_seconds("surya") + 5)
             try:
                 size = int(self.headers.get("Content-Length", "0"))
             except ValueError:
@@ -72,8 +74,11 @@ class Handler(BaseHTTPRequestHandler):
             if len(body) != size:
                 self.send_error(400)
                 return
-            with closing(Connection("localhost", timeout=650)) as conn:
-                conn.request(self.command, '/resources' if backend_resources else self.path, body, {"Content-Type": "application/json"})
+            with closing(Connection("localhost", timeout=request_seconds("surya"))) as conn:
+                headers = {"Content-Type": "application/json"}
+                if self.headers.get("X-Mice-OCR-Priority") == "background":
+                    headers["X-Mice-OCR-Priority"] = "background"
+                conn.request(self.command, '/resources' if backend_resources else self.path, body, headers)
                 response = conn.getresponse()
                 data = response.read(LIMIT + 1)
                 if len(data) > LIMIT:

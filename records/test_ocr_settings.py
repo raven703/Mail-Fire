@@ -5,7 +5,7 @@ from django.test import TestCase, SimpleTestCase, override_settings
 from django.utils import timezone
 from identity.models import User
 from records.models import Setting, OCRTestDocument, Message, Incident, TrainingExample
-from records.ocr_settings import configuration, purge, document_for
+from records.ocr_settings import configuration, defaults, purge
 from pipeline.parser_client import call
 
 
@@ -22,7 +22,7 @@ class OCRSettingsTests(TestCase):
         self.assertEqual(configuration()['provider'], 'rapidocr')
         response = self.client.post('/settings/ocr/', {'action': 'save', 'enabled': 'on', 'provider': 'surya'})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(configuration(), {'enabled': True, 'provider': 'surya'})
+        self.assertEqual(configuration(), defaults() | {'enabled': True, 'provider': 'surya'})
         self.assertEqual(Setting.objects.get(pk='ocr').value['provider'], 'surya')
         self.client.post('/settings/ocr/', {'action': 'save', 'provider': 'tesseract'})
         self.assertFalse(configuration()['enabled'])
@@ -30,7 +30,7 @@ class OCRSettingsTests(TestCase):
 
     def test_removed_paddle_setting_is_persistently_migrated(self):
         Setting.objects.create(pk='ocr', value={'enabled': True, 'provider': 'paddleocr'})
-        self.assertEqual(configuration(), {'enabled': True, 'provider': 'rapidocr'})
+        self.assertEqual(configuration(), defaults() | {'enabled': True, 'provider': 'rapidocr'})
         self.assertEqual(Setting.objects.get(pk='ocr').value['provider'], 'rapidocr')
 
     @patch('records.ocr_settings.availability', return_value={'provider': 'surya', 'available': False})

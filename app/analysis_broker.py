@@ -98,8 +98,11 @@ class AnalysisBroker:
         self.directory.cleanup()
 
     def ocr(self, frame, timeout, provider="rapidocr"):
+        from app.ocr_limits import request_seconds
+
         if provider not in {"rapidocr", "tesseract", "surya"}:
             raise ValueError("Unsupported OCR provider")
+        timeout = min(timeout, request_seconds(provider))
         data = base64.b64decode(frame["data"], validate=True)
         if len(data) > settings().max_message_bytes:
             raise ValueError("OCR input limit")

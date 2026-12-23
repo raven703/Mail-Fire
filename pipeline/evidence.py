@@ -1,6 +1,6 @@
 """Snapshot ORM configuration; evaluate proven algorithms in secret-free sandbox."""
 
-from records.models import Category, CategoryRule, Reference, Setting
+from records.models import Attachment, Category, CategoryRule, Content, Reference, Setting
 from app.rule_groups import effective_groups
 from pipeline.smtp_config import internal_domains
 
@@ -53,3 +53,16 @@ def same_generation(message, source):
             and message.content.text == source.text
             and message.content.analysis.get("analysis_generation") == source.analysis.get("analysis_generation")
             and message.content.analysis.get("configuration_snapshot") == source.analysis.get("configuration_snapshot"))
+
+
+def snapshot_attachments(message):
+    """Retain the previous attachment evidence before reanalysis replaces rows."""
+    if message.content_id:
+        previous = Content.objects.select_for_update().get(pk=message.content_id)
+        if "attachment_snapshot" not in previous.analysis:
+            previous.analysis = {**previous.analysis, "attachment_snapshot": list(
+                Attachment.objects.filter(message=message).order_by("pk").values(
+                    "id", "blob_sha_ref_id", "name", "mime", "text", "status", "details",
+                )
+            )}
+            previous.save(update_fields=["analysis"])

@@ -90,7 +90,7 @@ allowed = {
 selected = sys.argv[4:]
 if selected:
     services = json.load(open(sys.argv[3]))["services"]
-    supported = set("parser ocr-parser ocr-surya ocr-surya-gateway neural semantic ml web analysis beat detection extraction ingestion llm maintenance notifications ocr policy publisher smtp directory-import frontend".split())
+    supported = set("parser ocr-parser ocr-surya ocr-surya-gateway neural semantic ml web analysis beat detection extraction ingestion llm maintenance notifications ocr ocr-deep policy publisher smtp directory-import frontend".split())
     invalid = set(selected) - (set(services) & supported)
     if invalid:
         raise SystemExit("Недоступные сервисы: " + ", ".join(sorted(invalid)))
@@ -321,13 +321,13 @@ if [[ $NEEDS_MIGRATION -eq 1 ]]; then
         --entrypoint python web manage.py migrate --check
 fi
 
-# The migration branch restores the previously running services; also start
-# the newly mandatory worker, but never try to resume a nonexistent container
-# on the pre-migration abort path.
-if [[ ${#SELECTED[@]} -eq 0 ]] && ! grep -Fxq semantic "$BACKUP/affected.txt"; then
-    if ! grep -Fxq semantic "$BACKUP/running.txt"; then
-        printf '%s\n' semantic >> "$BACKUP/affected.txt"
-    fi
+# Start mandatory workers introduced by the published Compose during a full update.
+if [[ ${#SELECTED[@]} -eq 0 ]]; then
+    for SERVICE in semantic ocr-deep; do
+        if ! grep -Fxq "$SERVICE" "$BACKUP/affected.txt" && ! grep -Fxq "$SERVICE" "$BACKUP/running.txt"; then
+            printf '%s\n' "$SERVICE" >> "$BACKUP/affected.txt"
+        fi
+    done
 fi
 
 # Применяем новые ревизии
@@ -341,7 +341,7 @@ for GROUP in \
     "parser ocr-parser ocr-surya ocr-surya-gateway" \
     "neural semantic ml" \
     "web" \
-    "analysis beat detection extraction ingestion llm maintenance notifications ocr policy publisher smtp directory-import" \
+    "analysis beat detection extraction ingestion llm maintenance notifications ocr ocr-deep policy publisher smtp directory-import" \
     "frontend"
 do
     BATCH=()

@@ -6,7 +6,7 @@ OCR_MIN_CONFIDENCE = .60
 LABELS = {
     "done": "Выполнен", "empty": "Текст не найден",
     "not_required": "Не требуется", "skipped": "Пропущен",
-    "error": "Ошибка", "pending": "Ожидает", "unknown": "Нет данных",
+    "sampled": "Проверена выборка", "error": "Ошибка", "pending": "Ожидает", "unknown": "Нет данных",
 }
 ENGINES = {"rapidocr": "RapidOCR", "tesseract": "Tesseract", "surya": "Surya"}
 

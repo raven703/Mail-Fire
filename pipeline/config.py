@@ -13,6 +13,7 @@ GROUPS = (
     "analysis",
     "extraction",
     "ocr",
+    "ocr_deep",
     "detection",
     "ml",
     "llm",

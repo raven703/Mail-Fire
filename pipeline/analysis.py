@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from django.conf import settings
 from django.db import transaction
 
-from pipeline.evidence import configuration, without_grouped
+from pipeline.evidence import configuration, snapshot_attachments, without_grouped
 from pipeline.mail_exclusions import finish_excluded
 from pipeline.parser_client import call
 from pipeline.services import finish, locked_current
@@ -64,9 +64,15 @@ def analyze(job):
     result = call("analyze_message", json.dumps({
         "original": base64.b64encode(original).decode(),
         "configuration": without_grouped(config),
-        "ocr_enabled": ocr["enabled"], "ocr_provider": ocr["provider"],
+        "ocr_enabled": False, "ocr_provider": ocr["provider"],
     }).encode())
     parsed, rows, evidence = validate(result)
+    needs_ocr = False
+    if ocr["enabled"]:
+        for row in rows:
+            if row["details"].get("ocr_required"):
+                row["details"]["ocr_state"] = "pending"
+                needs_ocr = True
     errors = list(evidence["engine_errors"])
     findings = list(evidence["findings"])
     skipped = set(evidence["skipped_checks"]) | {"ml", "llm", "semantic", 'horizon'}
@@ -128,16 +134,7 @@ def analyze(job):
         if message.content_id or Attachment.objects.filter(message=message).exists():
             if not job.payload.get("reanalysis"):
                 raise ValueError("Existing evidence; refusing overwrite")
-            if message.content_id:
-                previous = Content.objects.select_for_update().get(pk=message.content_id)
-                snapshot = dict(previous.analysis)
-                snapshot.setdefault("attachment_snapshot", list(
-                    Attachment.objects.filter(message=message).order_by("pk").values(
-                        "id", "blob_sha_ref_id", "name", "mime", "text", "status", "details",
-                    )
-                ))
-                previous.analysis = snapshot
-                previous.save(update_fields=["analysis"])
+            snapshot_attachments(message)
             Attachment.objects.filter(message=message).delete()
         identifiers = []
         for row in rows:
@@ -166,4 +163,10 @@ def analyze(job):
         evaluation = route(message, "analysis:" + str(job.pk))
         finish(job.pk, job.token, {"content_id": content.pk, "attachment_ids": identifiers,
                                    "policy_job_id": str(evaluation.pk), "status": status,
-                                   "timings": result.get("timings", {})})
+                                   "timings": result.get("timings", {}),
+                                   **({"text": parsed["text"],
+                                       "body_representations": parsed.get("body_representations", [])} if needs_ocr else {})})
+        if needs_ocr:
+            from pipeline.ocr import enqueue_initial
+
+            enqueue_initial(job, ocr)

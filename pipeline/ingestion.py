@@ -88,8 +88,10 @@ def parse(job):
         locked_current(job.pk, job.token)
         message = Message.objects.select_for_update().get(pk=message.pk)
         if job.payload.get("reanalysis"):
+            from pipeline.evidence import snapshot_attachments
             from records.models import Attachment
 
+            snapshot_attachments(message)
             # Replacement and parse completion share the ownership-fenced commit.
             Attachment.objects.filter(message=message).delete()
         for key in ("subject", "sender", "recipients", "headers"):
