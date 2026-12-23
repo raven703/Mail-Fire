@@ -908,7 +908,7 @@ def verify_release_config(old, new, rows, cache):
 def release_services(candidate, config, running):
     # Compose evaluates local COMPOSE_PROFILES, not profiles on the build host.
     enabled = set(capture(*candidate, "config", "--services").splitlines())
-    return ((enabled | running | {"semantic"}) & config["services"].keys()) - PROTECTED - {"migrate"}
+    return ((enabled | running | {"semantic", "ocr-deep"}) & config["services"].keys()) - PROTECTED - {"migrate"}
 
 
 def service_states(base, service):

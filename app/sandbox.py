@@ -13,9 +13,10 @@ import sys
 import tempfile
 
 from app.config import settings
+from app.ocr_limits import cpu_seconds, wall_seconds
 
 
-def restrict(scan=False, unified=False, analysis=False):
+def restrict(scan=False, unified=False, analysis=False, ocr=False):
     loopback_only = (settings().ocr_backend == "surya"
                      and os.environ.get("MICE_SURYA_LOOPBACK_ONLY") == "1")
     if loopback_only:
@@ -30,7 +31,8 @@ def restrict(scan=False, unified=False, analysis=False):
         capabilities = next(line.split()[1] for line in status.splitlines() if line.startswith("CapEff:"))
         if int(capabilities, 16):
             raise RuntimeError("Surya loopback requires all capabilities dropped")
-    cpu_limit = 1200 if settings().ocr_backend == "surya" else 90
+    provider = settings().ocr_backend
+    cpu_limit = cpu_seconds(provider) if ocr and provider != "disabled" else 1200 if provider == "surya" else 90
     resource.setrlimit(resource.RLIMIT_CPU, (cpu_limit, cpu_limit))
     # Preserve existing static-scan address-space and cgroup protections.
     address_limit = (8 if scan else 3) * 1024**3
@@ -126,14 +128,14 @@ def call(operation, data, name=""):
     return output
 
 
-def local_call(operation, data, name="", *, provider=None, force_ocr=False, isolated=False, timeout=None):
+def local_call(operation, data, name="", *, provider=None, force_ocr=False, isolated=False, timeout=None, options=None):
     if operation == 'regex':
         from app.analysis_ipc import helper_gateway
         if helper_gateway is not None:
             return helper_gateway(operation, data, name)
     payload = json.dumps(
         {"operation": operation, "data": base64.b64encode(data).decode(), "name": name,
-         "force_ocr": force_ocr}
+         "force_ocr": force_ocr, "options": options or {}}
     ).encode()
     with tempfile.TemporaryDirectory(prefix="mailfire-parser-") as directory:
         env = {
@@ -148,6 +150,13 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
             "OCR_MODEL_ROOT": settings().ocr_model_root,
             **({'MICE_ISOLATED_HELPER': 'true'} if isolated else {}),
         }
+        engine = env["OCR_BACKEND"]
+        ocr = operation in {"extract", "ocr_page"} and engine in {"rapidocr", "tesseract", "surya"}
+        if ocr:
+            key = f"MICE_OCR_{engine.upper()}_CPU_SECONDS"
+            env[key] = str(min(cpu_seconds(engine), (options or {}).get("cpu_budget", cpu_seconds(engine))))
+            env["MICE_OCR_PROCESS_WALL_SECONDS"] = str(min(wall_seconds(engine), timeout or wall_seconds(engine)))
+            env.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", OMP_THREAD_LIMIT="1")
         if env["OCR_BACKEND"] == "surya":
             # Fixed trusted path for upstream backend executables.
             env["PATH"] += ":/opt/llama"
@@ -181,7 +190,7 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
             finally:
                 os.close(lifetime_read)
             try:
-                maximum = 2 if operation == 'regex' else 35 if operation == 'secrets' else 620 if env["OCR_BACKEND"] == "surya" else settings().analysis_timeout
+                maximum = 2 if operation == 'regex' else 35 if operation == 'secrets' else wall_seconds(engine) if ocr else settings().analysis_timeout
                 process.communicate(payload, timeout=maximum if timeout is None else min(maximum, max(.001, timeout)))
             finally:
                 # Trusted owner kills the entire helper group, including escaped
@@ -226,7 +235,7 @@ def _main(protocol):
     if isolated:
         from app.analysis_isolation import confine
         landlock_active = confine(os.getcwd())
-    restrict(scan=request.get("operation") in {"scan", "scan_configured", "extract", "secrets"}, unified=isolated)
+    restrict(scan=request.get("operation") in {"scan", "scan_configured", "extract", "secrets"}, unified=isolated, ocr=request["operation"] in {"extract", "ocr_page"})
     data = base64.b64decode(request["data"], validate=True)
     try:
         if request["operation"] == "probe":
@@ -313,6 +322,10 @@ def _main(protocol):
             from app.document_preview import render
 
             output = render(data, request["name"])
+        elif request["operation"] == "ocr_page":
+            from app.ocr_pages import run
+
+            output = run(data, request["name"], request["options"])
         elif request["operation"] in {"extract", "extract_native"}:
             from app.extraction import extract
 

@@ -10,6 +10,14 @@ x-logging: &mice-logging
   options:
     max-size: "10m"
     max-file: "3"
+x-ocr-limits: &ocr-limits
+  MICE_OCR_RAPIDOCR_CPU_SECONDS: ${MICE_OCR_RAPIDOCR_CPU_SECONDS:-90}
+  MICE_OCR_TESSERACT_CPU_SECONDS: ${MICE_OCR_TESSERACT_CPU_SECONDS:-90}
+  MICE_OCR_SURYA_CPU_SECONDS: ${MICE_OCR_SURYA_CPU_SECONDS:-1200}
+  MICE_OCR_RAPIDOCR_WALL_SECONDS: ${MICE_OCR_RAPIDOCR_WALL_SECONDS:-120}
+  MICE_OCR_TESSERACT_WALL_SECONDS: ${MICE_OCR_TESSERACT_WALL_SECONDS:-120}
+  MICE_OCR_SURYA_WALL_SECONDS: ${MICE_OCR_SURYA_WALL_SECONDS:-620}
+  MICE_OCR_SLOT_WAIT_SECONDS: ${MICE_OCR_SLOT_WAIT_SECONDS:-5}
 services:
   workspace-cache:
     logging: *mice-logging
@@ -42,6 +50,7 @@ services:
     - -m
     - app.parser_service
     environment:
+      <<: *ocr-limits
       OCR_BACKEND: disabled
       MICE_LANDLOCK_ALLOW_FALLBACK: ${MICE_LANDLOCK_ALLOW_FALLBACK:-false}
       MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
@@ -83,9 +92,9 @@ services:
     image: mice-ocr:${MICE_OCR_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     command: *id001
     environment:
-      MICE_OCR_PARSER_CONCURRENCY: ${MICE_OCR_PARSER_CONCURRENCY:-1}
+      <<: *ocr-limits
+      MICE_OCR_PARSER_CONCURRENCY: ${MICE_OCR_PARSER_CONCURRENCY:-2}
       MICE_OCR_QUEUE_SIZE: ${MICE_OCR_QUEUE_SIZE:-3}
-      MICE_OCR_SLOT_WAIT_SECONDS: ${MICE_OCR_SLOT_WAIT_SECONDS:-5}
       OCR_BACKEND: ${MICE_OCR_BACKEND:-rapidocr}
       MICE_LANDLOCK_ALLOW_FALLBACK: ${MICE_LANDLOCK_ALLOW_FALLBACK:-false}
     networks:
@@ -97,8 +106,8 @@ services:
     security_opt: *id004
     pids_limit: 96
     init: true
-    mem_limit: ${MICE_OCR_PARSER_MEMORY:-3g}
-    cpus: ${MICE_OCR_PARSER_CPUS:-2}
+    mem_limit: ${MICE_OCR_PARSER_MEMORY:-6g}
+    cpus: ${MICE_OCR_PARSER_CPUS:-4}
     restart: unless-stopped
     healthcheck: *id005
     pull_policy: never
@@ -115,10 +124,10 @@ services:
     user: 10001:10001
     network_mode: none
     environment:
+      <<: *ocr-limits
       OCR_BACKEND: surya
       MICE_SURYA_CONCURRENCY: ${MICE_SURYA_CONCURRENCY:-1}
       MICE_OCR_QUEUE_SIZE: ${MICE_OCR_QUEUE_SIZE:-3}
-      MICE_OCR_SLOT_WAIT_SECONDS: ${MICE_OCR_SLOT_WAIT_SECONDS:-5}
       MICE_LANDLOCK_ALLOW_FALLBACK: ${MICE_LANDLOCK_ALLOW_FALLBACK:-false}
       MICE_SURYA_LOOPBACK_ONLY: '1'
       MICE_PARSER_UNIX_SOCKET: /run/surya/parser.sock
@@ -158,6 +167,7 @@ services:
     - -m
     - app.surya_gateway
     environment:
+      <<: *ocr-limits
       MICE_SURYA_GATEWAY_CONCURRENCY: ${MICE_SURYA_GATEWAY_CONCURRENCY:-2}
     volumes:
     - surya-ipc:/run/surya:ro
@@ -268,6 +278,8 @@ services:
     logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment: &id007
+      MICE_OCR_TIMEOUT: ${MICE_OCR_TIMEOUT:-300}
+      MICE_OCR_DEEP_TIMEOUT: ${MICE_OCR_DEEP_TIMEOUT:-300}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
       MICE_DB_NAME: mice
       MICE_DB_USER: mice
@@ -430,6 +442,7 @@ services:
     logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
+      <<: *ocr-limits
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
       MICE_DB_NAME: mice
       MICE_DB_USER: mice
@@ -447,24 +460,24 @@ services:
       MICE_ANALYSIS_WALL_TIMEOUT: ${MICE_ANALYSIS_WALL_TIMEOUT:-600}
       MICE_ANALYSIS_TIMEOUT: ${MICE_ANALYSIS_TIMEOUT:-720}
       MICE_ANALYSIS_CONCURRENCY: ${MICE_ANALYSIS_CONCURRENCY:-2}
+      MICE_OCR_DEEP_TIMEOUT: ${MICE_OCR_DEEP_TIMEOUT:-300}
       MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
       MICE_SANDBOX_ADDRESS_LIMIT_MIB: ${MICE_SANDBOX_ADDRESS_LIMIT_MIB:-1024}
       MICE_PARSER_MEMORY: ${MICE_PARSER_MEMORY:-3g}
       MICE_PARSER_CPUS: ${MICE_PARSER_CPUS:-2}
-      MICE_ANALYSIS_MEMORY: ${MICE_ANALYSIS_MEMORY:-1g}
+      MICE_ANALYSIS_MEMORY: ${MICE_ANALYSIS_MEMORY:-4g}
       MICE_ANALYSIS_CPUS: ${MICE_ANALYSIS_CPUS:-1}
       MICE_NEURAL_MEMORY: ${MICE_NEURAL_MEMORY:-8g}
       MICE_NEURAL_CPUS: ${MICE_NEURAL_CPUS:-4}
       MICE_NEURAL_CONCURRENCY: ${MICE_NEURAL_CONCURRENCY:-1}
       MICE_NEURAL_THREADS: ${MICE_NEURAL_THREADS:-0}
       MICE_NEURAL_INTEROP_THREADS: ${MICE_NEURAL_INTEROP_THREADS:-0}
-      MICE_OCR_PARSER_CONCURRENCY: ${MICE_OCR_PARSER_CONCURRENCY:-1}
+      MICE_OCR_PARSER_CONCURRENCY: ${MICE_OCR_PARSER_CONCURRENCY:-2}
       MICE_SURYA_CONCURRENCY: ${MICE_SURYA_CONCURRENCY:-1}
       MICE_SURYA_GATEWAY_CONCURRENCY: ${MICE_SURYA_GATEWAY_CONCURRENCY:-2}
       MICE_OCR_QUEUE_SIZE: ${MICE_OCR_QUEUE_SIZE:-3}
-      MICE_OCR_SLOT_WAIT_SECONDS: ${MICE_OCR_SLOT_WAIT_SECONDS:-5}
-      MICE_OCR_PARSER_MEMORY: ${MICE_OCR_PARSER_MEMORY:-3g}
-      MICE_OCR_PARSER_CPUS: ${MICE_OCR_PARSER_CPUS:-2}
+      MICE_OCR_PARSER_MEMORY: ${MICE_OCR_PARSER_MEMORY:-6g}
+      MICE_OCR_PARSER_CPUS: ${MICE_OCR_PARSER_CPUS:-4}
       MICE_SURYA_MEMORY: ${MICE_SURYA_MEMORY:-6g}
       MICE_SURYA_CPUS: ${MICE_SURYA_CPUS:-2}
       MICE_SEMANTIC_MEMORY: ${MICE_SEMANTIC_MEMORY:-2g}
@@ -722,7 +735,7 @@ services:
     networks:
     - default
     - parsing
-    mem_limit: ${MICE_ANALYSIS_MEMORY:-1g}
+    mem_limit: ${MICE_ANALYSIS_MEMORY:-4g}
     cpus: ${MICE_ANALYSIS_CPUS:-1}
     pull_policy: never
   extraction:
@@ -788,7 +801,8 @@ services:
   ocr:
     logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
-    environment:
+    environment: &ocr-worker-environment
+      <<: *ocr-limits
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
       MICE_DB_NAME: mice
       MICE_DB_USER: mice
@@ -844,6 +858,29 @@ services:
     - ocr-parsing
     mem_limit: ${MICE_OCR_MEMORY:-3g}
     cpus: ${MICE_OCR_CPUS:-2}
+    pull_policy: never
+  ocr-deep:
+    cpu_shares: ${MICE_OCR_DEEP_CPU_SHARES:-128}
+    logging: *mice-logging
+    image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
+    environment:
+      <<: *ocr-worker-environment
+      MICE_WORKER_GROUP: ocr_deep
+      MICE_OCR_DEEP_TIMEOUT: ${MICE_OCR_DEEP_TIMEOUT:-300}
+    command: *id012
+    volumes: *id006
+    read_only: true
+    tmpfs:
+    - /tmp:size=512m,noexec,nosuid
+    cap_drop: *id009
+    security_opt: *id010
+    restart: unless-stopped
+    depends_on: *id011
+    networks:
+    - default
+    - ocr-parsing
+    mem_limit: ${MICE_OCR_DEEP_MEMORY:-1g}
+    cpus: ${MICE_OCR_DEEP_CPUS:-1}
     pull_policy: never
   detection:
     logging: *mice-logging

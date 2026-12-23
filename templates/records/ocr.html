@@ -3,13 +3,32 @@
 {% if notice %}<p role="status" class="settings-notice">{{ notice }}</p>{% endif %}
 {% if error %}<p class="settings-notice error" role="alert">{{ error }}</p>{% endif %}
 <section class="ui-panel settings-panel">
-  <header><div><h2>Настройки OCR</h2><p class="muted">Выбор движка распознавания документов.</p></div></header>
+  <header><div><h2>Настройки OCR</h2><p class="muted">Быстрый режим проверяет выборку. Адаптивный затем обрабатывает остальные страницы в фоне. Полный направляет все страницы в фоновую очередь.</p></div></header>
   <form method="post">
     {% csrf_token %}<input type="hidden" name="action" value="save">
     {% include 'records/_settings_fields.html' with form=form %}
     <div class="actions settings-actions"><button class="primary" type="submit">Сохранить</button></div>
   </form>
   <p class="muted settings-note">RapidOCR — по умолчанию. Автоматическое переключение и объединение результатов отключены.</p>
+</section>
+<section class="ui-panel settings-panel">
+  {% url 'ocr-page' as ocr_refresh %}
+  <header><h2>Мониторинг OCR</h2>{% include 'ui/button.html' with href=ocr_refresh text="Обновить" %}</header>
+  <div class="ui-table-scroll" role="region" aria-label="Мониторинг OCR" tabindex="0">
+    <table class="ui-data-table">
+      <thead><tr><th>Письмо</th><th>Вложение</th><th>Размер</th><th>Страница</th><th>Прогресс</th><th>Движок</th><th>Время страницы</th><th>Причина ошибки</th></tr></thead>
+      <tbody>{% for row in ocr_monitor %}
+        <tr>
+          <td><a href="{% url 'message-original' row.message_id %}">{{ row.message_id }}</a></td>
+          <td>{{ row.name }}</td><td>{{ row.blob_sha_ref__size|filesizeformat }}</td>
+          <td>{% if row.active and row.page == None %}Подготовка{% else %}{{ row.page|default_if_none:"—" }}{% endif %}</td>
+          <td>{{ row.done }} / {{ row.total|default_if_none:"—" }}{% if row.complete %} · Полный охват{% endif %}<br>{{ row.status }}</td>
+          <td>{{ row.engine|default:"—" }}</td><td>{% if row.seconds != None %}{{ row.seconds|floatformat:1 }} с{% else %}—{% endif %}</td>
+          <td>{{ row.reason|default_if_none:"" }}{% for failure in row.failures %}<div>{% if failure.page %}Стр. {{ failure.page }} · {% endif %}{{ failure.reason }}</div>{% empty %}{% if not row.reason %}—{% endif %}{% endfor %}</td>
+        </tr>
+      {% empty %}<tr><td colspan="8">Нет заданий OCR</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
 </section>
 <section class="ui-panel settings-panel">
   <header><h2>Доступность провайдеров</h2><form method="post">{% csrf_token %}<button type="submit" name="action" value="check">Проверить доступность</button></form></header>

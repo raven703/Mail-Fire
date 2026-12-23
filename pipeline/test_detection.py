@@ -10,8 +10,8 @@ class DetectionCoordinatorTests(SimpleTestCase):
     @override_settings(MICE_CLAMAV_HOST="", MICE_OCR_ENABLED=True)
     def run_detection(self, scan_error=False):
         job = SimpleNamespace(pk="job", token="token", payload={"message_id": "message", "ocr_job_id": "ocr"})
-        upstream = SimpleNamespace(kind="ocr.complete", payload={"message_id": "message", "extraction_job_id": "extraction"}, output={"text": "body", "attachment_ids": []})
-        extraction = SimpleNamespace(payload={"parse_job_id": "parse"})
+        upstream = SimpleNamespace(kind="ocr.complete", status="DONE", payload={"message_id": "message", "extraction_job_id": "extraction"}, output={"text": "body", "attachment_ids": []})
+        extraction = SimpleNamespace(payload={"parse_job_id": "parse", "message_id": "message"}, output={"attachment_ids": []})
         parsed = SimpleNamespace(output={"text": "body"})
         message = SimpleNamespace(
             pk="message", mail_exclusion={}, original_sha_ref=SimpleNamespace(data=b"original"), sender="", recipients=[],
@@ -40,7 +40,7 @@ class DetectionCoordinatorTests(SimpleTestCase):
         ):
             messages.return_value.get.return_value = message
             locked.return_value.get.return_value = message
-            attachments.return_value.select_related.return_value = []
+            attachments.return_value.select_related.return_value.in_bulk.return_value = {}
             detect(job)
         return message, content.call_args.kwargs["defaults"]["analysis"], finish
 

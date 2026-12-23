@@ -63,11 +63,12 @@ def recognize(data, page=1):
     elif settings().ocr_backend == "tesseract":
         import csv
         import io
+        import os
         import subprocess
 
         result = subprocess.run(
             ["tesseract", "stdin", "stdout", "-l", "rus+eng", "tsv"],
-            input=data, capture_output=True, timeout=80, check=True,
+            input=data, capture_output=True, timeout=min(80, float(os.environ.get("MICE_OCR_PROCESS_WALL_SECONDS", "80"))), check=True,
         )
         blocks = []
         for row in csv.DictReader(io.StringIO(result.stdout.decode("utf-8")), delimiter="\t", quoting=csv.QUOTE_NONE):

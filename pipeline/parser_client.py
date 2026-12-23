@@ -3,15 +3,17 @@
 import base64
 import json
 import logging
+
+from app.ocr_limits import request_seconds
 from pipeline.parser_errors import ParserUnavailable, ParserRejected
 
 import httpx
 from django.conf import settings
 
 
-def call(operation, data, name="", *, ocr=False, provider=None, force_ocr=False):
+def call(operation, data, name="", *, ocr=False, provider=None, force_ocr=False, page_seconds=None, options=None, background=False):
     if operation not in {
-        "mail", "extract", "extract_native", "detect", "probe", "scan", "scan_configured", "preview",
+        "mail", "extract", "ocr_page", "extract_native", "detect", "probe", "scan", "scan_configured", "preview",
         "upload_members", "upload_members_partial", "visual_pages", "detection_evidence", "dataset_import", "analyze_message", "regex",
     }:
         raise ValueError("Unsupported parser operation")
@@ -36,7 +38,8 @@ def call(operation, data, name="", *, ocr=False, provider=None, force_ocr=False)
         raise ValueError("Parser input limit")
     service = "surya" if ocr and provider == "surya" else "ocr-parser" if ocr else "parser"
     try:
-        return _request(operation, data, name, ocr, provider, force_ocr, url, service)
+        return _request(operation, data, name, ocr, provider, force_ocr, url, service,
+                        page_seconds, options, background)
     except httpx.TransportError as exc:
         reason = "timeout" if isinstance(exc, httpx.TimeoutException) else "transport"
         error = ParserUnavailable(operation, service, reason)
@@ -44,22 +47,26 @@ def call(operation, data, name="", *, ocr=False, provider=None, force_ocr=False)
         raise error from None
 
 
-def _request(operation, data, name, ocr, provider, force_ocr, url, service):
+def _request(operation, data, name, ocr, provider, force_ocr, url, service,
+             page_seconds=None, options=None, background=False):
     request = json.loads(data) if operation == "analyze_message" else {
         "operation": operation, "data": base64.b64encode(data).decode(), "name": name[:1024],
         **({"provider": provider, "force_ocr": force_ocr} if ocr else {}),
     }
+    if operation == "ocr_page":
+        request.update(page_seconds=page_seconds, options=options)
     if not isinstance(request, dict):
         raise ValueError("Invalid parser request")
     if operation == "analyze_message" and len(json.dumps(request).encode()) > 96 * 1024**2:
         raise ValueError("Parser request limit")
     with httpx.Client(
-        timeout=settings.MICE_ANALYSIS_WALL_TIMEOUT + 15 if operation == "analyze_message" else 650 if ocr and provider == "surya" else settings.MICE_PARSER_TIMEOUT, trust_env=False, follow_redirects=False
+        timeout=settings.MICE_ANALYSIS_WALL_TIMEOUT + 15 if operation == "analyze_message" else request_seconds(provider, page_seconds) if ocr else settings.MICE_PARSER_TIMEOUT, trust_env=False, follow_redirects=False
     ) as client:
         with client.stream(
             "POST",
             url.rstrip("/") + ("/analyze" if operation == "analyze_message" else "/parse"),
             json=request,
+            **({"headers": {"X-Mice-OCR-Priority": "background"}} if background else {}),
         ) as response:
             if response.status_code >= 300:
                 status = response.status_code

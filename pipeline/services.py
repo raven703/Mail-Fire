@@ -149,16 +149,22 @@ def locked_current(job_id, token):
 
 
 @transaction.atomic
-def finish(job_id, token, output):
+def finish(job_id, token, output, *, terminal_error=""):
     job = locked_current(job_id, token)
     now = timezone.now()
     job.status = WorkItem.Status.DONE
     job.finished_at = now
     job.deadline = None
     job.output = {**({'execution': job.output['execution']} if 'execution' in job.output else {}), **output}
-    job.error = ""
-    job.save()
-    Attempt.objects.filter(job=job, token=token).update(finished_at=now)
+    job.error = terminal_error
+    if terminal_error:
+        job.status = WorkItem.Status.DEAD
+        job.token = None
+        job.available_at = now
+        dispatch(job, dead=True)
+    else:
+        job.save()
+    Attempt.objects.filter(job=job, token=token).update(finished_at=now, error=terminal_error)
 
 
 @transaction.atomic
@@ -273,6 +279,23 @@ def retry(job_id):
             raise ValueError("Message already processing")
         message.status, message.error = "PENDING", None
         message.save(update_fields=["status", "error"])
+    if job.kind in {"ocr.complete", "ocr.deep"}:
+        from pipeline.ocr import source
+        from records.models import Attachment, Message
+
+        message = Message.objects.select_for_update().filter(pk=job.payload.get("message_id")).first()
+        if message is None:
+            raise ValueError("Message no longer exists")
+        if WorkItem.objects.filter(
+            payload__message_id=message.pk, status__in=["PENDING", "RUNNING"],
+            kind__in=["analysis.analyze", "ingestion.parse", "extraction.extract", "ocr.complete",
+                      "ocr.deep", "detection.detect"],
+        ).exists():
+            raise ValueError("Message already processing")
+        identifiers, _ = source(job)
+        if Attachment.objects.filter(message=message, pk__in=identifiers).count() != len(identifiers):
+            raise ValueError("OCR has been superseded by reanalysis")
+        job.output = {**job.output, "ocr_manual_retry": True}
     job.max_attempts += 5
     job.output = {key: value for key, value in job.output.items() if key != 'parser_wait_started_at'}
     job.status = WorkItem.Status.PENDING

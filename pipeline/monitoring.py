@@ -64,7 +64,7 @@ def service_snapshot():
 def parser_degradation():
     """Expose bounded, secret-free dependency backlog independently of /health."""
     now = timezone.now()
-    jobs = WorkItem.objects.filter(deferrals__gt=0, status__in=['PENDING', 'RUNNING', 'DEAD', 'CANCELLED'],
+    jobs = WorkItem.objects.filter(deferrals__gt=0, status__in=['PENDING', 'RUNNING'],
                                    error__startswith='parser service=').order_by('created_at')
     total = jobs.count()
     rows = []

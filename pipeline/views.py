@@ -4,7 +4,6 @@ from urllib.parse import urlencode
 from django.core.paginator import Paginator
 
 from django.conf import settings
-from django.contrib import messages
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
@@ -78,6 +77,8 @@ def operations(request):
         from records.models import Metric
         context["workspace_warm"] = Metric.objects.filter(service="workspace-warm").order_by("-created_at").first()
     elif tab == "jobs":
+        if admin:
+            context["retry_result"] = request.session.pop("job_retry_result", None)
         kind = request.GET.get("kind", "")
         scope = request.GET.get("scope", "all" if queue or kind else "relevant")
         if scope not in {"relevant", "all", "maintenance"}:
@@ -106,7 +107,7 @@ def operations(request):
                            choices(STATUS_LABELS, status if status != "active" else ""),
                        queue_choices=choices(QUEUE_LABELS, queue),
                        kind_choices=choices(KIND_LABELS, kind),
-                       retry_selected_available=any(job.status == WorkItem.Status.DEAD and job.retryable for job in rows),
+                       retry_selected_available=any(job.retryable and job.kind != TECHNICAL_RETENTION_KIND for job in rows),
                        diagnostics=Diagnostic.objects.order_by("-created_at").values(
                            "created_at", "service", "level", "event",
                        )[:30])
@@ -151,7 +152,8 @@ def retry_dead(request):
     if error is not None:
         return error
     scope = request.POST.get("scope")
-    jobs = WorkItem.objects.filter(status=WorkItem.Status.DEAD).exclude(kind=TECHNICAL_RETENTION_KIND)
+    terminal = {WorkItem.Status.DEAD, WorkItem.Status.CANCELLED}
+    jobs = WorkItem.objects.filter(status__in=terminal).exclude(kind=TECHNICAL_RETENTION_KIND)
     if scope == "selected":
         try:
             ids = {UUID(value) for value in request.POST.getlist("job_ids")}
@@ -161,6 +163,11 @@ def retry_dead(request):
             return JsonResponse({"detail": "Выберите от 1 до 100 заданий"}, status=400)
         jobs = jobs.filter(pk__in=ids)
     elif scope == "all":
+        # Old clients used this endpoint to retry DEAD only.
+        status = request.POST.get("filter_status") or WorkItem.Status.DEAD
+        if status not in terminal:
+            return JsonResponse({"detail": "Некорректный терминальный статус"}, status=400)
+        jobs = jobs.filter(status=status)
         if request.POST.get("confirm") != "yes":
             return JsonResponse({"detail": "Требуется подтверждение"}, status=400)
     else:
@@ -171,7 +178,7 @@ def retry_dead(request):
         try:
             with transaction.atomic():
                 job = WorkItem.objects.select_for_update().get(pk=job_id)
-                if job.status != WorkItem.Status.DEAD:
+                if job.status not in terminal:
                     skipped += 1
                     continue
                 retry(job_id)
@@ -179,5 +186,5 @@ def retry_dead(request):
             restored += 1
         except (ValueError, WorkItem.DoesNotExist):
             skipped += 1
-    messages.info(request, f"Возвращено в очередь: {restored}; пропущено: {skipped}")
+    request.session["job_retry_result"] = {"restored": restored, "skipped": skipped}
     return redirect(jobs_return_url(request, default_status="DEAD"))

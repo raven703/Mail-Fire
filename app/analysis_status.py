@@ -18,7 +18,7 @@ def classify_analysis(attachments, antivirus_states, ml_errors, llm_errors, *,
             continue
         if (status == "PARTIAL" and not ocr_enabled
                 and details.get("ocr_required") is True
-                and not details.get("error")):
+                and not details.get("error") and not details.get("native_page_limit")):
             skipped.add("ocr")
             continue
         partial = True

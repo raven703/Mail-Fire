@@ -2,6 +2,8 @@
 
 from django.db import transaction
 
+from app.ocr_formats import ocr_filename
+
 from pipeline.models import WorkItem
 from pipeline.parser_client import call
 from pipeline.services import enqueue, finish, locked_current
@@ -16,7 +18,7 @@ def extract(job):
     results = []
     for attachment in output["attachments"]:
         blob = Blob.objects.get(pk=attachment["blob_sha"])
-        result = call("extract_native", bytes(blob.data), attachment["name"])
+        result = call("extract_native", bytes(blob.data), ocr_filename(attachment["name"], attachment["mime"]))
         if (
             not isinstance(result.get("text"), str)
             or result.get("status") not in {"ANALYZED", "PARTIAL", "ENCRYPTED", "UNSUPPORTED", "FAILED"}
@@ -42,8 +44,6 @@ def extract(job):
                 details=result["details"],
             )
             identifiers.append(row.pk)
-        message.error = "Detection stage not yet connected"
-        message.save(update_fields=["error"])
         finish(
             job.pk,
             job.token,
@@ -51,9 +51,9 @@ def extract(job):
                 "attachment_ids": identifiers,
                 "text": "\n".join([output["text"]] + [result["text"] for _, result in results]),
                 "partial": any(result["status"] != "ANALYZED" for _, result in results),
-                "next_stage": "detection-not-yet-connected",
+                "next_stage": "detection",
             },
         )
         enqueue(
-            "ocr.complete", {"message_id": message.pk, "extraction_job_id": str(job.pk)}, "ocr:" + str(job.pk)
+            "detection.detect", {"message_id": message.pk, "extraction_job_id": str(job.pk)}, "detect-native:" + str(job.pk)
         )

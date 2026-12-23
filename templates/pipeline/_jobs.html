@@ -10,14 +10,14 @@
   </form>
   <p class="muted">По умолчанию завершённые фоновые задания обслуживания скрыты. Активные задания, ошибки и отменённые задания обслуживания остаются видимыми.</p>
   {% if can_administer and retry_selected_available %}
-  <form id="retry-selected" method="post" action="{% url 'jobs-retry-dead' %}">{% csrf_token %}<input type="hidden" name="scope" value="selected">{% include 'pipeline/_job_return_filters.html' %}<button>Повторить выбранные задания с ошибкой</button></form>
+  <form id="retry-selected" method="post" action="{% url 'jobs-retry-dead' %}">{% csrf_token %}<input type="hidden" name="scope" value="selected">{% include 'pipeline/_job_return_filters.html' %}<button>Повторить выбранные задания</button></form>
   {% endif %}
-  {% if can_administer and job_filters.status == 'DEAD' %}
-  <details><summary>Массовый повтор заданий с ошибкой</summary>
+  {% if can_administer and job_filters.status == 'DEAD' or can_administer and job_filters.status == 'CANCELLED' %}
+  <details><summary>Массовый повтор заданий</summary>
     <form method="post" action="{% url 'jobs-retry-dead' %}">{% csrf_token %}<input type="hidden" name="scope" value="all">{% include 'pipeline/_job_return_filters.html' %}
-      <p>Действие относится ко всем доступным для повтора заданиям DEAD во всей системе, а не только к текущей странице или фильтру.</p>
+      <p>Действие относится ко всем доступным для повтора заданиям со статусом {{ job_filters.status }} во всех очередях.</p>
       <label><input type="checkbox" name="confirm" value="yes" required>Подтверждаю повтор во всех очередях</label>
-      <button>Повторить все доступные задания DEAD</button>
+      <button>Повторить все доступные задания {{ job_filters.status }}</button>
     </form>
   </details>
   {% endif %}
@@ -25,7 +25,7 @@
     <table class="ui-data-table"><thead><tr><th>Задание</th><th>Очередь</th><th>Статус</th><th>Создано</th><th>Попытки</th><th>Ошибка / предупреждения</th><th>Действия</th></tr></thead>
     <tbody>{% for job in jobs %}
       <tr>
-        <td>{% if can_administer and job.retryable and job.status == "DEAD" %}<input type="checkbox" form="retry-selected" name="job_ids" value="{{ job.id }}" aria-label="Выбрать {{ job.id }}">{% endif %}<strong>{{ job.kind_label }}</strong><br><small class="muted">{{ job.kind }}</small><br><small class="muted">{{ job.id }}</small></td>
+        <td>{% if can_administer and job.retryable and job.kind != "maintenance.technical_retention" %}<input type="checkbox" form="retry-selected" name="job_ids" value="{{ job.id }}" aria-label="Выбрать {{ job.id }}">{% endif %}<strong>{{ job.kind_label }}</strong><br><small class="muted">{{ job.kind }}</small><br><small class="muted">{{ job.id }}</small></td>
         <td>{{ job.queue_label }}<br><small class="muted">{{ job.queue }}</small></td>
         <td><span class="badge {% if job.status == 'DEAD' %}HIGH{% elif job.status == 'DONE' %}OK{% elif job.status == 'RUNNING' or job.status == 'PENDING' %}MEDIUM{% endif %}" title="{{ job.status }}">{{ job.status_label }}</span></td>
         <td>{{ job.created_at|date:'d.m.Y H:i:s' }}</td>
