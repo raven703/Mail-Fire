@@ -394,8 +394,14 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
                 if "data" not in result:
                     return "", "PARTIAL", {"error": "legacy_office_conversion_failed"}
                 converted = __import__("base64").b64decode(result["data"], validate=True)
+                # The converter returns another representation of the same
+                # object. Charge its bytes without using a second object slot.
+                if len(converted) > settings().max_expanded_bytes - budget[1]:
+                    return "", "PARTIAL", {"reason_code": "attachment_expansion_limit",
+                                           "error": "attachment_expansion_limit"}
+                budget[1] += len(converted)
                 text, status, details = _extract(converted, result["name"], depth, budget,
-                    use_ocr=use_ocr, force_ocr=force_ocr, page_work=page_work)
+                    use_ocr=use_ocr, force_ocr=force_ocr, page_work=page_work, precharged=True)
                 details["legacy_office_converted"] = True
                 if result["name"].endswith(".pdf"):
                     details["legacy_office_pdf_fallback"] = True

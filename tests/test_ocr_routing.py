@@ -165,6 +165,7 @@ class LegacyOfficeRoutingTests(unittest.TestCase):
         import httpx
         import pymupdf
         from app.check_diagnostics import extraction_check
+        from app.config import settings
         from app.legacy_office import convert
 
         with pymupdf.open() as document:
@@ -176,9 +177,11 @@ class LegacyOfficeRoutingTests(unittest.TestCase):
               patch("app.legacy_office.httpx.Client", return_value=client)):
             data, name = convert(b"original", "legacy.doc")
         self.assertEqual(name, "legacy.doc.pdf")
-        with patch("app.analysis_ipc.helper_gateway", return_value={
-            "data": base64.b64encode(data).decode(), "name": name,
-        }):
+        limits = settings().model_copy(update={"max_objects": 1})
+        with (patch("app.extraction.settings", return_value=limits),
+              patch("app.analysis_ipc.helper_gateway", return_value={
+                  "data": base64.b64encode(data).decode(), "name": name,
+              })):
             text, status, details = extract(b"original", "legacy.doc", use_ocr=False)
         self.assertIn("Legacy document text", text)
         self.assertEqual(extraction_check(status, details)["reason_code"], "legacy_office_pdf_fallback")
