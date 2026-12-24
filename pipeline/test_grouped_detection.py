@@ -283,6 +283,19 @@ class GroupedDetectionTests(SimpleTestCase):
         self.assertEqual(neural["windows_selected"], 2)
         self.assertGreater(neural["windows_total"], 2)
 
+    @patch("pipeline.grouped_detection.model_window_limit", return_value=3)
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction", return_value={"confidence": .1})
+    def test_large_pdf_sampled_negative_is_incomplete(self, predict, _, __):
+        result = analyze([("attachment", "large.pdf", "ordinary document row\n" * 1000)],
+                         self.config(self.group()))
+        neural = next(step for step in result["trace"] if step.get("role") == "neural")
+        self.assertEqual(neural["coverage"], "incomplete")
+        self.assertEqual(neural["reason_code"], "attachment_sampling")
+        self.assertLessEqual(neural["windows_selected"], 3)
+        self.assertLessEqual(predict.call_count, 6)
+        self.assertEqual(result["findings"], [])
+
     @patch("pipeline.grouped_detection.ml_models", return_value={})
     @patch("pipeline.grouped_detection.local_prediction")
     def test_low_confidence_ocr_is_never_passed_to_model(self, predict, _):

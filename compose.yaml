@@ -803,6 +803,9 @@ services:
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment: &ocr-worker-environment
       <<: *ocr-limits
+      MICE_ATTACHMENT_CACHE_ENABLED: ${MICE_ATTACHMENT_CACHE_ENABLED:-true}
+      MICE_OCR_CACHE_REVISION: ${MICE_OCR_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
+      MICE_SURYA_CACHE_REVISION: ${MICE_SURYA_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
       MICE_DB_NAME: mice
       MICE_DB_USER: mice
@@ -854,6 +857,7 @@ services:
       - store
       - ocr
     networks:
+    - workspace-cache
     - default
     - ocr-parsing
     mem_limit: ${MICE_OCR_MEMORY:-3g}
@@ -877,6 +881,7 @@ services:
     restart: unless-stopped
     depends_on: *id011
     networks:
+    - workspace-cache
     - default
     - ocr-parsing
     mem_limit: ${MICE_OCR_DEEP_MEMORY:-1g}
@@ -946,6 +951,9 @@ services:
     logging: *mice-logging
     image: mice-training:${MICE_TRAINING_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
+      MICE_ATTACHMENT_CACHE_ENABLED: ${MICE_ATTACHMENT_CACHE_ENABLED:-true}
+      MICE_ATTACHMENT_MODEL_WINDOWS: ${MICE_ATTACHMENT_MODEL_WINDOWS:-6}
+      MICE_INFERENCE_CACHE_REVISION: ${MICE_TRAINING_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
       MICE_DB_NAME: mice
       MICE_DB_USER: mice
@@ -1000,6 +1008,9 @@ services:
     - ml-inference
     mem_limit: ${MICE_ML_MEMORY:-2g}
     cpus: ${MICE_ML_CPUS:-1}
+    networks:
+    - default
+    - workspace-cache
     pull_policy: never
   llm:
     logging: *mice-logging
@@ -1369,6 +1380,9 @@ services:
     logging: *mice-logging
     image: mice-neural:${MICE_NEURAL_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
+      MICE_ATTACHMENT_CACHE_ENABLED: ${MICE_ATTACHMENT_CACHE_ENABLED:-true}
+      MICE_ATTACHMENT_MODEL_WINDOWS: ${MICE_ATTACHMENT_MODEL_WINDOWS:-6}
+      MICE_INFERENCE_CACHE_REVISION: ${MICE_NEURAL_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
       MICE_DB_NAME: mice
       MICE_DB_USER: mice
@@ -1441,6 +1455,9 @@ services:
     - neural-inference
     mem_limit: ${MICE_NEURAL_MEMORY:-8g}
     cpus: ${MICE_NEURAL_CPUS:-4}
+    networks:
+    - default
+    - workspace-cache
     pull_policy: never
   maintenance:
     cpu_shares: ${MICE_MAINTENANCE_CPU_SHARES:-256}

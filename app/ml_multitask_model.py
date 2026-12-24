@@ -24,7 +24,7 @@ class MultiTaskRuBERT(BertPreTrainedModel):
 
 
 
-def predict_rows(model, tokenizer, rows, *, max_windows=None):
+def predict_rows(model, tokenizer, rows, *, max_windows=None, sample_limit=None, priority_spans=()):
     """Mean token logits over overlapping contexts, max sequence probability."""
     model.eval()
     device = next(model.parameters()).device
@@ -34,10 +34,15 @@ def predict_rows(model, tokenizer, rows, *, max_windows=None):
         encoded = encode_row(tokenizer, row, options, model.config.max_position_embeddings)
         if max_windows is not None and len(encoded['windows']) > max_windows:
             raise ValueError('Incomplete multi-task analysis: window limit exceeded')
+        from app.attachment_sampling import token_windows
+        selected = token_windows(encoded, sample_limit, priority_spans)
+        if sample_limit:
+            encoded["windows_selected"] = len(selected)
         totals = np.zeros((len(encoded["offsets"]), len(BIO)), dtype=np.float64)
         counts = np.zeros(len(totals), dtype=int)
         best = 0.0
-        for window in encoded["windows"]:
+        for window_index in selected:
+            window = encoded["windows"][window_index]
             tokens = tokenizer.pad([{k: window[k] for k in ("input_ids", "attention_mask")}],
                                    padding=True, return_tensors="pt")
             with torch.inference_mode():
@@ -50,7 +55,7 @@ def predict_rows(model, tokenizer, rows, *, max_windows=None):
                 if index >= 0:
                     totals[index] += values[position]
                     counts[index] += 1
-        if len(counts) and not (counts > 0).all():
+        if len(selected) == len(encoded["windows"]) and len(counts) and not (counts > 0).all():
             raise RuntimeError("Incomplete token window coverage")
         predicted = (totals / np.maximum(counts[:, None], 1)).argmax(-1).tolist()
         scores.append(best)

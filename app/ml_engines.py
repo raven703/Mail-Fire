@@ -416,10 +416,11 @@ def _load_binary(artifact):
     )
 
 
-def infer_binary(artifact, text, category, threshold, *, options=None, subject=""):
+def infer_binary(artifact, text, category, threshold, *, options=None, subject="", sample_limit=None, priority_spans=()):
     from app.model_cache import cache
     with cache.use(artifact, 'neural', _load_binary) as loaded:
-        return _infer_loaded(loaded, text, category, threshold, options=options, subject=subject)
+        return _infer_loaded(loaded, text, category, threshold, options=options, subject=subject,
+                             **({"sample_limit": sample_limit, "priority_spans": priority_spans} if sample_limit else {}))
 
 
 def infer_binary_dual(artifact, text, category, lower, upper, *, exact_spans=()):
@@ -433,13 +434,14 @@ def infer_binary_dual(artifact, text, category, lower, upper, *, exact_spans=())
         return confirm(text, classify(text), lower, upper, classify, exact_spans)
 
 
-def _infer_loaded(loaded, text, category, threshold, *, options=None, subject=''):
+def _infer_loaded(loaded, text, category, threshold, *, options=None, subject='', sample_limit=None, priority_spans=()):
     meta, model, tokenizer = loaded
     if meta["category"] != category:
         raise ValueError("Модель относится к другой категории")
     if meta['engine'] == 'rubert-multitask':
         from app.ml_multitask_runtime import infer
-        return infer(model, tokenizer, text, category, threshold, options)
+        return infer(model, tokenizer, text, category, threshold, options,
+                     **({"sample_limit": sample_limit, "priority_spans": priority_spans} if sample_limit else {}))
     extra = {}
     if options is None:
         score = float(_scores(meta["engine"], model, [text], tokenizer)[0])

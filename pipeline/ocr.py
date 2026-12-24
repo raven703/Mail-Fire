@@ -1,4 +1,5 @@
 """Bounded OCR stages with durable attachment checkpoints and cumulative evidence."""
+import os
 import time
 from datetime import timedelta
 
@@ -14,15 +15,18 @@ from pipeline.parser_client import call
 from pipeline.parser_errors import ParserError, ParserUnavailable
 from pipeline.services import dispatch, enqueue, finish, locked_current
 from records.models import Attachment, Message
+from records import result_cache
 
 SERVICE_ERRORS = {"transport", "busy", "queue_full", "overloaded", "unavailable", "http_error", "internal_error"}
+BACKGROUND_PRESSURE = {"busy", "queue_full", "overloaded"}
+BACKGROUND_WAIT_SECONDS = 900
 
 
 def page_targets(documents, mode, background):
     for leaf, document in enumerate(documents):
         total = document["pages"]
         required = range(1, total + 1) if document["required"] is None else set(document["required"])
-        sample = sampled_pages(total)
+        sample = sampled_pages(total, mode, required)
         yield from ((leaf, page) for page in sample if page in required)
         if background and mode != "fast":
             sample = set(sample)
@@ -106,13 +110,22 @@ def process_attachment(job, row, values, deadline, background):
                 return any(progress["pages"].get(page_key(pair), {}).get("state")
                            not in {"done", "failed"} for pair in pending), 0
             entry = progress["pages"].get(page_key(target), {})
-        if progress["spent"] + window > values["attachment_seconds"]:
+        routed_name = ocr_filename(row.name, row.mime)
+        revision = os.getenv("MICE_SURYA_CACHE_REVISION" if provider == "surya" else "MICE_OCR_CACHE_REVISION")
+        cache_key = result_cache.key("ocr", revision, [row.blob_sha_ref_id, routed_name, provider, target,
+            values["max_pixels"], values["cpu_budget"], page_seconds])
+        cached = result_cache.get(cache_key)
+        cache_hit = isinstance(cached, dict) and (
+            isinstance(cached.get("documents"), list) and cached.get("incomplete") is False
+            if target is None else isinstance(cached.get("regions"), list))
+        cost = 0 if cache_hit else window
+        if progress["spent"] + cost > values["attachment_seconds"]:
             with transaction.atomic():
                 locked_current(job.pk, job.token)
                 progress["error"] = "attachment_timeout"
                 save_row(row, progress, values)
             return False, 0
-        if time.monotonic() + window + 2 >= deadline:
+        if time.monotonic() + cost + 2 >= deadline:
             return True, 0
         started = time.monotonic()
         with transaction.atomic():
@@ -123,20 +136,29 @@ def process_attachment(job, row, values, deadline, background):
                 "started": timezone.now().isoformat(),
             }}
             current.save(update_fields=["output"])
-        if data is None:
-            data = bytes(row.blob_sha_ref.data)
         reason = ""
         unavailable = False
         rejected = False
         try:
-            result = call("ocr_page", data, ocr_filename(row.name, row.mime), ocr=True, provider=provider,
-                          page_seconds=page_seconds, options={"target": target, "max_pixels": values["max_pixels"],
-                                                               "cpu_budget": values["cpu_budget"]},
-                          background=background)
+            if cache_hit:
+                result = cached
+            else:
+                if data is None:
+                    data = bytes(row.blob_sha_ref.data)
+                result = call("ocr_page", data, routed_name, ocr=True, provider=provider,
+                              page_seconds=page_seconds, options={"target": target, "max_pixels": values["max_pixels"],
+                                                                   "cpu_budget": values["cpu_budget"]},
+                              background=background)
             reason = result.get("error", "")
             if reason:
                 # The sandbox returns a diagnostic token, never parser exception text.
                 reason = reason if reason in {"raster_limit", "page_unavailable", "engine_timeout", "memory_limit"} else "page_failed"
+            elif not cache_hit:
+                if target is None and result.get("incomplete") is False and result.get("documents") and not any(
+                        doc.get("error") for doc in result["documents"]):
+                    result_cache.put(cache_key, result)
+                elif target is not None and isinstance(result.get("regions"), list):
+                    result_cache.put(cache_key, result)
         except ParserError as exc:
             result = {}
             reason = exc.reason
@@ -152,12 +174,21 @@ def process_attachment(job, row, values, deadline, background):
             current = locked_current(job.pk, job.token)
             if unavailable:
                 progress["service_attempts"] += 1
-                if progress["service_attempts"] >= values["service_attempts"]:
+                if background and values["mode"] == "adaptive" and reason in BACKGROUND_PRESSURE:
+                    now = timezone.now().timestamp()
+                    began = progress.setdefault("background_wait_started", now)
+                    left = BACKGROUND_WAIT_SECONDS - max(0, now - began)
+                    if left <= 0 or progress["service_attempts"] >= 20:
+                        progress["error"] = "background_wait_budget_exceeded"
+                    else:
+                        delay = min(left, 120, 5 * 2 ** min(5, progress["service_attempts"] - 1))
+                elif progress["service_attempts"] >= values["service_attempts"]:
                     progress["error"] = reason
                 else:
                     delay = 5 * progress["service_attempts"]
             else:
                 progress["service_attempts"] = 0
+                progress.pop("background_wait_started", None)
                 if target is None:
                     if not reason:
                         progress["documents"] = result["documents"]
@@ -175,7 +206,7 @@ def process_attachment(job, row, values, deadline, background):
                         append_result(row, result, target[0])
                     progress["pages"][page_key(target)] = {
                         "state": state, "attempts": attempts, "seconds": round(elapsed + entry.get("seconds", 0), 3),
-                        "error": reason,
+                        "error": reason, "cached": cache_hit,
                     }
             progress["last"] = {"document": target[0] if target else None, "page": target[1] if target else None,
                                 "engine": provider, "seconds": elapsed, "error": reason}
@@ -230,6 +261,7 @@ def complete(job):
             for row in rows:
                 progress = progress_for(row)
                 progress.pop("error", None)
+                progress.pop("background_wait_started", None)
                 progress.update(spent=0, plan_attempts=0, service_attempts=0,
                                 pages={key: page for key, page in progress["pages"].items() if page["state"] == "done"})
                 if row.details.get("ocr_progress"):

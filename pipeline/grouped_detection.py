@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from django.db import transaction
 
 from app.categories import _hits, _make_finding
+from app.attachment_sampling import model_window_limit, select_indexes
 from app.check_diagnostics import unavailable, rule_record
 from app.horizon import analyze_document, chunks, score_pairs
 from app.ocr_evidence import filter_ocr_text
@@ -169,7 +170,8 @@ def local_prediction(rule, text, category, models, settings):
                 return unavailable('inference_error', [{'error': type(exc).__name__}])
             if not active_models:
                 return {'coverage': 'not_applicable', 'reason_code': 'no_active_model'}
-            predictions, errors = infer_models(active_models, text, subject=settings.get("_subject", ""))
+            predictions, errors = infer_models(active_models, text, subject=settings.get("_subject", ""),
+                **({"attachment": True} if settings.get("_attachment") else {}))
             resolved = []
             for prediction in predictions:
                 if prediction["category"] == category.id:
@@ -195,7 +197,9 @@ def local_prediction(rule, text, category, models, settings):
                 # Only the bound rule is consumed here; avoid an unused global
                 # prediction and a second model load if the cache cannot retain it.
                 model = SimpleNamespace(**{**vars(model), 'active': False})
-            predictions, errors = infer_models([model], text, rules=[{**vars(rule), "config": config}], subject=settings.get("_subject", ""))
+            predictions, errors = infer_models([model], text, rules=[{**vars(rule), "config": config}], subject=settings.get("_subject", ""),
+                **({"attachment": True, "sample_limit": settings.get("_sample_limit", 0) if not config.get("dual_threshold") else 0,
+                    "priority_spans": settings.get("_context_spans", ())} if settings.get("_attachment") else {}))
             if config.get('dual_threshold') and errors:
                 return unavailable("inference_error", errors)
             selected = next((p for p in predictions if p.get("category") == category.id
@@ -237,6 +241,8 @@ def analyze(parts, config, references=()):
     context_hits = {}
     budgets = {b['category']['id']: MAX_WINDOWS for b in buckets}
     for identifier, filename, original in sorted(parts, key=lambda p: {"subject": 0, "body": 1}.get(p[0], 2)):
+        attachment = identifier not in {"subject", "body"}
+        sample_limit = model_window_limit() if attachment else 0
         with observed_scope(filename or identifier, "document"):
             semantic_inputs = {}
             normalized_inputs = {}
@@ -360,7 +366,7 @@ def analyze(parts, config, references=()):
                                 candidates = dict(chunks(text[:MAX_TEXT])) if windowed else {}
                                 candidates = {a: f for a, f in candidates.items() if f.strip()}
                                 total_windows = len(candidates)
-                            if windowed and office and total_windows > OFFICE_FALLBACK_WINDOWS:
+                            if windowed and office and total_windows > OFFICE_FALLBACK_WINDOWS and not sample_limit:
                                 def intersects(fragment_start, fragment, hit):
                                     if not semantic_group:
                                         return hit['start'] < fragment_start + len(fragment) and hit['end'] > fragment_start
@@ -402,6 +408,22 @@ def analyze(parts, config, references=()):
                             budget = budgets[category.id]
                             exact_only = all(rule.kind in EXACT for rule in members)
                             spans = [(0, text)] if exact_only or whole else list(candidates.items())
+                            model_sampled = False
+                            if sample_limit and semantic_group and not exact_only and not whole:
+                                # Keep exact-rule scans independent of the model sample.
+                                # Select full, contiguous original/prepared windows, with
+                                # keyword/regex evidence given priority.
+                                marks = [(h["start"], h["end"]) for hits in exact.values() for h in hits]
+                                spans = sorted(spans)
+                                priority = []
+                                for index, (start, fragment) in enumerate(spans):
+                                    points = [p for p in text.offsets[start:start + len(fragment)] if p is not None]
+                                    if points and any(a < points[-1][1] and b > points[0][0] for a, b in marks):
+                                        priority.append(index)
+                                limit = min(sample_limit, OFFICE_FALLBACK_WINDOWS) if office and not priority else sample_limit
+                                selected = select_indexes(len(spans), limit, priority)
+                                model_sampled = len(selected) < len(spans)
+                                spans = [spans[index] for index in selected]
                             # Preparation may legitimately remove all substantive text.
                             if semantic_group and not spans and not text.strip():
                                 spans = [(0, text)]
@@ -416,6 +438,8 @@ def analyze(parts, config, references=()):
                                     "role": group.get("role") or ("exact" if exact_only else "neural"), "mode": group["mode"],
                                     "windows_total": len(spans) if exact_only or whole else total_windows,
                                     "windows_selected": len(spans) if exact_only or whole else min(len(spans), budget)}
+                            if model_sampled:
+                                step.update(coverage="incomplete", reason_code="attachment_sampling")
                             if not exact_only and not whole and len(text) > MAX_TEXT:
                                 step["reason_code"] = "document_limit"
                             elif not exact_only and not whole and len(spans) > budget:
@@ -507,7 +531,7 @@ def analyze(parts, config, references=()):
                                             continue
                                         if key not in predictions:
                                             context_spans = []
-                                            if multitask and rule.config.get('dual_threshold'):
+                                            if multitask and (rule.config.get('dual_threshold') or sample_limit):
                                                 # Project exact findings onto prepared text; do not invent offsets.
                                                 ranges = sorted((h['start'], h['end']) for hits in exact.values() for h in hits)
                                                 from bisect import bisect_left, bisect_right
@@ -522,7 +546,8 @@ def analyze(parts, config, references=()):
                                             tick = monotonic()
                                             predictions[key] = observed_call(rule.title, rule.kind, local_prediction, rule, model_input, category, models,
                                                 {**settings, "_group_scope": group.get("scope"), "_subject": model_subject,
-                                                 "_context_spans": context_spans})
+                                                 "_context_spans": context_spans, "_attachment": attachment,
+                                                 "_sample_limit": sample_limit})
                                             prediction_times[key] = round((monotonic() - tick) * 1000, 2)
                                         prediction = predictions[key]
                                         if prediction and prediction.get('coverage') == 'not_applicable':
@@ -543,6 +568,18 @@ def analyze(parts, config, references=()):
                                             "engine": getattr(model, "engine", rule.kind)}
                                         if prediction is not None and prediction.get('dual_threshold'):
                                             details[rule.id]['dual_threshold'] = prediction['dual_threshold']
+                                        if prediction is not None and prediction.get("coverage") == "sampled":
+                                            step.update(coverage="incomplete", reason_code="attachment_sampling")
+                                            step.pop("scope_limited", None)
+                                            step.pop("ocr_quality_limited", None)
+                                            details[rule.id].update(windows_total=prediction["windows_total"],
+                                                windows_selected=prediction["windows_selected"],
+                                                coverage="sampled", reason_code="attachment_sampling")
+                                            # A sampled negative is unknown, not a clean result.
+                                            # Positive evidence remains eligible for policy evaluation.
+                                            if prediction["confidence"] < prediction["threshold"]:
+                                                details[rule.id]["check_status"] = "incomplete"
+                                                continue
                                         if prediction is not None and prediction.get('coverage') == 'incomplete':
                                             details[rule.id].update(error=prediction.get('error', 'dual_context_incomplete'),
                                                 reason_code=prediction.get('reason_code', 'inference_error'),

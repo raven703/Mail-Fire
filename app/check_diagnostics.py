@@ -23,6 +23,7 @@ LABELS = {
     "legacy_priority_unused": "Правило не входит в выбранную приоритетную пару",
     "no_native_match": "Нет исходной находки для контекстного уточнения",
     "not_routed": "Для правила не предусмотрен маршрут обнаружения",
+    "attachment_sampling": "Выборочная проверка вложения; полный охват не достигнут",
     "window_limit": "Достигнут лимит проверяемых фрагментов",
     "document_limit": "Достигнут лимит размера текста",
     "invalid_priority": "Некорректная конфигурация приоритетной группы",
@@ -48,7 +49,7 @@ def reason_label(code):
 
 # These are explicit budgets, not guesses based on words such as "limit" in
 # exception messages. Unknown/missing execution evidence remains unknown.
-SCOPE_REASONS = {"document_limit", "window_limit", "page_limit", "visual_page_limit",
+SCOPE_REASONS = {"document_limit", "window_limit", "attachment_sampling", "page_limit", "visual_page_limit",
                  "visual_region_limit", "visual_candidate_limit", "document_chunk_limit",
                  "match_limit"}
 OUTPUT_REASONS = {"finding_limit"}
