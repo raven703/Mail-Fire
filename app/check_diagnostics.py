@@ -3,6 +3,7 @@ LABELS = {
     "table_no_semantic_text": "В таблице нет смыслового текста для нейросети",
     "legacy_office_conversion_failed": "Не удалось преобразовать старый формат Office",
     "legacy_office_conversion_required": "Требуется преобразование старого формата Office",
+    "legacy_office_pdf_fallback": "Старый документ Office проверен по представлению PDF",
     "ocr_reduced_raster": "OCR выполнен с уменьшенным разрешением после ошибки",
     "parser_failure": "Не выполнена подготовка документа сервисом parser",
     "engine_disabled": "Детектор отключён в настройках",
@@ -21,6 +22,8 @@ LABELS = {
     "rut5_normalization_unavailable": "RuT5 недоступна; использован детерминированный текст",
     "ocr_sampled": "Проверена выборка страниц OCR",
     "ocr_unavailable": "Нет пригодного текста OCR",
+    "ocr_pending": "Распознавание вложений продолжается",
+    "ocr_disabled": "Распознавание вложений отключено",
     "ocr_low_confidence": "Низкая уверенность распознавания OCR",
     "ocr_failed": "Распознавание изображения завершилось ошибкой",
     "ocr_empty": "OCR завершён, текст на изображении не обнаружен",
@@ -29,6 +32,8 @@ LABELS = {
     "no_native_match": "Нет исходной находки для контекстного уточнения",
     "not_routed": "Для правила не предусмотрен маршрут обнаружения",
     "attachment_sampling": "Выборочная проверка вложения; полный охват не достигнут",
+    "attachment_expansion_limit": "Достигнут лимит извлечения вложенных файлов",
+    "unsupported_nested_format": "Часть вложенных файлов имеет неподдерживаемый формат",
     "window_limit": "Достигнут лимит проверяемых фрагментов",
     "document_limit": "Достигнут лимит размера текста",
     "invalid_priority": "Некорректная конфигурация приоритетной группы",
@@ -54,7 +59,9 @@ def reason_label(code):
 
 # These are explicit budgets, not guesses based on words such as "limit" in
 # exception messages. Unknown/missing execution evidence remains unknown.
-SCOPE_REASONS = {"ocr_sampled", "document_limit", "window_limit", "attachment_sampling", "page_limit", "visual_page_limit",
+SCOPE_REASONS = {"ocr_sampled", "ocr_disabled", "document_limit", "window_limit", "attachment_sampling",
+                 "attachment_expansion_limit", "unsupported_nested_format", "legacy_office_pdf_fallback",
+                 "page_limit", "visual_page_limit",
                  "visual_region_limit", "visual_candidate_limit", "document_chunk_limit",
                  "match_limit"}
 OUTPUT_REASONS = {"finding_limit"}
@@ -73,6 +80,8 @@ def extraction_check(status, details):
     if details.get("ocr_progress", {}).get("reduced_raster") and status == "ANALYZED":
         return {"status": "incomplete", "reason_code": "ocr_reduced_raster"}
     if status == "ANALYZED":
+        if details.get("legacy_office_pdf_fallback"):
+            return {"status": "incomplete", "reason_code": "legacy_office_pdf_fallback"}
         return {"status": "done"}
     if details.get("error") in {"legacy_office_conversion_failed", "legacy_office_conversion_required"}:
         return {"status": "error", "reason_code": details["error"]}
@@ -80,6 +89,10 @@ def extraction_check(status, details):
     if code in SCOPE_REASONS or details.get("error") in {"page limit", "Page limit", "office media depth", "archive depth", "mail depth"}:
         return {"status": "incomplete", "reason_code": code or "document_limit"}
     if details.get("ocr_required") and not details.get("error"):
+        if details.get("ocr_state") == "pending":
+            return {"status": "pending", "reason_code": "ocr_pending"}
+        if details.get("ocr_state") == "skipped":
+            return {"status": "incomplete", "reason_code": "ocr_disabled"}
         return {"status": "unavailable", "reason_code": "ocr_unavailable"}
     if status in {"FAILED", "ENCRYPTED", "UNSUPPORTED"} or details.get("error"):
         return {"status": "error", "reason_code": "parser_failure"}
@@ -113,6 +126,9 @@ def execution_diagnostics(analysis):
         if row.get("optional_omission"):
             return
         status = row.get("check_status", row.get("status"))
+        if status == "pending":
+            add("unknown", row.get("reason_code"))
+            return
         code = row.get("reason_code") or row.get("reason") or "no_saved_result"
         if status in OMISSION_STATUSES:
             if row.get("required") or row.get("required_omission"):

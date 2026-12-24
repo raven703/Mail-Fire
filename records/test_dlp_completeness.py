@@ -35,6 +35,13 @@ class CycleStateTests(SimpleTestCase):
         self.assertEqual(result["state"], "PROCESSING")
         self.assertFalse(result["previous_evidence"])
 
+    def test_pending_ocr_and_post_ocr_detection_are_visible(self):
+        for kind in ("ocr.complete", "ocr.deep", "detection.detect"):
+            with self.subTest(kind=kind):
+                cycle = classify_cycle("PARTIAL", {}, [{"kind": kind, "status": "PENDING"}], None, None)
+                self.assertEqual(cycle["state"], "PENDING")
+                self.assertTrue(cycle["reason"])
+
 
 
 class CycleDatabaseTests(TestCase):

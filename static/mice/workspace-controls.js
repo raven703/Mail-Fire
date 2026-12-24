@@ -80,8 +80,11 @@
         try {
           const url = form.dataset.pageUrl + '?' + new URLSearchParams(new FormData(form));
           const response = await fetch(url, {signal: request.signal, cache: 'no-store'});
+          if (response.status === 503 || response.status === 429 || response.status === 504) {
+            throw new Error('Предпросмотр временно недоступен. Повторите попытку.');
+          }
           if (!response.ok || response.headers.get('Content-Type') !== 'image/png') {
-            throw new Error('Безопасный просмотр недоступен. Откройте распознанный текст.');
+            throw new Error('Не удалось подготовить безопасный предпросмотр.');
           }
           const blob = await response.blob();
           if (request.signal.aborted || !form.isConnected) return;

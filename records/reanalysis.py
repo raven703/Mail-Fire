@@ -79,7 +79,8 @@ def complete_attachment_ocr(request, attachment_id):
         return HttpResponseBadRequest("Полное распознавание недоступно. Обновите карточку письма.")
     key = "extraction_job_id" if upstream.kind == "extraction.extract" else "analysis_job_id"
     job = enqueue("ocr.deep", {
-        "message_id": message.pk, key: str(upstream.pk), "full_attachment": attachment.pk,
+        "message_id": message.pk, "content_id": message.content_id,
+        key: str(upstream.pk), "full_attachment": attachment.pk,
         "ocr_configuration": values | {"mode": "full"},
     }, f"ocr-manual:{upstream.pk}:{attachment.pk}", max_attempts=3)
     Audit.objects.create(actor=request.user.pk, action="ocr_full", target=message.pk,

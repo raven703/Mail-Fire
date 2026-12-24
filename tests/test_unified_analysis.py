@@ -85,6 +85,34 @@ def test_nested_mail_attachment_failure_cannot_be_skipped_as_optional_ocr():
     assert classify_analysis([(status, details)], [], [], [], ocr_enabled=False)[0] == "PARTIAL"
 
 
+def test_archive_limit_preserves_native_text_and_later_mail_attachments():
+    import zipfile
+    from app.config import settings
+
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as stream:
+        stream.writestr("first.txt", "available archive text")
+        stream.writestr("overflow.txt", "outside the archive expansion limit")
+    mail = EmailMessage()
+    mail["Subject"] = "Archive and native attachment"
+    mail.set_content("mail body")
+    mail.add_attachment(archive.getvalue(), maintype="application", subtype="zip", filename="test.zip")
+    mail.add_attachment(b"available attachment text", maintype="text", subtype="plain", filename="later.txt")
+    payload = mail_payload(with_image=False)
+    payload["original"] = base64.b64encode(mail.as_bytes()).decode()
+    limits = settings().model_copy(update={"max_objects": 3})
+    with (patch("app.unified_analysis.settings", return_value=limits),
+          patch("app.extraction.settings", return_value=limits)):
+        result = analyze_message(payload, None)
+
+    archive_row, later = result["attachments"]
+    assert archive_row["status"] == "PARTIAL"
+    assert archive_row["text"] == "available archive text"
+    assert archive_row["details"]["child_errors"][0]["error"] == "attachment_expansion_limit"
+    assert later["status"] == "ANALYZED"
+    assert later["text"] == "available attachment text"
+
+
 def test_unlabelled_gif_in_embedded_mail_uses_ocr():
     image = io.BytesIO()
     Image.new("RGB", (10, 10), "white").save(image, format="GIF")

@@ -337,7 +337,11 @@ def _main(protocol):
                 engines = configured["engines"]
                 if set(engines) != {"static_files", "secrets"} or any(type(v) is not bool for v in engines.values()):
                     raise ValueError("Invalid scan engines")
-                output = static_scan(base64.b64decode(configured["data"], validate=True), configured["name"], engines=engines)
+                extracted_text = configured.get("extracted_text")
+                if extracted_text is not None and not isinstance(extracted_text, str):
+                    raise ValueError("Invalid extracted text")
+                output = static_scan(base64.b64decode(configured["data"], validate=True), configured["name"],
+                                     engines=engines, extracted_text=extracted_text)
             else:
                 output = static_scan(data, request["name"])
         elif request["operation"] == "detection_evidence":

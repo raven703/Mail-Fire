@@ -10,7 +10,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from app.ocr_evidence import evidence
-from app.legacy_office import MODERN, convert
+from app.legacy_office import CONVERSION_SECONDS, MODERN, convert
 from app.ocr_formats import IMAGE_SUFFIXES, ocr_filename
 from app.ocr_limits import request_seconds, retry_page_limits
 from app.ocr_policy import coverage, page_key, page_targets, sample_complete
@@ -211,7 +211,8 @@ def _process_attachment(job, row, values, deadline, background, leases):
                         # within the current slice and never replace the original blob.
                         import httpx
                         try:
-                            data, converted_name = convert(data, routed_name, timeout=min(5, max(.1, deadline - time.monotonic() - window - 2)))
+                            conversion_time = min(CONVERSION_SECONDS, max(.1, deadline - time.monotonic() - window - 2))
+                            data, converted_name = convert(data, routed_name, timeout=conversion_time)
                         except (ValueError, httpx.HTTPError):
                             data = None
                             raise ParserUnavailable("ocr_page", "converter", "transport") from None
@@ -242,7 +243,8 @@ def _process_attachment(job, row, values, deadline, background, leases):
             result = {}
             reason, rejected = "invalid_ocr_response", True
         elapsed = round(time.monotonic() - started, 3)
-        progress["spent"] += elapsed
+        if not unavailable:
+            progress["spent"] += elapsed
         delay = 0
         with transaction.atomic():
             current = locked_current(job.pk, job.token)
@@ -383,7 +385,7 @@ def complete(job):
             if window + 2 >= budget:
                 raise ValueError("OCR worker timeout too short for configured page timeout")
             # Plans have no entry to adapt yet; reserve the configured window too.
-            budget = min(budget, max(window + 5, 90))
+            budget = min(budget, max(window + CONVERSION_SECONDS + 5, 90))
         else:
             budget = min(budget, values["foreground_seconds"])
         deadline = time.monotonic() + budget
@@ -406,29 +408,37 @@ def complete(job):
     )
     with transaction.atomic():
         current = locked_current(job.pk, job.token)
-        Message.objects.select_for_update().get(pk=job.payload["message_id"])
+        message = Message.objects.select_for_update().get(pk=job.payload["message_id"])
         output = {
             "text": "\n".join([parsed["text"]] + [row.text for row in rows]),
             "attachment_ids": ids, "partial": any(row.status != "ANALYZED" for row in rows),
-            "next_stage": "detection", "ocr_configuration": values,
+            "next_stage": "ocr_deep" if needs_deep else "detection", "ocr_configuration": values,
             "ocr_revision": current.generation, "needs_deep": needs_deep,
         }
         finish(job.pk, job.token, output, terminal_error="ocr_incomplete" if background and failed else "")
-        enqueue("detection.detect", {"message_id": job.payload["message_id"], "ocr_job_id": str(job.pk),
-                                     "ocr_revision": current.generation}, f"detect:{job.pk}:{current.generation}")
+        if needs_deep:
+            enqueue_deep(current, values=values, content_id=message.content_id)
+        else:
+            enqueue("detection.detect", {"message_id": message.pk, "content_id": message.content_id,
+                                         "ocr_job_id": str(job.pk), "ocr_revision": current.generation},
+                    f"detect:{job.pk}:{current.generation}")
 
 
-def enqueue_initial(upstream, values):
+def enqueue_initial(upstream, values, *, content_id=None):
     key = "extraction_job_id" if upstream.kind == "extraction.extract" else "analysis_job_id"
     payload = {"message_id": upstream.payload["message_id"], key: str(upstream.pk), "ocr_configuration": values}
+    if content_id:
+        payload["content_id"] = content_id
     if values["mode"] == "full":
         enqueue("ocr.deep", payload, "ocr-deep:" + str(upstream.pk), max_attempts=3)
     else:
         enqueue("ocr.complete", payload, "ocr:" + str(upstream.pk), max_attempts=3)
 
 
-def enqueue_deep(upstream):
+def enqueue_deep(upstream, *, values=None, content_id=None):
     payload = {key: upstream.payload[key] for key in ("message_id", "extraction_job_id", "analysis_job_id")
                if key in upstream.payload}
-    payload["ocr_configuration"] = upstream.output["ocr_configuration"]
+    payload["ocr_configuration"] = values if values is not None else upstream.output["ocr_configuration"]
+    if content_id:
+        payload["content_id"] = content_id
     enqueue("ocr.deep", payload, "ocr-deep:" + str(upstream.pk), max_attempts=3)

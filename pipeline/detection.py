@@ -88,8 +88,8 @@ def detect(job):
                 errors.append({"engine": "antivirus", "error": type(exc).__name__})
     else:
         skipped.add("antivirus")
-    for document_id, name, data in [("body", "body.txt", parsed["text"].encode())] + [
-        (row.pk, row.name, bytes(row.blob_sha_ref.data)) for row in attachments
+    for document_id, name, data, extracted_text in [("body", "body.txt", parsed["text"].encode(), "")] + [
+        (row.pk, row.name, bytes(row.blob_sha_ref.data), row.text) for row in attachments
     ]:
         if not enabled.get("static_files", True) and not enabled.get("secrets", True):
             skipped.update({"static_files", "secrets"})
@@ -99,7 +99,8 @@ def detect(job):
             scanned = call("scan_configured", json.dumps({
                 "data": base64.b64encode(data).decode(), "name": name,
                 "engines": {key: enabled.get(key, True) for key in ("static_files", "secrets")},
-            }).encode())
+                "extracted_text": extracted_text,
+            }, ensure_ascii=False).encode())
             findings.extend({**hit, "document_id": document_id} for hit in scanned["findings"])
             for engine, state in scanned["engines"].items():
                 if state not in {"OK", "DISABLED"}:
@@ -162,11 +163,11 @@ def detect(job):
         if native and ocr["enabled"] and any(row.details.get("ocr_required") for row in attachments):
             from pipeline.ocr import enqueue_initial
 
-            enqueue_initial(upstream, ocr)
+            enqueue_initial(upstream, ocr, content_id=content.pk)
         if upstream.output.get("needs_deep"):
             from pipeline.ocr import enqueue_deep
 
-            enqueue_deep(upstream)
+            enqueue_deep(upstream, content_id=content.pk)
         finish(
             job.pk,
             job.token,

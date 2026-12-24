@@ -59,6 +59,8 @@ def _request(operation, data, name, ocr, provider, force_ocr, url, service,
     headers = {"X-Mice-OCR-Priority": "background"} if background else {}
     if operation == "analyze_message":
         headers["Content-Type"] = "application/json"
+    if operation == "preview":
+        headers["X-Mice-Parser-Operation"] = "preview"
     with httpx.Client(
         timeout=settings.MICE_ANALYSIS_WALL_TIMEOUT + 15 if operation == "analyze_message" else request_seconds(provider, page_seconds) if ocr else settings.MICE_PARSER_TIMEOUT, trust_env=False, follow_redirects=False
     ) as client:

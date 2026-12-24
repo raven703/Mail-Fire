@@ -1,4 +1,5 @@
 """Real HTTP boundary with real preload/fork broker; disposable image only."""
+import base64
 import concurrent.futures
 import json
 import threading
@@ -55,3 +56,41 @@ def test_http_analysis_and_backpressure():
         server.server_close()
         thread.join(timeout=5)
         service.broker.close()
+
+
+def test_preview_is_available_while_parser_is_busy(monkeypatch):
+    import io
+    from PIL import Image
+    from app import parser_service as service
+
+    monkeypatch.setattr(service, "slots", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(service, "admission", threading.BoundedSemaphore(1))
+    assert service.slots.acquire(False)
+    assert service.admission.acquire(False)
+    server = service.Server(("127.0.0.1", 0), service.Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/parse"
+    source = io.BytesIO()
+    Image.new("RGB", (10, 10)).save(source, "PNG")
+
+    def request(operation):
+        body = {"operation": operation, "name": "{}", "data": base64.b64encode(source.getvalue()).decode()}
+        return urllib.request.urlopen(urllib.request.Request(
+            url, json.dumps(body).encode(), {"X-Mice-Parser-Operation": "preview"}), timeout=15)
+
+    try:
+        with request("preview") as response:
+            result = json.load(response)
+            assert result["pages"] == 1
+            assert base64.b64decode(result["image"]).startswith(b"\x89PNG")
+        try:
+            request("scan")
+        except urllib.error.HTTPError as error:
+            assert error.code == 422
+        else:
+            raise AssertionError("Only preview can use the dedicated slot")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

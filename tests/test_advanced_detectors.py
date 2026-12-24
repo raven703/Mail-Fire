@@ -30,3 +30,15 @@ def test_office_secrets_use_extracted_text_and_container_strings():
         static_scan(data, "large.XLSX", extracted_text="sheet text")
         scan.assert_called_once_with(b"sheet text\nvisible-container-string")
         rules.return_value.match.assert_called_once_with(data=data, timeout=10)
+
+
+def test_pdf_secrets_use_readable_text_and_keep_other_static_findings():
+    from subprocess import TimeoutExpired
+    from unittest.mock import patch
+
+    data = b"%PDF-1.7\n" + b"\xff\x00" * 10000 + b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE"
+    with patch("app.secret_scan.scan", side_effect=TimeoutExpired("secrets", 35)) as scan:
+        result = static_scan(data, "scan.pdf", extracted_text="PDF text")
+        scan.assert_called_once_with(b"PDF text\n%PDF-1.7\nEICAR-STANDARD-ANTIVIRUS-TEST-FILE")
+    assert result["engines"]["detect-secrets"] == "TimeoutExpired"
+    assert any(hit["category"] == "YARA" for hit in result["findings"])

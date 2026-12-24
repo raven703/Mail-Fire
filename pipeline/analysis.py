@@ -169,4 +169,4 @@ def analyze(job):
         if needs_ocr:
             from pipeline.ocr import enqueue_initial
 
-            enqueue_initial(job, ocr)
+            enqueue_initial(job, ocr, content_id=content.pk)

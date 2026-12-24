@@ -15,6 +15,7 @@ from records.models import Content
 GROUP_KINDS = ("analysis.grouped", "neural.grouped", "llm.grouped")
 OPTIONAL_KINDS = ("visual.detect", "semantic.detect", "ml.infer", "neural.infer")
 DETECTOR_KINDS = GROUP_KINDS + OPTIONAL_KINDS
+PROCESSING_KINDS = ("ocr.complete", "ocr.deep", "detection.detect")
 ACTIVE = ("PENDING", "RUNNING")
 FAILED = ("DEAD", "CANCELLED")
 LIMITED_LABEL = "Частичный анализ"
@@ -23,6 +24,7 @@ STAGE_NAMES = {
     "llm.grouped": "LLM-арбитраж", "semantic.detect": "Семантическая проверка",
     "visual.detect": "Визуальная проверка",
     "ml.infer": "ML", "neural.infer": "Нейросетевые детекторы",
+    "ocr.complete": "OCR", "ocr.deep": "OCR", "detection.detect": "Проверка распознанного текста",
 }
 
 
@@ -54,7 +56,7 @@ def _same_run(current, source):
 def pending_current_checks(message):
     """Ignore trials, superseded work and unfinished previous generations."""
     jobs = list(WorkItem.objects.filter(
-        kind__in=DETECTOR_KINDS, status__in=ACTIVE, payload__message_id=message.pk,
+        kind__in=DETECTOR_KINDS + PROCESSING_KINDS, status__in=ACTIVE, payload__message_id=message.pk,
     ).exclude(payload__has_key="trial").filter(
         Q(output__superseded__isnull=True) | Q(output__superseded=False)
     ).annotate(source_key=KeyTextTransform("content_id", "payload")).values("source_key"))
@@ -144,7 +146,7 @@ def cycle_states(messages):
     if not messages:
         return {}
     ids = [m.pk for m in messages]
-    jobs = list(WorkItem.objects.filter(kind__in=DETECTOR_KINDS + ("policy.evaluate",))
+    jobs = list(WorkItem.objects.filter(kind__in=DETECTOR_KINDS + PROCESSING_KINDS + ("policy.evaluate",))
                 .exclude(payload__has_key="trial")
                 .annotate(mail_key=KeyTextTransform("message_id", "payload"),
                           source_key=KeyTextTransform("content_id", "payload"),

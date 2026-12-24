@@ -160,6 +160,29 @@ class OCRRoutingTests(unittest.TestCase):
 
 
 class LegacyOfficeRoutingTests(unittest.TestCase):
+    def test_pdf_from_older_converter_still_yields_text(self):
+        import base64
+        import httpx
+        import pymupdf
+        from app.check_diagnostics import extraction_check
+        from app.legacy_office import convert
+
+        with pymupdf.open() as document:
+            document.new_page().insert_text((50, 50), "Legacy document text")
+            pdf = document.tobytes()
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, content=pdf))
+        client = httpx.Client(transport=transport)
+        with (patch.dict("os.environ", {"MICE_CONVERTER_URL": "http://converter:8091"}),
+              patch("app.legacy_office.httpx.Client", return_value=client)):
+            data, name = convert(b"original", "legacy.doc")
+        self.assertEqual(name, "legacy.doc.pdf")
+        with patch("app.analysis_ipc.helper_gateway", return_value={
+            "data": base64.b64encode(data).decode(), "name": name,
+        }):
+            text, status, details = extract(b"original", "legacy.doc", use_ocr=False)
+        self.assertIn("Legacy document text", text)
+        self.assertEqual(extraction_check(status, details)["reason_code"], "legacy_office_pdf_fallback")
+
     def test_nested_office_uses_private_relay_from_real_sandbox(self):
         import zipfile
         from docx import Document
@@ -184,7 +207,7 @@ class LegacyOfficeRoutingTests(unittest.TestCase):
         with zipfile.ZipFile(archive, "w") as stream:
             stream.writestr("broken.xls", b"broken")
         with patch("app.analysis_ipc.helper_gateway", return_value={"error": "conversion_failed"}), patch(
-                "app.advanced_detectors.static_scan", return_value={"findings": []}):
+                "app.advanced_detectors.static_scan", return_value={"findings": [], "engines": {}}):
             _, status, details = extract(archive.getvalue(), "nested.zip", use_ocr=False)
         self.assertEqual(status, "PARTIAL")
         self.assertEqual(details["child_errors"], [

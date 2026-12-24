@@ -1,6 +1,8 @@
 """Offline recognizers and bounded static analysis. Never executes submitted code."""
 
 from functools import lru_cache
+import re
+from subprocess import TimeoutExpired
 
 from app.detectors import inn_valid
 from app.snils import snils_matches, snils_valid
@@ -85,6 +87,11 @@ def yara_rules():
     return yara.compile(source=YARA_SOURCE)
 
 
+PRINTABLE_RUN = re.compile(rb"[ -~\t]{8,}")
+BINARY_SIGNATURES = (b"%PDF-", b"PK\x03\x04", b"\xd0\xcf\x11\xe0", b"\x89PNG\r\n\x1a\n",
+                     b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"II*\x00", b"MM\x00*")
+
+
 def static_scan(data, name, *, engines=None, extracted_text=None):
     from app.secret_scan import scan
 
@@ -92,19 +99,22 @@ def static_scan(data, name, *, engines=None, extracted_text=None):
     secrets = {"findings": [], "status": "DISABLED"}
     if engines.get("secrets", True):
         source = data
-        if (extracted_text and data.startswith(b"PK\x03\x04")
-                and name.lower().endswith((".docx", ".pptx", ".xlsx"))):
-            # Scan readable Office content and printable runs in the container.
-            # Feeding compressed bytes as UTF-8 creates thousands of bogus lines.
-            import re
+        if data.startswith(BINARY_SIGNATURES) or data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            # Scan extracted text and readable container strings. Compressed binary
+            # streams decoded as UTF-8 otherwise dominate the text detector.
             import io
             buffer = io.BytesIO()
-            buffer.write(extracted_text.encode())
-            for match in re.finditer(rb"[ -~\t]{8,}", data):
-                buffer.write(b"\n")
+            if extracted_text:
+                buffer.write(extracted_text.encode())
+            for match in PRINTABLE_RUN.finditer(data):
+                if buffer.tell():
+                    buffer.write(b"\n")
                 buffer.write(match.group())
             source = buffer.getvalue()
-        secrets = scan(source)
+        try:
+            secrets = scan(source)
+        except TimeoutExpired:
+            secrets["status"] = "TimeoutExpired"
     results = [
         finding("YARA", "yara", risk=85, reason="Статическое правило: " + match.rule, filename=name)
         for match in (yara_rules().match(data=data, timeout=10) if engines.get("static_files", True) else [])

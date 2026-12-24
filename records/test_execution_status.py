@@ -67,6 +67,9 @@ class ExecutionStatusTests(SimpleTestCase):
         self.assertTrue(any(row["kind"] == "Предупреждение о качестве" for row in issues))
         self.assertFalse(any(row["kind"] == "Ограничение охвата" for row in issues))
         self.assertEqual(extraction_check("PARTIAL", {"ocr_required": True})["status"], "unavailable")
+        pending = extraction_check("PARTIAL", {"ocr_required": True, "ocr_state": "pending"})
+        self.assertEqual(pending, {"status": "pending", "reason_code": "ocr_pending"})
+        self.assertEqual(execution_diagnostics({"extraction_checks": [pending]})["errors"], [])
         self.assertEqual(extraction_check("PARTIAL", {"error": "page limit"})["reason_code"], "document_limit")
 
     def test_filter_and_templates_use_common_status(self):

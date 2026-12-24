@@ -14,6 +14,7 @@ from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_GET
 
 from pipeline.parser_client import call
+from pipeline.parser_errors import ParserUnavailable
 from records.models import Attachment, Audit
 from records.workspace import access
 
@@ -111,6 +112,10 @@ def attachment(request, attachment_id, action=None):
             return HttpResponse("Некорректные параметры страницы", status=400)
         try:
             image, pages = rasterize(row, form.cleaned_data)
+        except ParserUnavailable as exc:
+            response = HttpResponse("Предпросмотр временно недоступен. Повторите попытку.", status=503)
+            response["Retry-After"] = str(exc.retry_after or 5)
+            return response
         except (ValueError, KeyError, TypeError, RuntimeError, httpx.HTTPError):
             return HttpResponse("Безопасный просмотр недоступен; используйте сохранённый текст", status=422)
         Audit.objects.create(actor=request.user.pk, action="attachment_preview_page", target=row.pk,

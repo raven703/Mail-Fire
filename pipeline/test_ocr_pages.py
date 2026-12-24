@@ -110,7 +110,7 @@ class OCRCheckpointTests(TestCase):
         self.assertIn("ocr-1", self.row.text)
         self.assertTrue(foreground.output["needs_deep"])
         self.assertEqual(self.row.details["ocr_progress"]["pages"]["0:4"]["state"], "retry")
-        enqueue_deep(foreground)
+        self.assertFalse(WorkItem.objects.filter(kind="detection.detect").exists())
         deep = WorkItem.objects.get(kind="ocr.deep")
         pages = []
 
@@ -122,6 +122,7 @@ class OCRCheckpointTests(TestCase):
         self.run_ocr(deep, remaining)
         self.assertEqual(set(pages), set(sampled_pages(11)[1:]))
         self.assertEqual(deep.status, "DEAD")
+        self.assertTrue(WorkItem.objects.filter(kind="detection.detect", payload__ocr_job_id=str(deep.pk)).exists())
         self.assertEqual(self.row.status, "PARTIAL")
         self.assertEqual(self.row.details["ocr_progress"]["pages"]["0:4"]["attempts"], 2)
         monitor = recent_attachments()[0]

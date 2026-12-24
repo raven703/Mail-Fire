@@ -9,6 +9,10 @@ from app.config import settings
 from app.ocr_formats import IMAGE_MIME_SUFFIX, IMAGE_SUFFIXES, ocr_filename as ocr_filename
 
 
+class ArchiveLimit(ValueError):
+    pass
+
+
 def _archive_members(archive, budget, include=None):
     for member in archive.infolist():
         path = PurePosixPath(member.filename)
@@ -27,9 +31,9 @@ def _archive_members(archive, budget, include=None):
             member.file_size > settings().max_expanded_bytes - budget[1]
             or member.file_size > max(member.compress_size, 1) * 200
         ):
-            raise ValueError("Archive expansion limit")
+            raise ArchiveLimit(member.filename, "attachment_expansion_limit")
         if budget[0] >= settings().max_objects:
-            raise ValueError("Archive object limit")
+            raise ArchiveLimit(member.filename, "attachment_expansion_limit")
         yield member.filename, "", archive.read(member)
 
 
@@ -46,8 +50,8 @@ def _shift_provenance(details, offset):
     return native, records
 
 
-def _office_batches(children):
-    """Amortize process startup across small raster members only."""
+def _static_batches(children, *, office):
+    """Amortize process startup across small raster or XML members."""
     from app.analysis_ipc import helper_gateway
 
     def flush(batch):
@@ -66,7 +70,8 @@ def _office_batches(children):
     batch, size = [], 0
     for child in children:
         data = child[2]
-        if helper_gateway is None or data is None or len(data) > 512 * 1024:
+        xml = PurePosixPath(child[0]).suffix.lower() in {".xml", ".rels"}
+        if helper_gateway is None or not (office or xml) or data is None or len(data) > 512 * 1024:
             yield from flush(batch)
             batch, size = [], 0
             yield child, None
@@ -84,10 +89,20 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=Non
     offset = 0
     ocr_required = incomplete = ocr_failed = native_page_limit = False
     child_errors = []
-    items = _office_batches(children) if office and page_work is None else ((item, None) for item in children)
+
+    def bounded_children():
+        try:
+            yield from children
+        except ArchiveLimit as exc:
+            name, code = exc.args
+            child_errors.append({"name": name, "error": code})
+
+    members = bounded_children()
+    items = _static_batches(members, office=office) if page_work is None else ((item, None) for item in members)
     for (name, mime, data), secrets in items:
         if data is None:
             states.append("ENCRYPTED")
+            child_errors.append({"name": name, "error": "encrypted_attachment"})
             incomplete = True
             continue
         text, state, details = extract(data, name, depth + 1, budget, mime=mime,
@@ -110,7 +125,10 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=Non
                     findings.extend(secrets["findings"])
                     findings.extend(static_scan(data, name, engines={"static_files": True, "secrets": False})["findings"])
                 else:
-                    findings.extend(static_scan(data, name)["findings"])
+                    scanned = static_scan(data, name, extracted_text=text)
+                    findings.extend(scanned["findings"])
+                    if any(state not in {"OK", "DISABLED"} for state in scanned["engines"].values()):
+                        child_errors.append({"name": name, "error": "static_scan_failed"})
             except Exception:
                 # A damaged child must not erase text/evidence from its siblings
                 # or a successful conversion of this same child.
@@ -124,6 +142,9 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=Non
         incomplete |= state != "ANALYZED" and (not needs_ocr or bool(details.get("error")))
         if details.get("error"):
             child_errors.append({"name": name, "error": details["error"]})
+        elif state in {"UNSUPPORTED", "ENCRYPTED"}:
+            child_errors.append({"name": name, "error": "unsupported_nested_format" if state == "UNSUPPORTED"
+                                 else "encrypted_attachment"})
     details = {"children": states, "ocr": ocr_records, "findings": findings,
                "native_text_ranges": native}
     details["ocr_required"] = ocr_required
@@ -131,10 +152,14 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=Non
         details["ocr_failed"] = True
     if native_page_limit:
         details["native_page_limit"] = True
-    if incomplete:
+    if incomplete or child_errors:
         details["error"] = "nested attachment extraction incomplete"
         details["child_errors"] = child_errors
-    return "\n".join(texts), "PARTIAL" if incomplete or ocr_required else "ANALYZED", details
+        reasons = {child["error"] for child in child_errors}
+        if reasons and reasons <= {"attachment_expansion_limit", "unsupported_nested_format"}:
+            details["reason_code"] = ("attachment_expansion_limit" if "attachment_expansion_limit" in reasons
+                                      else "unsupported_nested_format")
+    return "\n".join(texts), "PARTIAL" if incomplete or child_errors or ocr_required else "ANALYZED", details
 
 
 def _office_media(data, text, prefix, depth, budget, use_ocr, force_ocr, page_work=None):
@@ -225,9 +250,11 @@ def _pdf_ocr_regions(page, native, force):
     return regions
 
 
-def extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_ocr=False, page_work=None):
+def extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_ocr=False, page_work=None,
+            precharged=False):
     text, status, details = _extract(data, name, depth, budget, mime=mime,
-                                     use_ocr=use_ocr, force_ocr=force_ocr, page_work=page_work)
+                                     use_ocr=use_ocr, force_ocr=force_ocr, page_work=page_work,
+                                     precharged=precharged)
     if "native_text_ranges" not in details:
         # Simple native formats have no OCR. Never infer native provenance
         # from a successful image extraction or an unknown/failed parser.
@@ -237,12 +264,14 @@ def extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_oc
     return text, status, details
 
 
-def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_ocr=False, page_work=None):
+def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_ocr=False, page_work=None,
+             precharged=False):
     budget = budget if budget is not None else [0, 0]
-    budget[0] += 1
-    budget[1] += len(data)
-    if budget[0] > settings().max_objects or budget[1] > settings().max_expanded_bytes:
-        raise ValueError("Лимит извлечения")
+    if not precharged:
+        if budget[0] >= settings().max_objects or len(data) > settings().max_expanded_bytes - budget[1]:
+            return "", "PARTIAL", {"error": "attachment_expansion_limit"}
+        budget[0] += 1
+        budget[1] += len(data)
     suffix = PurePosixPath(name.lower()).suffix
     try:
         if suffix == ".eml" or mime == "message/rfc822":
@@ -368,6 +397,8 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
                 text, status, details = _extract(converted, result["name"], depth, budget,
                     use_ocr=use_ocr, force_ocr=force_ocr, page_work=page_work)
                 details["legacy_office_converted"] = True
+                if result["name"].endswith(".pdf"):
+                    details["legacy_office_pdf_fallback"] = True
                 return text, status, details
             except Exception:
                 return "", "PARTIAL", {"error": "legacy_office_conversion_failed"}
@@ -425,6 +456,7 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
             ".csv",
             ".json",
             ".xml",
+            ".rels",
             ".html",
             ".htm",
             ".py",

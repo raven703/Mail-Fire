@@ -38,6 +38,7 @@ if not 1 <= CONCURRENCY <= 32 or not 0 <= WAITING <= 32 or not 0 <= WAIT <= 30:
     raise ValueError("Invalid parser admission limits")
 slots = threading.BoundedSemaphore(CONCURRENCY)
 admission = threading.BoundedSemaphore(CONCURRENCY + WAITING)
+preview_slot = threading.BoundedSemaphore(1)
 background = threading.BoundedSemaphore(max(1, CONCURRENCY - 1))
 # Reserve one slot for small messages during large mail bursts.
 large_mail = threading.BoundedSemaphore(max(1, CONCURRENCY - 1))
@@ -130,37 +131,44 @@ class Handler(BaseHTTPRequestHandler):
         if not 0 < size <= (96 * 1024**2 if self.path == "/analyze" else LIMIT):
             self.send_error(413)
             return
-        if not admission.acquire(blocking=False):
+        preview = self.path == "/parse" and self.headers.get("X-Mice-Parser-Operation") == "preview"
+        if preview and size > 28 * 1024**2:  # Base64 envelope for the web viewer's 20 MiB input.
+            self.send_error(413)
+            return
+        request_admission = preview_slot if preview else admission
+        if not request_admission.acquire(blocking=False):
             self.parser_error(429, "queue_full")
             return
         # Short bounded wait absorbs contention without allocating request bodies.
-        deep = self.headers.get("X-Mice-OCR-Priority") == "background"
+        deep = not preview and self.headers.get("X-Mice-OCR-Priority") == "background"
         if deep and not background.acquire(blocking=False):
-            admission.release()
+            request_admission.release()
             self.parser_error(429, "queue_full")
             return
         large = self.path == "/analyze" and size >= 24 * 1024**2 and CONCURRENCY > 1
         if large and not large_mail.acquire(blocking=False):
             if deep:
                 background.release()
-            admission.release()
+            request_admission.release()
             self.parser_error(429, "queue_full")
             return
-        if not slots.acquire(timeout=0 if deep else WAIT):
+        if not preview and not slots.acquire(timeout=0 if deep else WAIT):
             if large:
                 large_mail.release()
             if deep:
                 background.release()
-            admission.release()
+            request_admission.release()
             self.parser_error(503, "busy")
             return
         try:
-            self.connection.settimeout(request_seconds(OCR_BACKEND) if OCR_BACKEND != "disabled" else 650)
+            self.connection.settimeout(30 if preview else request_seconds(OCR_BACKEND) if OCR_BACKEND != "disabled" else 650)
             body = self.rfile.read(size)
             request = json.loads(body)
             del body
             if not isinstance(request, dict):
                 raise ValueError("Expected request object")
+            if preview and request.get("operation") != "preview":
+                raise ValueError("Invalid preview operation")
             if self.path == "/analyze":
                 if not UNIFIED or broker is None:
                     self.send_error(422, "Unified analysis disabled")
@@ -222,6 +230,8 @@ class Handler(BaseHTTPRequestHandler):
                 if provider not in allowed:
                     raise ValueError("Unsupported provider")
             kwargs = {"provider": provider, "force_ocr": request.get("force_ocr") is True}
+            if request["operation"] == "preview":
+                kwargs["timeout"] = 30
             if request["operation"] == "ocr_page":
                 if OCR_BACKEND not in {"rapidocr", "tesseract", "surya"} or provider is None:
                     raise ValueError("OCR service required")
@@ -246,6 +256,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     result = local_call(request["operation"], data, name, **kwargs)
                     result["details"]["legacy_office_converted"] = True
+                    if name.endswith(".pdf"):
+                        result["details"]["legacy_office_pdf_fallback"] = True
             else:
                 result = local_call(request["operation"], data, name, **kwargs)
             if request["operation"] == "mail":
@@ -275,12 +287,13 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             self.parser_error(500, "internal_error")
         finally:
-            slots.release()
+            if not preview:
+                slots.release()
             if large:
                 large_mail.release()
             if deep:
                 background.release()
-            admission.release()
+            request_admission.release()
 
     def log_message(self, *args):
         pass  # Do not log filenames, message bodies or raw request content.

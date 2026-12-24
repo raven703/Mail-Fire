@@ -6,9 +6,10 @@ import httpx
 
 MODERN = {".doc": ".docx", ".xls": ".xlsx", ".ppt": ".pptx"}
 LIMIT = 20 * 1024**2
+CONVERSION_SECONDS = 20
 
 
-def convert(data, name, timeout=20):
+def convert(data, name, timeout=CONVERSION_SECONDS):
     suffix = PurePosixPath(name.lower()).suffix
     if suffix not in MODERN or not 0 < len(data) <= LIMIT:
         raise ValueError("legacy_office_limit")
@@ -24,9 +25,13 @@ def convert(data, name, timeout=20):
                 if len(output) + len(chunk) > LIMIT:
                     raise ValueError("legacy_office_limit")
                 output.extend(chunk)
-    if not output.startswith(b"PK"):
-        raise ValueError("legacy_office_invalid")
-    return bytes(output), name + MODERN[suffix]
+    if output.startswith(b"PK"):
+        return bytes(output), name + MODERN[suffix]
+    if output.startswith(b"%PDF-"):
+        # Older offline converters return PDF even when asked for a modern
+        # Office document. Use its rendered content with the regular PDF parser.
+        return bytes(output), name + ".pdf"
+    raise ValueError("legacy_office_invalid")
 
 
 def failure():
