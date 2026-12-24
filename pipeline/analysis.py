@@ -39,7 +39,7 @@ def validate(result):
             raise ValueError("Invalid attachment")
         if row["status"] not in STATUSES or not isinstance(row["details"], dict):
             raise ValueError("Invalid extraction result")
-        row["raw"] = base64.b64decode(row["data"], validate=True)
+        row["raw"] = base64.b64decode(row.pop("data"), validate=True)
         total += len(row["raw"])
         if total > settings.MICE_IMPORT_MAX_BYTES:
             raise ValueError("Attachment bytes limit")

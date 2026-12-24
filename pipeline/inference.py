@@ -106,8 +106,11 @@ def run(job):
                 if not document_text.strip():
                     analysis['ml_skipped_documents'].append({'document_id': identifier, 'filename': filename, 'reason': 'no_extracted_text'})
                     continue
-                from app.semantic_text import prepare
-                prepared = prepare(document_text, representations=representations if identifier == 'body' else ())
+                from app.table_text import project, SKIP
+                prepared = project(document_text, filename, representations=representations if identifier == 'body' else ())
+                if prepared.stats.get('skip_reason') == SKIP:
+                    analysis['ml_skipped_documents'].append({'document_id': identifier, 'filename': filename, 'reason': SKIP})
+                    continue
                 prepared = normalized_input(prepared, normalizer)
                 from app.attachment_sampling import model_window_limit
                 attachment = identifier not in {'body', 'subject'}

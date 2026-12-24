@@ -14,7 +14,7 @@ def read_exact(sock, size):
         if not chunk:
             raise EOFError("Analysis IPC closed")
         data.extend(chunk)
-    return bytes(data)
+    return data
 
 
 def receive(sock):
@@ -27,10 +27,21 @@ def receive(sock):
     return value
 
 
+def encode_frame(value):
+    # A single Cyrillic field otherwise widens the entire base64 mail to
+    # a multi-byte Python string before the second UTF-8 allocation.
+    encoded = bytearray()
+    for part in json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).iterencode(value):
+        for start in range(0, len(part), 65536):
+            chunk = part[start:start + 65536].encode()
+            if len(encoded) + len(chunk) > MAX_FRAME:
+                raise ValueError("Analysis IPC frame limit")
+            encoded.extend(chunk)
+    return encoded
+
+
 def send(sock, value):
-    encoded = json.dumps(value, ensure_ascii=False).encode()
-    if not 0 < len(encoded) <= MAX_FRAME:
-        raise ValueError("Analysis IPC frame limit")
+    encoded = encode_frame(value)
     sock.sendall(struct.pack("!I", len(encoded)))
     sock.sendall(encoded)
 

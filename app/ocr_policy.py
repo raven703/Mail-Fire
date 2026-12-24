@@ -3,6 +3,13 @@ from app.ocr_limits import sampled_pages
 
 
 def page_targets(documents, mode, background, limit=15):
+    # Office containers expose each picture as a one-page document. Apply
+    # the attachment budget once, including on background retries.
+    if mode != "full" and len(documents) > 1 and all(d["pages"] <= 1 for d in documents):
+        leaves = [i for i, d in enumerate(documents) if d["pages"] and d["required"] != []]
+        for position in sampled_pages(len(leaves), mode, limit=limit):
+            yield leaves[position - 1], 1
+        return
     for leaf, document in enumerate(documents):
         total = document["pages"]
         required = range(1, total + 1) if document["required"] is None else set(document["required"])

@@ -1,5 +1,6 @@
 """Stable diagnostic codes; no detector or policy decisions."""
 LABELS = {
+    "table_no_semantic_text": "В таблице нет смыслового текста для нейросети",
     "legacy_office_conversion_failed": "Не удалось преобразовать старый формат Office",
     "legacy_office_conversion_required": "Требуется преобразование старого формата Office",
     "ocr_reduced_raster": "OCR выполнен с уменьшенным разрешением после ошибки",

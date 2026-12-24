@@ -190,10 +190,10 @@ class AnalysisBroker:
                         if count > settings().max_objects * 10:
                             raise ValueError('Helper request count limit')
                         operation = frame.get('operation')
-                        data = base64.b64decode(frame['data'], validate=True)
+                        data = base64.b64decode(frame.pop('data'), validate=True)
                         if len(data) > settings().max_message_bytes:
                             raise ValueError('Helper input limit')
-                        if operation not in {'regex', 'secrets', 'legacy_office'}:
+                        if operation not in {'regex', 'secrets', 'secrets_batch', 'legacy_office'}:
                             raise ValueError('Unsupported helper operation')
                         try:
                             if operation == 'regex':
@@ -215,10 +215,12 @@ class AnalysisBroker:
                             else:
                                 # Separate restricted sandbox, not the trusted broker.
                                 from app.sandbox import local_call
-                                result = local_call('secrets', data, isolated=True, timeout=remaining)
+                                result = local_call(operation, data, isolated=True, timeout=remaining)
                             send(connection, {'type': 'helper_result', 'result': result})
                         except subprocess.TimeoutExpired:
                             send(connection, {'type': 'helper_result', 'timeout': True})
+                        finally:
+                            del data
                         continue
                     if frame.get("type") != "ocr" or not request["ocr_enabled"]:
                         raise ValueError("Invalid sandbox request")
@@ -231,6 +233,11 @@ class AnalysisBroker:
                 if time.monotonic() >= deadline and launcher.poll() is None:
                     raise AnalysisRejected("sandbox_timeout") from None
                 raise AnalysisUnavailable("Analysis connection timed out") from None
-            except (OSError, EOFError):
-                # An EOF alone cannot identify OOM versus a launcher crash.
+            except EOFError:
+                # A child which exceeded its CPU or memory quota can exit
+                # without sending an error. Bound retries when the launcher lives.
+                if launcher.poll() is None:
+                    raise AnalysisRejected("sandbox_failed") from None
+                raise AnalysisUnavailable("Analysis launcher unavailable") from None
+            except OSError:
                 raise AnalysisUnavailable("Analysis launcher unavailable") from None

@@ -137,6 +137,13 @@ class GroupedDetectionTests(SimpleTestCase):
         self.assertEqual(trace[0]["ml_exclusions"]["count"], 1)
         self.assertIn("mixed_script_or_digits", trace[0]["normalization"]["transforms"])
 
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.local_prediction", return_value={"confidence": .1})
+    def test_numeric_table_skips_models(self, predict, _):
+        result = analyze([("table", "table.csv", "123;456\n" * 100)], self.config(self.group()))
+        predict.assert_not_called()
+        self.assertIn("table_no_semantic_text", str(result["rule_checks"]))
+
     def group(self, **overrides):
         return {"title": "Models", "mode": "priority", "rules": ["h", "m"],
                 "leader": "h", "supporter": "m", "upper": .85, "lower": .55,
@@ -275,7 +282,7 @@ class GroupedDetectionTests(SimpleTestCase):
     @patch("pipeline.grouped_detection.local_prediction")
     def test_large_attachment_without_keyword_still_checked(self, predict, _):
         predict.return_value = {"confidence": .1}
-        result = analyze([("table", "table.xlsx", "normal row\n" * 1000)], self.config(self.group()))
+        result = analyze([("table", "table.xlsx", "".join(f"normal row {i}\n" for i in range(1000)))], self.config(self.group()))
         self.assertEqual(predict.call_count, 4)  # two windows, two models
         self.assertEqual(result["findings"], [])
         neural = next(step for step in result["trace"] if step.get("role") == "neural")

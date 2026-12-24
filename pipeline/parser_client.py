@@ -49,24 +49,24 @@ def call(operation, data, name="", *, ocr=False, provider=None, force_ocr=False,
 
 def _request(operation, data, name, ocr, provider, force_ocr, url, service,
              page_seconds=None, options=None, background=False):
-    request = json.loads(data) if operation == "analyze_message" else {
+    request = {} if operation == "analyze_message" else {
         "operation": operation, "data": base64.b64encode(data).decode(), "name": name[:1024],
         **({"provider": provider, "force_ocr": force_ocr} if ocr else {}),
     }
     if operation == "ocr_page":
         request.update(page_seconds=page_seconds, options=options)
-    if not isinstance(request, dict):
-        raise ValueError("Invalid parser request")
-    if operation == "analyze_message" and len(json.dumps(request).encode()) > 96 * 1024**2:
-        raise ValueError("Parser request limit")
+    # Forward the bounded envelope without decoding and serializing the mail again.
+    headers = {"X-Mice-OCR-Priority": "background"} if background else {}
+    if operation == "analyze_message":
+        headers["Content-Type"] = "application/json"
     with httpx.Client(
         timeout=settings.MICE_ANALYSIS_WALL_TIMEOUT + 15 if operation == "analyze_message" else request_seconds(provider, page_seconds) if ocr else settings.MICE_PARSER_TIMEOUT, trust_env=False, follow_redirects=False
     ) as client:
         with client.stream(
             "POST",
             url.rstrip("/") + ("/analyze" if operation == "analyze_message" else "/parse"),
-            json=request,
-            **({"headers": {"X-Mice-OCR-Priority": "background"}} if background else {}),
+            headers=headers,
+            **({"content": data} if operation == "analyze_message" else {"json": request}),
         ) as response:
             if response.status_code >= 300:
                 status = response.status_code
