@@ -85,6 +85,12 @@ class PageWork:
                 manifest["error"] = "page_limit"
                 return
             if not self.target:
+                if not leaf and frames == 1 and image.width * image.height <= self.max_pixels:
+                    from app.image_fingerprints import fingerprints
+                    try:
+                        manifest.update(fingerprints(image))
+                    except (OSError, ValueError, TypeError):
+                        pass  # Optional fingerprint unavailable. Keep normal page OCR.
                 manifest["required"] = [] if frames == 1 and image.size == (1, 1) else None
                 return
             image.seek(self.target[1] - 1)

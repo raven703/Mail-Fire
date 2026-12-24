@@ -1,5 +1,6 @@
 """Bounded OCR stages with durable attachment checkpoints and cumulative evidence."""
 import os
+import re
 import time
 from datetime import timedelta
 from pathlib import PurePosixPath
@@ -65,7 +66,12 @@ def save_row(row, progress, values):
                                 attempted=bool(progress["pages"]) or bool(progress.get("error"))))
     if not complete and not row.details["ocr_failed"]:
         row.details["ocr_state"] = "sampled" if sampled else "pending"
-    row.save(update_fields=["text", "status", "details"])
+    row.save(update_fields=["text", "status", "details", "pixel_sha256", "image_phash"])
+
+
+def pixel_key(row, target):
+    # Plans always depend on original bytes. Only the rendered page can be shared.
+    return row.pixel_sha256 if target == (0, 1) else None
 
 
 def saved_image(row, key, target):
@@ -74,7 +80,8 @@ def saved_image(row, key, target):
         return None
     field = "image_plan_key" if target is None else "image_page_key"
     previous = Attachment.objects.filter(
-        blob_sha_ref_id=row.blob_sha_ref_id, status="ANALYZED",
+        status="ANALYZED",
+        **({"pixel_sha256": row.pixel_sha256} if pixel_key(row, target) else {"blob_sha_ref_id": row.blob_sha_ref_id}),
         **{"details__ocr_progress__" + field: key},
     ).exclude(pk=row.pk).values("details", "text").first()
     if not previous:
@@ -123,7 +130,9 @@ def process_attachment(job, row, values, deadline, background):
         suffix = PurePosixPath(routed_name).suffix.lower()
         image = suffix in IMAGE_SUFFIXES
         route = suffix if image else routed_name
-        cache_key = result_cache.key("ocr-v2", revision, [row.blob_sha_ref_id, route, provider, target,
+        pixel = pixel_key(row, target) if image else None
+        identity = [pixel, "rgb-alpha-v1"] if pixel else [row.blob_sha_ref_id, route]
+        cache_key = result_cache.key("ocr-v3", revision, [*identity, provider, target,
             values["max_pixels"], values["cpu_budget"], page_seconds])
         cached = result_cache.get(cache_key)
         if image and cache_key and cached is None:
@@ -225,6 +234,13 @@ def process_attachment(job, row, values, deadline, background):
                             progress["image_plan_key"] = cache_key
                             if len(result["documents"]) == 1:
                                 result["documents"][0]["name"] = routed_name
+                        if image and not result["incomplete"] and len(result["documents"]) == 1:
+                            doc = result["documents"][0]
+                            if (doc["pages"] == 1 and not doc.get("error")
+                                    and re.fullmatch("[0-9a-f]{64}", str(doc.get("pixel_sha256")))):
+                                row.pixel_sha256 = doc["pixel_sha256"]
+                                if re.fullmatch("[0-9a-f]{16}", str(doc.get("phash"))):
+                                    row.image_phash = doc["phash"]
                         progress["documents"] = result["documents"]
                         progress["incomplete"] = result["incomplete"] or not result["documents"]
                     else:
