@@ -49,6 +49,7 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=Non
     texts, states, findings, ocr_records, native = [], [], [], [], []
     offset = 0
     ocr_required = incomplete = ocr_failed = native_page_limit = False
+    child_errors = []
     for name, mime, data in children:
         if data is None:
             states.append("ENCRYPTED")
@@ -69,13 +70,21 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=Non
         if page_work is None:
             from app.advanced_detectors import static_scan
 
-            findings.extend(static_scan(data, name)["findings"])
+            try:
+                findings.extend(static_scan(data, name)["findings"])
+            except Exception:
+                # A damaged child must not erase text/evidence from its siblings
+                # or a successful conversion of this same child.
+                incomplete = True
+                child_errors.append({"name": name, "error": "static_scan_failed"})
         findings.extend(details.get("findings", []))
         needs_ocr = state == "PARTIAL" and details.get("ocr_required") is True
         ocr_required |= needs_ocr
         ocr_failed |= details.get("ocr_failed") is True
         native_page_limit |= details.get("native_page_limit") is True
         incomplete |= state != "ANALYZED" and (not needs_ocr or bool(details.get("error")))
+        if details.get("error"):
+            child_errors.append({"name": name, "error": details["error"]})
     details = {"children": states, "ocr": ocr_records, "findings": findings,
                "native_text_ranges": native}
     details["ocr_required"] = ocr_required
@@ -85,6 +94,7 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=Non
         details["native_page_limit"] = True
     if incomplete:
         details["error"] = "nested attachment extraction incomplete"
+        details["child_errors"] = child_errors
     return "\n".join(texts), "PARTIAL" if incomplete or ocr_required else "ANALYZED", details
 
 
@@ -241,6 +251,13 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
             if page_work is not None:
                 return page_work.visit(data, name, pdf=False)
             if not use_ocr or settings().ocr_backend == "disabled":
+                # Only inspect tiny candidates here, inside the existing sandbox.
+                if len(data) <= 4096 and data.startswith((b"GIF87a", b"GIF89a", b"\x89PNG")):
+                    from PIL import Image
+                    with Image.open(io.BytesIO(data)) as pixel:
+                        if pixel.size == (1, 1) and getattr(pixel, "n_frames", 1) == 1:
+                            pixel.load()
+                            return "", "ANALYZED", {"ocr_required": False, "technical_pixel": True}
                 return "", "PARTIAL", {"ocr_required": True}
             from app.ocr import recognize
 
@@ -272,6 +289,21 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
                 "pages": len(pages), "ocr": pages, "native_text_ranges": [],
                 **({"ocr_failed": True, "ocr_required": True, "error": "OCR image extraction failed"} if failed else {}),
             }
+        if suffix in {".doc", ".xls", ".ppt"}:
+            from app.analysis_ipc import helper_gateway
+            if helper_gateway is None:
+                return "", "PARTIAL", {"error": "legacy_office_conversion_required"}
+            try:
+                result = helper_gateway("legacy_office", data, name)
+                if "data" not in result:
+                    return "", "PARTIAL", {"error": "legacy_office_conversion_failed"}
+                converted = __import__("base64").b64decode(result["data"], validate=True)
+                text, status, details = _extract(converted, result["name"], depth, budget,
+                    use_ocr=use_ocr, force_ocr=force_ocr, page_work=page_work)
+                details["legacy_office_converted"] = True
+                return text, status, details
+            except Exception:
+                return "", "PARTIAL", {"error": "legacy_office_conversion_failed"}
         if suffix == ".docx":
             if page_work is not None:
                 return _office_media(data, "", "word", depth, budget, False, False, page_work)

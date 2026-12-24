@@ -69,7 +69,7 @@ def load(path, manifest):
     return model, tokenizer
 
 
-def infer(model, tokenizer, text, category, threshold, options=None):
+def infer(model, tokenizer, text, category, threshold, options=None, *, sample_limit=None, priority_spans=()):
     from app.ml_multitask_model import predict_rows
     if options is not None:
         raise ValueError('Multi-task processing is fixed by artifact metadata')
@@ -78,12 +78,17 @@ def infer(model, tokenizer, text, category, threshold, options=None):
     # Fail explicitly, never silently truncate or report a partial negative.
     if len(text) > 250000:
         raise ValueError('Incomplete multi-task analysis: text limit exceeded')
-    scores, _, encodings, spans = predict_rows(model, tokenizer, [{'text': text}], max_windows=256)
+    scores, _, encodings, spans = predict_rows(model, tokenizer, [{'text': text}], max_windows=256,
+                                                  **({"sample_limit": sample_limit, "priority_spans": priority_spans} if sample_limit else {}))
+    total = len(encodings[0]['windows'])
+    selected = encodings[0].get('windows_selected', total)
+    sampled = selected < total
     score = float(scores[0])
     if not math.isfinite(score):
         raise ValueError('Nonfinite multi-task score')
     return {'category': category, 'confidence': score, 'threshold': threshold,
-            'matched': score >= threshold, 'uncertain': abs(score - threshold) < .1,
-            'threat_spans': spans[0], 'coverage': 'complete',
-            'windows_total': len(encodings[0]['windows']),
+            'matched': True if score >= threshold else None if sampled else False,
+            'uncertain': sampled or abs(score - threshold) < .1,
+            'threat_spans': spans[0], 'coverage': 'sampled' if sampled else 'complete',
+            'windows_total': total, 'windows_selected': selected,
             'offsets': 'python_unicode_start_inclusive_end_exclusive'}

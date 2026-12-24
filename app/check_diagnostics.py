@@ -1,5 +1,8 @@
 """Stable diagnostic codes; no detector or policy decisions."""
 LABELS = {
+    "legacy_office_conversion_failed": "Не удалось преобразовать старый формат Office",
+    "legacy_office_conversion_required": "Требуется преобразование старого формата Office",
+    "ocr_reduced_raster": "OCR выполнен с уменьшенным разрешением после ошибки",
     "parser_failure": "Не выполнена подготовка документа сервисом parser",
     "engine_disabled": "Детектор отключён в настройках",
     "deployment_disabled": "Детектор отключён в развёртывании",
@@ -15,6 +18,7 @@ LABELS = {
     "no_text": "Нет текста для проверки",
     "ml_excluded_text": "Вход модели исключён настройками правила",
     "rut5_normalization_unavailable": "RuT5 недоступна; использован детерминированный текст",
+    "ocr_sampled": "Проверена выборка страниц OCR",
     "ocr_unavailable": "Нет пригодного текста OCR",
     "ocr_low_confidence": "Низкая уверенность распознавания OCR",
     "ocr_failed": "Распознавание изображения завершилось ошибкой",
@@ -23,6 +27,7 @@ LABELS = {
     "legacy_priority_unused": "Правило не входит в выбранную приоритетную пару",
     "no_native_match": "Нет исходной находки для контекстного уточнения",
     "not_routed": "Для правила не предусмотрен маршрут обнаружения",
+    "attachment_sampling": "Выборочная проверка вложения; полный охват не достигнут",
     "window_limit": "Достигнут лимит проверяемых фрагментов",
     "document_limit": "Достигнут лимит размера текста",
     "invalid_priority": "Некорректная конфигурация приоритетной группы",
@@ -48,7 +53,7 @@ def reason_label(code):
 
 # These are explicit budgets, not guesses based on words such as "limit" in
 # exception messages. Unknown/missing execution evidence remains unknown.
-SCOPE_REASONS = {"document_limit", "window_limit", "page_limit", "visual_page_limit",
+SCOPE_REASONS = {"ocr_sampled", "document_limit", "window_limit", "attachment_sampling", "page_limit", "visual_page_limit",
                  "visual_region_limit", "visual_candidate_limit", "document_chunk_limit",
                  "match_limit"}
 OUTPUT_REASONS = {"finding_limit"}
@@ -62,8 +67,14 @@ def extraction_check(status, details):
     details = details or {}
     if details.get("ocr_failed") or details.get("ocr_state") == "error":
         return {"status": "error", "reason_code": "ocr_failed"}
+    if details.get("ocr_state") == "sampled" and status == "ANALYZED":
+        return {"status": "incomplete", "reason_code": "ocr_sampled"}
+    if details.get("ocr_progress", {}).get("reduced_raster") and status == "ANALYZED":
+        return {"status": "incomplete", "reason_code": "ocr_reduced_raster"}
     if status == "ANALYZED":
         return {"status": "done"}
+    if details.get("error") in {"legacy_office_conversion_failed", "legacy_office_conversion_required"}:
+        return {"status": "error", "reason_code": details["error"]}
     code = details.get("reason_code")
     if code in SCOPE_REASONS or details.get("error") in {"page limit", "Page limit", "office media depth", "archive depth", "mail depth"}:
         return {"status": "incomplete", "reason_code": code or "document_limit"}

@@ -6,6 +6,8 @@
     <label>Очередь<select name="queue"><option value="">Все очереди</option>{% for key, label in queue_choices %}<option value="{{ key }}"{% if job_filters.queue == key %} selected{% endif %}>{{ label }} ({{ key }})</option>{% endfor %}</select></label>
     <label>Вид задания<select name="kind"><option value="">Все виды</option>{% for key, label in kind_choices %}<option value="{{ key }}"{% if job_filters.kind == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
     <label>Служебные задания<select name="scope"><option value="relevant"{% if job_filters.scope == 'relevant' %} selected{% endif %}>Без завершённого обслуживания</option><option value="all"{% if job_filters.scope == 'all' %} selected{% endif %}>Показать все</option><option value="maintenance"{% if job_filters.scope == 'maintenance' %} selected{% endif %}>Только обслуживание</option></select></label>
+    <label>Период<select name="period">{% for key, label in period_choices %}<option value="{{ key }}"{% if job_filters.period == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label><input type="checkbox" name="overdue" value="1"{% if job_filters.overdue %} checked{% endif %}>Просроченные</label>
     <button data-live-submit>Применить</button><a class="action-button" href="?tab=jobs">Сбросить</a>
   </form>
   <p class="muted">По умолчанию завершённые фоновые задания обслуживания скрыты. Активные задания, ошибки и отменённые задания обслуживания остаются видимыми.</p>

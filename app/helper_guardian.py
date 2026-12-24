@@ -15,7 +15,9 @@ def main():
         os.killpg(os.getpgrp(), signal.SIGKILL)
 
     threading.Thread(target=watch, daemon=True).start()
-    process = subprocess.Popen([sys.executable, '-m', 'app.sandbox'], close_fds=True)
+    helper_fd = os.environ.get("MICE_LEGACY_HELPER_FD")
+    process = subprocess.Popen([sys.executable, '-m', 'app.sandbox'], close_fds=True,
+                               pass_fds=(int(helper_fd),) if helper_fd else ())
     sys.exit(process.wait())
 
 

@@ -53,3 +53,35 @@ def bulk_reanalyze(request):
         else:
             results.append({"id": identifier, "job": job})
     return render(request, "records/reanalysis.html", {"results": results, "request_token": uuid4().hex})
+
+
+@require_POST
+@transaction.atomic
+def complete_attachment_ocr(request, attachment_id):
+    from django.shortcuts import get_object_or_404, redirect
+    from records.models import Attachment
+    from records.ocr_settings import configuration
+
+    for permission in ({"write": True}, {"originals": True}):
+        error = access(request, **permission)
+        if error is not None:
+            return error
+    attachment = get_object_or_404(Attachment, pk=attachment_id)
+    message = get_object_or_404(Message.objects.select_for_update(), pk=attachment.message_id)
+    jobs = WorkItem.objects.filter(payload__message_id=message.pk)
+    if jobs.filter(status__in=["PENDING", "RUNNING"]).exists():
+        return HttpResponseBadRequest("Письмо уже обрабатывается")
+    upstream = jobs.filter(kind__in=["analysis.analyze", "extraction.extract"]).order_by("-created_at").first()
+    values = configuration()
+    if (not values["enabled"] or message.mail_exclusion or not upstream or upstream.status != "DONE"
+            or attachment.pk not in upstream.output.get("attachment_ids", [])
+            or attachment.details.get("ocr_state") != "sampled"):
+        return HttpResponseBadRequest("Полное распознавание недоступно. Обновите карточку письма.")
+    key = "extraction_job_id" if upstream.kind == "extraction.extract" else "analysis_job_id"
+    job = enqueue("ocr.deep", {
+        "message_id": message.pk, key: str(upstream.pk), "full_attachment": attachment.pk,
+        "ocr_configuration": values | {"mode": "full"},
+    }, f"ocr-manual:{upstream.pk}:{attachment.pk}", max_attempts=3)
+    Audit.objects.create(actor=request.user.pk, action="ocr_full", target=message.pk,
+                         details={"attachment": attachment.pk, "job_id": str(job.pk)})
+    return redirect("message-detail", message.pk)

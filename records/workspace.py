@@ -492,8 +492,10 @@ def message_detail(request, message_id):
     from records.dlp_completeness import cycle_states
     processing = describe(row, latest_jobs([row]).get(row.pk), cycle_states([row]).get(row.pk))
     attachments = list(Attachment.objects.filter(message=row).select_related("blob_sha_ref").only(
-        "id", "name", "mime", "status", "details", "blob_sha_ref__size",
+        "id", "name", "mime", "status", "details", "blob_sha_ref__size", "pixel_sha256", "image_phash",
     ).order_by("created_at", "pk")) if request.user.has_perm("identity.view_originals") else []
+    from records.image_statistics import attach_statistics
+    attach_statistics(attachments)
     for attachment in attachments:
         attachment.processing_reason = attachment_reason(attachment)
     from records.thread_presentation import conversation_context

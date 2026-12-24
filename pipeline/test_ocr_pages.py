@@ -15,9 +15,13 @@ from records.ocr_settings import defaults
 
 
 class SamplingTests(SimpleTestCase):
+    def test_sparse_required_pages_and_fast_mode(self):
+        self.assertEqual(sampled_pages(50, "fast", {4, 17, 26, 42}), [4, 26, 42])
+        self.assertEqual(sampled_pages(100, "adaptive", {2, 99}), [2, 99])
+
     def test_sizes_and_endpoints(self):
-        for total, count in [(0, 0), (1, 1), (10, 10), (11, 10), (30, 10), (31, 15),
-                             (100, 15), (101, 20), (601, 20)]:
+        for total, count in [(0, 0), (1, 1), (5, 5), (10, 5), (11, 5), (20, 5), (21, 7), (50, 7),
+                             (51, 10), (100, 10), (101, 15), (601, 15)]:
             selected = sampled_pages(total)
             self.assertEqual(len(selected), count)
             if total:
@@ -70,13 +74,27 @@ class OCRCheckpointTests(TestCase):
             return self.result(page)
 
         self.run_ocr(job, parser)
-        self.assertEqual(pages, sampled_pages(11))
-        self.assertEqual(self.row.status, "PARTIAL")
+        self.assertEqual(pages, sampled_pages(11, "fast"))
+        self.assertEqual(self.row.status, "ANALYZED")
         self.assertEqual(self.row.details["ocr_state"], "sampled")
         self.assertFalse(job.output["needs_deep"])
 
+    def test_cached_results_skip_parser_and_keep_attachment_offsets(self):
+        enqueue_initial(self.upstream, defaults() | {"mode": "fast"})
+        job = WorkItem.objects.get(kind="ocr.complete")
+        def key(kind, revision, inputs):
+            return inputs[3]
+        def cached(target):
+            return self.plan if target is None else self.result(target[1])
+        with patch("pipeline.ocr.result_cache.key", side_effect=key), patch("pipeline.ocr.result_cache.get", side_effect=cached):
+            self.run_ocr(job, lambda *args, **kwargs: self.fail("cached page called parser"))
+        self.assertEqual(self.row.status, "ANALYZED")
+        self.assertTrue(all(p["cached"] for p in self.row.details["ocr_progress"]["pages"].values()))
+        self.assertIn("ocr-1", self.row.text)
+        self.assertIn("ocr-11", self.row.text)
+
     def test_timeout_keeps_successes_and_adaptive_background_revisits_only_missing_pages(self):
-        enqueue_initial(self.upstream, defaults())
+        enqueue_initial(self.upstream, defaults() | {"page_attempts": 2})
         foreground = WorkItem.objects.get(kind="ocr.complete")
         timed_out = ParserUnavailable("ocr_page", "ocr-parser", "sandbox_timeout", 504)
 
@@ -84,14 +102,14 @@ class OCRCheckpointTests(TestCase):
             if options["target"] is None:
                 return self.plan
             page = options["target"][1]
-            if page == 2:
+            if page == 4:
                 raise timed_out
             return self.result(page)
 
         self.run_ocr(foreground, parser)
         self.assertIn("ocr-1", self.row.text)
         self.assertTrue(foreground.output["needs_deep"])
-        self.assertEqual(self.row.details["ocr_progress"]["pages"]["0:2"]["state"], "retry")
+        self.assertEqual(self.row.details["ocr_progress"]["pages"]["0:4"]["state"], "retry")
         enqueue_deep(foreground)
         deep = WorkItem.objects.get(kind="ocr.deep")
         pages = []
@@ -102,12 +120,12 @@ class OCRCheckpointTests(TestCase):
             return parser(*args, options=options, **kwargs)
 
         self.run_ocr(deep, remaining)
-        self.assertEqual(set(pages), set(range(2, 12)))
+        self.assertEqual(set(pages), set(sampled_pages(11)[1:]))
         self.assertEqual(deep.status, "DEAD")
         self.assertEqual(self.row.status, "PARTIAL")
-        self.assertEqual(self.row.details["ocr_progress"]["pages"]["0:2"]["attempts"], 2)
+        self.assertEqual(self.row.details["ocr_progress"]["pages"]["0:4"]["attempts"], 2)
         monitor = recent_attachments()[0]
-        self.assertEqual((monitor["done"], monitor["total"]), (10, 11))
+        self.assertEqual((monitor["done"], monitor["total"]), (4, 11))
         self.assertIn("sandbox_timeout", [failure["reason"] for failure in monitor["failures"]])
         self.assertTrue(self.row.text.startswith("native\nocr-1\n"))
         for record in self.row.details["ocr"]:
@@ -118,7 +136,34 @@ class OCRCheckpointTests(TestCase):
         retry(deep.pk)
         self.run_ocr(deep, lambda *args, options, **kwargs: self.result(options["target"][1]))
         self.assertEqual((deep.status, self.row.status), ("DONE", "ANALYZED"))
-        self.assertEqual(len(self.row.details["ocr"]), 11)
+        self.assertEqual(len(self.row.details["ocr"]), 5)
+        self.assertEqual(self.row.details["ocr_state"], "sampled")
+
+    def test_adaptive_background_pressure_has_bounded_backoff(self):
+        enqueue_initial(self.upstream, defaults())
+        foreground = WorkItem.objects.get(kind="ocr.complete")
+        self.run_ocr(foreground, lambda *args, options, **kwargs: self.plan if options["target"] is None
+                     else self.result(options["target"][1]))
+        self.assertFalse(foreground.output["needs_deep"])
+        self.assertEqual(self.row.details["ocr_state"], "sampled")
+        progress = self.row.details["ocr_progress"]
+        del progress["pages"]["0:11"]
+        progress.pop("sampled")
+        self.row.save(update_fields=["details"])
+        enqueue_deep(foreground)
+        deep = WorkItem.objects.get(kind="ocr.deep")
+        def busy(*args, **kwargs):
+            raise ParserUnavailable("ocr_page", "ocr-parser", "busy", 503)
+        self.run_ocr(deep, busy)
+        self.assertEqual(deep.status, "PENDING")
+        progress = self.row.details["ocr_progress"]
+        progress["background_wait_started"] = timezone.now().timestamp() - 901
+        self.row.details["ocr_progress"] = progress
+        self.row.save(update_fields=["details"])
+        WorkItem.objects.filter(pk=deep.pk).update(available_at=timezone.now())
+        self.run_ocr(deep, busy)
+        self.assertEqual(deep.status, "DEAD")
+        self.assertEqual(self.row.details["ocr_progress"]["error"], "background_wait_budget_exceeded")
 
     def test_full_runs_in_deep_queue_and_bounds_service_outage(self):
         enqueue_initial(self.upstream, defaults() | {"mode": "full", "service_attempts": 2})
@@ -136,6 +181,57 @@ class OCRCheckpointTests(TestCase):
         self.assertEqual(job.status, "DEAD")
         self.assertEqual(self.row.details["ocr_progress"]["error"], "busy")
         self.assertEqual(self.row.details["ocr_progress"]["pages"], {})
+
+    def test_transport_timeout_is_retried_with_adaptive_limits(self):
+        enqueue_initial(self.upstream, defaults())
+        job = WorkItem.objects.get(kind="ocr.complete")
+        def timeout(*args, options, **kwargs):
+            if options["target"] is None:
+                return self.plan
+            raise ParserUnavailable("ocr_page", "ocr-parser", "timeout")
+        self.run_ocr(job, timeout)
+        self.assertEqual(self.row.details["ocr_progress"]["pages"]["0:1"]["state"], "retry")
+        enqueue_deep(job)
+        deep = WorkItem.objects.get(kind="ocr.deep")
+        def resumed(*args, options, page_seconds, **kwargs):
+            if options["target"] == (0, 1):
+                self.assertEqual(page_seconds, 60)
+            return self.result(options["target"][1])
+        self.run_ocr(deep, resumed)
+        self.assertEqual(deep.status, "DONE")
+
+    def test_old_provider_snapshot_and_long_page_window_finish(self):
+        enqueue_initial(self.upstream, defaults() | {"provider": "paddleocr", "mode": "full", "page_seconds": 120})
+        job = WorkItem.objects.get(kind="ocr.deep")
+        self.run_ocr(job, lambda *args, options, **kwargs: self.plan if options["target"] is None
+                     else self.result(options["target"][1]))
+        self.assertEqual(job.status, "DONE")
+        self.assertEqual(self.row.details["ocr_progress"]["done"], 11)
+
+    def test_terminal_failure_does_not_enqueue_useless_background_work(self):
+        enqueue_initial(self.upstream, defaults() | {"page_attempts": 1})
+        job = WorkItem.objects.get(kind="ocr.complete")
+        self.run_ocr(job, lambda *args, **kwargs: {"error": "raster_limit"})
+        self.assertFalse(job.output["needs_deep"])
+
+    def test_cache_is_rechecked_under_lease_and_released_after_checkpoint(self):
+        from pipeline.ocr import process_attachment
+        import time
+        enqueue_initial(self.upstream, defaults())
+        job = claim(WorkItem.objects.get(kind="ocr.complete").pk, "test")
+        self.row.details["ocr_progress"] = {"documents": [{"pages": 1, "required": None}],
+            "pages": {}, "spent": 0, "plan_attempts": 0, "service_attempts": 0}
+        def release(key, token):
+            stored = Attachment.objects.get(pk=self.row.pk)
+            self.assertEqual(stored.details["ocr_progress"]["pages"]["0:1"]["state"], "done")
+        with patch("pipeline.ocr.result_cache.key", return_value="key"), patch(
+                "pipeline.ocr.result_cache.get", side_effect=[None, self.result(1)]), patch(
+                "pipeline.ocr.result_cache.reserve", return_value="owner"), patch(
+                "pipeline.ocr.result_cache.release", side_effect=release) as released, patch(
+                "pipeline.ocr.call") as parser:
+            self.assertEqual(process_attachment(job, self.row, defaults(), time.monotonic()+100, False), (False, 0))
+        parser.assert_not_called()
+        released.assert_called_once_with("key", "owner")
 
 
 class BulkRetryTests(TestCase):
@@ -188,3 +284,50 @@ class NativeFirstTests(TestCase):
         record.message.refresh_from_db()
         self.assertEqual((record.message.status, record.message.content.text), ("PARTIAL", "body\nnative"))
         self.assertEqual(WorkItem.objects.get(kind="ocr.complete").status, "PENDING")
+
+
+class ResultCacheTests(SimpleTestCase):
+    def test_revision_and_inputs_invalidate_signed_cache(self):
+        from records import result_cache
+        with patch.dict("os.environ", {"MICE_ATTACHMENT_CACHE_ENABLED": "true"}):
+            first = result_cache.key("ocr", "r1", ["blob", 1])
+            self.assertIsNotNone(first)
+            self.assertNotEqual(first, result_cache.key("ocr", "r2", ["blob", 1]))
+            self.assertNotEqual(first, result_cache.key("ocr", "r1", ["blob", 2]))
+            self.assertIsNone(result_cache.key("ocr", "", ["blob", 1]))
+        value = {"regions": [{"text": "synthetic"}]}
+        with patch("records.result_cache.redis_request") as redis:
+            result_cache.put(first, value)
+            encoded = redis.call_args.args[3]
+            redis.return_value = encoded.encode("ascii")
+            self.assertEqual(result_cache.get(first), value)
+            self.assertIsNone(result_cache.get(first + "x"))
+            redis.side_effect = OSError("Redis down")
+            self.assertIsNone(result_cache.get(first))
+
+    def test_only_lease_owner_releases_and_outage_does_not_skip_ocr(self):
+        from records import result_cache
+        with patch("records.result_cache.redis_request", return_value=b"OK") as redis:
+            token = result_cache.reserve("image", 60)
+            self.assertTrue(token)
+            redis.return_value = None
+            self.assertIs(result_cache.reserve("image", 60), False)
+            result_cache.release("image", token)
+            self.assertEqual(redis.call_args.args[-2:], ("image:lease", token))
+            redis.side_effect = OSError()
+            self.assertIsNone(result_cache.reserve("image", 60))
+
+    def test_single_frame_reuses_only_ocr_regions(self):
+        from pipeline.ocr import saved_image
+        row = Attachment(name="renamed.png", blob_sha_ref_id="a" * 64)
+        previous = {"text": "old\nlogo", "details": {
+            "ocr_progress": {"documents": [{"pages": 1, "required": None}], "pages": {"0:1": {"state": "done"}}},
+            "ocr": [{"document": 0, "text_start": 4, "text_end": 8}],
+        }}
+        with patch("pipeline.ocr.Attachment.objects.filter") as query:
+            query.return_value.exclude.return_value.values.return_value.first.return_value = previous
+            result = saved_image(row, "signed-key", (0, 1))
+            self.assertEqual(result["regions"][0]["text"], "logo")
+            self.assertEqual(query.call_args.kwargs["blob_sha_ref_id"], row.blob_sha_ref_id)
+            previous["details"]["ocr_progress"]["documents"][0]["pages"] = 2
+            self.assertIsNone(saved_image(row, "signed-key", (0, 1)))

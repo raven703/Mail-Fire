@@ -1,8 +1,9 @@
 """Predict with active global TF-IDF and independent per-category classifiers."""
 
 
-def infer_models(active, text, *, rules=(), subject=""):
+def infer_models(active, text, *, rules=(), subject="", attachment=False, sample_limit=0, priority_spans=()):
     import hashlib
+    import os
 
     from app.semantic_text import compatible, prepare
 
@@ -29,7 +30,10 @@ def infer_models(active, text, *, rules=(), subject=""):
         inference_config = getattr(model, "inference_config", {}) or {}
         backend = inference_config.get("backend", "pytorch")
         variant_sha = inference_config.get("onnx", {}).get("sha256") if backend != "pytorch" else None
-        key = (sha, backend, variant_sha, model.engine, model.category_id, text, subject,
+        sampling = sample_limit if attachment and model.engine == "rubert-multitask" and dual is None and backend == "pytorch" else 0
+        key = (sha, backend, variant_sha, model.engine, model.category_id, text, subject, sampling,
+               tuple((row['start'], row['end']) for row in priority_spans) if sampling else (),
+               model.metrics.get('threshold'),
                json.dumps(options, sort_keys=True, separators=(',', ':')), dual,
                tuple((row['start'], row['end']) for row in exact_spans))
         if key not in cache:
@@ -37,7 +41,17 @@ def infer_models(active, text, *, rules=(), subject=""):
                 compatible(model.metrics.get('text_preparation_version'))
                 from app.onnx_fp32 import reference
                 selected = reference(inference_config, sha)
-                if selected is not None:
+                shared_key = previous = None
+                if attachment:
+                    from records import result_cache
+                    shared_key = result_cache.key("ml", os.getenv("MICE_INFERENCE_CACHE_REVISION"),
+                        [sha, inference_config, model.engine, model.category_id, str(text), str(subject),
+                         options, dual, list(exact_spans), sampling, list(priority_spans) if sampling else [],
+                         model.metrics.get("threshold"), model.metrics.get("text_preparation_version")])
+                    previous = result_cache.get(shared_key)
+                if isinstance(previous, list) and all(isinstance(p, dict) and "confidence" in p for p in previous):
+                    cache[key] = previous
+                elif selected is not None:
                     if model.engine == 'tfidf':
                         raise ValueError('TF-IDF does not support ONNX')
                     from app.onnx_fp32 import infer as infer_onnx
@@ -64,7 +78,11 @@ def infer_models(active, text, *, rules=(), subject=""):
                     from pipeline.trial_progress import observed_call
                     cache[key] = [observed_call(getattr(model, 'name', model.id), model.engine,
                         infer_binary, model.artifact, text, model.category_id,
-                        float(model.metrics['threshold']), options=options, subject=subject)]
+                        float(model.metrics['threshold']), options=options, subject=subject,
+                        **({"sample_limit": sampling, "priority_spans": priority_spans} if sampling else {}))]
+                if shared_key and previous is None and all(p.get("coverage") != "incomplete"
+                                            for p in cache[key]):
+                    result_cache.put(shared_key, cache[key])
             except Exception as exc:
                 cache[key] = exc
             if not isinstance(cache[key], Exception):
@@ -110,8 +128,8 @@ def infer_models(active, text, *, rules=(), subject=""):
                         base = {**prediction, 'threshold': prediction.get('threshold', model.metrics.get('threshold'))}
                         cutoff, source = effective_threshold(config, base)
                         resolved.append({**prediction, 'threshold': cutoff, 'threshold_source': source,
-                                         'matched': None if prediction.get('coverage') == 'incomplete' else prediction['confidence'] >= cutoff,
-                                         'uncertain': abs(prediction['confidence'] - cutoff) < .1})
+                                         'matched': None if prediction.get('coverage') == 'incomplete' or (prediction.get('coverage') == 'sampled' and prediction['confidence'] < cutoff) else prediction['confidence'] >= cutoff,
+                                         'uncertain': prediction.get('coverage') == 'sampled' or abs(prediction['confidence'] - cutoff) < .1})
                     outputs = resolved
                     predictions.extend({**p, 'rule_id': rule['id'], 'model_sha256': sha,
                          'model_id': model.id, 'engine': model.engine} for p in outputs)

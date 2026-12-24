@@ -464,6 +464,8 @@ class LoginSession(models.Model):
 
 
 class Attachment(models.Model):
+    pixel_sha256 = models.CharField(max_length=64, null=True, editable=False)
+    image_phash = models.CharField(max_length=16, null=True, editable=False)
     message = models.ForeignKey("Message", on_delete=models.PROTECT, db_column="message_id", related_name="+")
     blob_sha_ref = models.ForeignKey(
         "Blob", on_delete=models.PROTECT, to_field="sha", db_column="blob_sha", related_name="+"
@@ -488,6 +490,12 @@ class Attachment(models.Model):
 
     class Meta:
         db_table = "attachments"
+        indexes = [
+            models.Index(fields=["pixel_sha256", "message"], name="attachment_pixel_mail",
+                         condition=models.Q(pixel_sha256__isnull=False)),
+            models.Index(fields=["-created_at"], name="attachment_phash_recent",
+                         condition=models.Q(image_phash__isnull=False)),
+        ]
 
 
 class Category(models.Model):

@@ -1,5 +1,6 @@
 """Page plans and single-page OCR. Called only inside the parser sandbox."""
 import io
+from time import perf_counter
 from subprocess import TimeoutExpired
 
 from app.extraction import _pdf_ocr_regions, extract
@@ -16,6 +17,7 @@ class PageWork:
         self.max_pixels = min(MAX_PIXELS, max_pixels)
         self.documents = []
         self.result = None
+        self.started = perf_counter()
 
     def visit(self, data, name, *, pdf):
         leaf = len(self.documents)
@@ -85,7 +87,13 @@ class PageWork:
                 manifest["error"] = "page_limit"
                 return
             if not self.target:
-                manifest["required"] = None
+                if not leaf and frames == 1 and image.width * image.height <= self.max_pixels:
+                    from app.image_fingerprints import fingerprints
+                    try:
+                        manifest.update(fingerprints(image))
+                    except (OSError, ValueError, TypeError):
+                        pass  # Optional fingerprint unavailable. Keep normal page OCR.
+                manifest["required"] = [] if frames == 1 and image.size == (1, 1) else None
                 return
             image.seek(self.target[1] - 1)
             # Refuse oversized source decoding before allocating pixel buffers.
@@ -120,6 +128,7 @@ def run(data, name, options):
     _, _, details = extract(data, name, use_ocr=False, page_work=work)
     if target is not None:
         if work.result is not None:
+            work.result["page_total_seconds"] = perf_counter() - work.started
             return work.result
         leaf = target[0]
         return {"error": (work.documents[leaf].get("error") if leaf < len(work.documents) else None)

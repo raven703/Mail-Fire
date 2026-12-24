@@ -15,6 +15,20 @@ exec(compile(SOURCE.read_text().split("3<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0],
 
 
 class OfflineUpdateTests(unittest.TestCase):
+    def test_up_is_serial_and_offline_without_pull_flag(self):
+        commands = []
+        def run(*args):
+            commands.append(args)
+            override = Path(args[args.index("-f") + 1])
+            self.assertEqual(json.loads(override.read_text()),
+                             {"services": {"migrate": {"pull_policy": "never"}}})
+        with patch.dict(NS, resolved=lambda base: {"services": {"migrate": {"image": "local:verified"}}},
+                        inspect=lambda image: self.assertEqual(image, "local:verified"), run=run):
+            NS["compose_up_local"]([], "migrate", "--force-recreate", "--exit-code-from", "migrate")
+        self.assertNotIn("--pull", commands[0])
+        self.assertIn("--no-deps", commands[0])
+        self.assertEqual(commands[0][-1], "migrate")
+
     def test_optional_cache_archive_checksum(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

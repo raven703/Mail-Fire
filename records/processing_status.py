@@ -116,9 +116,13 @@ def attachment_reason(attachment):
     details = attachment.details if isinstance(attachment.details, dict) else {}
     error = details.get("error")
     fixed = {"page limit": "Превышен лимит страниц", "archive depth": "Превышена глубина архивов",
+             "legacy_office_conversion_failed": "Не удалось преобразовать старый формат Office",
+             "legacy_office_conversion_required": "Требуется преобразование старого формата Office",
              "MemoryError": "Не удалось выделить память", "OCRRejected": "OCR отклонил вложение"}
     if isinstance(error, str) and error in fixed:
         return fixed[error]
+    if details.get("legacy_office_converted") and attachment.status == "ANALYZED":
+        return "Извлечено после преобразования старого формата Office"
     if details.get("ocr_required"):
         return "Для извлечения текста требуется OCR"
     return ATTACHMENT_STATES.get(attachment.status, "")

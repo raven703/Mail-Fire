@@ -1,5 +1,7 @@
 """One isolated request owns the deterministic analysis of one mail."""
 import base64
+import hashlib
+from copy import deepcopy
 import time
 import uuid
 
@@ -27,8 +29,23 @@ def analyze_message(payload, ocr):
     rows, documents = [], [{"id": "body", "text": parsed["text"]}]
     budget = [0, 0]
     start = time.monotonic()
+    native_cache = {}
     for name, mime, data in raw:
-        text, status, details = extract(data, name, budget=budget, mime=mime, use_ocr=False)
+        key = (hashlib.sha256(data).digest(), name, mime)
+        previous = native_cache.get(key)
+        if previous is not None:
+            text, details, objects, expanded = previous
+            budget[0] += objects
+            budget[1] += expanded
+            if budget[0] > settings().max_objects or budget[1] > settings().max_expanded_bytes:
+                raise ValueError("Attachment extraction limit")
+            details = deepcopy(details)
+            status = "ANALYZED"
+        else:
+            before = budget.copy()
+            text, status, details = extract(data, name, budget=budget, mime=mime, use_ocr=False)
+            if status == "ANALYZED" and not details.get("ocr_required") and not details.get("error"):
+                native_cache[key] = (text, details, budget[0] - before[0], budget[1] - before[1])
         required = bool(details.get("ocr_required"))
         attempted = required and payload["ocr_enabled"]
         if attempted:

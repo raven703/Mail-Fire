@@ -24,11 +24,12 @@ from records.operations import admin_access
 PROVIDERS = (("rapidocr", "RapidOCR"), ("tesseract", "Tesseract (русский + английский)"), ("surya", "Surya 0.24.0"))
 MODES = (("fast", "Быстрый"), ("adaptive", "Адаптивный"), ("full", "Полный"))
 LIMITS = {
+    "sample_limit": (15, 2, 15, "Максимум страниц на документ в адаптивном режиме"),
     "cpu_budget": (1200, 1, 1200, "Бюджет CPU на страницу, с"),
     "page_seconds": (30, 5, 120, "Лимит времени страницы, с"),
-    "foreground_seconds": (60, 10, 180, "Бюджет OCR до фоновой очереди, с"),
+    "foreground_seconds": (90, 10, 180, "Бюджет OCR до фоновой очереди, с"),
     "attachment_seconds": (900, 20, 3600, "Бюджет OCR на вложение, с"),
-    "page_attempts": (2, 1, 5, "Попыток на страницу"),
+    "page_attempts": (3, 1, 5, "Попыток на страницу"),
     "service_attempts": (3, 1, 5, "Попыток при недоступности сервиса"),
     "max_pixels": (4_000_000, 1_000_000, 25_000_000, "Бюджет растра на страницу, пикселей"),
 }
@@ -78,7 +79,7 @@ class OCRForm(forms.Form):
             if key in values and values[key] in ("", None):
                 values[key] = initial[key]
         if "provider" in values and "page_seconds" in values:
-            window = request_seconds(values["provider"], values["page_seconds"])
+            window = request_seconds(values["provider"], max(values["page_seconds"], 60))
             if window + 12 >= limits("ocr_deep")["soft"]:
                 self.add_error("page_seconds", "Лимит страницы превышает доступное время фонового обработчика.")
             if values.get("attachment_seconds", 0) < window:

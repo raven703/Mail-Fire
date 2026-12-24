@@ -38,7 +38,9 @@ def engine():
 def recognize(data, page=1):
     started = perf_counter()
     if settings().ocr_backend == "rapidocr":
-        result = engine()(data)
+        predictor = engine()
+        initialized = perf_counter()
+        result = predictor(data)
         blocks = [
             {"text": str(text), "confidence": float(score), "box": box.tolist(), "page": page}
             for text, score, box in zip(
@@ -89,4 +91,5 @@ def recognize(data, page=1):
         "model": {"surya": "surya-ocr-2.5",
                   "rapidocr": "cyrillic_PP-OCRv5_rec_mobile", "tesseract": "rus+eng"}[backend],
         "page": page, "seconds": perf_counter() - started, "blocks": blocks,
+        **({"init_seconds": initialized - started, "inference_seconds": perf_counter() - initialized} if backend == "rapidocr" else {}),
     }

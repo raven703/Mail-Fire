@@ -109,7 +109,12 @@ def run(job):
                 from app.semantic_text import prepare
                 prepared = prepare(document_text, representations=representations if identifier == 'body' else ())
                 prepared = normalized_input(prepared, normalizer)
-                local, failures = infer_models(models, prepared, subject=normalized_subject if identifier == 'body' else '')
+                from app.attachment_sampling import model_window_limit
+                attachment = identifier not in {'body', 'subject'}
+                local, failures = infer_models(models, prepared, subject=normalized_subject if identifier == 'body' else '',
+                    **({'attachment': True, 'sample_limit': model_window_limit()} if attachment else {}))
+                if any(prediction.get('coverage') == 'sampled' for prediction in local):
+                    errors.append({'document_id': identifier, 'error': 'attachment_sampling'})
                 if prepared.stats.get('normalization', {}).get('rut5', {}).get('error'):
                     errors.append({'document_id': identifier, 'error': 'rut5_normalization_unavailable'})
                 predictions.extend({**p, 'document_id':identifier, 'filename':filename} for p in local)
