@@ -79,19 +79,63 @@ def parser_degradation():
             'truncated': total > len(rows)}
 
 
-def stage_snapshot():
-    """Aggregate persisted jobs, including total wall time rather than only attempts."""
+STAGE_PERIODS = (("1", "Час"), ("6", "6 часов"), ("24", "Сутки"),
+                 ("168", "Неделя"), ("all", "Всё время"))
+
+
+def stage_period(value, default="24"):
+    return value if value in dict(STAGE_PERIODS) else default
+
+
+def stage_cutoff(period, now):
+    return None if period == "all" else now - timedelta(hours=int(period))
+
+
+def stage_snapshot(period="24", now=None):
+    """Live backlog plus terminal jobs in the window, grouped by stage."""
+    now = now or timezone.now()
+    period = stage_period(period)
+    cutoff = stage_cutoff(period, now)
     with connection.cursor() as cursor:
-        cursor.execute("""SELECT kind, status, count(*), max(attempts),
-                       avg(extract(epoch FROM finished_at-created_at)),
-                       percentile_cont(.95) WITHIN GROUP
-                           (ORDER BY extract(epoch FROM finished_at-created_at)),
-                       max(extract(epoch FROM now()-created_at)) FILTER
-                           (WHERE status IN ('PENDING', 'RUNNING')),
-                       count(*) FILTER (WHERE status='RUNNING' AND deadline < now())
-                       FROM mice_work_items GROUP BY kind, status ORDER BY kind, status""")
-        keys = ("kind", "status", "count", "max_attempts", "average_seconds", "p95_seconds", "oldest_seconds", "expired")
-        return [dict(zip(keys, row, strict=True)) for row in cursor.fetchall()]
+        cursor.execute("""WITH selected AS (
+                           SELECT id, kind, status, attempts, created_at, finished_at, deadline
+                           FROM mice_work_items
+                           WHERE status IN ('PENDING','RUNNING')
+                              OR (status IN ('DONE','DEAD','CANCELLED')
+                                  AND (%s::timestamptz IS NULL OR finished_at >= %s))
+                       ), timed AS MATERIALIZED (
+                           SELECT s.*, CASE WHEN status='DONE' AND finished_at IS NOT NULL THEN (
+                               SELECT sum(extract(epoch FROM a.finished_at-a.started_at))
+                               FROM mice_job_attempts a WHERE a.job_id=s.id
+                                 AND a.finished_at >= a.started_at AND a.finished_at <= s.finished_at
+                           ) END AS run_seconds
+                           FROM selected s
+                       )
+                       SELECT kind,
+                           count(*) FILTER (WHERE status='PENDING'),
+                           count(*) FILTER (WHERE status='RUNNING'),
+                           count(*) FILTER (WHERE status='DONE'),
+                           count(*) FILTER (WHERE status='DEAD'),
+                           count(*) FILTER (WHERE status='CANCELLED'),
+                           max(attempts),
+                           avg(run_seconds),
+                           percentile_cont(.95) WITHIN GROUP (ORDER BY run_seconds),
+                           avg(greatest(0, extract(epoch FROM finished_at-created_at)-run_seconds))
+                               FILTER (WHERE run_seconds IS NOT NULL),
+                           max(extract(epoch FROM %s-created_at)) FILTER (WHERE status IN ('PENDING','RUNNING')),
+                           count(*) FILTER (WHERE status='RUNNING' AND deadline < %s),
+                           min(created_at) FILTER (WHERE status='DONE')
+                       FROM timed GROUP BY kind ORDER BY kind""", [cutoff, cutoff, now, now])
+        keys = ("kind", "pending", "running", "done", "dead", "cancelled", "max_attempts",
+                "average_seconds", "p95_seconds", "wait_seconds", "oldest_seconds", "expired",
+                "first_done_created")
+        rows = [dict(zip(keys, row, strict=True)) for row in cursor.fetchall()]
+    for row in rows:
+        first = row.pop("first_done_created")
+        hours = int(period) if period != "all" else max(1, (now-first).total_seconds()/3600) if first else 1
+        row["rate"] = row["done"] / hours
+        row["timing_metrics"] = (row["average_seconds"], row["p95_seconds"], row["wait_seconds"])
+    return rows
 
 
 def snapshot():

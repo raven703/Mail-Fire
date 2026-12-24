@@ -57,8 +57,9 @@ KIND_LABELS = {
 def stage_groups(rows):
     main, maintenance = [], []
     for row in rows:
-        item = {**row, "kind_label": KIND_LABELS.get(row["kind"], row["kind"]),
-                "status_label": STATUS_LABELS.get(row["status"], row["status"])}
+        item = {**row, "kind_label": KIND_LABELS.get(row["kind"], row["kind"])}
+        if "status" in row:
+            item["status_label"] = STATUS_LABELS.get(row["status"], row["status"])
         (maintenance if row["kind"].startswith("maintenance.") else main).append(item)
     return main, maintenance
 

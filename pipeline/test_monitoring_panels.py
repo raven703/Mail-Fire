@@ -1,4 +1,7 @@
 from unittest.mock import MagicMock, patch
+from datetime import timedelta
+
+from django.utils import timezone
 
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -17,15 +20,23 @@ class MonitoringPanelTests(SimpleTestCase):
 
     def test_stage_percentiles_and_rendering(self):
         cursor = MagicMock()
-        cursor.fetchall.return_value = [("parse", "DONE", 3, 2, 4.5, 7.2, None, 0)]
+        now = timezone.now()
+        cursor.fetchall.return_value = [("parse", 1, 0, 3, 0, 0, 2, 4.5, 7.2, 2.3, 80, 0, now)]
         with patch("pipeline.monitoring.connection") as connect:
             connect.cursor.return_value.__enter__.return_value = cursor
-            rows = stage_snapshot()
+            rows = stage_snapshot("6", now)
         self.assertEqual(rows[0]["p95_seconds"], 7.2)
+        self.assertEqual(rows[0]["rate"], 0.5)
+        self.assertEqual(cursor.execute.call_args.args[1][:2], [now-timedelta(hours=6)]*2)
         self.assertIn("percentile_cont(.95)", cursor.execute.call_args.args[0])
-        html = render_to_string("pipeline/_stages.html", {"stages": rows})
+        from pipeline.views import STAGE_COLUMNS
+        html = render_to_string("pipeline/_stages.html", {"stages": rows, "stage_period": "6",
+            "stage_columns": [{"key": key, "label": label} for key, label in STAGE_COLUMNS]})
         self.assertIn("parse", html)
         self.assertIn("p95", html)
+        self.assertIn("period=6", html)
+        self.assertIn("1 мин 20 с", html)
+        self.assertIn("7,2 с", html)
 
     def test_workspace_templates_compile(self):
         from django.template.loader import get_template
@@ -96,6 +107,30 @@ class JobFilterTests(TestCase):
                 self.assertEqual({job.pk for job in response.context["jobs"]}, expected)
         self.assertContains(response, "Повторить все доступные задания DEAD")
         self.assertContains(response, "во всей системе")
+
+    def test_period_summary_and_drilldown_keep_old_active_jobs(self):
+        from pipeline.models import Attempt, WorkItem
+        from uuid import uuid4
+
+        now = timezone.now()
+        kind = "test.period"
+        old = now-timedelta(days=2)
+        expired = WorkItem.objects.create(kind=kind, queue="analysis", deduplication_key="stage-old-running",
+            status="RUNNING", created_at=old, deadline=now-timedelta(seconds=1))
+        WorkItem.objects.create(kind=kind, queue="analysis", deduplication_key="stage-old-error",
+            status="DEAD", created_at=old, finished_at=old+timedelta(seconds=30))
+        recent = WorkItem.objects.create(kind=kind, queue="analysis", deduplication_key="stage-recent-done",
+            status="DONE", created_at=now-timedelta(seconds=100), finished_at=now)
+        Attempt.objects.create(job=recent, number=1, token=uuid4(), worker="test",
+            started_at=now-timedelta(seconds=20), finished_at=now)
+        row = next(r for r in stage_snapshot("1", now) if r["kind"] == kind)
+        self.assertEqual((row["running"], row["done"], row["dead"], row["expired"]), (1, 1, 0, 1))
+        self.assertEqual(row["average_seconds"], 20)
+        self.assertEqual(row["wait_seconds"], 80)
+        response = self.client.get(self.url, {"tab": "jobs", "kind": kind, "period": "1"})
+        self.assertEqual({job.pk for job in response.context["jobs"]}, {expired.pk, recent.pk})
+        response = self.client.get(self.url, {"tab": "jobs", "kind": kind, "period": "1", "overdue": "1"})
+        self.assertEqual({job.pk for job in response.context["jobs"]}, {expired.pk})
 
     def test_control_return_only_accepts_local_filter_values(self):
         from urllib.parse import parse_qs, urlsplit

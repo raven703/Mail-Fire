@@ -5,6 +5,8 @@ from django.core.paginator import Paginator
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from uuid import UUID
@@ -14,11 +16,17 @@ from pipeline.config import TECHNICAL_RETENTION_KIND
 from pipeline.models import WorkItem
 from pipeline.job_display import (STATUS_LABELS, QUEUE_LABELS, KIND_LABELS,
                                   choices, decorate_jobs, stage_groups)
-from pipeline.monitoring import database_snapshot, flow_snapshot, flow_summary, snapshot, stage_snapshot
+from pipeline.monitoring import (database_snapshot, flow_snapshot, flow_summary, snapshot, stage_snapshot,
+                                 STAGE_PERIODS, stage_period, stage_cutoff)
 from pipeline.resource_history import resource_overview, service_series
 from pipeline.services import cancel, retry
 from records.models import Audit, Diagnostic
 
+STAGE_COLUMNS = (("kind_label", "Этап"), ("pending", "Ожидают"), ("running", "В работе"),
+                 ("oldest_seconds", "Старейшее"), ("expired", "Просрочено"),
+                 ("done", "Готово"), ("dead", "Ошибки"), ("cancelled", "Отменено"),
+                 ("rate", "Готово/ч"), ("average_seconds", "Среднее"),
+                 ("p95_seconds", "p95"), ("wait_seconds", "Ожидание"))
 TABS = (
     ("queues", "Очереди"), ("jobs", "Задания"), ("flow", "Почтовый поток"),
     ("resources", "Ресурсы"), ("database", "PostgreSQL"),
@@ -57,12 +65,31 @@ def operations(request):
     except OSError:
         context["product_version"] = "неизвестна"
     if tab == "queues":
+        period = stage_period(request.GET.get("period"), stage_period(request.COOKIES.get("mice_stage_period")))
+        sort = request.GET.get("sort", "kind_label")
+        if sort not in dict(STAGE_COLUMNS):
+            sort = "kind_label"
+        direction = "desc" if request.GET.get("direction") == "desc" else "asc"
+        query = {"tab": "queues", "period": period, "sort": sort, "direction": direction}
         monitor = snapshot()
         for row in monitor["queues"]:
             row["label"] = QUEUE_LABELS.get(row["name"], row["name"])
-        stages, maintenance_stages = stage_groups(stage_snapshot())
+        stages, maintenance_stages = stage_groups(stage_snapshot(period))
+        for rows in (stages, maintenance_stages):
+            present = [row for row in rows if row.get(sort) is not None]
+            missing = [row for row in rows if row.get(sort) is None]
+            present.sort(key=lambda row: row[sort], reverse=direction == "desc")
+            rows[:] = present + missing
+        columns = [{"key": key, "label": label,
+                    "query": urlencode(query | {"sort": key, "direction":
+                          "desc" if sort == key and direction == "asc" else "asc"}),
+                    "aria_sort": ("ascending" if direction == "asc" else "descending") if sort == key else "none"}
+                   for key, label in STAGE_COLUMNS]
         context.update(monitor=monitor, stages=stages, maintenance_stages=maintenance_stages,
-                       maintenance_attention=any(row["status"] == "DEAD" or row["expired"] for row in maintenance_stages))
+                       stage_period=period, stage_columns=columns, stage_query=urlencode(query),
+                       stage_periods=[(key, label, urlencode(query | {"period": key})) for key, label in STAGE_PERIODS],
+                       stage_dead_total=sum(row["dead"] for row in stages + maintenance_stages),
+                       maintenance_attention=any(row["dead"] or row["expired"] for row in maintenance_stages))
     elif tab == "flow":
         context.update(flow=flow_snapshot(), flow_summary=flow_summary())
     elif tab == "resources":
@@ -83,7 +110,15 @@ def operations(request):
         scope = request.GET.get("scope", "all" if queue or kind else "relevant")
         if scope not in {"relevant", "all", "maintenance"}:
             scope = "relevant"
+        period = stage_period(request.GET.get("period"), "all")
+        now = timezone.now()
+        cutoff = stage_cutoff(period, now)
+        overdue = request.GET.get("overdue") == "1"
         jobs = WorkItem.objects.order_by("-created_at", "-pk")
+        if cutoff:
+            jobs = jobs.filter(Q(status__in=["PENDING", "RUNNING"]) | Q(finished_at__gte=cutoff))
+        if overdue:
+            jobs = jobs.filter(status="RUNNING", deadline__lt=now)
         if status == "active":
             jobs = jobs.filter(status__in=[WorkItem.Status.PENDING, WorkItem.Status.RUNNING])
         elif status:
@@ -96,13 +131,13 @@ def operations(request):
             jobs = jobs.filter(queue="maintenance")
         elif scope == "relevant":
             jobs = jobs.exclude(queue="maintenance", status=WorkItem.Status.DONE)
-        filters = {"tab": "jobs", "status": status, "queue": queue, "kind": kind, "scope": scope}
+        filters = {"tab": "jobs", "status": status, "queue": queue, "kind": kind, "scope": scope, "period": period, "overdue": "1" if overdue else ""}
         page = Paginator(jobs, 100).get_page(request.GET.get("page"))
         rows = list(page.object_list)
         decorate_jobs(rows)
         page.object_list = rows
         context.update(jobs=rows, page=page, job_filters=filters,
-                       pagination_query=urlencode(filters),
+                       pagination_query=urlencode(filters), period_choices=STAGE_PERIODS,
                        status_choices=[("active", "Активные (ожидают / в работе)")] +
                            choices(STATUS_LABELS, status if status != "active" else ""),
                        queue_choices=choices(QUEUE_LABELS, queue),
@@ -111,7 +146,10 @@ def operations(request):
                        diagnostics=Diagnostic.objects.order_by("-created_at").values(
                            "created_at", "service", "level", "event",
                        )[:30])
-    return render(request, "pipeline/operations.html", context)
+    response = render(request, "pipeline/operations.html", context)
+    if tab == "queues" and request.GET.get("period") in dict(STAGE_PERIODS):
+        response.set_cookie("mice_stage_period", period, max_age=31536000, samesite="Lax")
+    return response
 
 
 def jobs_return_url(request, default_status=""):
@@ -119,7 +157,7 @@ def jobs_return_url(request, default_status=""):
     filters = {"tab": "jobs"}
     if default_status:
         filters["status"] = default_status
-    for key in ("status", "queue", "kind", "scope"):
+    for key in ("status", "queue", "kind", "scope", "period", "overdue"):
         value = request.POST.get("filter_" + key)
         if value is not None:
             filters[key] = value[:80]
