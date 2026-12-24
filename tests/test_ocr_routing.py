@@ -160,6 +160,36 @@ class OCRRoutingTests(unittest.TestCase):
 
 
 class LegacyOfficeRoutingTests(unittest.TestCase):
+    def test_nested_office_uses_private_relay_from_real_sandbox(self):
+        import zipfile
+        from docx import Document
+        from app.sandbox import local_call
+        document = Document()
+        document.add_paragraph("native text from converted legacy document")
+        converted = io.BytesIO()
+        document.save(converted)
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as stream:
+            stream.writestr("legacy.doc", b"original legacy bytes")
+        with patch("app.legacy_office.convert", return_value=(converted.getvalue(), "legacy.doc.docx")) as converter:
+            result = local_call("extract_native", archive.getvalue(), "nested.zip", timeout=20)
+        self.assertIn("native text from converted legacy document", result["text"])
+        self.assertEqual(result["status"], "PARTIAL")
+        self.assertIn({"name": "legacy.doc", "error": "static_scan_failed"}, result["details"]["child_errors"])
+        converter.assert_called_once_with(b"original legacy bytes", "legacy.doc")
+
+    def test_nested_conversion_failure_keeps_specific_reason(self):
+        import zipfile
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as stream:
+            stream.writestr("broken.xls", b"broken")
+        with patch("app.analysis_ipc.helper_gateway", return_value={"error": "conversion_failed"}), patch(
+                "app.advanced_detectors.static_scan", return_value={"findings": []}):
+            _, status, details = extract(archive.getvalue(), "nested.zip", use_ocr=False)
+        self.assertEqual(status, "PARTIAL")
+        self.assertEqual(details["child_errors"], [
+            {"name": "broken.xls", "error": "legacy_office_conversion_failed"}])
+
     def test_xls_converts_then_extracts_cells_without_executing_original(self):
         from openpyxl import Workbook
         book = Workbook()

@@ -20,6 +20,7 @@ def positive(key, default, maximum):
 
 
 def request_seconds(provider, page_seconds=None):
+    provider = "rapidocr" if provider == "paddleocr" else provider
     wait = float(os.environ.get("MICE_OCR_SLOT_WAIT_SECONDS", "5"))
     return min(wall_seconds(provider), page_seconds or wall_seconds(provider)) + wait + 10
 

@@ -49,6 +49,7 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=Non
     texts, states, findings, ocr_records, native = [], [], [], [], []
     offset = 0
     ocr_required = incomplete = ocr_failed = native_page_limit = False
+    child_errors = []
     for name, mime, data in children:
         if data is None:
             states.append("ENCRYPTED")
@@ -69,13 +70,21 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=Non
         if page_work is None:
             from app.advanced_detectors import static_scan
 
-            findings.extend(static_scan(data, name)["findings"])
+            try:
+                findings.extend(static_scan(data, name)["findings"])
+            except Exception:
+                # A damaged child must not erase text/evidence from its siblings
+                # or a successful conversion of this same child.
+                incomplete = True
+                child_errors.append({"name": name, "error": "static_scan_failed"})
         findings.extend(details.get("findings", []))
         needs_ocr = state == "PARTIAL" and details.get("ocr_required") is True
         ocr_required |= needs_ocr
         ocr_failed |= details.get("ocr_failed") is True
         native_page_limit |= details.get("native_page_limit") is True
         incomplete |= state != "ANALYZED" and (not needs_ocr or bool(details.get("error")))
+        if details.get("error"):
+            child_errors.append({"name": name, "error": details["error"]})
     details = {"children": states, "ocr": ocr_records, "findings": findings,
                "native_text_ranges": native}
     details["ocr_required"] = ocr_required
@@ -85,6 +94,7 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=Non
         details["native_page_limit"] = True
     if incomplete:
         details["error"] = "nested attachment extraction incomplete"
+        details["child_errors"] = child_errors
     return "\n".join(texts), "PARTIAL" if incomplete or ocr_required else "ANALYZED", details
 
 

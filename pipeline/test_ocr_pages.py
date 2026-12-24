@@ -182,6 +182,57 @@ class OCRCheckpointTests(TestCase):
         self.assertEqual(self.row.details["ocr_progress"]["error"], "busy")
         self.assertEqual(self.row.details["ocr_progress"]["pages"], {})
 
+    def test_transport_timeout_is_retried_with_adaptive_limits(self):
+        enqueue_initial(self.upstream, defaults())
+        job = WorkItem.objects.get(kind="ocr.complete")
+        def timeout(*args, options, **kwargs):
+            if options["target"] is None:
+                return self.plan
+            raise ParserUnavailable("ocr_page", "ocr-parser", "timeout")
+        self.run_ocr(job, timeout)
+        self.assertEqual(self.row.details["ocr_progress"]["pages"]["0:1"]["state"], "retry")
+        enqueue_deep(job)
+        deep = WorkItem.objects.get(kind="ocr.deep")
+        def resumed(*args, options, page_seconds, **kwargs):
+            if options["target"] == (0, 1):
+                self.assertEqual(page_seconds, 60)
+            return self.result(options["target"][1])
+        self.run_ocr(deep, resumed)
+        self.assertEqual(deep.status, "DONE")
+
+    def test_old_provider_snapshot_and_long_page_window_finish(self):
+        enqueue_initial(self.upstream, defaults() | {"provider": "paddleocr", "mode": "full", "page_seconds": 120})
+        job = WorkItem.objects.get(kind="ocr.deep")
+        self.run_ocr(job, lambda *args, options, **kwargs: self.plan if options["target"] is None
+                     else self.result(options["target"][1]))
+        self.assertEqual(job.status, "DONE")
+        self.assertEqual(self.row.details["ocr_progress"]["done"], 11)
+
+    def test_terminal_failure_does_not_enqueue_useless_background_work(self):
+        enqueue_initial(self.upstream, defaults() | {"page_attempts": 1})
+        job = WorkItem.objects.get(kind="ocr.complete")
+        self.run_ocr(job, lambda *args, **kwargs: {"error": "raster_limit"})
+        self.assertFalse(job.output["needs_deep"])
+
+    def test_cache_is_rechecked_under_lease_and_released_after_checkpoint(self):
+        from pipeline.ocr import process_attachment
+        import time
+        enqueue_initial(self.upstream, defaults())
+        job = claim(WorkItem.objects.get(kind="ocr.complete").pk, "test")
+        self.row.details["ocr_progress"] = {"documents": [{"pages": 1, "required": None}],
+            "pages": {}, "spent": 0, "plan_attempts": 0, "service_attempts": 0}
+        def release(key, token):
+            stored = Attachment.objects.get(pk=self.row.pk)
+            self.assertEqual(stored.details["ocr_progress"]["pages"]["0:1"]["state"], "done")
+        with patch("pipeline.ocr.result_cache.key", return_value="key"), patch(
+                "pipeline.ocr.result_cache.get", side_effect=[None, self.result(1)]), patch(
+                "pipeline.ocr.result_cache.reserve", return_value="owner"), patch(
+                "pipeline.ocr.result_cache.release", side_effect=release) as released, patch(
+                "pipeline.ocr.call") as parser:
+            self.assertEqual(process_attachment(job, self.row, defaults(), time.monotonic()+100, False), (False, 0))
+        parser.assert_not_called()
+        released.assert_called_once_with("key", "owner")
+
 
 class BulkRetryTests(TestCase):
     def test_selected_retry_restores_dead_and_cancelled(self):

@@ -253,6 +253,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
         except subprocess.TimeoutExpired:
             self.parser_error(504, "sandbox_timeout")
+        except MemoryError:
+            self.parser_error(503, "sandbox_memory_limit")
         except (ValueError, KeyError, TypeError):
             self.parser_error(422, "input_rejected")
         except (RuntimeError, OSError):

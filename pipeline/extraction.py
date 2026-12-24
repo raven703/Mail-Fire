@@ -23,8 +23,11 @@ def extract(job):
         from records import result_cache
         name = ocr_filename(attachment["name"], attachment["mime"])
         revision = os.getenv("MICE_NATIVE_CACHE_REVISION")
+        # Compose's native revision already includes the converter image;
+        # retain it for archives containing nested legacy Office files too.
         key = result_cache.key("native-v1", revision, [attachment["blob_sha"], name, attachment["mime"],
-            settings.MICE_IMPORT_MAX_OBJECTS, settings.MICE_IMPORT_MAX_BYTES])
+            settings.MICE_IMPORT_MAX_OBJECTS, settings.MICE_IMPORT_MAX_BYTES,
+            os.getenv("MICE_LEGACY_CONVERTER_REVISION")])
         result = result_cache.get(key)
         hit = result is not None
         if not hit:

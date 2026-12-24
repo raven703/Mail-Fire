@@ -103,13 +103,15 @@ def stage_snapshot(period="24", now=None):
                            WHERE status IN ('PENDING','RUNNING')
                               OR (status IN ('DONE','DEAD','CANCELLED')
                                   AND (%s::timestamptz IS NULL OR finished_at >= %s))
-                       ), timed AS MATERIALIZED (
-                           SELECT s.*, CASE WHEN status='DONE' AND finished_at IS NOT NULL THEN (
-                               SELECT sum(extract(epoch FROM a.finished_at-a.started_at))
-                               FROM mice_job_attempts a WHERE a.job_id=s.id
-                                 AND a.finished_at >= a.started_at AND a.finished_at <= s.finished_at
-                           ) END AS run_seconds
-                           FROM selected s
+                       ), durations AS (
+                           SELECT a.job_id, sum(extract(epoch FROM a.finished_at-a.started_at)) AS run_seconds
+                           FROM selected s JOIN mice_job_attempts a ON a.job_id=s.id
+                           WHERE s.status='DONE' AND a.finished_at >= a.started_at
+                             AND a.finished_at <= s.finished_at
+                           GROUP BY a.job_id
+                       ), timed AS (
+                           SELECT s.*, d.run_seconds FROM selected s
+                           LEFT JOIN durations d ON d.job_id=s.id
                        )
                        SELECT kind,
                            count(*) FILTER (WHERE status='PENDING'),

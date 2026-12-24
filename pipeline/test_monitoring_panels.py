@@ -106,7 +106,7 @@ class JobFilterTests(TestCase):
                 response = self.client.get(self.url, {"tab": "jobs", **filters})
                 self.assertEqual({job.pk for job in response.context["jobs"]}, expected)
         self.assertContains(response, "Повторить все доступные задания DEAD")
-        self.assertContains(response, "во всей системе")
+        self.assertContains(response, "во всех очередях")
 
     def test_period_summary_and_drilldown_keep_old_active_jobs(self):
         from pipeline.models import Attempt, WorkItem

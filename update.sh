@@ -922,7 +922,7 @@ def health(base, service):
     print("Запуск: " + service, flush=True)
     for attempt in range(3):
         try:
-            run(*base, "up", "-d", "--no-deps", "--no-build", "--pull", "never", service)
+            compose_up_local(base, service, "-d")
             break
         except subprocess.CalledProcessError:
             states = service_states(base, service)
@@ -968,6 +968,16 @@ def compose_run_local(base, service, *args):
         override.write_text(json.dumps({"services": {service: {"pull_policy": "never"}}}))
         run(*base, "-f", override, "run", "--rm", "-T", "--no-deps",
             "--entrypoint", "python", service, *args)
+
+def compose_up_local(base, service, *args):
+    # Serial, local-only startup also works on Astra Compose without --pull.
+    image = resolved(base)["services"][service]["image"]
+    inspect(image)
+    with tempfile.TemporaryDirectory(prefix="mice-compose-up-") as tmp:
+        override = Path(tmp) / "offline.json"
+        override.write_text(json.dumps({"services": {service: {"pull_policy": "never"}}}))
+        run(*base, "-f", override, "up", "--no-deps", "--no-build", *args, service)
+
 
 def check_migration_direction(base):
     # Reject known schema downgrades before stopping the live application.
@@ -1102,8 +1112,7 @@ def apply(package, yes, bootstrap=None, skip_script_check=False):
                 run(*base, "exec", "-T", "db", "pg_restore", "-f", "/dev/null", stdin=dump)
             (backup / "database.sha256").write_text(digest(backup / "database.dump") + "\n")
             print("[5/7] Миграции БД и применение ревизий", flush=True)
-            run(*candidate, "up", "--no-deps", "--no-build", "--pull", "never",
-                "--force-recreate", "--exit-code-from", "migrate", "migrate")
+            compose_up_local(candidate, "migrate", "--force-recreate", "--exit-code-from", "migrate")
             compose_run_local(candidate, "web", "manage.py", "migrate", "--check")
             # Install the verified template and the target dotenv with new image tags.
             for src, dst in ((cfg, Path("compose.yaml")), (env, Path(".env"))):

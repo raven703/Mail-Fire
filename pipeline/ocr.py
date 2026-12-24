@@ -2,6 +2,7 @@
 import os
 import re
 import time
+from contextlib import ExitStack
 from datetime import timedelta
 from pathlib import PurePosixPath
 
@@ -101,6 +102,12 @@ def saved_image(row, key, target):
 
 
 def process_attachment(job, row, values, deadline, background):
+    # Keep leases through checkpoint commit, including results too large for Redis.
+    with ExitStack() as leases:
+        return _process_attachment(job, row, values, deadline, background, leases)
+
+
+def _process_attachment(job, row, values, deadline, background, leases):
     """Return whether work remains and any requested delay before the next slice."""
     progress = progress_for(row)
     if progress.get("error") or coverage(progress)[2]:
@@ -140,7 +147,8 @@ def process_attachment(job, row, values, deadline, background):
         pixel = pixel_key(row, target) if image else None
         identity = [pixel, "rgb-alpha-v1"] if pixel else [row.blob_sha_ref_id, route]
         cache_key = result_cache.key("ocr-v3", revision, [*identity, provider, target,
-            max_pixels, values["cpu_budget"], values["page_seconds"]])
+            max_pixels, values["cpu_budget"], page_seconds,
+            os.getenv("MICE_LEGACY_CONVERTER_REVISION")])
         cached = result_cache.get(cache_key)
         if image and cache_key and cached is None:
             cached = saved_image(row, cache_key, target)
@@ -169,6 +177,16 @@ def process_attachment(job, row, values, deadline, background):
                     progress["error"] = "cache_wait_timeout"
                 save_row(row, progress, values)
             return (False, 0) if progress.get("error") else (True, 3)
+        if lease:
+            lease_cleanup = leases.enter_context(ExitStack())
+            lease_cleanup.callback(result_cache.release, cache_key, lease)
+            # Another worker may have committed between our GET and SET NX.
+            cached = result_cache.get(cache_key)
+            if image and cached is None:
+                cached = saved_image(row, cache_key, target)
+            cache_hit = isinstance(cached, dict) and (
+                isinstance(cached.get("documents"), list) and cached.get("incomplete") is False
+                if target is None else isinstance(cached.get("regions"), list))
         progress.pop("cache_wait_started", None)
         started = time.monotonic()
         with transaction.atomic():
@@ -215,13 +233,14 @@ def process_attachment(job, row, values, deadline, background):
             result = {}
             reason = exc.reason
             rejected = not isinstance(exc, ParserUnavailable) and reason not in {"sandbox_timeout", "sandbox_memory_limit", "sandbox_failed"}
+            # A transport timeout is a failed page, not an unavailable service.
+            # Preserve the token so background retries can adapt their limits.
+            if reason == "timeout":
+                rejected = False
             unavailable = not rejected and reason in SERVICE_ERRORS
         except ValueError:
             result = {}
             reason, rejected = "invalid_ocr_response", True
-        finally:
-            if lease:
-                result_cache.release(cache_key, lease)
         elapsed = round(time.monotonic() - started, 3)
         progress["spent"] += elapsed
         delay = 0
@@ -291,6 +310,8 @@ def process_attachment(job, row, values, deadline, background):
             save_row(row, progress, values)
             current.output.pop("ocr_current", None)
             current.save(update_fields=["output"])
+        if lease:
+            lease_cleanup.close()
         if progress.get("error"):
             return False, 0
         if reason and (unavailable or not background):
@@ -357,9 +378,11 @@ def complete(job):
     if values["enabled"] and (background or values["mode"] != "full"):
         budget = limits(job.queue, job.kind)["soft"] - 10
         if background:
-            window = request_seconds(values["provider"], max(values["page_seconds"], 60))
+            provider = "rapidocr" if values["provider"] == "paddleocr" else values["provider"]
+            window = request_seconds(provider, max(values["page_seconds"], 60))
             if window + 2 >= budget:
                 raise ValueError("OCR worker timeout too short for configured page timeout")
+            # Plans have no entry to adapt yet; reserve the configured window too.
             budget = min(budget, max(window + 5, 90))
         else:
             budget = min(budget, values["foreground_seconds"])
@@ -379,7 +402,7 @@ def complete(job):
         for p in map(progress_for, work)
     )
     needs_deep = values["enabled"] and not background and (
-        pending or failed or values["mode"] == "full" and any(row.details.get("ocr_required") for row in rows)
+        pending or values["mode"] == "full" and any(row.details.get("ocr_required") for row in rows)
     )
     with transaction.atomic():
         current = locked_current(job.pk, job.token)

@@ -151,6 +151,13 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
             **({'MICE_ISOLATED_HELPER': 'true'} if isolated else {}),
         }
         engine = env["OCR_BACKEND"]
+        # A connected, operation-specific IPC channel; the child still cannot
+        # create sockets or access the converter network itself.
+        relay = operation in {"extract", "extract_native", "ocr_page"}
+        if relay:
+            import socket
+            parent_channel, child_channel = socket.socketpair()
+            env["MICE_LEGACY_HELPER_FD"] = str(child_channel.fileno())
         ocr = operation in {"extract", "ocr_page"} and engine in {"rapidocr", "tesseract", "surya"}
         if ocr:
             key = f"MICE_OCR_{engine.upper()}_CPU_SECONDS"
@@ -181,15 +188,28 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
                     env=env,
                     cwd=directory,
                     close_fds=True,
-                    pass_fds=(lifetime_read,) if isolated else (),
+                    pass_fds=tuple(([lifetime_read] if isolated else []) + ([child_channel.fileno()] if relay else [])),
                     start_new_session=True,
                 )
             except BaseException:
                 os.close(lifetime_write)
+                if relay:
+                    try:
+                        parent_channel.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    parent_channel.close()
+                    child_channel.close()
                 raise
             finally:
                 os.close(lifetime_read)
             started = __import__("time").monotonic()
+            if relay:
+                child_channel.close()
+                import threading
+                from app.legacy_office import serve_helper
+                helper = threading.Thread(target=serve_helper, args=(parent_channel,), daemon=True)
+                helper.start()
             try:
                 maximum = 2 if operation == 'regex' else 35 if operation == 'secrets' else wall_seconds(engine) if ocr else settings().analysis_timeout
                 process.communicate(payload, timeout=maximum if timeout is None else min(maximum, max(.001, timeout)))
@@ -202,6 +222,9 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
                     pass
                 process.wait()
                 os.close(lifetime_write)
+                if relay:
+                    parent_channel.close()
+                    helper.join(timeout=1)
                 runtime = __import__("time").monotonic() - started
                 if ocr and (process.returncode or runtime >= 20):
                     __import__("logging").getLogger(__name__).warning("OCR helper backend=%s operation=%s runtime=%.3fs exit=%s", engine, operation, runtime, process.returncode)
@@ -215,6 +238,8 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
         raise ValueError("Parser output limit")
     output = json.loads(output_bytes)
     if isinstance(output, dict) and output.get("error"):
+        if output["error"] == "MemoryError":
+            raise MemoryError("Parser sandbox memory limit")
         raise ValueError(output["error"])
     if operation == "mail":
         for attachment in output["attachments"]:
@@ -240,6 +265,16 @@ def _main(protocol):
         from app.analysis_isolation import confine
         landlock_active = confine(os.getcwd())
     restrict(scan=request.get("operation") in {"scan", "scan_configured", "extract", "secrets"}, unified=isolated, ocr=request["operation"] in {"extract", "ocr_page"})
+    if "MICE_LEGACY_HELPER_FD" in os.environ:
+        import socket
+        from app import analysis_ipc
+        channel = socket.socket(fileno=int(os.environ.pop("MICE_LEGACY_HELPER_FD")))
+        def legacy_helper(operation, data, name=""):
+            if operation != "legacy_office":
+                raise ValueError("Unsupported helper operation")
+            analysis_ipc.send(channel, {"operation": operation, "data": base64.b64encode(data).decode(), "name": name})
+            return analysis_ipc.receive(channel)
+        analysis_ipc.helper_gateway = legacy_helper
     data = base64.b64decode(request["data"], validate=True)
     try:
         if request["operation"] == "probe":

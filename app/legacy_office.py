@@ -33,3 +33,30 @@ def failure():
     return {"text": "", "status": "PARTIAL", "details": {
         "error": "legacy_office_conversion_failed", "native_text_ranges": [],
         "text_provenance_version": 1}}
+
+
+def serve_helper(channel):
+    """Trusted relay for nested Office files; bounded to the existing budgets."""
+    import base64
+    from app.analysis_ipc import receive, send
+    from app.config import settings
+
+    try:
+        for _ in range(settings().max_objects):
+            frame = receive(channel)
+            if frame.get("operation") != "legacy_office":
+                return
+            name = frame.get("name")
+            if not isinstance(name, str) or len(name) > 1024:
+                return
+            data = base64.b64decode(frame["data"], validate=True)
+            try:
+                converted, modern = convert(data, name)
+                result = {"data": base64.b64encode(converted).decode(), "name": modern}
+            except (ValueError, httpx.HTTPError):
+                result = {"error": "legacy_office_conversion_failed"}
+            send(channel, result)
+    except (OSError, EOFError, ValueError, KeyError):
+        pass
+    finally:
+        channel.close()
