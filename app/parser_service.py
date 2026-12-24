@@ -39,6 +39,8 @@ if not 1 <= CONCURRENCY <= 32 or not 0 <= WAITING <= 32 or not 0 <= WAIT <= 30:
 slots = threading.BoundedSemaphore(CONCURRENCY)
 admission = threading.BoundedSemaphore(CONCURRENCY + WAITING)
 background = threading.BoundedSemaphore(max(1, CONCURRENCY - 1))
+# Reserve one slot for small messages during large mail bursts.
+large_mail = threading.BoundedSemaphore(max(1, CONCURRENCY - 1))
 broker = None
 
 def busy(handler):
@@ -137,7 +139,16 @@ class Handler(BaseHTTPRequestHandler):
             admission.release()
             self.parser_error(429, "queue_full")
             return
+        large = self.path == "/analyze" and size >= 24 * 1024**2 and CONCURRENCY > 1
+        if large and not large_mail.acquire(blocking=False):
+            if deep:
+                background.release()
+            admission.release()
+            self.parser_error(429, "queue_full")
+            return
         if not slots.acquire(timeout=0 if deep else WAIT):
+            if large:
+                large_mail.release()
             if deep:
                 background.release()
             admission.release()
@@ -147,6 +158,7 @@ class Handler(BaseHTTPRequestHandler):
             self.connection.settimeout(request_seconds(OCR_BACKEND) if OCR_BACKEND != "disabled" else 650)
             body = self.rfile.read(size)
             request = json.loads(body)
+            del body
             if not isinstance(request, dict):
                 raise ValueError("Expected request object")
             if self.path == "/analyze":
@@ -158,7 +170,8 @@ class Handler(BaseHTTPRequestHandler):
                     if (not isinstance(request.get("original"), str) or not isinstance(request.get("configuration"), dict)
                             or type(request.get("ocr_enabled")) is not bool):
                         raise ValueError("Invalid analysis request")
-                    payload = json.dumps(broker.analyze(request), ensure_ascii=False).encode()
+                    from app.analysis_ipc import encode_frame
+                    payload = encode_frame(broker.analyze(request))
                 except AnalysisRejected as exc:
                     reason = str(exc)
                     self.parser_error(422, reason if reason in {"sandbox_timeout", "sandbox_memory_limit", "sandbox_failed"} else "input_rejected")
@@ -201,7 +214,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ocr_page",
             }:
                 raise ValueError("Unsupported operation")
-            data = base64.b64decode(request["data"], validate=True)
+            data = base64.b64decode(request.pop("data"), validate=True)
             provider = request.get("provider")
             if provider is not None:
                 from app.config import settings
@@ -263,6 +276,8 @@ class Handler(BaseHTTPRequestHandler):
             self.parser_error(500, "internal_error")
         finally:
             slots.release()
+            if large:
+                large_mail.release()
             if deep:
                 background.release()
             admission.release()

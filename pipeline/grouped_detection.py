@@ -14,6 +14,7 @@ from app.horizon import analyze_document, chunks, score_pairs
 from app.ocr_evidence import filter_ocr_text
 from app.rule_groups import effective_groups, grouped
 from app.semantic_text import prepare
+from app.table_text import project, SKIP
 from app.normalizer_pipeline import normalized_input, apply_input_exclusions, exclude_evidence, source_window
 from pipeline.evidence import same_generation
 from pipeline.inference import enabled
@@ -346,13 +347,20 @@ def analyze(parts, config, references=()):
                             # groups use one prepared view BEFORE chunks and limits.
                             semantic_group = any(r.kind in {"ml", "horizon", "llm"} for r in members)
                             raw_text = filtered if windowed and not any(g.get("scope") == "document" for g in groups) else original
+                            skip_table = False
                             if semantic_group:
                                 if raw_text not in semantic_inputs:
                                     with observed_scope('Подготовка содержательного текста', 'text_preparation'):
-                                        semantic_inputs[raw_text] = prepare(raw_text, representations=config.get('body_representations', ()) if identifier == 'body' else ())
+                                        semantic_inputs[raw_text] = project(raw_text, filename, config.get('attachment_ocr', {}).get(identifier), representations=config.get('body_representations', ()) if identifier == 'body' else ())
                                 text = semantic_inputs[raw_text]
+                                skip_table = text.stats.get('skip_reason') == SKIP
+                                if skip_table:
+                                    rule_checks.extend(rule_record(category, r, identifier, "skipped", SKIP)
+                                                       for r in members if r.kind in {"ml", "horizon", "llm"})
+                                    if all(r.kind in {"ml", "horizon", "llm"} for r in members):
+                                        continue
                                 base_semantic_text = text
-                                if any(r.kind in {"ml", "horizon"} and enabled(r.kind) and flags.get(r.kind, True) for r in members):
+                                if not skip_table and any(r.kind in {"ml", "horizon"} and enabled(r.kind) and flags.get(r.kind, True) for r in members):
                                     if raw_text not in normalized_inputs:
                                         normalized_inputs[raw_text] = normalized_input(
                                             text, normalizer if flags.get("normalizer", True) else {})
@@ -478,6 +486,10 @@ def analyze(parts, config, references=()):
                                 end = start + len(fragment)
                                 scores, evidence, thresholds, details = {}, {}, {}, {}
                                 for rule in members:
+                                    if (skip_table
+                                            and rule.kind in {"ml", "horizon", "llm"}):
+                                        details[rule.id] = {"check_status": "skipped", "reason_code": SKIP, "optional_omission": True}
+                                        continue
                                     if not rule_applicable(rule, identifier, filename):
                                         details[rule.id] = {'check_status': 'not_applicable', 'reason_code': 'content_not_applicable'}
                                         continue
@@ -485,9 +497,9 @@ def analyze(parts, config, references=()):
                                         details[rule.id] = {'check_status': 'disabled', 'reason_code': 'engine_disabled'}
                                         continue
                                     if rule.id in exact:
-                                        hits = exact[rule.id] if exact_only or whole else [hit for hit in exact[rule.id]
+                                        hits = exact[rule.id] if exact_only or whole or skip_table else [hit for hit in exact[rule.id]
                                             if rule.kind in {"reference", 'visual', 'semantic'} or (hit["start"] < end and hit["end"] > start)]
-                                        if semantic_group and not whole:
+                                        if semantic_group and not whole and not skip_table:
                                             ranges = [point for point in text.offsets[start:end] if point is not None]
                                             hits = [h for h in exact[rule.id] if rule.kind in {'reference', 'visual', 'semantic'} or
                                                     any(h['start'] < b and h['end'] > a for a, b in ranges)]
@@ -928,6 +940,7 @@ def adjudicate(job):
         finish(job.pk, job.token, {"superseded": True})
         return
     parts, config, _ = inputs
+    filenames = {identifier: name for identifier, name, _ in parts}
     texts = {identifier: text for identifier, _, text in parts}
     filtered_texts = {identifier: filter_ocr_text(text, config.get("attachment_ocr", {}).get(identifier, {}), name)[0]
                     for identifier, name, text in parts}
@@ -970,7 +983,8 @@ def adjudicate(job):
             return
         identifier = str(index)
         use_filtered = all(g.get("scope") != "document" for g in effective_groups(category, bucket["rules"]))
-        text = prepare((filtered_texts if use_filtered else texts)[dispute["document_id"]],
+        text = project((filtered_texts if use_filtered else texts)[dispute["document_id"]],
+                       filenames[dispute["document_id"]], config.get("attachment_ocr", {}).get(dispute["document_id"]),
                        representations=config.get('body_representations', ()) if dispute['document_id'] == 'body' else ())
         llm_start, llm_end = dispute.get("llm_start", dispute["start"]), dispute.get("llm_end", dispute["end"])
         fragment = text[llm_start:llm_end]

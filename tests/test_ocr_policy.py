@@ -30,3 +30,19 @@ class PolicyTests(unittest.TestCase):
     def test_limit_applies_to_each_leaf(self):
         self.assertEqual(list(page_targets(self.docs * 2, "adaptive", True, 2)),
                          [(0, 1), (0, 50), (1, 1), (1, 50)])
+
+    def test_many_single_page_office_images_share_one_sample(self):
+        images = [{"pages": 1, "required": None}] * 23
+        targets = list(page_targets(images, "adaptive", False))
+        self.assertEqual(len(targets), 7)
+        self.assertEqual((targets[0], targets[-1]), ((0, 1), (22, 1)))
+        self.assertEqual(list(page_targets(images, "adaptive", True)), targets)
+        self.assertEqual(len(list(page_targets(images, "full", True))), 23)
+
+    def test_secret_batch_preserves_member_boundaries(self):
+        from unittest.mock import patch
+        from app.secret_scan import scan_batch
+        with patch("app.secret_scan.scan", side_effect=lambda data: data):
+            self.assertEqual(scan_batch(b"\0\0\0\1a\0\0\0\2bc")["results"], [b"a", b"bc"])
+            with self.assertRaises(ValueError):
+                scan_batch(b"\0\0\0\2a")

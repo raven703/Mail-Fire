@@ -149,6 +149,16 @@ class ClientClassificationTests(SimpleTestCase):
 
 
 class ServerBackpressureTests(SimpleTestCase):
+    def test_large_mail_does_not_consume_last_slot(self):
+        from app import parser_service as module
+        from unittest.mock import Mock
+        handler = Mock(path="/analyze", headers={"Content-Length": str(32 * 1024**2)})
+        with patch.object(module, "UNIFIED", True), patch.object(module, "CONCURRENCY", 2), \
+                patch.object(module, "large_mail", threading.BoundedSemaphore(0)):
+            module.Handler.do_POST(handler)
+        handler.parser_error.assert_called_once_with(429, "queue_full")
+        handler.rfile.read.assert_not_called()
+
     def test_bounded_queue_and_busy_response(self):
         from app import parser_service as module
         server = module.Server(('127.0.0.1', 0), module.Handler)

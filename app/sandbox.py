@@ -211,7 +211,7 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
                 helper = threading.Thread(target=serve_helper, args=(parent_channel,), daemon=True)
                 helper.start()
             try:
-                maximum = 2 if operation == 'regex' else 35 if operation == 'secrets' else wall_seconds(engine) if ocr else settings().analysis_timeout
+                maximum = 2 if operation == 'regex' else 35 if operation in {'secrets', 'secrets_batch'} else wall_seconds(engine) if ocr else settings().analysis_timeout
                 process.communicate(payload, timeout=maximum if timeout is None else min(maximum, max(.001, timeout)))
             finally:
                 # Trusted owner kills the entire helper group, including escaped
@@ -264,7 +264,7 @@ def _main(protocol):
     if isolated:
         from app.analysis_isolation import confine
         landlock_active = confine(os.getcwd())
-    restrict(scan=request.get("operation") in {"scan", "scan_configured", "extract", "secrets"}, unified=isolated, ocr=request["operation"] in {"extract", "ocr_page"})
+    restrict(scan=request.get("operation") in {"scan", "scan_configured", "extract", "secrets", "secrets_batch"}, unified=isolated, ocr=request["operation"] in {"extract", "ocr_page"})
     if "MICE_LEGACY_HELPER_FD" in os.environ:
         import socket
         from app import analysis_ipc
@@ -323,6 +323,9 @@ def _main(protocol):
                 [name, base64.b64encode(value).decode()]
                 for name, value in upload_members(data, request["name"])
             ]}
+        elif isolated and request["operation"] == "secrets_batch":
+            from app.secret_scan import scan_batch
+            output = scan_batch(data)
         elif request["operation"] == "secrets":
             from app.secret_scan import scan
             output = scan(data)

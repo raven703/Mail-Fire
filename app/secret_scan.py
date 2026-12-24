@@ -38,3 +38,20 @@ def scan(data):
                     for secret in rows
                 ],
             }
+
+
+def scan_batch(data):
+    """Isolated helper. Each member still gets its own file and detector state."""
+    if len(data) > 2 * 1024**2:
+        raise ValueError("Secret batch limit")
+    offset, results = 0, []
+    while offset < len(data):
+        if len(results) >= 16 or len(data) - offset < 4:
+            raise ValueError("Secret batch framing")
+        size = int.from_bytes(data[offset:offset+4], "big")
+        offset += 4
+        if size > len(data) - offset:
+            raise ValueError("Secret member limit")
+        results.append(scan(data[offset:offset+size]))
+        offset += size
+    return {"results": results}

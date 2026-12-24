@@ -1,4 +1,5 @@
 import io
+from subprocess import TimeoutExpired
 import zipfile
 from pathlib import PurePosixPath
 
@@ -45,12 +46,46 @@ def _shift_provenance(details, offset):
     return native, records
 
 
-def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=None):
+def _office_batches(children):
+    """Amortize process startup across small raster members only."""
+    from app.analysis_ipc import helper_gateway
+
+    def flush(batch):
+        if len(batch) > 1:
+            frame = b"".join(len(data).to_bytes(4, "big") + data for _, _, data in batch)
+            try:
+                results = helper_gateway("secrets_batch", frame)["results"]
+                if len(results) == len(batch):
+                    yield from zip(batch, results)
+                    return
+            except (TimeoutError, KeyError, ValueError, TimeoutExpired):
+                pass
+        for child in batch:
+            yield child, None
+
+    batch, size = [], 0
+    for child in children:
+        data = child[2]
+        if helper_gateway is None or data is None or len(data) > 512 * 1024:
+            yield from flush(batch)
+            batch, size = [], 0
+            yield child, None
+            continue
+        if len(batch) == 16 or size + len(data) + 4 > 2 * 1024**2:
+            yield from flush(batch)
+            batch, size = [], 0
+        batch.append(child)
+        size += len(data) + 4
+    yield from flush(batch)
+
+
+def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=None, *, office=False):
     texts, states, findings, ocr_records, native = [], [], [], [], []
     offset = 0
     ocr_required = incomplete = ocr_failed = native_page_limit = False
     child_errors = []
-    for name, mime, data in children:
+    items = _office_batches(children) if office and page_work is None else ((item, None) for item in children)
+    for (name, mime, data), secrets in items:
         if data is None:
             states.append("ENCRYPTED")
             incomplete = True
@@ -71,7 +106,11 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=Non
             from app.advanced_detectors import static_scan
 
             try:
-                findings.extend(static_scan(data, name)["findings"])
+                if secrets is not None:
+                    findings.extend(secrets["findings"])
+                    findings.extend(static_scan(data, name, engines={"static_files": True, "secrets": False})["findings"])
+                else:
+                    findings.extend(static_scan(data, name)["findings"])
             except Exception:
                 # A damaged child must not erase text/evidence from its siblings
                 # or a successful conversion of this same child.
@@ -112,7 +151,7 @@ def _office_media(data, text, prefix, depth, budget, use_ocr, force_ocr, page_wo
             if depth >= settings().max_archive_depth:
                 return text, "PARTIAL", {"native_text_ranges": native, "error": "office media depth"}
             child, status, details = _extract_children(_archive_members(archive, budget, media),
-                                                       depth, budget, use_ocr, force_ocr, page_work)
+                                                       depth, budget, use_ocr, force_ocr, page_work, office=True)
         offset = len(text) + 1 if text and child else len(text)
         ranges, records = _shift_provenance(details, offset)
         details["native_text_ranges"] = native + ranges
@@ -126,12 +165,40 @@ def _office_media(data, text, prefix, depth, budget, use_ocr, force_ocr, page_wo
 XLSX_TEXT_LIMIT = 100_000
 
 
-def _worksheet_text(book):
+def _worksheet_notes(data):
+    """Read optional notes omitted by openpyxl read-only mode, inside the sandbox."""
+    from lxml import etree
+
+    notes = []
+    remaining = 8192
+    xml_budget = 2 * 1024**2
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        for member in archive.infolist():
+            if not member.filename.startswith(("xl/comments", "xl/threadedComments/")) or not member.filename.endswith(".xml"):
+                continue
+            if member.file_size > xml_budget or member.file_size > max(1, member.compress_size) * 200:
+                break
+            xml_budget -= member.file_size
+            parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
+            root = etree.fromstring(archive.read(member), parser)
+            for note in root.iter("{*}comment", "{*}threadedComment"):
+                text = "".join(note.itertext()).strip()[:remaining]
+                if text:
+                    notes.append(text)
+                    remaining -= len(text)
+                if not remaining:
+                    return notes
+    return notes
+
+
+def _worksheet_text(book, layout):
     lines = []
     remaining = XLSX_TEXT_LIMIT
     for sheet in book:
         for row in sheet.values:
-            line = " ".join(str(c) for c in row if c is not None)
+            values = [str(c) for c in row if c is not None]
+            line = " ".join(values)
+            layout.append(list(map(len, values)))
             remaining -= bool(lines)
             if len(line) > remaining:
                 if remaining > 0:
@@ -320,10 +387,19 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
 
             book = load_workbook(io.BytesIO(data), read_only=True, data_only=False)
             try:
-                text, truncated = _worksheet_text(book)
+                layout = []
+                sheets = book.sheetnames
+                text, truncated = _worksheet_text(book, layout)
             finally:
                 book.close()
             text, status, details = _office_media(data, text, "xl", depth, budget, use_ocr, force_ocr, page_work)
+            details.update(table_layout=layout, table_sheets=sheets)
+            try:
+                notes = _worksheet_notes(data)
+                if notes:
+                    details["table_notes"] = notes
+            except (ValueError, SyntaxError, OSError, RuntimeError, zipfile.BadZipFile):
+                details["table_notes_unavailable"] = True
             if truncated:
                 details.setdefault("error", "Превышен лимит текста XLSX")
                 details["xlsx_text_limit"] = XLSX_TEXT_LIMIT

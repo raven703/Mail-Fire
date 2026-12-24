@@ -5,7 +5,7 @@ import os
 
 from django.db import transaction
 
-from app.semantic_text import prepare
+from app.table_text import project
 from pipeline.services import enqueue, finish, locked_current
 from records.models import Attachment, Content, Message, Reference, SemanticChunk
 
@@ -49,12 +49,19 @@ def schedule(message, key):
                    "semantic-detect:" + key)
 
 
+class AttachmentText(str):
+    def __new__(cls, text, details=None):
+        value = super().__new__(cls, text)
+        value.table_details = details
+        return value
+
+
 def documents(source, message_id):
     length = source.analysis.get("semantic_body_length")
     if not isinstance(length, int) or not 0 <= length <= len(source.text):
         raise ValueError("Missing semantic body boundary")
     return [("body", "", source.text[:length])] + [
-        (row.pk, row.name, row.text) for row in
+        (row.pk, row.name, AttachmentText(row.text, row.details)) for row in
         Attachment.objects.filter(message_id=message_id).order_by("pk")
     ]
 
@@ -78,7 +85,8 @@ def compare_documents(parts, references, minimum):
         return [], errors, "PARTIAL"
     pending = [(identifier, filename, index, fragment)
                for identifier, filename, text in parts
-                for index, fragment in enumerate(chunks(prepare(text)))]
+                for prepared in [project(text, filename)] if prepared
+                for index, fragment in enumerate(chunks(prepared))]
     if len(pending) > MAX_CHUNKS:
         errors.append({"engine": "semantic", "error": "document_chunk_limit"})
         pending = pending[:MAX_CHUNKS]
