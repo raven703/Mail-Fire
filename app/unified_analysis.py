@@ -14,11 +14,12 @@ def analyze_message(payload, ocr):
     from app.advanced_detectors import static_scan
 
     started = time.monotonic()
-    original = base64.b64decode(payload["original"], validate=True)
+    original = base64.b64decode(payload.pop("original"), validate=True)
     if not original or len(original) > settings().max_message_bytes:
         raise ValueError("Message limit")
     config = payload["configuration"]
     parsed = parse_mail(original)
+    del original
     timings = {"mail": time.monotonic() - started}
     raw = parsed.pop("attachments")
     if len(raw) > settings().max_objects:
@@ -44,24 +45,23 @@ def analyze_message(payload, ocr):
                                         enabled=payload["ocr_enabled"], attempted=attempted)}
         identifier = str(uuid.uuid4())
         rows.append({"id": identifier, "name": name, "mime": mime, "text": text,
-                     "status": status, "details": details,
-                     "data": base64.b64encode(data).decode()})
+                     "status": status, "details": details})
         documents.append({"id": identifier, "text": text})
     timings["extraction_ocr"] = time.monotonic() - start
     start = time.monotonic()
     combined = "\n".join(d["text"] for d in documents)
     result = analyze({"text": combined, "configuration": config, "documents": documents,
-                      "attachments": [{k: v for k, v in r.items() if k != "data"} for r in rows]})
+                      "attachments": rows})
     timings["detection"] = time.monotonic() - start
     start = time.monotonic()
     enabled = config["settings"].get("detectors", {})
     engines = {key: enabled.get(key, True) for key in ("static_files", "secrets")}
     if any(engines.values()):
-        objects = [("body", "body.txt", parsed["text"].encode())]
-        objects.extend((row["id"], name, data) for row, (name, _, data) in zip(rows, raw))
-        for identifier, name, data in objects:
+        objects = [("body", "body.txt", parsed["text"].encode(), None)]
+        objects.extend((row["id"], name, data, row["text"]) for row, (name, _, data) in zip(rows, raw))
+        for identifier, name, data, extracted_text in objects:
             try:
-                scanned = static_scan(data, name, engines=engines)
+                scanned = static_scan(data, name, engines=engines, extracted_text=extracted_text)
                 result["findings"].extend({**hit, "document_id": identifier} for hit in scanned["findings"])
                 for engine, state in scanned["engines"].items():
                     if state not in {"OK", "DISABLED"}:
@@ -70,7 +70,9 @@ def analyze_message(payload, ocr):
                 result["engine_errors"].append({"engine": "static_scan", "error": type(exc).__name__})
     else:
         result["skipped_checks"].extend(engines)
-    for row in rows:
+    # Encode only after the helpers have released their IPC buffers.
+    for row, (_, _, data) in zip(rows, raw):
+        row["data"] = base64.b64encode(data).decode()
         result["findings"].extend(row["details"].get("findings", []))
     timings["static_scan"] = time.monotonic() - start
     return {"parsed": parsed, "attachments": rows, "text": combined, "evidence": result,

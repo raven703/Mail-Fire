@@ -112,6 +112,26 @@ def _office_media(data, text, prefix, depth, budget, use_ocr, force_ocr, page_wo
         return text, "PARTIAL", {"native_text_ranges": native, "error": type(exc).__name__}
 
 
+# Worksheet XML can expand into millions of tokens in the rule engine.
+XLSX_TEXT_LIMIT = 100_000
+
+
+def _worksheet_text(book):
+    lines = []
+    remaining = XLSX_TEXT_LIMIT
+    for sheet in book:
+        for row in sheet.values:
+            line = " ".join(str(c) for c in row if c is not None)
+            remaining -= bool(lines)
+            if len(line) > remaining:
+                if remaining > 0:
+                    lines.append(line[:remaining])
+                return "\n".join(lines), True
+            lines.append(line)
+            remaining -= len(line)
+    return "\n".join(lines), False
+
+
 def _pdf_ocr_regions(page, native, force):
     """Select rendered content, not a length threshold on native text."""
     import pymupdf
@@ -268,11 +288,15 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
 
             book = load_workbook(io.BytesIO(data), read_only=True, data_only=False)
             try:
-                text = "\n".join(" ".join(str(c) for c in row if c is not None)
-                                 for sheet in book for row in sheet.values)
+                text, truncated = _worksheet_text(book)
             finally:
                 book.close()
-            return _office_media(data, text, "xl", depth, budget, use_ocr, force_ocr, page_work)
+            text, status, details = _office_media(data, text, "xl", depth, budget, use_ocr, force_ocr, page_work)
+            if truncated:
+                details.setdefault("error", "Превышен лимит текста XLSX")
+                details["xlsx_text_limit"] = XLSX_TEXT_LIMIT
+                status = "PARTIAL"
+            return text, status, details
         if suffix == ".pptx":
             if page_work is not None:
                 return _office_media(data, "", "ppt", depth, budget, False, False, page_work)

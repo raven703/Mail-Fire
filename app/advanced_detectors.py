@@ -85,11 +85,26 @@ def yara_rules():
     return yara.compile(source=YARA_SOURCE)
 
 
-def static_scan(data, name, *, engines=None):
+def static_scan(data, name, *, engines=None, extracted_text=None):
     from app.secret_scan import scan
 
     engines = engines or {"static_files": True, "secrets": True}
-    secrets = scan(data) if engines.get("secrets", True) else {"findings": [], "status": "DISABLED"}
+    secrets = {"findings": [], "status": "DISABLED"}
+    if engines.get("secrets", True):
+        source = data
+        if (extracted_text and data.startswith(b"PK\x03\x04")
+                and name.lower().endswith((".docx", ".pptx", ".xlsx"))):
+            # Scan readable Office content and printable runs in the container.
+            # Feeding compressed bytes as UTF-8 creates thousands of bogus lines.
+            import re
+            import io
+            buffer = io.BytesIO()
+            buffer.write(extracted_text.encode())
+            for match in re.finditer(rb"[ -~\t]{8,}", data):
+                buffer.write(b"\n")
+                buffer.write(match.group())
+            source = buffer.getvalue()
+        secrets = scan(source)
     results = [
         finding("YARA", "yara", risk=85, reason="Статическое правило: " + match.rule, filename=name)
         for match in (yara_rules().match(data=data, timeout=10) if engines.get("static_files", True) else [])

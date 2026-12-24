@@ -171,3 +171,21 @@ def test_filesystem_and_network_confinement():
                 os._exit(4)
         _, status = os.waitpid(pid, 0)
         assert os.waitstatus_to_exitcode(status) == 0
+
+
+def test_xlsx_text_limit_is_explicit_and_shared_across_sheets():
+    from openpyxl import Workbook
+
+    book = Workbook()
+    book.active.append(["abc", 1])
+    book.create_sheet().append(["def"])
+    data = io.BytesIO()
+    book.save(data)
+    for limit, expected, state in [(9, "abc 1\ndef", "ANALYZED"), (8, "abc 1\nde", "PARTIAL")]:
+        with patch("app.extraction.XLSX_TEXT_LIMIT", limit):
+            text, status, details = extract(data.getvalue(), "large.xlsx", use_ocr=False)
+        assert (text, status) == (expected, state)
+        assert details["native_text_ranges"] == [[0, len(text)]]
+        if state == "PARTIAL":
+            assert details["xlsx_text_limit"] == limit and details["error"]
+            assert classify_analysis([(status, details)], [], [], [], ocr_enabled=False)[0] == "PARTIAL"

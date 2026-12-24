@@ -20,3 +20,13 @@ def test_real_detect_secrets():
     from app.secret_scan import scan
     assert scan(b'api_key = "synthetic-AbC123456789XYZabcdefgh987654321"')["findings"]
     assert not scan(b"No credentials in this meeting agenda")["findings"]
+
+
+def test_office_secrets_use_extracted_text_and_container_strings():
+    from unittest.mock import patch
+    data = b"PK\x03\x04" + b"\xff" * 100 + b"visible-container-string"
+    with patch("app.secret_scan.scan", return_value={"status": "OK", "findings": []}) as scan, \
+            patch("app.advanced_detectors.yara_rules") as rules:
+        static_scan(data, "large.XLSX", extracted_text="sheet text")
+        scan.assert_called_once_with(b"sheet text\nvisible-container-string")
+        rules.return_value.match.assert_called_once_with(data=data, timeout=10)

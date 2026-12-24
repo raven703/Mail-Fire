@@ -78,7 +78,7 @@ def infer(model, tokenizer, text, category, threshold, options=None):
     # Fail explicitly, never silently truncate or report a partial negative.
     if len(text) > 250000:
         raise ValueError('Incomplete multi-task analysis: text limit exceeded')
-    scores, _, encodings, spans = predict_rows(model, tokenizer, [{'text': text}], max_windows=24)
+    scores, _, encodings, spans = predict_rows(model, tokenizer, [{'text': text}], max_windows=256)
     score = float(scores[0])
     if not math.isfinite(score):
         raise ValueError('Nonfinite multi-task score')
