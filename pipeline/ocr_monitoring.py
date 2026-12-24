@@ -5,7 +5,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from pipeline.models import WorkItem
-from pipeline.ocr import coverage
+from app.ocr_policy import coverage
 from records.models import Attachment
 
 
@@ -43,11 +43,14 @@ def recent_attachments():
         for document in (progress or {}).get("documents") or []:
             if document.get("error"):
                 failures.append({"reason": document["error"]})
+        sampled = bool((progress or {}).get("sampled"))
+        settled = (complete or sampled) and not active and not (progress or {}).get("error")
         result.append({
-            **row, "status": job["status"], "done": done, "failures": failures[-5:],
+            **row, "status": "DONE" if settled else job["status"], "job_status": job["status"],
+            "sampled": sampled, "done": done, "failures": failures[-5:],
             "total": total if progress and progress["documents"] is not None else None,
             "complete": complete, "page": last.get("page"), "engine": last.get("engine") or configuration.get("provider"),
             "seconds": last.get("seconds"), "active": active,
-            "reason": (progress or {}).get("error") or last.get("error") or job["error"],
+            "reason": (progress or {}).get("error") or last.get("error") or ("" if settled else job["error"]),
         })
     return result

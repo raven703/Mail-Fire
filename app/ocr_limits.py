@@ -24,11 +24,11 @@ def request_seconds(provider, page_seconds=None):
     return min(wall_seconds(provider), page_seconds or wall_seconds(provider)) + wait + 10
 
 
-def sampled_pages(total, mode="adaptive", required=None):
+def sampled_pages(total, mode="adaptive", required=None, limit=15):
     if mode == "fast":
         count = total if total <= 3 else 2 if total <= 30 else 3 if total <= 100 else 4
     else:
-        count = total if total <= 3 else 4 if total <= 10 else 6 if total <= 30 else 8 if total <= 100 else 10
+        count = min(limit, total if total <= 5 else 5 if total <= 20 else 7 if total <= 50 else 10 if total <= 100 else 15)
     pages = list(range(1, total + 1)) if required is None else sorted(required)
     count = min(count, len(pages))
     if count <= 1:

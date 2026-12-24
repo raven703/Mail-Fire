@@ -51,3 +51,28 @@ def put(key, value):
             redis_request(settings.MICE_WORKSPACE_REDIS_URL, "SET", key, raw, "EX", TTL)
     except Exception:
         pass
+
+
+def reserve(key, seconds):
+    """False means another worker is filling this entry. Redis outages fail open to OCR."""
+    if not key:
+        return None
+    from uuid import uuid4
+    from django.conf import settings
+
+    token = uuid4().hex
+    try:
+        reply = redis_request(settings.MICE_WORKSPACE_REDIS_URL, "SET", key + ":lease", token, "NX", "EX", seconds)
+        return token if reply == b"OK" else False
+    except Exception:
+        return None
+
+
+def release(key, token):
+    from django.conf import settings
+
+    script = "if redis.call('GET',KEYS[1]) == ARGV[1] then redis.call('DEL',KEYS[1]) end return 'ok'"
+    try:
+        redis_request(settings.MICE_WORKSPACE_REDIS_URL, "EVAL", script, 1, key + ":lease", token)
+    except Exception:
+        pass  # The lease expires independently of the worker.

@@ -15,6 +15,7 @@ LABELS = {
     "no_text": "Нет текста для проверки",
     "ml_excluded_text": "Вход модели исключён настройками правила",
     "rut5_normalization_unavailable": "RuT5 недоступна; использован детерминированный текст",
+    "ocr_sampled": "Проверена выборка страниц OCR",
     "ocr_unavailable": "Нет пригодного текста OCR",
     "ocr_low_confidence": "Низкая уверенность распознавания OCR",
     "ocr_failed": "Распознавание изображения завершилось ошибкой",
@@ -49,7 +50,7 @@ def reason_label(code):
 
 # These are explicit budgets, not guesses based on words such as "limit" in
 # exception messages. Unknown/missing execution evidence remains unknown.
-SCOPE_REASONS = {"document_limit", "window_limit", "attachment_sampling", "page_limit", "visual_page_limit",
+SCOPE_REASONS = {"ocr_sampled", "document_limit", "window_limit", "attachment_sampling", "page_limit", "visual_page_limit",
                  "visual_region_limit", "visual_candidate_limit", "document_chunk_limit",
                  "match_limit"}
 OUTPUT_REASONS = {"finding_limit"}
@@ -63,6 +64,8 @@ def extraction_check(status, details):
     details = details or {}
     if details.get("ocr_failed") or details.get("ocr_state") == "error":
         return {"status": "error", "reason_code": "ocr_failed"}
+    if details.get("ocr_state") == "sampled" and status == "ANALYZED":
+        return {"status": "incomplete", "reason_code": "ocr_sampled"}
     if status == "ANALYZED":
         return {"status": "done"}
     code = details.get("reason_code")

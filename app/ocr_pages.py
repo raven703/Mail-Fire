@@ -85,7 +85,7 @@ class PageWork:
                 manifest["error"] = "page_limit"
                 return
             if not self.target:
-                manifest["required"] = None
+                manifest["required"] = [] if frames == 1 and image.size == (1, 1) else None
                 return
             image.seek(self.target[1] - 1)
             # Refuse oversized source decoding before allocating pixel buffers.

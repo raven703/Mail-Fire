@@ -2,13 +2,15 @@
 import os
 import time
 from datetime import timedelta
+from pathlib import PurePosixPath
 
 from django.db import transaction
 from django.utils import timezone
 
 from app.ocr_evidence import evidence
-from app.ocr_formats import ocr_filename
-from app.ocr_limits import request_seconds, sampled_pages
+from app.ocr_formats import IMAGE_SUFFIXES, ocr_filename
+from app.ocr_limits import request_seconds
+from app.ocr_policy import coverage, page_key, page_targets, sample_complete
 from pipeline.config import limits
 from pipeline.models import WorkItem
 from pipeline.parser_client import call
@@ -22,30 +24,10 @@ BACKGROUND_PRESSURE = {"busy", "queue_full", "overloaded"}
 BACKGROUND_WAIT_SECONDS = 900
 
 
-def page_targets(documents, mode, background):
-    for leaf, document in enumerate(documents):
-        total = document["pages"]
-        required = range(1, total + 1) if document["required"] is None else set(document["required"])
-        sample = sampled_pages(total, mode, required)
-        yield from ((leaf, page) for page in sample if page in required)
-        if background and mode != "fast":
-            sample = set(sample)
-            yield from ((leaf, page) for page in sorted(required) if page not in sample)
-
-
 def progress_for(row):
     return row.details.get("ocr_progress") or {
         "documents": None, "pages": {}, "spent": 0, "plan_attempts": 0, "service_attempts": 0,
     }
-
-
-def coverage(progress):
-    documents = progress["documents"] or []
-    total = sum(doc["pages"] if doc["required"] is None else len(doc["required"]) for doc in documents)
-    done = sum(page.get("state") == "done" for page in progress["pages"].values())
-    complete = (progress["documents"] is not None and not progress.get("incomplete")
-                and not any(doc.get("error") for doc in documents) and done == total)
-    return done, total, complete
 
 
 def append_result(row, result, leaf):
@@ -65,10 +47,13 @@ def append_result(row, result, leaf):
 
 
 def save_row(row, progress, values):
-    _, _, complete = coverage(progress)
+    done, total, complete = coverage(progress)
+    progress.update(done=done, total=total)
     if complete:
         row.details.pop("native_page_limit", None)
-    partial = not complete or bool(row.details.get("error"))
+    sampled = sample_complete(progress, values)
+    progress["sampled"] = sampled
+    partial = not (complete or sampled) or bool(row.details.get("error"))
     row.status = "PARTIAL" if partial else "ANALYZED"
     row.details.update(
         ocr_progress=progress, ocr_required=not complete,
@@ -79,8 +64,31 @@ def save_row(row, progress, values):
     row.details.update(evidence(row.details, row.status, required=not complete, enabled=values["enabled"],
                                 attempted=bool(progress["pages"]) or bool(progress.get("error"))))
     if not complete and not row.details["ocr_failed"]:
-        row.details["ocr_state"] = "sampled" if values["mode"] == "fast" and progress["pages"] else "pending"
+        row.details["ocr_state"] = "sampled" if sampled else "pending"
     row.save(update_fields=["text", "status", "details"])
+
+
+def saved_image(row, key, target):
+    """Reuse single-frame evidence while its original attachment is retained."""
+    if target not in (None, (0, 1)):
+        return None
+    field = "image_plan_key" if target is None else "image_page_key"
+    previous = Attachment.objects.filter(
+        blob_sha_ref_id=row.blob_sha_ref_id, status="ANALYZED",
+        **{"details__ocr_progress__" + field: key},
+    ).exclude(pk=row.pk).values("details", "text").first()
+    if not previous:
+        return None
+    details = previous["details"]
+    progress = details["ocr_progress"]
+    docs = progress["documents"]
+    if len(docs) != 1 or docs[0]["pages"] != 1 or not coverage(progress)[2]:
+        return None
+    if target is None:
+        return {"documents": docs, "incomplete": False}
+    regions = [{"record": record, "text": previous["text"][record["text_start"]:record["text_end"]]}
+               for record in details.get("ocr", []) if record.get("document") == 0]
+    return {"regions": regions} if regions else None
 
 
 def process_attachment(job, row, values, deadline, background):
@@ -99,22 +107,27 @@ def process_attachment(job, row, values, deadline, background):
         target = None
         entry = None
         if progress["documents"] is not None:
-            targets = page_targets(progress["documents"], values["mode"], background)
+            targets = page_targets(progress["documents"], values["mode"], background, values["sample_limit"])
             target = next((pair for pair in targets if progress["pages"].get(page_key(pair), {}).get("state")
                            not in {"done", "failed"}), None)
             if target is None:
-                if background:
-                    return False, 0
-                # Adaptive OCR can have unsampled required pages.
-                pending = page_targets(progress["documents"], values["mode"], True)
-                return any(progress["pages"].get(page_key(pair), {}).get("state")
-                           not in {"done", "failed"} for pair in pending), 0
+                # Finalize checkpoints created under an older sampling policy.
+                if not progress.get("sampled") and not coverage(progress)[2]:
+                    with transaction.atomic():
+                        locked_current(job.pk, job.token)
+                        save_row(row, progress, values)
+                return False, 0
             entry = progress["pages"].get(page_key(target), {})
         routed_name = ocr_filename(row.name, row.mime)
         revision = os.getenv("MICE_SURYA_CACHE_REVISION" if provider == "surya" else "MICE_OCR_CACHE_REVISION")
-        cache_key = result_cache.key("ocr", revision, [row.blob_sha_ref_id, routed_name, provider, target,
+        suffix = PurePosixPath(routed_name).suffix.lower()
+        image = suffix in IMAGE_SUFFIXES
+        route = suffix if image else routed_name
+        cache_key = result_cache.key("ocr-v2", revision, [row.blob_sha_ref_id, route, provider, target,
             values["max_pixels"], values["cpu_budget"], page_seconds])
         cached = result_cache.get(cache_key)
+        if image and cache_key and cached is None:
+            cached = saved_image(row, cache_key, target)
         cache_hit = isinstance(cached, dict) and (
             isinstance(cached.get("documents"), list) and cached.get("incomplete") is False
             if target is None else isinstance(cached.get("regions"), list))
@@ -127,6 +140,20 @@ def process_attachment(job, row, values, deadline, background):
             return False, 0
         if time.monotonic() + cost + 2 >= deadline:
             return True, 0
+        # Yield between uncached pages, including when both queues share a single parser slot.
+        if (background and not cache_hit and job.generation % 6 != 5
+                and WorkItem.objects.filter(queue="ocr", status="PENDING", available_at__lte=timezone.now()).exists()):
+            return True, 5
+        lease = result_cache.reserve(cache_key, int(window) + 10) if not cache_hit else None
+        if lease is False:
+            with transaction.atomic():
+                locked_current(job.pk, job.token)
+                began = progress.setdefault("cache_wait_started", timezone.now().timestamp())
+                if timezone.now().timestamp() - began >= BACKGROUND_WAIT_SECONDS:
+                    progress["error"] = "cache_wait_timeout"
+                save_row(row, progress, values)
+            return (False, 0) if progress.get("error") else (True, 3)
+        progress.pop("cache_wait_started", None)
         started = time.monotonic()
         with transaction.atomic():
             current = locked_current(job.pk, job.token)
@@ -167,6 +194,9 @@ def process_attachment(job, row, values, deadline, background):
         except ValueError:
             result = {}
             reason, rejected = "invalid_ocr_response", True
+        finally:
+            if lease:
+                result_cache.release(cache_key, lease)
         elapsed = round(time.monotonic() - started, 3)
         progress["spent"] += elapsed
         delay = 0
@@ -191,6 +221,10 @@ def process_attachment(job, row, values, deadline, background):
                 progress.pop("background_wait_started", None)
                 if target is None:
                     if not reason:
+                        if image and cache_key and not result["incomplete"]:
+                            progress["image_plan_key"] = cache_key
+                            if len(result["documents"]) == 1:
+                                result["documents"][0]["name"] = routed_name
                         progress["documents"] = result["documents"]
                         progress["incomplete"] = result["incomplete"] or not result["documents"]
                     else:
@@ -204,6 +238,10 @@ def process_attachment(job, row, values, deadline, background):
                         state = "failed" if rejected or attempts >= values["page_attempts"] else "retry"
                     else:
                         append_result(row, result, target[0])
+                        if image and cache_key and target == (0, 1) and len(progress["documents"]) == 1:
+                            progress["image_page_key"] = cache_key
+                        if cache_hit:
+                            progress["cache_hits"] = progress.get("cache_hits", 0) + 1
                     progress["pages"][page_key(target)] = {
                         "state": state, "attempts": attempts, "seconds": round(elapsed + entry.get("seconds", 0), 3),
                         "error": reason, "cached": cache_hit,
@@ -217,10 +255,6 @@ def process_attachment(job, row, values, deadline, background):
             return False, 0
         if reason and (unavailable or not background):
             return True, delay
-
-
-def page_key(target):
-    return f"{target[0]}:{target[1]}"
 
 
 @transaction.atomic
@@ -253,15 +287,20 @@ def complete(job):
     ids, parsed = source(job)
     rows_by_id = Attachment.objects.filter(pk__in=ids, message_id=job.payload["message_id"]).in_bulk()
     rows = [rows_by_id[identifier] for identifier in ids]
+    selected = job.payload.get("full_attachment")
+    work = [rows_by_id[selected]] if selected else rows
     with transaction.atomic():
         current = locked_current(job.pk, job.token)
         values = defaults() | (current.payload.get("ocr_configuration") or configuration())
         current.payload = {**current.payload, "ocr_configuration": values}
-        if current.output.pop("ocr_manual_retry", False):
-            for row in rows:
+        if current.output.pop("ocr_manual_retry", False) or (selected and not current.output.get("manual_started")):
+            if selected:
+                current.output["manual_started"] = True
+            for row in work:
                 progress = progress_for(row)
                 progress.pop("error", None)
                 progress.pop("background_wait_started", None)
+                progress.pop("cache_wait_started", None)
                 progress.update(spent=0, plan_attempts=0, service_attempts=0,
                                 pages={key: page for key, page in progress["pages"].items() if page["state"] == "done"})
                 if row.details.get("ocr_progress"):
@@ -279,7 +318,7 @@ def complete(job):
         else:
             budget = min(budget, values["foreground_seconds"])
         deadline = time.monotonic() + budget
-        for row in rows:
+        for row in work:
             remaining, delay = process_attachment(job, row, values, deadline, background)
             pending |= remaining
             if background and remaining:
@@ -291,7 +330,7 @@ def complete(job):
     failed = any(
         p.get("error") or p.get("incomplete") or any(d.get("error") for d in (p["documents"] or []))
         or any(page["state"] == "failed" for page in p["pages"].values())
-        for p in map(progress_for, rows)
+        for p in map(progress_for, work)
     )
     needs_deep = values["enabled"] and not background and (
         pending or failed or values["mode"] == "full" and any(row.details.get("ocr_required") for row in rows)

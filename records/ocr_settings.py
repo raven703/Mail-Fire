@@ -24,6 +24,7 @@ from records.operations import admin_access
 PROVIDERS = (("rapidocr", "RapidOCR"), ("tesseract", "Tesseract (русский + английский)"), ("surya", "Surya 0.24.0"))
 MODES = (("fast", "Быстрый"), ("adaptive", "Адаптивный"), ("full", "Полный"))
 LIMITS = {
+    "sample_limit": (15, 2, 15, "Максимум страниц на документ в адаптивном режиме"),
     "cpu_budget": (1200, 1, 1200, "Бюджет CPU на страницу, с"),
     "page_seconds": (30, 5, 120, "Лимит времени страницы, с"),
     "foreground_seconds": (60, 10, 180, "Бюджет OCR до фоновой очереди, с"),

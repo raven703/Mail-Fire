@@ -1,0 +1,12 @@
+{% with p=attachment.details.ocr_progress %}
+{% if p.sampled or p.total > 20 %}
+<span title="Большое вложение · OCR {{ p.done }} из {{ p.total }} страниц, требующих распознавания">
+  <svg width="40" height="36" viewBox="0 0 64 58" role="img" aria-label="Большое вложение" style="vertical-align:middle">
+    <circle cx="32" cy="12" r="9" stroke="currentColor" stroke-width="6" fill="none"/>
+    <path fill="currentColor" fill-rule="evenodd" d="M12 55C4 55 1 50 2 42C4 24 16 15 32 15S60 24 62 42Q64 55 52 55Z"/>
+    <rect x="7" y="29" width="50" height="19" rx="8" fill="#fff"/>
+    <text x="32" y="43" font-family="sans-serif" font-weight="bold" font-size="15" text-anchor="middle" fill="#222">100kg</text>
+  </svg>
+</span>
+{% endif %}
+{% endwith %}

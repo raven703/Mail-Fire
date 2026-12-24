@@ -241,6 +241,13 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
             if page_work is not None:
                 return page_work.visit(data, name, pdf=False)
             if not use_ocr or settings().ocr_backend == "disabled":
+                # Only inspect tiny candidates here, inside the existing sandbox.
+                if len(data) <= 4096 and data.startswith((b"GIF87a", b"GIF89a", b"\x89PNG")):
+                    from PIL import Image
+                    with Image.open(io.BytesIO(data)) as pixel:
+                        if pixel.size == (1, 1) and getattr(pixel, "n_frames", 1) == 1:
+                            pixel.load()
+                            return "", "ANALYZED", {"ocr_required": False, "technical_pixel": True}
                 return "", "PARTIAL", {"ocr_required": True}
             from app.ocr import recognize
 

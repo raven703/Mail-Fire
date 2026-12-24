@@ -29,7 +29,7 @@ class AttachmentSamplingTests(unittest.TestCase):
         self.assertEqual(sampled_pages(11, "fast"), [1, 11])
         self.assertEqual(sampled_pages(50, "fast", {4, 17, 26, 42}), [4, 26, 42])
         self.assertEqual(sampled_pages(100, "adaptive", {2, 99}), [2, 99])
-        self.assertEqual(len(sampled_pages(150, "adaptive")), 10)
+        self.assertEqual(len(sampled_pages(150, "adaptive")), 15)
 
     def test_sampled_negative_is_unknown_and_positive_survives(self):
         import sys

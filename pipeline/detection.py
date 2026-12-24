@@ -128,7 +128,10 @@ def detect(job):
     )
     if errors:
         status = "PARTIAL"
+    from app.check_diagnostics import extraction_check
+
     analysis = {
+        "extraction_checks": [dict(extraction_check(row.status, row.details), document_id=row.pk) for row in attachments],
         "findings": findings, 'detector_candidates': candidates, "engine_errors": errors,
         "skipped_checks": sorted(skipped | set(status_skipped)),
         "normalization": result.get("normalization", {}),

@@ -21,7 +21,7 @@
         <div class="message-reader-field"><dt>Отправлено:</dt><dd>{% if reader_headers.sent %}{{ reader_headers.sent }}{% elif reader_headers.date_invalid %}Дата в заголовке не распознана{% else %}Не указано в письме{% endif %}</dd></div>
         <div class="message-reader-field"><dt>Получено:</dt><dd>{{ message.created_at|date:'d.m.Y H:i:s' }}</dd></div>
         {% if reader_headers.bcc %}<div class="message-reader-field message-reader-wide"><dt>Скрытая копия:</dt><dd>{{ reader_headers.bcc }}</dd></div>{% endif %}
-        {% if attachments %}<div class="message-reader-field message-reader-wide"><dt>Вложения:</dt><dd><ul class="message-reader-attachments">{% for attachment in attachments %}<li><svg class="message-reader-file-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h6"/></svg>{{ attachment.name }}</li>{% endfor %}</ul></dd></div>{% endif %}
+        {% if attachments %}<div class="message-reader-field message-reader-wide"><dt>Вложения:</dt><dd><ul class="message-reader-attachments">{% for attachment in attachments %}<li><svg class="message-reader-file-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h6"/></svg>{{ attachment.name }} {% include 'records/_ocr_weight.html' %}</li>{% endfor %}</ul></dd></div>{% endif %}
       </dl>
       {% message_reader_parts message.content.text message.content.analysis attachments as body %}
       {% if body.boundary_missing %}<p class="muted">Граница тела письма не сохранена. Выполните полный переанализ для отображения тела отдельно от вложений.</p>
@@ -37,8 +37,13 @@
 <div class="message-attachments">
 {% for attachment in attachments %}
 <div class="policy-row">
-  <div class="policy-info"><strong>{{ attachment.name }}</strong><p>{{ attachment.mime|default:'Неизвестный формат' }} · {{ attachment.blob_sha_ref.size }} байт · {{ attachment.status }}</p><p>Статус OCR: {{ attachment.ocr_status_label }} · OCR-движок: {{ attachment.ocr_engine_label }}</p>{% if attachment.processing_reason %}<p>{{ attachment.processing_reason }}</p>{% endif %}</div>
+  <div class="policy-info"><strong>{{ attachment.name }}</strong> {% include 'records/_ocr_weight.html' %}<p>{{ attachment.mime|default:'Неизвестный формат' }} · {{ attachment.blob_sha_ref.size }} байт · {{ attachment.status }}</p><p>Статус OCR: {{ attachment.ocr_status_label }} · OCR-движок: {{ attachment.ocr_engine_label }}{% with p=attachment.details.ocr_progress %}{% if p.total %} · Страниц OCR: {{ p.done }} из {{ p.total }}{% endif %}{% if p.cache_hits %} · Из кэша: {{ p.cache_hits }}{% endif %}{% endwith %}</p>{% if attachment.processing_reason %}<p>{{ attachment.processing_reason }}</p>{% endif %}</div>
   <div class="actions">
+    {% if attachment.details.ocr_state == 'sampled' and perms.identity.investigate %}
+    <form method="post" action="{% url 'attachment-ocr' attachment.pk %}" hx-boost="false">{% csrf_token %}
+      <button type="submit">Распознать остальные страницы</button>
+    </form>
+    {% endif %}
     <a class="action-button" data-viewer-trigger href="{% url 'attachment-detail' attachment.pk %}" hx-get="{% url 'attachment-detail' attachment.pk %}" hx-target="#attachment-viewer-host" hx-select="#attachment-viewer" hx-swap="innerHTML" hx-sync="#attachment-viewer-host:replace" hx-push-url="false">Просмотр</a>
     <a class="action-button" href="{% url 'attachment-download' attachment.pk %}" hx-boost="false" download aria-label="Скачать {{ attachment.name }}">↓ Скачать</a>
   </div>

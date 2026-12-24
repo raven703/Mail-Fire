@@ -3,7 +3,7 @@
 {% if notice %}<p role="status" class="settings-notice">{{ notice }}</p>{% endif %}
 {% if error %}<p class="settings-notice error" role="alert">{{ error }}</p>{% endif %}
 <section class="ui-panel settings-panel">
-  <header><div><h2>Настройки OCR</h2><p class="muted">Быстрый режим проверяет выборку. Адаптивный затем обрабатывает остальные страницы в фоне. Полный направляет все страницы в фоновую очередь.</p></div></header>
+  <header><div><h2>Настройки OCR</h2><p class="muted">Быстрый режим проверяет выборку. Адаптивный проверяет до 5, 7, 10 или 15 страниц для документов до 20, 50, 100 или более 100 страниц соответственно. В фоне завершается только выборка. Полный направляет все страницы в фоновую очередь.</p></div></header>
   <form method="post">
     {% csrf_token %}<input type="hidden" name="action" value="save">
     {% include 'records/_settings_fields.html' with form=form %}
@@ -22,7 +22,7 @@
           <td><a href="{% url 'message-original' row.message_id %}">{{ row.message_id }}</a></td>
           <td>{{ row.name }}</td><td>{{ row.blob_sha_ref__size|filesizeformat }}</td>
           <td>{% if row.active and row.page == None %}Подготовка{% else %}{{ row.page|default_if_none:"—" }}{% endif %}</td>
-          <td>{{ row.done }} / {{ row.total|default_if_none:"—" }}{% if row.complete %} · Полный охват{% endif %}<br>{{ row.status }}</td>
+          <td>{{ row.done }} / {{ row.total|default_if_none:"—" }}{% if row.complete %} · Полный охват{% elif row.sampled %} · Выборка{% endif %}<br>{{ row.status }}{% if row.job_status != row.status %} · Задание письма {{ row.job_status }}{% endif %}{% if row.progress.cache_hits %} · Из кэша {{ row.progress.cache_hits }}{% endif %}</td>
           <td>{{ row.engine|default:"—" }}</td><td>{% if row.seconds != None %}{{ row.seconds|floatformat:1 }} с{% else %}—{% endif %}</td>
           <td>{{ row.reason|default_if_none:"" }}{% for failure in row.failures %}<div>{% if failure.page %}Стр. {{ failure.page }} · {% endif %}{{ failure.reason }}</div>{% empty %}{% if not row.reason %}—{% endif %}{% endfor %}</td>
         </tr>
