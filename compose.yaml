@@ -52,6 +52,7 @@ services:
     environment:
       <<: *ocr-limits
       OCR_BACKEND: disabled
+      MICE_CONVERTER_URL: http://converter:8091
       MICE_LANDLOCK_ALLOW_FALLBACK: ${MICE_LANDLOCK_ALLOW_FALLBACK:-false}
       MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
       MICE_PARSER_CONCURRENCY: ${MICE_PARSER_CONCURRENCY:-2}
@@ -64,6 +65,7 @@ services:
     networks:
     - parsing
     - ocr-parsing
+    - legacy-conversion
     read_only: true
     tmpfs:
     - /tmp:size=512m,noexec,nosuid
@@ -213,6 +215,7 @@ services:
       retries: 12
     networks:
     - conversion
+    - legacy-conversion
     read_only: true
     tmpfs:
     - /tmp:size=512m,noexec,nosuid
@@ -749,6 +752,8 @@ services:
       MICE_DB_HOST: db
       MICE_DB_PORT: 5432
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set administrator password}
+      MICE_NATIVE_CACHE_REVISION: ${MICE_PARSER_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}:${MICE_CONVERTER_IMAGE:-mice-converter:${MICE_IMAGE_REVISION:?set built Git revision}}
+      MICE_ATTACHMENT_CACHE_ENABLED: ${MICE_ATTACHMENT_CACHE_ENABLED:-true}
       MICE_PARSER_URL: http://parser:8090
       MICE_OCR_PARSER_URL: http://ocr-parser:8090
       MICE_UNIFIED_ANALYSIS_ENABLED: ${MICE_UNIFIED_ANALYSIS_ENABLED:-false}
@@ -795,6 +800,7 @@ services:
     networks:
     - default
     - parsing
+    - workspace-cache
     mem_limit: ${MICE_EXTRACTION_MEMORY:-1g}
     cpus: ${MICE_EXTRACTION_CPUS:-1}
     pull_policy: never
@@ -803,6 +809,8 @@ services:
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment: &ocr-worker-environment
       <<: *ocr-limits
+      MICE_CONVERTER_URL: http://converter:8091
+      MICE_LEGACY_CONVERTER_REVISION: ${MICE_CONVERTER_IMAGE:-mice-converter:${MICE_IMAGE_REVISION:?set built Git revision}}
       MICE_ATTACHMENT_CACHE_ENABLED: ${MICE_ATTACHMENT_CACHE_ENABLED:-true}
       MICE_OCR_CACHE_REVISION: ${MICE_OCR_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
       MICE_SURYA_CACHE_REVISION: ${MICE_SURYA_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
@@ -859,6 +867,7 @@ services:
     networks:
     - workspace-cache
     - default
+    - legacy-conversion
     - ocr-parsing
     mem_limit: ${MICE_OCR_MEMORY:-3g}
     cpus: ${MICE_OCR_CPUS:-2}
@@ -883,6 +892,7 @@ services:
     networks:
     - workspace-cache
     - default
+    - legacy-conversion
     - ocr-parsing
     mem_limit: ${MICE_OCR_DEEP_MEMORY:-1g}
     cpus: ${MICE_OCR_DEEP_CPUS:-1}
@@ -1563,4 +1573,6 @@ networks:
   ocr-parsing:
     internal: true
   conversion:
+    internal: true
+  legacy-conversion:
     internal: true

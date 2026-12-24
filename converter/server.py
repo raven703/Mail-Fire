@@ -1,5 +1,8 @@
 """Single-slot, secret-free Office conversion broker on an internal network."""
 import os
+import hashlib
+import signal
+from collections import OrderedDict
 import subprocess
 import tempfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -9,7 +12,20 @@ from urllib.parse import parse_qs, urlsplit
 from validation import validate_document
 
 
+# Single-slot server; bounded exact conversion cache, never cache failures.
+CACHE = OrderedDict()
+CACHE_LIMIT = 32 * 1024**2
+MODERN = {"doc": "docx", "xls": "xlsx", "ppt": "pptx"}
+
+
 class Handler(BaseHTTPRequestHandler):
+    def converted(self, data, target):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/pdf" if target == "pdf" else "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
         if self.path == "/resources":
             try:
@@ -32,7 +48,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         url = urlsplit(self.path)
         ext = parse_qs(url.query).get("ext", [""])[0]
+        requested = parse_qs(url.query).get("target", ["pdf"])[0]
         try:
+            if requested not in {"pdf", "modern"} or requested == "modern" and ext not in MODERN:
+                raise ValueError("Unsupported conversion target")
+            target = MODERN[ext] if requested == "modern" else "pdf"
             size = int(self.headers.get("Content-Length", "0"))
             if url.path != "/convert" or ext not in {"doc", "docx", "xls", "xlsx", "ppt", "pptx"}:
                 raise ValueError("Unsupported format")
@@ -43,6 +63,11 @@ class Handler(BaseHTTPRequestHandler):
             if len(data) != size:
                 raise ValueError("Truncated request")
             validate_document(data, ext)
+            key = (ext, target, hashlib.sha256(data).digest())
+            if key in CACHE:
+                CACHE.move_to_end(key)
+                self.converted(CACHE[key], target)
+                return
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 profile = root / "profile" / "user"
@@ -55,20 +80,30 @@ class Handler(BaseHTTPRequestHandler):
 </oor:items>''')
                 source = root / ("document." + ext)
                 source.write_bytes(data)
-                subprocess.run(["libreoffice", "-env:UserInstallation=" + (root / "profile").as_uri(),
+                process = subprocess.Popen(["libreoffice", "-env:UserInstallation=" + (root / "profile").as_uri(),
                                 "--headless", "--nologo", "--nodefault", "--norestore", "--convert-to",
-                                "pdf", "--outdir", directory, str(source)],
-                               check=True, timeout=60, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, env={"HOME": directory, "PATH": os.defpath})
-                result = root / "document.pdf"
+                                target, "--outdir", directory, str(source)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               env={"HOME": directory, "PATH": os.defpath}, start_new_session=True)
+                try:
+                    if process.wait(timeout=60):
+                        raise ValueError("Office conversion failed")
+                finally:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+                result = root / ("document." + target)
                 if result.stat().st_size > 20 * 1024**2:
                     raise ValueError("Output limit")
                 data = result.read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/pdf")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
+                if target != "pdf":
+                    validate_document(data, target)
+                    while CACHE and (len(CACHE) >= 128 or sum(map(len, CACHE.values())) + len(data) > CACHE_LIMIT):
+                        CACHE.popitem(last=False)
+                    CACHE[key] = data
+                self.converted(data, target)
         except Exception:
             self.send_error(422, "Conversion unavailable")
 

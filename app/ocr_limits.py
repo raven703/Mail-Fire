@@ -34,3 +34,12 @@ def sampled_pages(total, mode="adaptive", required=None, limit=15):
     if count <= 1:
         return pages[:count]
     return [pages[(i * (len(pages) - 1) + (count - 1) // 2) // (count - 1)] for i in range(count)]
+
+
+def retry_page_limits(provider, page_seconds, max_pixels, previous, background):
+    """Retry only failed pages; remain within existing service and raster limits."""
+    if not background or previous.get("error") not in {"sandbox_timeout", "engine_timeout", "timeout", "memory_limit", "sandbox_memory_limit", "sandbox_failed"}:
+        return page_seconds, max_pixels
+    if previous.get("error") in {"memory_limit", "sandbox_memory_limit", "sandbox_failed"} or previous.get("attempts", 0) >= 2:
+        max_pixels = max(1_000_000, min(max_pixels, 2_000_000))
+    return min(wall_seconds(provider), 120, max(page_seconds, 60)), max_pixels

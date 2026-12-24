@@ -94,7 +94,7 @@ class OCRCheckpointTests(TestCase):
         self.assertIn("ocr-11", self.row.text)
 
     def test_timeout_keeps_successes_and_adaptive_background_revisits_only_missing_pages(self):
-        enqueue_initial(self.upstream, defaults())
+        enqueue_initial(self.upstream, defaults() | {"page_attempts": 2})
         foreground = WorkItem.objects.get(kind="ocr.complete")
         timed_out = ParserUnavailable("ocr_page", "ocr-parser", "sandbox_timeout", 504)
 

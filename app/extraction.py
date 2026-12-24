@@ -279,6 +279,21 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
                 "pages": len(pages), "ocr": pages, "native_text_ranges": [],
                 **({"ocr_failed": True, "ocr_required": True, "error": "OCR image extraction failed"} if failed else {}),
             }
+        if suffix in {".doc", ".xls", ".ppt"}:
+            from app.analysis_ipc import helper_gateway
+            if helper_gateway is None:
+                return "", "PARTIAL", {"error": "legacy_office_conversion_required"}
+            try:
+                result = helper_gateway("legacy_office", data, name)
+                if "data" not in result:
+                    return "", "PARTIAL", {"error": "legacy_office_conversion_failed"}
+                converted = __import__("base64").b64decode(result["data"], validate=True)
+                text, status, details = _extract(converted, result["name"], depth, budget,
+                    use_ocr=use_ocr, force_ocr=force_ocr, page_work=page_work)
+                details["legacy_office_converted"] = True
+                return text, status, details
+            except Exception:
+                return "", "PARTIAL", {"error": "legacy_office_conversion_failed"}
         if suffix == ".docx":
             if page_work is not None:
                 return _office_media(data, "", "word", depth, budget, False, False, page_work)

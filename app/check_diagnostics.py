@@ -1,5 +1,8 @@
 """Stable diagnostic codes; no detector or policy decisions."""
 LABELS = {
+    "legacy_office_conversion_failed": "Не удалось преобразовать старый формат Office",
+    "legacy_office_conversion_required": "Требуется преобразование старого формата Office",
+    "ocr_reduced_raster": "OCR выполнен с уменьшенным разрешением после ошибки",
     "parser_failure": "Не выполнена подготовка документа сервисом parser",
     "engine_disabled": "Детектор отключён в настройках",
     "deployment_disabled": "Детектор отключён в развёртывании",
@@ -66,8 +69,12 @@ def extraction_check(status, details):
         return {"status": "error", "reason_code": "ocr_failed"}
     if details.get("ocr_state") == "sampled" and status == "ANALYZED":
         return {"status": "incomplete", "reason_code": "ocr_sampled"}
+    if details.get("ocr_progress", {}).get("reduced_raster") and status == "ANALYZED":
+        return {"status": "incomplete", "reason_code": "ocr_reduced_raster"}
     if status == "ANALYZED":
         return {"status": "done"}
+    if details.get("error") in {"legacy_office_conversion_failed", "legacy_office_conversion_required"}:
+        return {"status": "error", "reason_code": details["error"]}
     code = details.get("reason_code")
     if code in SCOPE_REASONS or details.get("error") in {"page limit", "Page limit", "office media depth", "archive depth", "mail depth"}:
         return {"status": "incomplete", "reason_code": code or "document_limit"}

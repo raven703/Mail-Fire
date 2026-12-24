@@ -220,7 +220,21 @@ class Handler(BaseHTTPRequestHandler):
                 if type(cpu) is not int or not 1 <= cpu <= 1200:
                     raise ValueError("Invalid OCR CPU limit")
                 kwargs.update(timeout=seconds, options=options)
-            result = local_call(request["operation"], data, request.get("name", "")[:1024], **kwargs)
+            name = request.get("name", "")[:1024]
+            from pathlib import PurePosixPath
+            legacy = request["operation"] in {"extract", "extract_native"} and PurePosixPath(name.lower()).suffix in {".doc", ".xls", ".ppt"}
+            if legacy:
+                from app.legacy_office import convert, failure
+                import httpx
+                try:
+                    data, name = convert(data, name)
+                except (ValueError, httpx.HTTPError):
+                    result = failure()
+                else:
+                    result = local_call(request["operation"], data, name, **kwargs)
+                    result["details"]["legacy_office_converted"] = True
+            else:
+                result = local_call(request["operation"], data, name, **kwargs)
             if request["operation"] == "mail":
                 result["attachments"] = [
                     [n, m, base64.b64encode(d).decode()] for n, m, d in result["attachments"]

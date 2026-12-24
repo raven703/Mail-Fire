@@ -193,7 +193,7 @@ class AnalysisBroker:
                         data = base64.b64decode(frame['data'], validate=True)
                         if len(data) > settings().max_message_bytes:
                             raise ValueError('Helper input limit')
-                        if operation not in {'regex', 'secrets'}:
+                        if operation not in {'regex', 'secrets', 'legacy_office'}:
                             raise ValueError('Unsupported helper operation')
                         try:
                             if operation == 'regex':
@@ -202,6 +202,16 @@ class AnalysisBroker:
                                 if not isinstance(name, str) or len(name) > 16384:
                                     raise ValueError('Regex pattern limit')
                                 result = local_call('regex', data, name, isolated=True, timeout=remaining)
+                            elif operation == 'legacy_office':
+                                from app.legacy_office import convert
+                                name = frame.get("name", "")
+                                try:
+                                    if not isinstance(name, str) or len(name) > 1024:
+                                        raise ValueError("Legacy filename limit")
+                                    converted, modern = convert(data, name, timeout=min(remaining, 20))
+                                    result = {"data": base64.b64encode(converted).decode(), "name": modern}
+                                except (ValueError, httpx.HTTPError):
+                                    result = {"error": "legacy_office_conversion_failed"}
                             else:
                                 # Separate restricted sandbox, not the trusted broker.
                                 from app.sandbox import local_call

@@ -189,6 +189,7 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
                 raise
             finally:
                 os.close(lifetime_read)
+            started = __import__("time").monotonic()
             try:
                 maximum = 2 if operation == 'regex' else 35 if operation == 'secrets' else wall_seconds(engine) if ocr else settings().analysis_timeout
                 process.communicate(payload, timeout=maximum if timeout is None else min(maximum, max(.001, timeout)))
@@ -201,6 +202,9 @@ def local_call(operation, data, name="", *, provider=None, force_ocr=False, isol
                     pass
                 process.wait()
                 os.close(lifetime_write)
+                runtime = __import__("time").monotonic() - started
+                if ocr and (process.returncode or runtime >= 20):
+                    __import__("logging").getLogger(__name__).warning("OCR helper backend=%s operation=%s runtime=%.3fs exit=%s", engine, operation, runtime, process.returncode)
             result = process
             output_file.seek(0)
             output_bytes = output_file.read(settings().parser_response_bytes + 1)

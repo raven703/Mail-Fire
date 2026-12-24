@@ -9,8 +9,9 @@ from django.db import transaction
 from django.utils import timezone
 
 from app.ocr_evidence import evidence
+from app.legacy_office import MODERN, convert
 from app.ocr_formats import IMAGE_SUFFIXES, ocr_filename
-from app.ocr_limits import request_seconds
+from app.ocr_limits import request_seconds, retry_page_limits
 from app.ocr_policy import coverage, page_key, page_targets, sample_complete
 from pipeline.config import limits
 from pipeline.models import WorkItem
@@ -53,6 +54,7 @@ def save_row(row, progress, values):
     if complete:
         row.details.pop("native_page_limit", None)
     sampled = sample_complete(progress, values)
+    progress["reduced_raster"] = sum(page.get("state") == "done" and page.get("reduced_raster", False) for page in progress["pages"].values())
     progress["sampled"] = sampled
     partial = not (complete or sampled) or bool(row.details.get("error"))
     row.status = "PARTIAL" if partial else "ANALYZED"
@@ -106,10 +108,9 @@ def process_attachment(job, row, values, deadline, background):
     if not row.details.get("ocr_required"):
         return False, 0
     provider = "rapidocr" if values["provider"] == "paddleocr" else values["provider"]
-    page_seconds = values["page_seconds"]
-    window = request_seconds(provider, page_seconds)
 
     data = None
+    converted_name = None
     while True:
         target = None
         entry = None
@@ -125,15 +126,21 @@ def process_attachment(job, row, values, deadline, background):
                         save_row(row, progress, values)
                 return False, 0
             entry = progress["pages"].get(page_key(target), {})
+        page_seconds, max_pixels = retry_page_limits(
+            provider, values["page_seconds"], values["max_pixels"], entry or ({"error": progress.get("last", {}).get("error"), "attempts": progress["plan_attempts"]} if target is None else {}), background)
+        window = request_seconds(provider, page_seconds)
         routed_name = ocr_filename(row.name, row.mime)
         revision = os.getenv("MICE_SURYA_CACHE_REVISION" if provider == "surya" else "MICE_OCR_CACHE_REVISION")
         suffix = PurePosixPath(routed_name).suffix.lower()
+        if suffix in MODERN:
+            converter_revision = os.getenv("MICE_LEGACY_CONVERTER_REVISION")
+            revision = f"{revision}:{converter_revision}" if revision and converter_revision else None
         image = suffix in IMAGE_SUFFIXES
         route = suffix if image else routed_name
         pixel = pixel_key(row, target) if image else None
         identity = [pixel, "rgb-alpha-v1"] if pixel else [row.blob_sha_ref_id, route]
         cache_key = result_cache.key("ocr-v3", revision, [*identity, provider, target,
-            values["max_pixels"], values["cpu_budget"], page_seconds])
+            max_pixels, values["cpu_budget"], values["page_seconds"]])
         cached = result_cache.get(cache_key)
         if image and cache_key and cached is None:
             cached = saved_image(row, cache_key, target)
@@ -181,8 +188,17 @@ def process_attachment(job, row, values, deadline, background):
             else:
                 if data is None:
                     data = bytes(row.blob_sha_ref.data)
-                result = call("ocr_page", data, routed_name, ocr=True, provider=provider,
-                              page_seconds=page_seconds, options={"target": target, "max_pixels": values["max_pixels"],
+                    if suffix in MODERN:
+                        # The native stage has already converted this file. Keep conversion
+                        # within the current slice and never replace the original blob.
+                        import httpx
+                        try:
+                            data, converted_name = convert(data, routed_name, timeout=min(5, max(.1, deadline - time.monotonic() - window - 2)))
+                        except (ValueError, httpx.HTTPError):
+                            data = None
+                            raise ParserUnavailable("ocr_page", "converter", "transport") from None
+                result = call("ocr_page", data, converted_name or routed_name, ocr=True, provider=provider,
+                              page_seconds=page_seconds, options={"target": target, "max_pixels": max_pixels,
                                                                    "cpu_budget": values["cpu_budget"]},
                               background=background)
             reason = result.get("error", "")
@@ -198,7 +214,7 @@ def process_attachment(job, row, values, deadline, background):
         except ParserError as exc:
             result = {}
             reason = exc.reason
-            rejected = not isinstance(exc, ParserUnavailable)
+            rejected = not isinstance(exc, ParserUnavailable) and reason not in {"sandbox_timeout", "sandbox_memory_limit", "sandbox_failed"}
             unavailable = not rejected and reason in SERVICE_ERRORS
         except ValueError:
             result = {}
@@ -260,10 +276,18 @@ def process_attachment(job, row, values, deadline, background):
                             progress["cache_hits"] = progress.get("cache_hits", 0) + 1
                     progress["pages"][page_key(target)] = {
                         "state": state, "attempts": attempts, "seconds": round(elapsed + entry.get("seconds", 0), 3),
-                        "error": reason, "cached": cache_hit,
+                        "error": reason, "cached": cache_hit, "max_pixels": max_pixels, "page_seconds": page_seconds,
+                        "reduced_raster": max_pixels < values["max_pixels"],
                     }
             progress["last"] = {"document": target[0] if target else None, "page": target[1] if target else None,
                                 "engine": provider, "seconds": elapsed, "error": reason}
+            if target is not None and not reason and not cache_hit:
+                records = [region["record"] for region in result.get("regions", [])]
+                progress["last"]["timings"] = {
+                    "page_total": result.get("page_total_seconds"),
+                    "engine_init": sum(record.get("init_seconds", 0) for record in records),
+                    "inference": sum(record.get("inference_seconds", 0) for record in records),
+                }
             save_row(row, progress, values)
             current.output.pop("ocr_current", None)
             current.save(update_fields=["output"])
@@ -308,8 +332,14 @@ def complete(job):
     with transaction.atomic():
         current = locked_current(job.pk, job.token)
         values = defaults() | (current.payload.get("ocr_configuration") or configuration())
+        manual_retry = current.output.pop("ocr_manual_retry", False)
+        if manual_retry:
+            # Keep provider, mode and sampling policy of already committed pages.
+            live = configuration()
+            for key in ("page_seconds", "foreground_seconds", "attachment_seconds", "page_attempts", "service_attempts", "cpu_budget"):
+                values[key] = live[key]
         current.payload = {**current.payload, "ocr_configuration": values}
-        if current.output.pop("ocr_manual_retry", False) or (selected and not current.output.get("manual_started")):
+        if manual_retry or (selected and not current.output.get("manual_started")):
             if selected:
                 current.output["manual_started"] = True
             for row in work:
@@ -327,7 +357,7 @@ def complete(job):
     if values["enabled"] and (background or values["mode"] != "full"):
         budget = limits(job.queue, job.kind)["soft"] - 10
         if background:
-            window = request_seconds(values["provider"], values["page_seconds"])
+            window = request_seconds(values["provider"], max(values["page_seconds"], 60))
             if window + 2 >= budget:
                 raise ValueError("OCR worker timeout too short for configured page timeout")
             budget = min(budget, max(window + 5, 90))
