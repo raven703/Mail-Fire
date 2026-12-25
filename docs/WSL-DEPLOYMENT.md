@@ -28,6 +28,14 @@ are read-only data binds from `/home/user/Mice/data/base-models`; trained model
 files are retained under `/home/user/Mice/data/trained-models`. Optional import
 and SMTP profiles may bind input data/TLS certificates, never application code.
 
+Stage the release RuBERT THREAT checkpoint as
+`data/trained-models/rubert-threat.zip`. Its expected identity and threshold are
+in `scripts/threat_release.json`. A full `deploy.sh` publishes that checkpoint
+and rebinds the existing THREAT rule. `prepare-update.sh` includes the verified
+checkpoint in `update.tar.gz`, and the updater applies it before workers start.
+The production deployment export includes the published model and rule in the
+configuration seed for a clean install.
+
 Historical archives are not live deployments. Pre-consolidation source trees,
 Git bundles, credentials, database dump and inventory are preserved in
 `/home/user/mice-archives/wsl-consolidation-20261203` (private; contains secrets).

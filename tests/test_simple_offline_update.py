@@ -141,6 +141,46 @@ class OfflineUpdateTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "compose.yaml"):
                             NS["unpack"](archive, dest)
 
+    def test_release_archive_verifies_required_threat_weights(self):
+        seed, spec = NS["THREAT_SEED"], NS["THREAT_SPEC"]
+        sha = lambda data: hashlib.sha256(data).hexdigest()
+        files = {name: b"tool" for name in NS["TOOL_FILES"]}
+        files.update({"VERSION": b"2026.12.25.3\n", "images.tar": b"images",
+                      "workspace-cache.tar": b"redis", "compose.yaml": b"services: {}\n",
+                      seed: b"weights"})
+        files[spec] = json.dumps({"sha256": sha(files[seed]), "size": len(files[seed])}).encode()
+        files["manifest.json"] = json.dumps({
+            "version": 5, "revision": "123456789abc", "images": list(self.rows().values()),
+            "images_sha256": sha(files["images.tar"]), "application_version": "2026.12.25.3",
+            "release_version": "2026.12.25.3", "tools_revision": "a" * 40,
+            "tools": {name: sha(files[name]) for name in NS["TOOL_FILES"]},
+            "workspace_cache": {"image": "redis:7.4.12-alpine3.22", "id": "sha256:" + "b" * 64,
+                                "sha256": sha(files["workspace-cache.tar"])},
+            "compose_sha256": sha(files["compose.yaml"]), "threat_seed_sha256": sha(files[seed]),
+        }).encode()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for variant in ("valid", "missing", "corrupt"):
+                archive = root / (variant + ".tar.gz")
+                with tarfile.open(archive, "w:gz") as stream:
+                    for name, data in files.items():
+                        if name == seed and variant == "missing":
+                            continue
+                        if name == seed and variant == "corrupt":
+                            data = b"changed"
+                        info = tarfile.TarInfo(name)
+                        info.size = len(data)
+                        stream.addfile(info, io.BytesIO(data))
+                dest = root / variant
+                dest.mkdir()
+                with patch.dict(NS, verify_saved=lambda *args: {}):
+                    if variant == "valid":
+                        NS["unpack"](archive, dest)
+                        self.assertEqual((dest / seed).read_bytes(), files[seed])
+                    else:
+                        with self.assertRaisesRegex(ValueError, "THREAT"):
+                            NS["unpack"](archive, dest)
+
     def test_release_candidate_uses_shipped_template_target_env_and_old_infra(self):
         previous = Path.cwd()
         with tempfile.TemporaryDirectory() as temp:

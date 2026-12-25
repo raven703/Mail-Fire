@@ -236,6 +236,9 @@ class OfflineUpdateTests(unittest.TestCase):
             loaded = False
             calls = []
 
+            def compose_run_local(_base, _service, *args, **kwargs):
+                calls.append(args)
+
             def inspect(tag):
                 if tag == 'redis:7.4.12-alpine3.22':
                     return {'Id': 'sha256:' + 'b' * 64}
@@ -272,9 +275,18 @@ class OfflineUpdateTests(unittest.TestCase):
                        "networks": {'workspace-cache': {'internal': True}}}
             Path("compose.yaml").write_bytes(encode(compose))
             Path(".env").write_text("# target settings\nTEST_SETTING=original\n")
+            seed_name = self.updater['THREAT_SEED']
+            spec_name = self.updater['THREAT_SPEC']
+            weights = b'local release weights'
+            seed = Path('data/trained-models') / seed_name
+            seed.parent.mkdir(parents=True)
+            seed.write_bytes(weights)
+            spec = encode({'sha256': hashlib.sha256(weights).hexdigest(), 'size': len(weights)})
 
             def capture(*args):
                 if args[:2] == ("git", "show"):
+                    if args[2].endswith(':' + spec_name):
+                        return spec.decode()
                     return "2026.12.09.4" if args[2].startswith(REVISION) else "2026.12.10.1"
                 if args == ("git", "rev-parse", "HEAD"):
                     return "a" * 40
@@ -299,7 +311,10 @@ class OfflineUpdateTests(unittest.TestCase):
                 for name in self.updater["TOOL_FILES"]:
                     target = directory / name
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(version + "\n" if name == "VERSION" else "new " + name)
+                    if name == spec_name:
+                        target.write_bytes(spec)
+                    else:
+                        target.write_text(version + "\n" if name == "VERSION" else "new " + name)
                 return {name: self.updater["digest"](directory / name)
                         for name in self.updater["TOOL_FILES"]}
 
@@ -321,7 +336,7 @@ class OfflineUpdateTests(unittest.TestCase):
                             package_tools=package_tools,
                             select_build=lambda revision: (REVISION, self.rows),
                             database_identity=lambda *_: ("target-container", "target-db"),
-                            check_migration_direction=lambda *_: None, compose_run_local=lambda *_: None,
+                            check_migration_direction=lambda *_: None, compose_run_local=compose_run_local,
                             health=lambda *_: None):
                 self.updater["prepare"](None)
                 archive = Path("MICE-update-2026.12.10.1.tar.gz")
@@ -333,11 +348,13 @@ class OfflineUpdateTests(unittest.TestCase):
                         (extracted / name).write_bytes(outer.extractfile(name).read())
                 with tarfile.open(str(extracted / "update.tar.gz"), "r:gz") as payload:
                     self.assertEqual(set(payload.getnames()),
-                                     self.updater["FILES"] | self.updater["TOOL_FILES"] | {'compose.yaml', 'workspace-cache.tar'})
+                                     self.updater["FILES"] | self.updater["TOOL_FILES"] |
+                                     {'compose.yaml', 'workspace-cache.tar', seed_name})
+                    self.assertEqual(payload.extractfile(seed_name).read(), weights)
                     self.assertEqual(payload.extractfile("update.sh").read(),
                                      (extracted / "update.sh").read_bytes())
                     manifest = json.load(payload.extractfile("manifest.json"))
-                    self.assertEqual(manifest["version"], 4)
+                    self.assertEqual(manifest["version"], 5)
                     self.assertEqual(payload.extractfile('compose.yaml').read(),
                                      committed_compose(['git', 'show', 'a' * 40 + ':compose.yaml']))
                     self.assertEqual(manifest["application_version"], "2026.12.09.4")
@@ -365,7 +382,11 @@ class OfflineUpdateTests(unittest.TestCase):
                 self.assertFalse(any('stop' in call for call in calls))
                 # Catch a job arriving during shutdown before DDL; resume only
                 # original containers and retain the original configuration.
-                with patch.dict(self.updater, compose_run_local=Mock(side_effect=ValueError('late semantic.detect'))):
+                def late_job(_base, _service, *args, **kwargs):
+                    if args[-1] == 'check_update_ready':
+                        raise ValueError('late semantic.detect')
+
+                with patch.dict(self.updater, compose_run_local=late_job):
                     with self.assertRaisesRegex(ValueError, 'late semantic.detect'):
                         self.updater['apply'](payload_path, yes=True)
                 self.assertTrue(any('start' in call for call in calls))
@@ -379,6 +400,9 @@ class OfflineUpdateTests(unittest.TestCase):
                 self.assertIn("отключена сверка", warning.getvalue())
 
             stop = next(i for i, args in enumerate(calls) if "stop" in args)
+            migration = next(i for i, args in enumerate(calls) if "--exit-code-from" in args)
+            self.assertTrue(any("check-threat-release" in args for args in calls[:stop]))
+            self.assertTrue(any("install-threat-release" in args for args in calls[migration + 1:]))
             self.assertTrue(any(args[:2] == ("docker", "load") for args in calls[:stop]))
             self.assertFalse(any(args[-1] in {"db", "rabbitmq"} for args in calls if "stop" in args))
             self.assertEqual(json.loads(Path("compose.yaml").read_text())["services"]["db"], services["db"])

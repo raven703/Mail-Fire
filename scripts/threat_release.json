@@ -1,0 +1,8 @@
+{
+  "category": "pack-ru2-explosive-threat",
+  "engine": "rubert-multitask",
+  "previous_sha256": "d34bebe435d4aad6b217853e8d18e379ff5daa99aff547b978901efa10ee6d2c",
+  "sha256": "eee58e8268b735b86de32fc784f6e1775e9db6a94ecd9a0849814119683752db",
+  "size": 108197131,
+  "threshold": 0.7
+}

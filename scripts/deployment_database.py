@@ -52,12 +52,13 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
 
 
-def onnx_variants():
+def onnx_variants(models=None):
     # Only currently referenced, validated derived artifacts may be exported;
     # never export the complete immutable store (which contains import jobs).
     from app.onnx_fp32 import reference
     variants = {}
-    for model in m.MLModel.objects.defer('artifact').iterator(chunk_size=32):
+    models = m.MLModel.objects.all() if models is None else models
+    for model in models.defer('artifact').iterator(chunk_size=32):
         config = model.inference_config or {}
         variant = config.get('onnx', {})
         if not variant.get('sha256'):
@@ -69,8 +70,8 @@ def onnx_variants():
     return variants
 
 
-def export_onnx(directory):
-    for sha, size in onnx_variants().items():
+def export_onnx(directory, models=None):
+    for sha, size in onnx_variants(models).items():
         raw = bytes(m.InferenceArtifact.objects.values_list('data', flat=True).get(pk=sha))
         if len(raw) != size or hashlib.sha256(raw).hexdigest() != sha:
             raise ValueError('ONNX artifact checksum mismatch')
@@ -91,6 +92,89 @@ def restore_onnx(directory):
     return set(variants)
 
 
+def threat_release():
+    path = Path(__file__).with_name('threat_release.json')
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+def threat_binding(spec, *, lock=False):
+    key = spec['category']
+    hashes = (spec['previous_sha256'], spec['sha256'])
+    models = m.MLModel.objects.defer('artifact').filter(category_id=key, engine=spec['engine'],
+                                                       artifact_sha256__in=hashes)
+    rules = m.CategoryRule.objects.filter(category_id=key, kind='ml', config__model_sha256__in=hashes)
+    if lock:
+        models = models.select_for_update()
+        rules = rules.select_for_update()
+    publications = {}
+    for model in models.order_by('pk'):
+        if model.artifact_sha256 in publications:
+            raise ValueError('THREAT: неоднозначная публикация')
+        publications[model.artifact_sha256] = model
+    old, new = (publications.get(sha) for sha in hashes)
+    rules = list(rules.order_by('pk'))
+    if (not m.Category.objects.filter(pk=key, active=True).exists()
+            or not (old or new) or not any(rule.enabled for rule in rules)
+            or any(rule.config.get('dual_threshold') for rule in rules)):
+        raise ValueError('THREAT: требуется активное правило с одним порогом')
+    return old, new, rules
+
+
+def verify_threat_release(spec):
+    old, model, rules = threat_binding(spec)
+    if (not model or not model.active or (old and old.active)
+            or model.artifact_size != spec['size']
+            or model.metrics.get('threshold') != spec['threshold']
+            or model.inference_config.get('backend', 'pytorch') != 'pytorch'
+            or any(rule.config.get('model_sha256') != spec['sha256']
+                   or rule.config.get('min_confidence') != spec['threshold']
+                   or rule.config.get('model_thresholds') for rule in rules)
+            or not m.InferenceArtifact.objects.filter(pk=spec['sha256']).exists()):
+        raise ValueError('THREAT: отсутствуют активные веса выпуска или порог 0,7')
+
+
+def install_threat_release(path, *, check_only=False):
+    from zipfile import ZipFile
+    from app.ml_multitask_runtime import validate_metadata
+
+    spec = threat_release()
+    if not spec or path.stat().st_size != spec['size']:
+        raise ValueError('THREAT: неверный размер артефакта выпуска')
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != spec['sha256']:
+        raise ValueError('THREAT: неверная контрольная сумма артефакта выпуска')
+    with ZipFile(path) as archive:
+        manifest = json.loads(archive.read('manifest.json'))
+        config = json.loads(archive.read('model/config.json'))
+    validate_metadata(manifest, config)
+    if (manifest['category'] != spec['category'] or manifest['engine'] != spec['engine']
+            or config['mice_multitask']['threshold'] != spec['threshold']):
+        raise ValueError('THREAT: категория, движок или порог не совпадают с выпуском')
+    if check_only:
+        threat_binding(spec)
+        return
+    with transaction.atomic():
+        old, model, rules = threat_binding(spec, lock=True)
+        if model is None:
+            m.MLModel.objects.create(name=old.name + ' · Hard Negatives', artifact=raw,
+                category_id=spec['category'], engine=spec['engine'], active=True, eligible=old.eligible,
+                metrics={'engine': spec['engine'], 'labels': [spec['category']], 'format': 1,
+                         'threshold': spec['threshold'], 'continuation': True,
+                         'head_mode': 'both', 'evaluation_history_known': False})
+        if old and old.active:
+            # Saved analysis snapshots still address this immutable version.
+            old.active = False
+            old.save(update_fields=['active'])
+        for rule in rules:
+            config = {**rule.config, 'model_sha256': spec['sha256'], 'min_confidence': spec['threshold']}
+            config.pop('model_thresholds', None)
+            if config != rule.config:
+                rule.config = config
+                rule.save(update_fields=['config'])
+        verify_threat_release(spec)
+    print('RuBERT THREAT: активирован проверенный артефакт с порогом 0,7.')
+
+
 def export(directory, production=False):
     directory.mkdir(exist_ok=True)
     with transaction.atomic():
@@ -100,7 +184,12 @@ def export(directory, production=False):
         unknown = {k for k in keys - SETTINGS - EPHEMERAL_SETTINGS if not k.startswith('ui:')}
         if unknown:
             raise ValueError('Для новых настроек не указан режим переноса: ' + ', '.join(sorted(unknown)))
+        spec = threat_release() if production else None
+        if spec:
+            verify_threat_release(spec)
         native = export_settings()
+        historic_sha = spec['previous_sha256'] if spec and not any(
+            item['sha256'] == spec['previous_sha256'] for item in native['models']) else None
         parse(json.dumps(native))
         write_json(directory / 'detection-settings.json', native)
         references = m.Reference.objects.values_list('pk', flat=True)
@@ -108,7 +197,8 @@ def export(directory, production=False):
             'records.blob': m.Blob.objects.filter(pk__in=m.Reference.objects.values('blob_sha_ref_id')),
             'records.reference': m.Reference.objects.all(),
             'records.category': m.Category.objects.all(),
-            'records.mlmodel': m.MLModel.objects.all(),
+            'records.mlmodel': m.MLModel.objects.exclude(artifact_sha256=historic_sha) if historic_sha
+                               else m.MLModel.objects.all(),
             'records.categoryrule': m.CategoryRule.objects.all(),
             'records.policy': m.Policy.objects.all(),
             'records.setting': m.Setting.objects.filter(pk__in=SETTINGS),
@@ -164,7 +254,7 @@ def export(directory, production=False):
                 serializers.serialize('json', rows(), stream=stream,
                                       use_natural_foreign_keys=label in ('auth.group', 'identity.user'))
             counts[label] = selections[label].count()
-        export_onnx(directory)
+        export_onnx(directory, selections['records.mlmodel'])
         write_json(directory / 'counts.json', counts)
     print('Configuration snapshot exported (no operational tables).')
 
@@ -224,6 +314,9 @@ def restore(directory, production=False):
         repair_missing_artifacts()
         expected_artifacts = set(m.MLModel.objects.values_list('artifact_sha256', flat=True))
         expected_artifacts.update(restore_onnx(directory))
+        spec = threat_release() if production else None
+        if spec:
+            verify_threat_release(spec)
         if set(m.InferenceArtifact.objects.values_list('pk', flat=True)) != expected_artifacts:
             raise ValueError('Restored model artifact identities do not match publication')
         reset_models = [apps.get_model(label) for label in order]
@@ -294,6 +387,9 @@ if __name__ == '__main__':
     action, location = sys.argv[1:]
     if action == 'smtp-add-gateways':
         smtp_add_gateways(location)
+        sys.exit(0)
+    if action in {'check-threat-release', 'install-threat-release'}:
+        install_threat_release(Path(location), check_only=action == 'check-threat-release')
         sys.exit(0)
     {'export': export, 'restore': restore,
      'export-production': lambda path: export(path, production=True),

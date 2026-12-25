@@ -26,7 +26,9 @@ DETECTOR_ENV = ("MICE_SEMANTIC_INFERENCE_ENABLED", "MICE_HORIZON_INFERENCE_ENABL
 ID = re.compile(r"sha256:[0-9a-f]{64}")
 REV = re.compile(r"[0-9a-f]{12}")
 FILES = {"manifest.json", "images.tar"}
-OPTIONAL_FILES = {"workspace-cache.tar", "workspace-cache.json", "compose.yaml"}
+THREAT_SEED = "rubert-threat.zip"
+THREAT_SPEC = "scripts/threat_release.json"
+OPTIONAL_FILES = {"workspace-cache.tar", "workspace-cache.json", "compose.yaml", THREAT_SEED}
 PROTECTED_IMAGE_ENV = {"db": "MICE_DB_IMAGE", "rabbitmq": "MICE_RABBITMQ_IMAGE",
                        "converter": "MICE_CONVERTER_IMAGE"}
 PAYLOAD_NAME = "update.tar.gz"
@@ -39,7 +41,9 @@ TOOL_FILES = {
     "scripts/apply_import_update.py", "scripts/apply_performance.py", "scripts/native_resource_probe.sh", "apply-performance.sh", "VERSION",
     "monitor-performance.sh", "scripts/monitor_performance.py",
 }
-PRE_MONITOR_TOOL_FILES = TOOL_FILES - {"monitor-performance.sh", "scripts/monitor_performance.py"}
+PRE_THREAT_TOOL_FILES = TOOL_FILES
+TOOL_FILES = TOOL_FILES | {THREAT_SPEC}
+PRE_MONITOR_TOOL_FILES = PRE_THREAT_TOOL_FILES - {"monitor-performance.sh", "scripts/monitor_performance.py"}
 PREVIOUS_TOOL_FILES = PRE_MONITOR_TOOL_FILES - {"scripts/native_resource_probe.sh"}
 OLDER_TOOL_FILES = PREVIOUS_TOOL_FILES - {"apply-performance.sh"}
 LEGACY_TOOL_FILES = OLDER_TOOL_FILES - {"scripts/apply_performance.py"}
@@ -54,7 +58,7 @@ RELEASE_FILES = {
     "prepare-update.sh", "update.sh", "export.sh", "export-deployment.sh",
     "install.sh", "install-deployment.sh", "transfer-install",
     "scripts/build_offline_images.py", "scripts/deployment_bundle.py",
-    "scripts/deployment_database.py", "scripts/apply_import_update.py",
+    "scripts/deployment_database.py", THREAT_SPEC, "scripts/apply_import_update.py",
     "scripts/recover_offline_seed.py", "scripts/apply_performance.py", "apply-performance.sh",
     "monitor-performance.sh", "scripts/monitor_performance.py", ".github/workflows/code-checks.yml",
 }
@@ -358,6 +362,10 @@ def prepare(output):
             RELEASE_VERSION.fullmatch(v) for v in (version, release)):
         raise ValueError("Некорректная версия выпуска")
     print(f"Выбрана сборка MICE {version} · ревизия {rev}; пакет {release}, скрипты {tools_revision[:12]}", flush=True)
+    threat = Path("data/trained-models") / THREAT_SEED
+    threat_spec = json.loads(capture("git", "show", tools_revision + ":" + THREAT_SPEC))
+    if not threat.is_file() or threat.stat().st_size != threat_spec["size"] or digest(threat) != threat_spec["sha256"]:
+        raise ValueError("Отсутствуют проверенные веса THREAT выпуска: " + str(threat))
     print("[1/5] Проверка образов", flush=True)
     for row in rows.values():
         verify_image(row)
@@ -377,7 +385,8 @@ def prepare(output):
         verify_saved(images, rows)
         for row in rows.values():
             verify_image(row)
-        manifest = {"version": 4, "revision": rev, "images": list(rows.values()),
+        manifest = {"version": 5, "revision": rev, "images": list(rows.values()),
+                    "threat_seed_sha256": threat_spec["sha256"],
                     "images_sha256": digest(images),
                     "application_version": version, "release_version": release,
                     "tools_revision": tools_revision,
@@ -388,7 +397,10 @@ def prepare(output):
             raise ValueError("Недопустимый размер compose.yaml")
         (tmp / "compose.yaml").write_bytes(source)
         manifest["compose_sha256"] = digest(tmp / "compose.yaml")
-        optional = {"compose.yaml"}
+        optional = {"compose.yaml", THREAT_SEED}
+        shutil.copyfile(threat, tmp / THREAT_SEED)
+        if digest(tmp / THREAT_SEED) != threat_spec["sha256"]:
+            raise ValueError("Артефакт THREAT изменился при упаковке")
         if cache_image:
             cache_tar = tmp / "workspace-cache.tar"
             run("docker", "save", "-o", cache_tar, cache["image"])
@@ -427,7 +439,8 @@ def unpack(package, directory):
                 raise ValueError("Это внешний архив. Распакуйте его в отдельный подкаталог установки и запустите bash update.sh.")
             if member.name not in FILES | TOOL_FILES | OPTIONAL_FILES or member.name in seen or not member.isfile():
                 raise ValueError("Недопустимый файл в архиве: " + member.name)
-            if member.name not in {"images.tar", "workspace-cache.tar"} and not 0 < member.size <= TOOL_LIMIT:
+            limit = 128 * 1024 * 1024 if member.name == THREAT_SEED else TOOL_LIMIT
+            if member.name not in {"images.tar", "workspace-cache.tar"} and not 0 < member.size <= limit:
                 raise ValueError("Недопустимый размер файла: " + member.name)
             seen.add(member.name)
             target = directory / member.name
@@ -449,25 +462,37 @@ def unpack(package, directory):
                                ("workspace-cache.json", cache.get("topology_sha256"))):
             if name in expected_optional and (name not in seen or digest(directory / name) != checksum):
                 raise ValueError("Повреждён файл Redis: " + name)
-    if manifest.get("version") == 4:
+    if manifest.get("version") in (4, 5):
         expected_optional.add("compose.yaml")
         if "compose.yaml" not in seen or digest(directory / "compose.yaml") != manifest.get("compose_sha256"):
             raise ValueError("Отсутствует или повреждён compose.yaml")
         if not cache or "workspace-cache.json" in expected_optional:
             raise ValueError("Некорректный Redis в пакете с Compose")
+    if manifest.get("version") == 5:
+        expected_optional.add(THREAT_SEED)
+        if THREAT_SEED not in seen or THREAT_SPEC not in seen:
+            raise ValueError("В пакете отсутствуют веса THREAT или их описание")
+        spec = json.loads((directory / THREAT_SPEC).read_text())
+        seed = directory / THREAT_SEED
+        if (seed.stat().st_size != spec.get("size") or digest(seed) != spec.get("sha256")
+                or spec.get("sha256") != manifest.get("threat_seed_sha256")):
+            raise ValueError("Повреждён артефакт THREAT")
     if seen & OPTIONAL_FILES != expected_optional:
-        raise ValueError("Несогласованные файлы Compose/Redis")
+        raise ValueError("Несогласованные файлы Compose/Redis/THREAT")
     seen -= expected_optional
     if not REV.fullmatch(manifest["revision"]):
         raise ValueError("Некорректная ревизия обновления")
     if manifest["version"] == 1:
         if seen != FILES:
             raise ValueError("Лишние файлы в пакете старого формата")
-    elif manifest["version"] in (2, 3, 4):
+    elif manifest["version"] in (2, 3, 4, 5):
         if manifest['version'] == 3 and (not cache or 'workspace-cache.json' not in seen | expected_optional):
             raise ValueError('Неполный штатный Redis в пакете обновления')
         tools = manifest.get("tools")
-        if not isinstance(tools, dict) or set(tools) not in (TOOL_FILES, PRE_MONITOR_TOOL_FILES, PREVIOUS_TOOL_FILES, OLDER_TOOL_FILES, LEGACY_TOOL_FILES) or seen != FILES | set(tools):
+        supported_tools = ((TOOL_FILES,) if manifest['version'] == 5 else
+                           (TOOL_FILES, PRE_THREAT_TOOL_FILES, PRE_MONITOR_TOOL_FILES,
+                            PREVIOUS_TOOL_FILES, OLDER_TOOL_FILES, LEGACY_TOOL_FILES))
+        if not isinstance(tools, dict) or set(tools) not in supported_tools or seen != FILES | set(tools):
             raise ValueError("Неполный набор служебных скриптов")
         if not FULL_REV.fullmatch(manifest["tools_revision"]) or not all(
                 RELEASE_VERSION.fullmatch(manifest[k]) for k in ("application_version", "release_version")):
@@ -956,7 +981,7 @@ def database_identity(base, config):
         raise ValueError("Том PostgreSQL не соответствует целевой конфигурации")
     return (db["Id"], expected)
 
-def compose_run_local(base, service, *args):
+def compose_run_local(base, service, *args, mounts=()):
     # Older Compose (including Astra) does not support run --pull.
     # Require the verified local image, and set pull_policy in a temporary
     # override so even a target configured with pull_policy: always stays offline.
@@ -966,8 +991,16 @@ def compose_run_local(base, service, *args):
     with tempfile.TemporaryDirectory(prefix="mice-compose-run-") as tmp:
         override = Path(tmp) / "offline.json"
         override.write_text(json.dumps({"services": {service: {"pull_policy": "never"}}}))
-        run(*base, "-f", override, "run", "--rm", "-T", "--no-deps",
+        options = [part for mount in mounts for part in ("--volume", mount)]
+        if mounts:
+            options += ["--user", "0"]
+        run(*base, "-f", override, "run", "--rm", "-T", "--no-deps", *options,
             "--entrypoint", "python", service, *args)
+
+def apply_threat_seed(base, directory, action):
+    if (directory / THREAT_SEED).is_file():
+        compose_run_local(base, "web", "/release/scripts/deployment_database.py", action,
+                          "/release/" + THREAT_SEED, mounts=(f"{directory}:/release:ro",))
 
 def compose_up_local(base, service, *args):
     # Serial, local-only startup also works on Astra Compose without --pull.
@@ -1080,6 +1113,7 @@ def apply(package, yes, bootstrap=None, skip_script_check=False):
             for row in rows.values():
                 verify_image(row, identities[row["tag"]])
             check_migration_direction(candidate)
+            apply_threat_seed(candidate, directory, "check-threat-release")
             print("[4/7] Резервное копирование настроек, скриптов и БД", flush=True)
             backup = Path(tempfile.mkdtemp(prefix="backup-", dir=str(state))).resolve()
             for name in (".env", "compose.yaml", "compose.override.yaml"):
@@ -1114,6 +1148,7 @@ def apply(package, yes, bootstrap=None, skip_script_check=False):
             print("[5/7] Миграции БД и применение ревизий", flush=True)
             compose_up_local(candidate, "migrate", "--force-recreate", "--exit-code-from", "migrate")
             compose_run_local(candidate, "web", "manage.py", "migrate", "--check")
+            apply_threat_seed(candidate, directory, "install-threat-release")
             # Install the verified template and the target dotenv with new image tags.
             for src, dst in ((cfg, Path("compose.yaml")), (env, Path(".env"))):
                 if src.read_bytes() == dst.read_bytes():

@@ -591,6 +591,7 @@ def export(args, report):
         for filename in ('deployment_bundle.py', 'deployment_database.py'):
             shutil.copy2(HERE / 'scripts' / filename, stage / 'scripts' / filename)
         if args.with_images:
+            shutil.copy2(HERE / 'scripts' / 'threat_release.json', stage / 'scripts' / 'threat_release.json')
             shutil.copy2(HERE / 'scripts' / 'apply_performance.py', stage / 'scripts' / 'apply_performance.py')
             shutil.copy2(HERE / 'apply-performance.sh', stage / 'apply-performance.sh')
             shutil.copy2(HERE / 'scripts' / 'monitor_performance.py', stage / 'scripts' / 'monitor_performance.py')

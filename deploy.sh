@@ -33,6 +33,16 @@ while [[ $# -gt 0 ]]; do
 done
 
 START=$SECONDS
+THREAT_SEED="$PWD/data/trained-models/rubert-threat.zip"
+
+apply_threat_seed() {
+    if [[ ${#SELECTED[@]} -eq 0 ]]; then
+        docker compose --env-file "$BACKUP/candidate.env" \
+            run --rm --no-deps -T --pull never --user 0 \
+            -v "$PWD/scripts:/release/scripts:ro" -v "$THREAT_SEED:/release/rubert-threat.zip:ro" \
+            --entrypoint python web /release/scripts/deployment_database.py "$1" /release/rubert-threat.zip
+    fi
+}
 
 echo "========================================"
 echo "Развёртывание MICE"
@@ -240,9 +250,15 @@ docker image inspect redis:7.4.12-alpine3.22 >/dev/null
 docker compose --env-file "$BACKUP/candidate.env" \
     run --rm --no-deps -T --pull never \
     --entrypoint python web manage.py check_update_ready
+if [[ ${#SELECTED[@]} -eq 0 && ! -f "$THREAT_SEED" ]]; then
+    echo "Отсутствуют веса THREAT выпуска: $THREAT_SEED" >&2
+    exit 1
+fi
+apply_threat_seed check-threat-release
 
 if [[ $NEEDS_MIGRATION -eq 0 && ${#SERVICES[@]} -eq 0 ]] && \
    cmp -s .env "$BACKUP/candidate.env"; then
+    apply_threat_seed install-threat-release
     [[ ${#SELECTED[@]} -gt 0 && ! " ${SELECTED[*]} " =~ " web " ]] || [[ "$(docker compose exec -T web cat /app/VERSION)" == "$(git show HEAD:VERSION)" ]] || { echo "Версия Web не соответствует VERSION" >&2; exit 1; }
     echo "MICE уже использует актуальные образы."
     if ! docker compose ps --status running --services | grep -Fxq workspace-cache; then
@@ -331,6 +347,7 @@ if [[ ${#SELECTED[@]} -eq 0 ]]; then
 fi
 
 # Применяем новые ревизии
+apply_threat_seed install-threat-release
 echo "Обновление ревизий в .env..."
 install -m 600 "$BACKUP/candidate.env" .env
 
