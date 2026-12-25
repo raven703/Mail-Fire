@@ -23,6 +23,14 @@ class DetectionSettingsTests(SimpleTestCase):
         pack = package()
         self.assertEqual(parse(json.dumps(pack)), pack)
 
+    def test_multitask_publication_and_threshold_roundtrip(self):
+        pack = package()
+        sha = 'a' * 64
+        pack['models'] = [dict(sha256=sha, engine='rubert-multitask', category_id='custom-test',
+                               labels=['custom-test'], format=1, versions={})]
+        pack['rules'][0].update(kind='ml', config={'model_sha256': sha, 'min_confidence': .7})
+        self.assertEqual(parse(json.dumps(pack)), pack)
+
     def test_invalid_version_duplicates_conflicts_and_nan(self):
         packs = []
         for mutate in [lambda p: p.update(version=2), lambda p: p['rules'].append(deepcopy(p['rules'][0])),

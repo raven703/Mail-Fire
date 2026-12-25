@@ -109,7 +109,7 @@ def parse(raw):
             raise ValueError('Invalid model binding')
         if not isinstance(model['sha256'], str) or not re.fullmatch('[0-9a-f]{64}', model['sha256']) or model['sha256'] in models:
             raise ValueError('Invalid/duplicate model SHA-256')
-        if model['engine'] not in {'tfidf', 'rubert', 'setfit'} or model['format'] != 1 or not isinstance(model['versions'], dict):
+        if model['engine'] not in {'tfidf', 'rubert', 'rubert-multitask', 'setfit'} or model['format'] != 1 or not isinstance(model['versions'], dict):
             raise ValueError('Invalid model version/engine')
         if not isinstance(model['labels'], list) or not model['labels'] or any(c not in categories for c in model['labels']):
             raise ValueError('Invalid model labels')
