@@ -29,9 +29,11 @@ from records.detection_settings import apply_settings, export_settings, parse
 SETTINGS = {
     'normalizer', 'detectors', 'integrations', 'semantic_detection',
     'horizon_detection', 'visual_detection', 'ocr', 'retention', 'smtp_intake', 'llm_analyzer',
-    'performance_deployment', 'workspace_performance', 'mail_analysis_exclusions', 'dlp_rulepack', 'dlp_ru4_managed', 'technical_retention',
+    'performance_deployment', 'workspace_performance', 'mail_analysis_exclusions', 'dlp_rulepack',
+    'dlp_ru4_managed', 'technical_retention', 'ueba_configuration',
 }
-EPHEMERAL_SETTINGS = {'smtp_intake_status', 'dlp_ru2_history', 'technical_retention_result'}
+EPHEMERAL_SETTINGS = {'smtp_intake_status', 'dlp_ru2_history', 'technical_retention_result',
+                      'ad_directory_import_status', 'communication_index_cursor', 'mail_thread_cursor'}
 ORDER = ('records.blob', 'records.reference', 'records.category',
          'records.mlmodel', 'records.categoryrule', 'records.policy',
          'records.setting', 'records.semanticchunk', 'pipeline.periodicschedule')
