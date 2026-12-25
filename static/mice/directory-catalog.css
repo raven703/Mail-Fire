@@ -97,3 +97,5 @@
 .catalog-modal [data-connection] :is(strong,small) {
   display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
+
+.catalog-direction-note { margin: 0 0 6px; font-size:.8rem; }

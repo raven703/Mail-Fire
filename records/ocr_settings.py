@@ -120,15 +120,19 @@ def page(request):
     denied = admin_access(request)
     if denied is not None:
         return denied
+    from pipeline.ocr_monitoring import monitor_context
+
+    if request.method == "GET" and request.headers.get("HX-Target") == "ocr-monitor":
+        response = render(request, "records/_ocr_monitor.html", monitor_context(request.GET))
+        response["Cache-Control"] = "no-store"
+        return response
     purge()
     action = request.POST.get("action", "")
     values = configuration()
     form = OCRForm(request.POST if action == "save" else None, initial=values)
     test = TestForm(request.POST if action == "test" else None, request.FILES or None,
                     auto_id="test_%s", initial={"provider": values["provider"], "token": request.GET.get("token", "")})
-    from pipeline.ocr_monitoring import recent_attachments
-
-    context = {"form": form, "test_form": test, "ocr_monitor": recent_attachments()}
+    context = {"form": form, "test_form": test, **monitor_context(request.GET)}
     if action == "test" and not test.is_valid():
         context["error"] = "Проверьте параметры теста."
     if action == "save" and form.is_valid():

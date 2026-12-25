@@ -171,9 +171,20 @@
     if (title && heading) title.textContent = heading.textContent.trim();
   }
   document.addEventListener('DOMContentLoaded', () => initialize());
+  // Stage period/sort swaps only replace the monitor, not the workspace.
+  // Keep the viewport at the position immediately before that swap.
+  document.addEventListener('htmx:beforeSwap', event => {
+    if (event.detail.target?.id === 'monitor-live' &&
+        event.detail.requestConfig?.elt?.hasAttribute('data-stage-filter')) {
+      event.detail.xhr.miceStageScroll = {left: scrollX, top: scrollY};
+    }
+  });
   document.addEventListener('htmx:afterSettle', event => {
     if (event.detail.target && event.detail.target.id === 'my-work-count') return;
     initialize();
+    if (event.detail.target?.id === 'monitor-live' && event.detail.xhr?.miceStageScroll) {
+      window.scrollTo({...event.detail.xhr.miceStageScroll, behavior: 'instant'});
+    }
     if (event.detail.target && event.detail.target.id === 'mice-content') {
       document.body.dispatchEvent(new Event('mice-work-changed', {bubbles: true}));
     }

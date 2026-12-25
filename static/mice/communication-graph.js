@@ -19,8 +19,20 @@
     return points.every((p, i) => i === index || Math.abs(x - p.x) >= (i && index ? 140 : 178)
       || Math.abs(y - p.y) >= (i && index ? 108 : 168));
   }
+  // Keep arrowheads clear of both circles, including after dragging.
+  function edgeEndpoints(center, peer) {
+    const dx = peer.x - center.x, dy = peer.y - center.y;
+    const length = Math.hypot(dx, dy);
+    if (length <= 132) return {x1: center.x, y1: center.y, x2: center.x, y2: center.y};
+    return {x1: center.x + 94 * dx / length, y1: center.y + 94 * dy / length,
+      x2: peer.x - 35 * dx / length, y2: peer.y - 35 * dy / length};
+  }
+  function edgeMarkers(peer, id) {
+    return {...(peer.incoming > 0 ? {'marker-start': 'url(#' + id + ')'} : {}),
+      ...(peer.outgoing > 0 ? {'marker-end': 'url(#' + id + ')'} : {})};
+  }
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = {positions, dragged, free};
+    module.exports = {positions, dragged, free, edgeEndpoints, edgeMarkers};
     return;
   }
 
@@ -64,6 +76,7 @@
     }
   }
 
+  let markerSequence = 0;
   function setup(root) {
     const find = selector => root.querySelector(selector);
     const svg = find('svg'), list = find('[data-peer-list]'), panel = find('[data-connection]');
@@ -76,7 +89,7 @@
     const history = [];
     let data = JSON.parse(find('[data-network-json]').textContent);
     let center = {email: ''}, offset, points, nodes, lines, view, gesture, controller;
-    const title = peer => peer.label + ' · ' + peer.aliases.join(', ') + ' · писем ' + peer.count;
+    const title = peer => peer.label + ' · ' + peer.aliases.join(', ') + ' · писем ' + peer.count + ' · входящие ' + peer.incoming + ' · исходящие ' + peer.outgoing;
 
     async function request(values, apply, query = root.dataset.query) {
       controller?.abort();
@@ -220,7 +233,7 @@
         nodes[i].setAttribute('transform', 'translate(' + x + ' ' + y + ')');
         if (i) {
           const line = lines[i - 1];
-          for (const [key, val] of Object.entries({x1: points[0].x, y1: points[0].y, x2: x, y2: y}))
+          for (const [key, val] of Object.entries(edgeEndpoints(points[0], {x, y})))
             line.setAttribute(key, val);
         }
       });
@@ -262,8 +275,19 @@
     function draw() {
       drawn = data.top.map(key);
       svg.replaceChildren();
-      lines = data.top.map(peer => svgNode(svg, 'line', {stroke: 'currentColor', opacity: .3,
-        'stroke-width': 1 + 5 * peer.width / 100}));
+      const defs = svgNode(svg, 'defs', {});
+      // Each dialog needs its own SVG marker ID.
+      const id = svg.dataset.arrowId || (svg.dataset.arrowId = 'communication-arrow-' + (++markerSequence));
+      const marker = svgNode(defs, 'marker', {id, viewBox: '0 0 12 12', refX: 11, refY: 6,
+        markerWidth: 20, markerHeight: 20, markerUnits: 'userSpaceOnUse', orient: 'auto-start-reverse'});
+      svgNode(marker, 'path', {d: 'M 0 0 L 12 6 L 0 12 Z', fill: 'currentColor'});
+      lines = data.top.map(peer => {
+        const line = svgNode(svg, 'line', {stroke: 'currentColor', opacity: .65,
+          'stroke-width': 1 + 5 * peer.width / 100,
+          ...edgeMarkers(peer, id)});
+        svgNode(line, 'title', {}, 'Входящие: ' + peer.incoming + ' · Исходящие: ' + peer.outgoing);
+        return line;
+      });
       nodes = [null, ...data.top].map((peer, i) => {
         const group = svgNode(svg, 'g', {'data-index': i});
         const label = peer ? title(peer) : data.label + ' · ' + data.emails.join(', ');

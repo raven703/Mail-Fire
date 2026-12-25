@@ -61,6 +61,27 @@ class OCRCheckpointTests(TestCase):
         return {"regions": [{"text": text, "record": {"engine": "rapidocr", "page": page,
                              "blocks": [{"text": text, "confidence": .99}]}}]}
 
+    def test_monitor_filters_before_recent_limit(self):
+        from datetime import timedelta
+        from pipeline.ocr_monitoring import monitor_filters
+
+        old = timezone.now() - timedelta(hours=8)
+        WorkItem.objects.create(kind="ocr.deep", queue="ocr_deep", deduplication_key="monitor-old",
+                                status="DEAD", created_at=old, payload={"message_id": self.mail.pk,
+                                "ocr_configuration": {"provider": "rapidocr"}})
+        WorkItem.objects.bulk_create([
+            WorkItem(kind="ocr.complete", queue="ocr", deduplication_key=f"monitor-{i}",
+                     payload={"message_id": self.mail.pk, "ocr_configuration": {"provider": "tesseract"}})
+            for i in range(51)
+        ])
+        filters = monitor_filters({"ocr_kind": "ocr.deep", "ocr_status": "DEAD",
+                                    "ocr_period": "24", "ocr_engine": "rapidocr"})
+        row, = recent_attachments(filters)
+        self.assertEqual((row["job_kind"], row["job_status"], row["job_created"]), ("Фоновый OCR", "DEAD", old))
+        self.assertEqual(recent_attachments(filters | {"ocr_period": "1"}), [])
+        self.assertEqual(recent_attachments(filters | {"ocr_engine": "tesseract"}), [])
+        self.assertEqual(monitor_filters({"ocr_period": "invalid"})["ocr_period"], "all")
+
     def test_fast_finishes_with_sample_and_preserves_partial_coverage(self):
         enqueue_initial(self.upstream, defaults() | {"mode": "fast"})
         job = WorkItem.objects.get(kind="ocr.complete")
