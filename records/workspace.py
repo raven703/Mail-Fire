@@ -218,7 +218,7 @@ def incidents(request):
     return render(request, list_template(request, "records/incidents.html", "records/_incident_results.html"), {
         "page": page, "statuses": STATUS_LABELS.items(), "query": query, "my_work": my_work,
         "related_message_id": related_message_id,
-        "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"), "claim_notice": None if getattr(request, "mice_prefetch", False) else request.session.pop("incident_claim_notice", None),
+        "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"), "claim_notice": None if (getattr(request, "mice_prefetch", False) or getattr(request, "mice_list_live", False)) else request.session.pop("incident_claim_notice", None),
         "claim_query": request.GET.urlencode(),
         "selected_status": status, "selected_assignee": assignee, "pagination_query": pagination_query(request.GET),
         "categories": Category.objects.filter(Q(active=True) | Q(pk__in=selected_categories)).exclude(mode="label").order_by("name"), "selected_categories": selected_categories,

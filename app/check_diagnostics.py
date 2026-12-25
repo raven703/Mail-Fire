@@ -13,6 +13,11 @@ LABELS = {
     "model_category_mismatch": "Модель относится к другой категории",
     "category_not_in_model": "Модель не вернула оценку для этой категории",
     "content_not_applicable": "Проверка неприменима к этому содержимому",
+    "inference_timeout": "Истекло время выполнения модели",
+    "inference_memory": "Недостаточно памяти для выполнения модели",
+    "inference_token_limit": "Вход модели превышает её токенный лимит",
+    "ocr_quality_coverage": "Часть текста не проверена из-за качества OCR",
+    "image_too_small": "Изображение слишком маленькое для визуальной проверки",
     "inference_error": "Ошибка выполнения модели",
     "no_score": "Оценка не получена; причина не сохранена",
     "exact_error": "Ошибка точного детектора",
@@ -59,7 +64,7 @@ def reason_label(code):
 
 # These are explicit budgets, not guesses based on words such as "limit" in
 # exception messages. Unknown/missing execution evidence remains unknown.
-SCOPE_REASONS = {"ocr_sampled", "ocr_disabled", "document_limit", "window_limit", "attachment_sampling",
+SCOPE_REASONS = {"inference_token_limit", "ocr_quality_coverage", "ocr_sampled", "ocr_disabled", "document_limit", "window_limit", "attachment_sampling",
                  "attachment_expansion_limit", "unsupported_nested_format", "legacy_office_pdf_fallback",
                  "page_limit", "visual_page_limit",
                  "visual_region_limit", "visual_candidate_limit", "document_chunk_limit",
@@ -102,6 +107,11 @@ def extraction_check(status, details):
 def retained_risk(calculated, previous, incomplete):
     """Execution uncertainty must never lower a previously confirmed risk."""
     return max(calculated, previous or 0) if incomplete else calculated
+
+
+def ocr_coverage_lost(ocr):
+    return (ocr.get("reason") == "ocr_low_confidence"
+            and type(ocr.get("skipped")) is int and ocr["skipped"] > 0)
 
 
 def execution_diagnostics(analysis):
@@ -147,6 +157,8 @@ def execution_diagnostics(analysis):
     for row in analysis.get("extraction_checks", []):
         check(row)
     for error in analysis.get("engine_errors", []):
+        if error.get("engine") == "visual" and error.get("error") == "image_too_small":
+            continue  # Compatibility with saved evidence from older visual parsers.
         if error.get("engine") == "grouped" and error.get("error") == "incomplete_detection":
             continue  # Explained by the saved per-rule trace below, never a technical error itself.
         reason(error.get("reason_code") or error.get("error") or "inference_error", fallback="errors")
@@ -156,6 +168,8 @@ def execution_diagnostics(analysis):
         ocr_code = ocr.get("reason")
         if ocr_code not in {None, "", "ocr_empty"}:
             reason(ocr_code, fallback="errors" if ocr_code in {"ocr_failed", "ocr_unavailable"} else "unknown")
+        if ocr_coverage_lost(ocr):
+            add("scope", "ocr_quality_coverage")
         if code:
             reason(code, fallback="errors" if code == "invalid_priority" else "unknown")
         explained = bool(code or ocr_code)
@@ -187,7 +201,19 @@ def execution_diagnostics(analysis):
 
 
 def unavailable(reason, errors=()):
+    # Prefer a specific reason only if all failing checks agree. Mixed
+    # failures must not hide a genuine error behind a scope limitation.
+    codes = {e.get("reason_code") for e in errors}
+    if reason == "inference_error":
+        if len(codes) == 1 and None not in codes:
+            reason = next(iter(codes))
+        elif codes and codes <= SCOPE_REASONS:
+            reason = "document_limit" if "document_limit" in codes else sorted(codes)[0]
+    diagnostics = next((e["inference_diagnostics"] for e in errors
+                        if e.get("inference_diagnostics") and (e.get("reason_code") == reason
+                        or reason == "inference_error" and e.get("reason_code") not in SCOPE_REASONS)), None)
     return {"coverage": "incomplete", "reason_code": reason,
+            **({"inference_diagnostics": diagnostics} if diagnostics else {}),
             "error": ", ".join(dict.fromkeys(str(e.get("error", ""))[:100]
                     for e in errors if e.get("error"))) or reason}
 

@@ -1,9 +1,9 @@
 """Read-only explanation of current or explicitly selected saved analysis."""
 from uuid import UUID
 
-from app.check_diagnostics import reason_label
+from app.check_diagnostics import ocr_coverage_lost, reason_label
 
-OCR_REASONS = {"ocr_unavailable", "ocr_alignment_unknown", "ocr_low_confidence", "ocr_failed"}
+OCR_REASONS = {"ocr_unavailable", "ocr_alignment_unknown", "ocr_low_confidence", "ocr_quality_coverage", "ocr_failed"}
 
 
 def analysis_issues(analysis, processing=None):
@@ -115,8 +115,10 @@ def analysis_issues(analysis, processing=None):
             accepted, skipped = ocr.get("accepted"), ocr.get("skipped")
             detail = (f"Принято блоков: {accepted}; исключено: {skipped}"
                       if type(accepted) is int and type(skipped) is int else "")
-            add_ocr("Ограничение OCR" if type(accepted) is int and accepted > 0 else "Неполная проверка",
+            add_ocr("Предупреждение о качестве",
                     category, identifier, "ocr_low_confidence", detail)
+            if ocr_coverage_lost(ocr):
+                add_ocr("Ограничение охвата", category, identifier, "ocr_quality_coverage", detail)
         elif has_ocr_issue:
             add_ocr("Неполная проверка", category, identifier, ocr["reason"])
         if step.get("coverage") == "incomplete" and not has_ocr_issue and len(issues) == issue_count:
@@ -136,6 +138,8 @@ def analysis_issues(analysis, processing=None):
         item["category"] = ", ".join(item.pop("_categories"))
         issues[("ocr", *key)] = item
     for error in analysis.get("engine_errors", []):
+        if error.get("engine") == "visual" and error.get("error") == "image_too_small":
+            continue
         if error.get("engine") == "grouped" and issues:
             continue
         parser_failure = error.get('component') in {'parser', 'ocr-parser', 'surya'}

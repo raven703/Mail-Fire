@@ -111,8 +111,8 @@ class MultiTaskContracts(SimpleTestCase):
 
     def test_positive_without_spans_and_resource_limits(self):
         from app.ml_multitask_runtime import infer
-        with patch('app.ml_multitask_model.predict_rows', return_value=([.9], [], [{'windows': [{}]}], [[]])):
-            result = infer(None, None, '😀 ordinary', 'synthetic', .2)
+        with patch('app.ml_multitask_model.predict_rows', return_value=([.9], [], [{'windows': [{}], 'offsets': [(0, 1)]}], [[]])):
+            result = infer(SimpleNamespace(config=SimpleNamespace(mice_text_processing={'max_length': 512})), None, '😀 ordinary', 'synthetic', .2)
         self.assertTrue(result['matched'])
         self.assertEqual(result['threat_spans'], [])
         with self.assertRaisesRegex(ValueError, 'Incomplete'):

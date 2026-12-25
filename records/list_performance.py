@@ -139,6 +139,7 @@ def list_workspace(view):
                     and request.GET.get("view") != "threads")
         request.mice_list_fragment = fragment
         request.mice_prefetch = fragment and request.headers.get("X-MICE-Prefetch") == "1"
+        request.mice_list_live = fragment and request.headers.get("X-MICE-List-Live") == "1"
         timing = SQLTiming()
         start = perf_counter()
         from records.workspace_options import options
@@ -156,7 +157,7 @@ def list_workspace(view):
                 return error
             if request.mice_prefetch and not request.mice_workspace_options["prefetch"]:
                 return HttpResponse(status=204)
-            if request.mice_prefetch:
+            if request.mice_prefetch or request.mice_list_live:
                 # resolve_period honours this header. Do not write a different
                 # session period for speculative requests.
                 request.META["HTTP_X_MICE_PERIOD_POLL"] = "true"
@@ -175,6 +176,8 @@ def list_workspace(view):
                     cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                     if request.mice_prefetch:
                         cursor.execute("SET LOCAL statement_timeout = '400ms'")
+                    elif request.mice_list_live:
+                        cursor.execute("SET LOCAL statement_timeout = '1500ms'")
                     snapshot = dependency_revision(cursor, request, view.__name__)
                 request.mice_list_projection = request.mice_workspace_options["projection"]
                 if can_cache and request.GET.get("range") in ROLLING_HOURS:
@@ -225,7 +228,7 @@ def list_workspace(view):
             try:
                 return run()
             except OperationalError as error:
-                if request.mice_prefetch and getattr(error.__cause__, "sqlstate", None) == "57014":
+                if (request.mice_prefetch or request.mice_list_live) and getattr(error.__cause__, "sqlstate", None) == "57014":
                     return HttpResponse(status=429)
                 raise
 

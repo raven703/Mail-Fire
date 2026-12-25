@@ -38,7 +38,8 @@ class ExecutionStatusTests(SimpleTestCase):
                 analysis = {"grouped_detection": {"trace": [{"coverage": "full", "document_id": "a",
                     "ocr": {"reason": reason, "accepted": accepted, "skipped": skipped}, "windows": []}]}}
                 diagnostics = execution_diagnostics(analysis)
-                self.assertEqual(classify_cycle("ANALYZED", {"analysis__execution_diagnostics": diagnostics}, [], policy, evaluation)["state"], "ANALYZED")
+                self.assertEqual(classify_cycle("ANALYZED", {"analysis__execution_diagnostics": diagnostics}, [], policy, evaluation)["state"],
+                                 "PARTIAL" if skipped else "ANALYZED")
         analysis = {"grouped_detection": {"trace": [{"coverage": "full", "windows": [{"state": "review",
             "rules": [{"score": .4, "check_status": "not_matched"}]}]}]}}
         diagnostics = execution_diagnostics(analysis)
@@ -65,7 +66,7 @@ class ExecutionStatusTests(SimpleTestCase):
         issues = analysis_issues(analysis)
         self.assertTrue(any(row["kind"] == "Техническая ошибка" for row in issues))
         self.assertTrue(any(row["kind"] == "Предупреждение о качестве" for row in issues))
-        self.assertFalse(any(row["kind"] == "Ограничение охвата" for row in issues))
+        self.assertTrue(any(row["kind"] == "Ограничение охвата" for row in issues))
         self.assertEqual(extraction_check("PARTIAL", {"ocr_required": True})["status"], "unavailable")
         pending = extraction_check("PARTIAL", {"ocr_required": True, "ocr_state": "pending"})
         self.assertEqual(pending, {"status": "pending", "reason_code": "ocr_pending"})

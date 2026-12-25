@@ -5,10 +5,97 @@
   const maxBytes = 2 * 1024 * 1024, lifetime = 15000;
   let controller, timer, generation = 0, bytes = 0, paused = false, activeRequest = null;
   let navigation = 0;
+  let liveTimer, liveRequest, liveToken = '', liveURL = '', liveDelay = 10000;
+  let liveBlockedUntil = 0;
+  function stopLive() {
+    clearTimeout(liveTimer);
+    liveRequest?.abort();
+    liveRequest = null;
+    liveToken = ''; liveURL = '';
+  }
+  function liveEligible(root) {
+    // Deeper pages are a stable investigation snapshot. Never clear a bulk
+    // selection, replace a focused row, or interrupt an editor or filter.
+    return root?.isConnected && root.dataset.page === '1' && !document.hidden &&
+      !paused && performance.now() >= liveBlockedUntil &&
+      !root.querySelector('input[type=checkbox]:checked, [role=status]') &&
+      !root.contains(document.activeElement) &&
+      !document.querySelector('dialog[open], form[data-live-filter] :focus');
+  }
+  function scheduleLive(delay = liveDelay) {
+    clearTimeout(liveTimer);
+    if (!document.hidden && document.querySelector(selector)?.dataset.page === '1')
+      liveTimer = setTimeout(pollLive, delay);
+  }
+  async function pollLive() {
+    const root = document.querySelector(selector);
+    if (!liveEligible(root) || liveRequest) { scheduleLive(); return; }
+    const url = new URL(location.href);
+    url.searchParams.delete('cursor');
+    const href = location.href, mine = navigation;
+    const c = new AbortController();
+    liveRequest = c;
+    let timedOut = false;
+    const timeout = setTimeout(() => { timedOut = true; c.abort(); }, 5000);
+    const headers = {'HX-Request':'true', 'HX-Target':'record-results',
+      'X-MICE-List-Live':'1', 'X-MICE-Period-Poll':'true'};
+    if (liveURL === url.href && liveToken) headers['X-MICE-List-Token'] = liveToken;
+    try {
+      const response = await fetch(url, {credentials: 'same-origin', cache: 'no-store',
+        redirect: 'error', signal: c.signal, headers});
+      if (c.signal.aborted || mine !== navigation || href !== location.href ||
+          root !== document.querySelector(selector) || !liveEligible(root)) return;
+      if (response.status === 204) { liveDelay = 10000; return; }
+      if (!response.ok || response.headers.get('HX-Redirect')) throw Error('List unavailable');
+      const html = await response.text();
+      if (c.signal.aborted || mine !== navigation || href !== location.href ||
+          root !== document.querySelector(selector) || !liveEligible(root)) return;
+      const parsed = new DOMParser().parseFromString(html, 'text/html');
+      const next = parsed.querySelector(selector);
+      if (!next || next.dataset.recordResults !== root.dataset.recordResults ||
+          next.dataset.page !== '1') throw Error('Invalid list response');
+      liveToken = response.headers.get('X-MICE-List-Token') || '';
+      liveURL = url.href;
+      liveDelay = 10000;
+      if (root.querySelector('tbody')?.innerHTML === next.querySelector('tbody')?.innerHTML &&
+          root.dataset.pages === next.dataset.pages &&
+          root.querySelector('[data-record-pagination]')?.textContent ===
+            next.querySelector('[data-record-pagination]')?.textContent) return;
+      // Preserve the row currently at the top of the viewport when reading
+      // lower in the list. At the top, show newly arrived items immediately.
+      const table = root.querySelector('.ui-table-scroll');
+      const pos = {left: window.scrollX, top: window.scrollY, tableLeft: table?.scrollLeft || 0,
+        tableTop: table?.scrollTop || 0};
+      const anchor = [...root.querySelectorAll('tbody [data-row-link]')].find(link =>
+        link.getBoundingClientRect().bottom > 120);
+      const anchorHref = anchor?.getAttribute('href'), anchorTop = anchor?.getBoundingClientRect().top;
+      clear();
+      htmx.swap(root, next.outerHTML, {swapStyle: 'outerHTML', swapDelay: 0, settleDelay: 0},
+        {afterSettleCallback: () => {
+          const updated = document.querySelector(selector);
+          const scroller = updated?.querySelector('.ui-table-scroll');
+          if (scroller) { scroller.scrollLeft = pos.tableLeft; scroller.scrollTop = pos.tableTop; }
+          const same = anchorHref && [...(updated?.querySelectorAll('tbody [data-row-link]') || [])]
+            .find(link => link.getAttribute('href') === anchorHref);
+          const adjustment = same && pos.top > 160 ? same.getBoundingClientRect().top - anchorTop : 0;
+          window.scrollTo(pos.left, pos.top + adjustment);
+        }});
+    } catch {
+      if (!c.signal.aborted) liveDelay = Math.min(60000, liveDelay * 2);
+    } finally {
+      clearTimeout(timeout);
+      if (liveRequest === c) {
+        if (timedOut) liveDelay = Math.min(60000, liveDelay * 2);
+        liveRequest = null;
+        scheduleLive();
+      }
+    }
+  }
   function clear() { memory.clear(); bytes = 0; }
   function stop() { generation++; clearTimeout(timer); controller?.abort(); controller = null; }
   function invalidate() {
     navigation++;
+    stopLive();
     activeRequest?.abort();
     activeRequest = null;
     paused = false;
@@ -132,7 +219,7 @@
   document.addEventListener('htmx:beforeRequest', e => {
     const d = e.detail;
     if (d.target?.id === 'record-results') {
-      stop(); paused = true; activeRequest = d.xhr;
+      stop(); stopLive(); paused = true; activeRequest = d.xhr;
       d.xhr.miceListNavigation = ++navigation;
       d.xhr.miceListURL = requestURL(d.requestConfig);
       status(d.elt.matches('form') ? 'Поиск…' : 'Загрузка…');
@@ -163,20 +250,22 @@
     paused = false; activeRequest = null;
     status(e.detail.successful ? '' : 'Не удалось загрузить. Повторите поиск.');
     if (e.detail.successful) schedule();
+    scheduleLive();
   });
   document.addEventListener('input', e => {
     if (e.target.closest('form[data-live-filter]') && document.querySelector(selector)) {
-      invalidate(); status('Поиск…');
+      invalidate(); liveBlockedUntil = performance.now() + 1000; status('Поиск…'); scheduleLive();
     }
   });
   document.addEventListener('change', e => {
-    if (e.target.closest('form[data-live-filter]') && document.querySelector(selector)) invalidate();
+    if (e.target.closest('form[data-live-filter]') && document.querySelector(selector)) { invalidate(); liveBlockedUntil = performance.now() + 1000; scheduleLive(); }
   });
-  document.addEventListener('htmx:afterSettle', () => { setup(); if (!paused) schedule(); });
-  document.addEventListener('DOMContentLoaded', () => { setup(); schedule(); });
+  document.addEventListener('htmx:afterSettle', () => { setup(); if (!paused) schedule(); scheduleLive(); });
+  document.addEventListener('DOMContentLoaded', () => { setup(); schedule(); scheduleLive(); });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { invalidate(); clear(); } else schedule();
+    if (document.hidden) { invalidate(); clear(); } else { schedule(); scheduleLive(); }
   });
   window.addEventListener('pagehide', () => { invalidate(); clear(); });
-  window.addEventListener('popstate', () => { invalidate(); clear(); });
+  window.addEventListener('popstate', () => { invalidate(); clear(); scheduleLive(); });
+  document.addEventListener('htmx:historyRestore', () => { setup(); scheduleLive(); });
 })();

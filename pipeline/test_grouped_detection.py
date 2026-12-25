@@ -314,7 +314,18 @@ class GroupedDetectionTests(SimpleTestCase):
         self.assertTrue(predict.called)
         self.assertTrue(all("garbled" not in call.args[1] for call in predict.call_args_list))
         self.assertEqual(result["findings"], [])
-        self.assertTrue(any(step.get("ocr", {}).get("skipped") == 1 for step in result["trace"]))
+        trace = result["trace"]
+        self.assertTrue(trace)
+        self.assertTrue(all(step["coverage"] == "incomplete" and step["ocr"]["skipped"] == 1 for step in trace))
+        predict.reset_mock()
+        result = analyze([("scan", "scan.png", "garbled")], config={
+            **config, "attachment_ocr": {"scan": {"ocr": [{"blocks": [
+                {"text": "garbled", "confidence": .2}]}]}},
+        })
+        predict.assert_not_called()
+        self.assertTrue(result["rule_checks"])
+        self.assertTrue(all(row["status"] == "incomplete" and row["reason_code"] == "ocr_quality_coverage"
+                            for row in result["rule_checks"]))
 
     def test_ocr_preserves_native_text_and_empty_scan(self):
         details = {"ocr": [{"engine": "tesseract", "blocks": [

@@ -4,6 +4,8 @@
 def infer_models(active, text, *, rules=(), subject="", attachment=False, sample_limit=0, priority_spans=()):
     import hashlib
     import os
+    from time import monotonic
+    from app.inference_diagnostics import failure
 
     from app.semantic_text import compatible, prepare
 
@@ -99,6 +101,7 @@ def infer_models(active, text, *, rules=(), subject="", attachment=False, sample
             raise cache[key]
         return copy.deepcopy(cache[key])
     for model in active:
+        started = monotonic()
         try:
             if model.metrics.get('smoke_only'):
                 raise ValueError('Smoke model is forbidden in policy inference')
@@ -109,6 +112,7 @@ def infer_models(active, text, *, rules=(), subject="", attachment=False, sample
                 config = rule['config']
                 if rule['kind'] != 'ml' or config.get('model_sha256') != sha:
                     continue
+                rule_started = monotonic()
                 try:
                     if config.get('dual_threshold') and (model.engine != 'rubert-multitask' or
                             config.get('model_thresholds') or 'min_confidence' not in config):
@@ -135,11 +139,11 @@ def infer_models(active, text, *, rules=(), subject="", attachment=False, sample
                          'model_id': model.id, 'engine': model.engine} for p in outputs)
                 except Exception as exc:
                     errors.append({'model_id': model.id, 'rule_id': rule['id'], 'engine': model.engine,
-                                   'category_id': model.category_id, 'error': type(exc).__name__,
-                                   **({'coverage': 'incomplete', 'reason': str(exc)}
-                                      if model.engine == 'rubert-multitask' else {})})
+                                   'category_id': model.category_id, **failure(exc, text, rule_started),
+                                   'coverage': 'incomplete'})
             if not getattr(model, 'active', True):
                 continue
+            started = monotonic()
             if model.engine == "tfidf":
                 if model.category_id is not None:
                     raise ValueError("TF-IDF model must be global")
@@ -164,9 +168,8 @@ def infer_models(active, text, *, rules=(), subject="", attachment=False, sample
                     "model_id": model.id,
                     "engine": model.engine,
                     "category_id": model.category_id,
-                    "error": type(exc).__name__,
-                    **({'coverage': 'incomplete', 'reason': str(exc)}
-                       if model.engine == 'rubert-multitask' else {}),
+                    **failure(exc, text, started),
+                    'coverage': 'incomplete',
                 }
             )
     # Independent methods retain separate evidence; never average their scores.

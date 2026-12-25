@@ -37,9 +37,9 @@ class AttachmentSamplingTests(unittest.TestCase):
         from app.ml_multitask_runtime import infer
         for score, expected in ((.1, None), (.95, True)):
             fake = SimpleNamespace(predict_rows=lambda *args, **kwargs: (
-                [score], [], [{"windows": [None] * 10, "windows_selected": 2}], [[]]))
+                [score], [], [{"windows": [None] * 10, "windows_selected": 2, "offsets": [(0, 4)]}], [[]]))
             with patch.dict(sys.modules, {"app.ml_multitask_model": fake}):
-                result = infer(None, None, "text", "category", .5, sample_limit=2)
+                result = infer(SimpleNamespace(config=SimpleNamespace(mice_text_processing={"max_length": 512})), None, "text", "category", .5, sample_limit=2)
             self.assertEqual(result["coverage"], "sampled")
             self.assertEqual(result["matched"], expected)
             self.assertEqual(result["windows_selected"], 2)

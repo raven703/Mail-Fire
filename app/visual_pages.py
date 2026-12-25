@@ -32,7 +32,7 @@ def render(data, options):
             any(type(x) not in (int, float) or not 0 <= x <= 1 for x in crop) or
             crop[0] >= crop[2] or crop[1] >= crop[3]):
         raise ValueError("Invalid crop")
-    result, errors, budget = [], [], [0, 0]
+    result, errors, skipped, budget = [], [], [], [0, 0]
     seen, size = 0, 0
     more = False
 
@@ -48,12 +48,15 @@ def render(data, options):
             errors.append("pixel_limit")
             return True
         image = ImageOps.exif_transpose(image).convert("RGB")
+        if min(image.size) < 16:
+            skipped.append({"index": seen - 1, "reason": "image_too_small"})
+            return True
         if crop is not None:
             w, h = image.size
             image = image.crop(tuple(round(v * (w if i % 2 == 0 else h)) for i, v in enumerate(crop)))
-        if min(image.size) < 16:
-            errors.append("image_too_small")
-            return True
+            if min(image.size) < 16:
+                errors.append("crop_too_small")
+                return True
         image.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
         out = io.BytesIO()
         image.save(out, "JPEG", quality=90)
@@ -141,4 +144,4 @@ def render(data, options):
         seen += 1
 
     walk(data, str(options.get("name", "document"))[:512], mime=str(options.get("mime", ""))[:100])
-    return {"pages": result, "errors": sorted(set(errors)), "next": seen - 1 if more else None}
+    return {"pages": result, "errors": sorted(set(errors)), "skipped": skipped, "next": seen - 1 if more else None}

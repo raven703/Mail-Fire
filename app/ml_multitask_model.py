@@ -32,10 +32,14 @@ def predict_rows(model, tokenizer, rows, *, max_windows=None, sample_limit=None,
     options = model.config.mice_text_processing
     for row in rows:
         encoded = encode_row(tokenizer, row, options, model.config.max_position_embeddings)
-        if max_windows is not None and len(encoded['windows']) > max_windows:
-            raise ValueError('Incomplete multi-task analysis: window limit exceeded')
         from app.attachment_sampling import token_windows
+        from app.inference_diagnostics import InferenceLimit
         selected = token_windows(encoded, sample_limit, priority_spans)
+        if max_windows is not None and len(selected) > max_windows:
+            raise InferenceLimit("window_limit", input_chars=len(row["text"]),
+                token_count=len(encoded["offsets"]), windows_total=len(encoded["windows"]),
+                windows_selected=len(selected), window_limit=max_windows,
+                max_window_tokens=options["max_length"])
         if sample_limit:
             encoded["windows_selected"] = len(selected)
         totals = np.zeros((len(encoded["offsets"]), len(BIO)), dtype=np.float64)
