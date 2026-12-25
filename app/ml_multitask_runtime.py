@@ -77,7 +77,8 @@ def infer(model, tokenizer, text, category, threshold, options=None, *, sample_l
         raise ValueError('Invalid inference threshold')
     # Fail explicitly, never silently truncate or report a partial negative.
     if len(text) > 250000:
-        raise ValueError('Incomplete multi-task analysis: text limit exceeded')
+        from app.inference_diagnostics import InferenceLimit
+        raise InferenceLimit("document_limit", input_chars=len(text), char_limit=250000)
     scores, _, encodings, spans = predict_rows(model, tokenizer, [{'text': text}], max_windows=256,
                                                   **({"sample_limit": sample_limit, "priority_spans": priority_spans} if sample_limit else {}))
     total = len(encodings[0]['windows'])
@@ -91,4 +92,7 @@ def infer(model, tokenizer, text, category, threshold, options=None, *, sample_l
             'uncertain': sampled or abs(score - threshold) < .1,
             'threat_spans': spans[0], 'coverage': 'sampled' if sampled else 'complete',
             'windows_total': total, 'windows_selected': selected,
+            'inference_diagnostics': {'input_chars': len(text), 'token_count': len(encodings[0]['offsets']),
+                'windows_total': total, 'windows_selected': selected, 'window_limit': 256,
+                'max_window_tokens': model.config.mice_text_processing['max_length']},
             'offsets': 'python_unicode_start_inclusive_end_exclusive'}

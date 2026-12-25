@@ -21,6 +21,10 @@ const nodes = {
   '[data-live-attachments]': node('0'),
   '[data-live-incidents]': node('0'),
 };
+// The badge wraps a status label and stores the status kind in dataset.
+const label = node('Ожидает обработки');
+nodes['[data-live-status]'].dataset = {};
+nodes['[data-live-status]'].querySelector = key => key === '[data-status-label]' ? label : null;
 const checkbox = {checked: true};
 const columns = {width: '1200px'};
 const row = {isConnected: true, dataset: {messageId: 'message-1'},
@@ -55,7 +59,7 @@ function tick() {
   assert.equal(requestedUrl.searchParams.get('id'), 'message-1');
   pending.resolve(response(result));
   await wait;
-  assert.equal(nodes['[data-live-status]'].textContent, 'Обрабатывается');
+  assert.equal(label.textContent, 'Обрабатывается');
   assert.equal(nodes['[data-live-risk]'].textContent, '90/100');
   assert.equal(nodes['[data-live-attachments]'].textContent, '1');
   assert.equal(nodes['[data-live-no-risk]'].hidden, true);
@@ -94,7 +98,7 @@ function tick() {
   assert.equal(pending.opts.signal.aborted, true);
   pending.resolve(response({...result, label: 'stale'}));
   await wait;
-  assert.equal(nodes['[data-live-status]'].textContent, 'Обрабатывается');
+  assert.equal(label.textContent, 'Обрабатывается');
   assert.equal(timers.size, 0);
   document.hidden = false;
   callbacks.visibilitychange();
@@ -104,7 +108,7 @@ function tick() {
   callbacks['htmx:beforeCleanupElement']({detail: {elt: table}});
   pending.resolve(response({...result, label: 'stale navigation'}));
   await wait;
-  assert.equal(nodes['[data-live-status]'].textContent, 'Обрабатывается');
+  assert.equal(label.textContent, 'Обрабатывается');
   assert.equal(timers.size, 0);
   callbacks['htmx:afterSettle']();
   assert.equal(timers.size, 0);

@@ -234,16 +234,20 @@ def analyze_document(text, rules, *, scorer=score_pairs, budget=None):
     from app.semantic_text import prepare
     text = prepare(text)
     budget = budget if budget is not None else {"pairs": MAX_PAIRS, "windows": MAX_WINDOWS}
+    from time import monotonic
+    from app.inference_diagnostics import failure
+    started = monotonic()
+    size = len(text)
     errors, predictions = [], {}
     if not text.strip():
         return {}, []
     if len(text) > MAX_DOCUMENT_CHARS:
-        errors.append({"engine": "horizon", "error": "document_character_limit"})
+        errors.append({"engine": "horizon", "error": "document_character_limit", "reason_code": "document_limit", "inference_diagnostics": {"input_chars": size, "char_limit": MAX_DOCUMENT_CHARS}})
         text = text[:MAX_DOCUMENT_CHARS]
     fragments = list(chunks(text))
     count = min(len(fragments), budget["windows"])
     if count < len(fragments):
-        errors.append({"engine": "horizon", "error": "message_window_limit"})
+        errors.append({"engine": "horizon", "error": "message_window_limit", "reason_code": "window_limit", "inference_diagnostics": {"input_chars": size, "windows_total": len(fragments), "windows_selected": count, "window_limit": budget["windows"]}})
     fragments = fragments[:count]
     budget["windows"] -= count
     cache = {}  # Request-local only: no unbounded retention of email text.
@@ -256,7 +260,7 @@ def analyze_document(text, rules, *, scorer=score_pairs, budget=None):
             pairs = [(fragment, h) for _, fragment in fragments for h in hypotheses]
             missing = list(dict.fromkeys(p for p in pairs if p not in cache))
             if len(missing) > budget["pairs"]:
-                errors.append({"engine": "horizon", "rule_id": rule.id, "error": "message_pair_limit"})
+                errors.append({"engine": "horizon", "rule_id": rule.id, "error": "message_pair_limit", "reason_code": "window_limit", "inference_diagnostics": {"input_chars": size, "pairs_total": len(missing), "pair_limit": budget["pairs"]}})
                 continue
             scores, weight_hash = scorer(missing) if missing else ([], next(iter(cache.values()))[1])
             if len(scores) != len(missing) or any(not math.isfinite(v) or not 0 <= v <= 1 for v in scores):
@@ -294,5 +298,5 @@ def analyze_document(text, rules, *, scorer=score_pairs, budget=None):
                 horizon_aggregation=config["aggregation"],
             )
         except Exception as exc:
-            errors.append({"engine": "horizon", "rule_id": rule.id, "error": type(exc).__name__})
+            errors.append({"engine": "horizon", "rule_id": rule.id, **failure(exc, text, started)})
     return predictions, errors

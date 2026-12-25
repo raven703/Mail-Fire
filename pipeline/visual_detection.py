@@ -77,7 +77,7 @@ def classify_attachment(raw, name, mime, document_id, rules):
     threshold = min(r["config"].get("min_similarity", DEFAULT_THRESHOLD) for r in rules)
     hits, errors = [], []
     for batch in page_batches(raw, name, mime=mime):
-        errors.extend(batch.get("errors", []))
+        errors.extend(e for e in batch.get("errors", []) if e != "image_too_small")
         for page in batch["pages"]:
             try:
                 image = decode(base64.b64decode(page["image"], validate=True))
@@ -132,7 +132,7 @@ def make_rows(raw, name, *, reference=False, mime=""):
                          "rotation": angle, "embedding": next(embeddings([rotated]))})
         return rows, [], 1
     for batch in page_batches(raw, name, mime=mime):
-        errors.extend(batch.get("errors", []))
+        errors.extend(e for e in batch.get("errors", []) if e != "image_too_small")
         for page in batch["pages"]:
             image = decode(base64.b64decode(page["image"], validate=True))
             boxes = regions(image)
@@ -287,7 +287,7 @@ def analyze_message(message, snapshot, *, archive_only=False, job=None):
             try:
                 index = ensure_index(source,job=job)
                 indexed += 1
-                errors.extend({"engine":"visual","document_id":source.pk,"error":e} for e in index.errors)
+                errors.extend({"engine":"visual","document_id":source.pk,"error":e} for e in index.errors if e != "image_too_small")
                 local, warnings = compare_attachment(source,index,refs,ref_indexes)
                 hits.extend(local)
                 errors.extend({"engine":"visual","document_id":source.pk,"error":e} for e in warnings)
@@ -329,6 +329,9 @@ def persist(job, hits, errors, indexed, *, terminal=False):
         return
     current = message.content
     analysis = dict(current.analysis)
+    # Older parser versions reported tiny natural images as errors; the
+    # non-applicable visual check must not downgrade the whole message.
+    errors = [e for e in errors if not (e.get("engine") == "visual" and e.get("error") == "image_too_small")]
     analysis['visual_candidates'] = hits
     analysis["findings"] = [f for f in analysis.get("findings",[]) if f.get("source")!="visual-reference"]
     analysis["engine_errors"] = [e for e in analysis.get("engine_errors",[]) if e.get("engine")!="visual"] + errors

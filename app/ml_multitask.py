@@ -52,8 +52,12 @@ def token_targets(offsets, row):
 def encode_row(tokenizer, row, options, limit):
     processing = processing_options(options)
     size, overlap = processing["max_length"], processing["window_overlap"]
-    if overlap is None or size > min(limit, tokenizer.model_max_length):
-        raise ValueError("Multi-task requires windows within model/tokenizer capacity")
+    if overlap is None:
+        raise ValueError("Multi-task requires windows")
+    if size > min(limit, tokenizer.model_max_length):
+        from app.inference_diagnostics import InferenceLimit
+        raise InferenceLimit("inference_token_limit", max_window_tokens=size,
+                             model_token_limit=min(limit, tokenizer.model_max_length))
     if not tokenizer.is_fast or tokenizer.num_special_tokens_to_add(pair=False) != 2:
         raise ValueError("Multi-task requires a fast BERT tokenizer with two special tokens")
     # This call intentionally tokenizes the full message before windowing.
@@ -70,7 +74,9 @@ def encode_row(tokenizer, row, options, limit):
         seen.update(indices)
         sequence = [tokenizer.cls_token_id, *ids[start:start + budget], tokenizer.sep_token_id]
         if len(sequence) > min(size, limit, tokenizer.model_max_length):
-            raise ValueError("Multi-task window exceeds model capacity")
+            from app.inference_diagnostics import InferenceLimit
+            raise InferenceLimit("inference_token_limit", token_count=len(sequence),
+                                 model_token_limit=min(size, limit, tokenizer.model_max_length))
         windows.append({"input_ids": sequence, "attention_mask": [1] * len(sequence),
                         "token_labels": [IGNORE, *labels, IGNORE],
                         "token_indices": [-1, *indices, -1]})

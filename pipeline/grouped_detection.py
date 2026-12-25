@@ -578,6 +578,8 @@ def analyze(parts, config, references=()):
                                                 (prediction or {}).get("model_sha256") or rule.config.get("model_sha256", ""),
                                             "model_id": (prediction or {}).get("model_id") or getattr(model, "id", ""),
                                             "engine": getattr(model, "engine", rule.kind)}
+                                        if prediction is not None and prediction.get('inference_diagnostics'):
+                                            details[rule.id]['inference_diagnostics'] = prediction['inference_diagnostics']
                                         if prediction is not None and prediction.get('dual_threshold'):
                                             details[rule.id]['dual_threshold'] = prediction['dual_threshold']
                                         if prediction is not None and prediction.get("coverage") == "sampled":
@@ -593,9 +595,14 @@ def analyze(parts, config, references=()):
                                                 details[rule.id]["check_status"] = "incomplete"
                                                 continue
                                         if prediction is not None and prediction.get('coverage') == 'incomplete':
-                                            details[rule.id].update(error=prediction.get('error', 'dual_context_incomplete'),
-                                                reason_code=prediction.get('reason_code', 'inference_error'),
-                                                check_status='disabled' if prediction.get('reason_code') == 'deployment_disabled' else 'error')
+                                            from app.check_diagnostics import SCOPE_REASONS
+                                            reason = prediction.get('reason_code', 'inference_error')
+                                            if reason in SCOPE_REASONS:
+                                                details[rule.id].update(reason_code=reason, check_status='incomplete')
+                                            else:
+                                                details[rule.id].update(error=prediction.get('error', 'dual_context_incomplete'),
+                                                    reason_code=reason,
+                                                    check_status='disabled' if reason == 'deployment_disabled' else 'error')
                                             step["coverage"] = "incomplete"
                                             step.pop("ocr_quality_limited", None)
                                             step.pop("scope_limited", None)

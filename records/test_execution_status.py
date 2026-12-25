@@ -38,7 +38,8 @@ class ExecutionStatusTests(SimpleTestCase):
                 analysis = {"grouped_detection": {"trace": [{"coverage": "full", "document_id": "a",
                     "ocr": {"reason": reason, "accepted": accepted, "skipped": skipped}, "windows": []}]}}
                 diagnostics = execution_diagnostics(analysis)
-                self.assertEqual(classify_cycle("ANALYZED", {"analysis__execution_diagnostics": diagnostics}, [], policy, evaluation)["state"], "ANALYZED")
+                self.assertEqual(classify_cycle("ANALYZED", {"analysis__execution_diagnostics": diagnostics}, [], policy, evaluation)["state"],
+                                 "PARTIAL" if skipped and not accepted else "ANALYZED")
         analysis = {"grouped_detection": {"trace": [{"coverage": "full", "windows": [{"state": "review",
             "rules": [{"score": .4, "check_status": "not_matched"}]}]}]}}
         diagnostics = execution_diagnostics(analysis)

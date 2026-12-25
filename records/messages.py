@@ -190,7 +190,7 @@ def messages(request):
     for row in page:
         row.delivery = deliveries.get(row.pk)
     return render(request, list_template(request, "records/messages.html", "records/_message_results.html"), {
-        "bulk_training_notice": "" if getattr(request, "mice_prefetch", False) else getattr(request, "session", {}).pop("bulk_training_notice", ""),
+        "bulk_training_notice": "" if (getattr(request, "mice_prefetch", False) or getattr(request, "mice_list_live", False)) else getattr(request, "session", {}).pop("bulk_training_notice", ""),
         "page": page, "query": query, "status": status, "date_sort": date_sort(request.GET), "risk_sort": column_sort(request.GET, "risk"), "subject_sort": column_sort(request.GET, "subject"), "sender_sort": column_sort(request.GET, "sender"),
         "request_token": uuid4().hex,
         "messages_url": messages_url, "threads_url": threads_url,

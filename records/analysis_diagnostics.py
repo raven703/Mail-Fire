@@ -115,7 +115,7 @@ def analysis_issues(analysis, processing=None):
             accepted, skipped = ocr.get("accepted"), ocr.get("skipped")
             detail = (f"Принято блоков: {accepted}; исключено: {skipped}"
                       if type(accepted) is int and type(skipped) is int else "")
-            add_ocr("Ограничение OCR" if type(accepted) is int and accepted > 0 else "Неполная проверка",
+            add_ocr("Предупреждение о качестве",
                     category, identifier, "ocr_low_confidence", detail)
         elif has_ocr_issue:
             add_ocr("Неполная проверка", category, identifier, ocr["reason"])
@@ -136,6 +136,8 @@ def analysis_issues(analysis, processing=None):
         item["category"] = ", ".join(item.pop("_categories"))
         issues[("ocr", *key)] = item
     for error in analysis.get("engine_errors", []):
+        if error.get("engine") == "visual" and error.get("error") == "image_too_small":
+            continue
         if error.get("engine") == "grouped" and issues:
             continue
         parser_failure = error.get('component') in {'parser', 'ocr-parser', 'surya'}

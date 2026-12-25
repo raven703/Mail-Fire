@@ -82,9 +82,15 @@ def confirm(text, primary, lower, upper, classify, exact_spans=()):
     if not 0 <= score <= 1:
         raise ValueError("Invalid primary score")
     trace = {"primary_score": score, "model_threshold": lower, "rule_threshold": upper,
-             "bio_spans": primary.get("threat_spans", []), "checks": []}
+             "bio_spans": primary.get("threat_spans", []), "checks": [],
+             "primary_input_chars": len(text), "primary_word_count": len(WORDS.findall(text))}
     result = {**primary, "dual_threshold": trace}
     result.update(threshold=upper, matched=score >= upper)
+    if primary.get("coverage") in {"sampled", "incomplete"}:
+        trace["decision"] = "incomplete"
+        result.update(coverage="incomplete", matched=None, reason_code="attachment_sampling"
+                      if primary["coverage"] == "sampled" else primary.get("reason_code", "inference_error"))
+        return result
     if score >= upper:
         trace["decision"] = "primary_confirmed"
         return result
@@ -95,6 +101,8 @@ def confirm(text, primary, lower, upper, classify, exact_spans=()):
         a, b = row["start"], row["end"]
         try:
             local = classify(text[a:b])
+            if local.get("coverage") in {"sampled", "incomplete"}:
+                raise ValueError("Incomplete context inference")
             value = local["confidence"]
             if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
                 raise ValueError("Invalid local score")

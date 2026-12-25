@@ -42,3 +42,14 @@ def test_image_without_extension():
     result = render(out.getvalue(), json.dumps({"name": "inline", "mime": "image/png"}))
     assert len(result["pages"]) == 1
     assert not result["errors"]
+
+
+def test_tiny_image_is_not_an_execution_error():
+    pytest.importorskip("pymupdf")
+    Image = pytest.importorskip("PIL.Image")
+    out = io.BytesIO()
+    Image.new("RGB", (1, 1), "white").save(out, "JPEG")
+    result = render(out.getvalue(), json.dumps({"name": "tracking.jpg"}))
+    assert result["pages"] == []
+    assert result["errors"] == []
+    assert result["skipped"] == [{"index": 0, "reason": "image_too_small"}]
