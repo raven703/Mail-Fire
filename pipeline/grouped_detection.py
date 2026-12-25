@@ -9,7 +9,7 @@ from django.db import transaction
 
 from app.categories import _hits, _make_finding
 from app.attachment_sampling import model_window_limit, select_indexes
-from app.check_diagnostics import unavailable, rule_record
+from app.check_diagnostics import SCOPE_REASONS, ocr_coverage_lost, rule_record, unavailable
 from app.horizon import analyze_document, chunks, score_pairs
 from app.ocr_evidence import filter_ocr_text
 from app.rule_groups import effective_groups, grouped
@@ -276,14 +276,17 @@ def analyze(parts, config, references=()):
                         filtered, ocr = filter_ocr_text(original, config.get("attachment_ocr", {}).get(identifier, {}), filename)
                         text = filtered
                         if not text.strip() and not local_refs:
+                            reason = (ocr["reason"] or "no_text") if ocr else "no_text"
+                            if ocr and ocr_coverage_lost(ocr):
+                                reason = "ocr_quality_coverage"
+                            incomplete = reason not in {"no_text", "ocr_empty"}
                             rule_checks.extend(rule_record(category, rule, identifier,
-                                "incomplete" if ocr and ocr["reason"] not in {"", "ocr_empty", "ocr_low_confidence"} else "not_applicable",
-                                (ocr["reason"] or "no_text") if ocr else "no_text") for rule in rules.values())
+                                "incomplete" if incomplete else "not_applicable", reason) for rule in rules.values())
                             if ocr:
                                 trace.append({"category": category.id, "category_name": category.name,
                                     "group": "Нейросетевое обнаружение", "role": "neural",
                                     "document_id": identifier, "document": filename or "Письмо",
-                                    "coverage": "incomplete" if ocr["reason"] not in {"", "ocr_empty", "ocr_low_confidence"} else "full",
+                                    "coverage": "incomplete" if incomplete else "full",
                                     "ocr": ocr, "chars": len(original), "windows": [],
                                     "windows_total": 0, "windows_selected": 0})
                             continue
@@ -438,7 +441,9 @@ def analyze(parts, config, references=()):
                                 total_windows = 1
                             other_incomplete = (
                                 not exact_only and not whole and (len(text) > MAX_TEXT or len(spans) > budget))
-                            coverage = "incomplete" if other_incomplete or (ocr and ocr["reason"] not in {"", "ocr_empty", "ocr_low_confidence"}) else (
+                            ocr_limited = ocr_coverage_lost(ocr or {})
+                            coverage = "incomplete" if other_incomplete or ocr_limited or (
+                                ocr and ocr["reason"] not in {"", "ocr_empty", "ocr_low_confidence"}) else (
                                 "targeted" if office and not exact_only and not whole and len(spans) < total_windows else "full")
                             step = {"category": category.id, "category_name": category.name, "group": group["title"],
                                     "document_id": identifier, "document": filename or ("Тема" if identifier == "subject" else "Тело письма"),
@@ -458,8 +463,7 @@ def analyze(parts, config, references=()):
                             if ocr:
                                 step["ocr"] = ocr
                                 if ((not other_incomplete or step.get("scope_limited"))
-                                        and text.strip() and ocr["reason"] == "ocr_low_confidence"
-                                        and ocr["accepted"] > 0 and ocr["skipped"] > 0):
+                                        and text.strip() and ocr_limited and ocr["accepted"] > 0):
                                     step["ocr_quality_limited"] = True
                             if semantic_group:
                                 if text.stats.get("normalization", {}).get("rut5", {}).get("error"):
@@ -595,7 +599,6 @@ def analyze(parts, config, references=()):
                                                 details[rule.id]["check_status"] = "incomplete"
                                                 continue
                                         if prediction is not None and prediction.get('coverage') == 'incomplete':
-                                            from app.check_diagnostics import SCOPE_REASONS
                                             reason = prediction.get('reason_code', 'inference_error')
                                             if reason in SCOPE_REASONS:
                                                 details[rule.id].update(reason_code=reason, check_status='incomplete')

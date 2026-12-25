@@ -1,6 +1,10 @@
 """Opt-in second pass for multi-task inference; never discard the primary text."""
 import math
 import re
+from time import monotonic
+
+from app.check_diagnostics import unavailable
+from app.inference_diagnostics import failure
 
 MAX_CHECKS = 3
 MAX_CONTEXT_CHARS = 1600
@@ -97,19 +101,28 @@ def confirm(text, primary, lower, upper, classify, exact_spans=()):
     if score < lower:
         trace["decision"] = "below_model_threshold"
         return result
+    errors = []
     for row in candidates(text, trace["bio_spans"], exact_spans):
         a, b = row["start"], row["end"]
+        context = text[a:b]
+        started = monotonic()
         try:
-            local = classify(text[a:b])
+            local = classify(context)
             if local.get("coverage") in {"sampled", "incomplete"}:
-                raise ValueError("Incomplete context inference")
-            value = local["confidence"]
-            if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
-                raise ValueError("Invalid local score")
+                error = {"error": local.get("error", "dual_context_incomplete"),
+                         "reason_code": "attachment_sampling" if local["coverage"] == "sampled"
+                         else local.get("reason_code", "inference_error"),
+                         "inference_diagnostics": local.get("inference_diagnostics")}
+            else:
+                value = local["confidence"]
+                if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
+                    raise ValueError("Invalid local score")
+                trace["checks"].append({**row, "score": value})
+                continue
         except Exception as exc:
-            trace["checks"].append({**row, "error": type(exc).__name__})
-            continue
-        trace["checks"].append({**row, "score": value})
+            error = failure(exc, context, started)
+        errors.append(error)
+        trace["checks"].append({**row, **error})
     best = max((row for row in trace["checks"] if "score" in row),
                key=lambda row: row["score"], default=None)
     if best and best["score"] >= upper:
@@ -117,10 +130,9 @@ def confirm(text, primary, lower, upper, classify, exact_spans=()):
         result["confidence"] = best["score"]
         result["matched"] = True
         result["confirmed_context"] = best
-    elif any("error" in row for row in trace["checks"]):
+    elif errors:
         trace["decision"] = "incomplete"
-        result["coverage"] = "incomplete"
-        result["matched"] = None
+        result.update(unavailable("inference_error", errors), matched=None)
     else:
         trace["decision"] = "unconfirmed"
     return result

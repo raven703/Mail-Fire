@@ -1,9 +1,9 @@
 """Read-only explanation of current or explicitly selected saved analysis."""
 from uuid import UUID
 
-from app.check_diagnostics import reason_label
+from app.check_diagnostics import ocr_coverage_lost, reason_label
 
-OCR_REASONS = {"ocr_unavailable", "ocr_alignment_unknown", "ocr_low_confidence", "ocr_failed"}
+OCR_REASONS = {"ocr_unavailable", "ocr_alignment_unknown", "ocr_low_confidence", "ocr_quality_coverage", "ocr_failed"}
 
 
 def analysis_issues(analysis, processing=None):
@@ -117,6 +117,8 @@ def analysis_issues(analysis, processing=None):
                       if type(accepted) is int and type(skipped) is int else "")
             add_ocr("Предупреждение о качестве",
                     category, identifier, "ocr_low_confidence", detail)
+            if ocr_coverage_lost(ocr):
+                add_ocr("Ограничение охвата", category, identifier, "ocr_quality_coverage", detail)
         elif has_ocr_issue:
             add_ocr("Неполная проверка", category, identifier, ocr["reason"])
         if step.get("coverage") == "incomplete" and not has_ocr_issue and len(issues) == issue_count:

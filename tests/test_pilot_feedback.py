@@ -59,6 +59,15 @@ class PilotFeedbackTests(unittest.TestCase):
                          .1, .7, lambda _: {"confidence": .9, "coverage": "incomplete"})
         self.assertIsNone(result["matched"])
 
+        def beyond_window(_):
+            raise InferenceLimit("inference_token_limit", token_count=513, model_token_limit=512)
+
+        result = confirm("Header\nMessage: A complete contextual assertion", {"confidence": .2},
+                         .1, .7, beyond_window)
+        self.assertIsNone(result["matched"])
+        self.assertEqual(result["reason_code"], "inference_token_limit")
+        self.assertEqual(result["inference_diagnostics"]["token_count"], 513)
+
 
 if __name__ == "__main__":
     unittest.main()

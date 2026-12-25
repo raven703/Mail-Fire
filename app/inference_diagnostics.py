@@ -9,9 +9,10 @@ class InferenceLimit(ValueError):
         self.metrics = metrics
 
 
-def failure(exc, text, started):
+def failure(exc, text, started, *, input_chars=None):
     code = "inference_error"
-    detail = {"input_chars": len(text), "duration_ms": round((monotonic() - started) * 1000, 2)}
+    detail = {"input_chars": len(text) if input_chars is None else input_chars,
+              "duration_ms": round((monotonic() - started) * 1000, 2)}
     if isinstance(exc, InferenceLimit):
         code = exc.code
         detail.update(exc.metrics)

@@ -48,15 +48,15 @@ def render(data, options):
             errors.append("pixel_limit")
             return True
         image = ImageOps.exif_transpose(image).convert("RGB")
+        if min(image.size) < 16:
+            skipped.append({"index": seen - 1, "reason": "image_too_small"})
+            return True
         if crop is not None:
             w, h = image.size
             image = image.crop(tuple(round(v * (w if i % 2 == 0 else h)) for i, v in enumerate(crop)))
-        if min(image.size) < 16:
-            if crop is not None:
+            if min(image.size) < 16:
                 errors.append("crop_too_small")
-            else:
-                skipped.append({"index": seen - 1, "reason": "image_too_small"})
-            return True
+                return True
         image.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
         out = io.BytesIO()
         image.save(out, "JPEG", quality=90)

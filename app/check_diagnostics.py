@@ -64,7 +64,7 @@ def reason_label(code):
 
 # These are explicit budgets, not guesses based on words such as "limit" in
 # exception messages. Unknown/missing execution evidence remains unknown.
-SCOPE_REASONS = {"ocr_quality_coverage", "ocr_sampled", "ocr_disabled", "document_limit", "window_limit", "attachment_sampling",
+SCOPE_REASONS = {"inference_token_limit", "ocr_quality_coverage", "ocr_sampled", "ocr_disabled", "document_limit", "window_limit", "attachment_sampling",
                  "attachment_expansion_limit", "unsupported_nested_format", "legacy_office_pdf_fallback",
                  "page_limit", "visual_page_limit",
                  "visual_region_limit", "visual_candidate_limit", "document_chunk_limit",
@@ -107,6 +107,11 @@ def extraction_check(status, details):
 def retained_risk(calculated, previous, incomplete):
     """Execution uncertainty must never lower a previously confirmed risk."""
     return max(calculated, previous or 0) if incomplete else calculated
+
+
+def ocr_coverage_lost(ocr):
+    return (ocr.get("reason") == "ocr_low_confidence"
+            and type(ocr.get("skipped")) is int and ocr["skipped"] > 0)
 
 
 def execution_diagnostics(analysis):
@@ -163,8 +168,7 @@ def execution_diagnostics(analysis):
         ocr_code = ocr.get("reason")
         if ocr_code not in {None, "", "ocr_empty"}:
             reason(ocr_code, fallback="errors" if ocr_code in {"ocr_failed", "ocr_unavailable"} else "unknown")
-        if ocr_code == "ocr_low_confidence" and type(ocr.get("skipped")) is int and ocr["skipped"] > 0 and (
-                step.get("coverage") == "incomplete" or ocr.get("accepted") == 0):
+        if ocr_coverage_lost(ocr):
             add("scope", "ocr_quality_coverage")
         if code:
             reason(code, fallback="errors" if code == "invalid_priority" else "unknown")
@@ -205,9 +209,11 @@ def unavailable(reason, errors=()):
             reason = next(iter(codes))
         elif codes and codes <= SCOPE_REASONS:
             reason = "document_limit" if "document_limit" in codes else sorted(codes)[0]
-    diagnostics = [e["inference_diagnostics"] for e in errors if e.get("inference_diagnostics")]
+    diagnostics = next((e["inference_diagnostics"] for e in errors
+                        if e.get("inference_diagnostics") and (e.get("reason_code") == reason
+                        or reason == "inference_error" and e.get("reason_code") not in SCOPE_REASONS)), None)
     return {"coverage": "incomplete", "reason_code": reason,
-            **({"inference_diagnostics": diagnostics[0]} if diagnostics else {}),
+            **({"inference_diagnostics": diagnostics} if diagnostics else {}),
             "error": ", ".join(dict.fromkeys(str(e.get("error", ""))[:100]
                     for e in errors if e.get("error"))) or reason}
 

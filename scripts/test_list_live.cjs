@@ -28,7 +28,10 @@ const context = {document, window, location: {href: 'https://mice.test/messages/
   fetch(url, opts) { calls++; assert.equal(url.searchParams.get('q'), 'abc');
     assert.deepEqual(url.searchParams.getAll('category'), ['A','B']);
     assert.equal(opts.headers['X-MICE-List-Live'], '1');
-    return new Promise(resolve => pending = {resolve, opts}); },
+    return new Promise((resolve, reject) => {
+      pending = {resolve, opts};
+      opts.signal.addEventListener('abort', () => reject(new Error('aborted')));
+    }); },
   DOMParser: class { parseFromString() {return {querySelector: () => next};}},
   htmx: {process() {}, swap(old, html, options, callbacks) { swaps++; root = next; callbacks.afterSettleCallback(); }},
 };
@@ -44,6 +47,10 @@ const response = () => ({status: 200, ok: true, headers: {get: () => null}, text
   selected = false; wait = tick(); assert.equal(calls, 2);
   next = makeRoot('stale'); windowEvents.popstate(); assert.equal(pending.opts.signal.aborted, true);
   pending.resolve(response()); await wait; assert.equal(swaps, 1);
+  assert.equal(timers.size, 1);
+  wait = tick(); assert.equal(calls, 3);
+  tick(); await wait;
+  assert.equal([...timers.values()][0].delay, 20000);
   page = '2'; root = makeRoot('second page'); emit('htmx:afterSettle'); assert.equal(timers.size, 0);
   console.log('List live: first-page swap, filters, selected rows, navigation and pagination OK');
 })().catch(err => { console.error(err); process.exitCode = 1; });

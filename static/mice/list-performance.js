@@ -35,7 +35,8 @@
     const href = location.href, mine = navigation;
     const c = new AbortController();
     liveRequest = c;
-    const timeout = setTimeout(() => c.abort(), 5000);
+    let timedOut = false;
+    const timeout = setTimeout(() => { timedOut = true; c.abort(); }, 5000);
     const headers = {'HX-Request':'true', 'HX-Target':'record-results',
       'X-MICE-List-Live':'1', 'X-MICE-Period-Poll':'true'};
     if (liveURL === url.href && liveToken) headers['X-MICE-List-Token'] = liveToken;
@@ -79,10 +80,15 @@
           const adjustment = same && pos.top > 160 ? same.getBoundingClientRect().top - anchorTop : 0;
           window.scrollTo(pos.left, pos.top + adjustment);
         }});
-    } catch { if (!c.signal.aborted) liveDelay = Math.min(60000, liveDelay * 2); }
-    finally {
+    } catch {
+      if (!c.signal.aborted) liveDelay = Math.min(60000, liveDelay * 2);
+    } finally {
       clearTimeout(timeout);
-      if (liveRequest === c) { liveRequest = null; scheduleLive(); }
+      if (liveRequest === c) {
+        if (timedOut) liveDelay = Math.min(60000, liveDelay * 2);
+        liveRequest = null;
+        scheduleLive();
+      }
     }
   }
   function clear() { memory.clear(); bytes = 0; }
@@ -260,5 +266,6 @@
     if (document.hidden) { invalidate(); clear(); } else { schedule(); scheduleLive(); }
   });
   window.addEventListener('pagehide', () => { invalidate(); clear(); });
-  window.addEventListener('popstate', () => { invalidate(); clear(); });
+  window.addEventListener('popstate', () => { invalidate(); clear(); scheduleLive(); });
+  document.addEventListener('htmx:historyRestore', () => { setup(); scheduleLive(); });
 })();

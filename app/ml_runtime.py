@@ -112,7 +112,7 @@ def infer_models(active, text, *, rules=(), subject="", attachment=False, sample
                 config = rule['config']
                 if rule['kind'] != 'ml' or config.get('model_sha256') != sha:
                     continue
-                started = monotonic()
+                rule_started = monotonic()
                 try:
                     if config.get('dual_threshold') and (model.engine != 'rubert-multitask' or
                             config.get('model_thresholds') or 'min_confidence' not in config):
@@ -139,10 +139,11 @@ def infer_models(active, text, *, rules=(), subject="", attachment=False, sample
                          'model_id': model.id, 'engine': model.engine} for p in outputs)
                 except Exception as exc:
                     errors.append({'model_id': model.id, 'rule_id': rule['id'], 'engine': model.engine,
-                                   'category_id': model.category_id, **failure(exc, text, started),
+                                   'category_id': model.category_id, **failure(exc, text, rule_started),
                                    'coverage': 'incomplete'})
             if not getattr(model, 'active', True):
                 continue
+            started = monotonic()
             if model.engine == "tfidf":
                 if model.category_id is not None:
                     raise ValueError("TF-IDF model must be global")

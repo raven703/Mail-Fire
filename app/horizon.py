@@ -6,6 +6,9 @@ import math
 import os
 from functools import lru_cache
 from pathlib import Path
+from time import monotonic
+
+from app.inference_diagnostics import InferenceLimit, failure
 
 MODEL = "Horizon-Labs/multilingual-zeroshot-base"
 REVISION = "a9a5a24e58c794a0f7532d3de842236435a9ae22"
@@ -13,6 +16,7 @@ MAX_HYPOTHESES = 10
 MAX_DOCUMENT_CHARS = 40000
 MAX_WINDOWS = 50
 MAX_PAIRS = 6000
+MAX_PAIR_TOKENS = 512
 
 
 def validate(config):
@@ -216,11 +220,15 @@ def score_pairs(pairs, *, device="cpu", backend="pytorch", validation=None):
         encoded = tokenizer(
             [p[0] for p in batch],
             [p[1] for p in batch],
-            padding=True,
-            truncation="only_first",
-            max_length=512,
-            return_tensors="pt",
+            padding=False,
+            truncation=False,
+            verbose=False,
         )
+        token_count = max(map(len, encoded["input_ids"]))
+        if token_count > MAX_PAIR_TOKENS:
+            raise InferenceLimit("inference_token_limit", token_count=token_count,
+                                 model_token_limit=MAX_PAIR_TOKENS)
+        encoded = tokenizer.pad(encoded, padding=True, return_tensors="pt")
         with torch.inference_mode():
             scores = model(**{k: v.to(device) for k, v in encoded.items()}).logits.float().softmax(-1)[:, 1]
         if not torch.isfinite(scores).all():
@@ -234,8 +242,6 @@ def analyze_document(text, rules, *, scorer=score_pairs, budget=None):
     from app.semantic_text import prepare
     text = prepare(text)
     budget = budget if budget is not None else {"pairs": MAX_PAIRS, "windows": MAX_WINDOWS}
-    from time import monotonic
-    from app.inference_diagnostics import failure
     started = monotonic()
     size = len(text)
     errors, predictions = [], {}
@@ -250,13 +256,13 @@ def analyze_document(text, rules, *, scorer=score_pairs, budget=None):
         errors.append({"engine": "horizon", "error": "message_window_limit", "reason_code": "window_limit", "inference_diagnostics": {"input_chars": size, "windows_total": len(fragments), "windows_selected": count, "window_limit": budget["windows"]}})
     fragments = fragments[:count]
     budget["windows"] -= count
+    if not fragments:
+        return predictions, errors
     cache = {}  # Request-local only: no unbounded retention of email text.
     for rule in rules:
         try:
             config = validate(rule.config)
             hypotheses = config["positive_hypotheses"] + config["excluding_hypotheses"]
-            if not fragments:
-                raise ValueError("No remaining Horizon windows")
             pairs = [(fragment, h) for _, fragment in fragments for h in hypotheses]
             missing = list(dict.fromkeys(p for p in pairs if p not in cache))
             if len(missing) > budget["pairs"]:
@@ -298,5 +304,5 @@ def analyze_document(text, rules, *, scorer=score_pairs, budget=None):
                 horizon_aggregation=config["aggregation"],
             )
         except Exception as exc:
-            errors.append({"engine": "horizon", "rule_id": rule.id, **failure(exc, text, started)})
+            errors.append({"engine": "horizon", "rule_id": rule.id, **failure(exc, text, started, input_chars=size)})
     return predictions, errors

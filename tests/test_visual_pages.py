@@ -53,3 +53,10 @@ def test_tiny_image_is_not_an_execution_error():
     assert result["pages"] == []
     assert result["errors"] == []
     assert result["skipped"] == [{"index": 0, "reason": "image_too_small"}]
+    options = json.dumps({"name": "tracking.jpg", "crop": [0, 0, .1, .1]})
+    assert render(out.getvalue(), options) == result
+    out = io.BytesIO()
+    Image.new("RGB", (40, 40), "white").save(out, "JPEG")
+    cropped = render(out.getvalue(), options)
+    assert cropped["skipped"] == []
+    assert cropped["errors"] == ["crop_too_small"]
