@@ -235,6 +235,10 @@ def export(directory, production=False):
                     if label == 'identity.user':
                         row.last_login = None  # No inherited login activity.
                         row.set_unusable_password()  # Never transfer source password hashes.
+                    if label == 'records.directoryemployee':
+                        # The GUID link is portable. LDAP connections and
+                        # credentials are configured separately on the target.
+                        row.source_id = None
                     if label == 'records.mlmodel':
                         row.dataset_id = None  # Training corpora are deliberately not transferred.
                         actual = hashlib.sha256(bytes(row.artifact)).hexdigest()
@@ -268,7 +272,9 @@ def load_rows(directory, label):
         for item in fixtures:
             if label == 'records.categoryrule':
                 item['fields'].setdefault('inherit_risk', False)
-        for obj in serializers.deserialize('json', json.dumps(fixtures)):
+            if label == 'records.directoryemployee':
+                item['fields']['source'] = None
+        for obj in serializers.deserialize('python', fixtures):
             if obj.object._meta.label_lower != label:
                 raise ValueError('Unexpected fixture model')
             if label == 'records.setting' and obj.object.pk not in SETTINGS:
@@ -308,8 +314,7 @@ def restore(directory, production=False):
         apply_settings(native, 'deployment-install', overwrite=True)
         # Native importer intentionally skips builtin flags and model publication;
         # restore exact snapshot state, IDs, policy versions and category references.
-        for label in ('records.category', 'records.mlmodel', 'records.categoryrule',
-                      'records.policy', 'records.setting'):
+        for label in ('records.category', 'records.categoryrule', 'records.policy', 'records.setting'):
             load_rows(directory, label)
         # Fixture deserialization bypasses MLModel.save(). Rebuild the derived
         # immutable store after the final publication restore, in this transaction.
