@@ -9,7 +9,7 @@
     {% for key, title in tabs %}<a href="?tab={{ key }}"{% if key == tab %} aria-current="page"{% endif %}>{{ title }}</a>{% endfor %}
   </nav>
   {% if retry_result %}<p role="status">Возвращено в очередь {{ retry_result.restored }} · Пропущено {{ retry_result.skipped }}</p>{% endif %}
-  <div id="monitor-live"{% if tab == 'queues' or tab == 'resources' %} hx-get="{% if tab == "queues" %}?{{ stage_query }}{% else %}?tab={{ tab }}{% endif %}" hx-trigger="every 30s" hx-target="this" hx-select="#monitor-live" hx-swap="outerHTML"{% endif %}>
+  <div id="monitor-live"{% if tab == 'queues' or tab == 'resources' %} hx-get="{% if tab == "queues" %}?{{ stage_query }}{% else %}?tab={{ tab }}{% endif %}" hx-trigger="every 30s" hx-target="this" hx-select="#monitor-live" hx-swap="outerHTML show:none" hx-sync="this:drop"{% endif %}>
     {% if monitor.parser_degradation.total %}
     <section aria-label="Деградация parser">
       <h2>Деградация parser: {{ monitor.parser_degradation.total }} заданий</h2>

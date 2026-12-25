@@ -1,4 +1,6 @@
 """Administrator-facing OCR diagnostics with no text or raw document bytes."""
+from datetime import timedelta
+
 from django.db.models import Q
 from django.db.models.fields.json import KeyTransform, KeyTextTransform
 from django.utils import timezone
@@ -9,12 +11,50 @@ from app.ocr_policy import coverage
 from records.models import Attachment
 
 
-def recent_attachments():
-    jobs = WorkItem.objects.filter(kind__in=["ocr.complete", "ocr.deep"]).annotate(
+KINDS = (("ocr.complete", "Основной OCR"), ("ocr.deep", "Фоновый OCR"))
+STATUSES = (("PENDING", "Ожидает"), ("RUNNING", "В работе"), ("DONE", "Завершено"),
+            ("DEAD", "Ошибка"), ("CANCELLED", "Отменено"))
+PERIODS = (("all", "Всё время"), ("1", "Час"), ("6", "6 часов"), ("24", "Сутки"), ("168", "Неделя"))
+ENGINES = (("rapidocr", "RapidOCR"), ("tesseract", "Tesseract"), ("surya", "Surya"))
+
+
+def monitor_filters(params):
+    choices = {"ocr_kind": KINDS, "ocr_status": STATUSES, "ocr_period": PERIODS,
+               "ocr_engine": ENGINES}
+    values = {}
+    for key, options in choices.items():
+        default = "all" if key == "ocr_period" else ""
+        value = params.get(key, default)
+        values[key] = value if value in dict(options) else default
+    return values
+
+
+def monitor_context(params):
+    from urllib.parse import urlencode
+    filters = monitor_filters(params)
+    return {"ocr_monitor": recent_attachments(filters), "ocr_filters": filters,
+            "ocr_kind_choices": KINDS, "ocr_status_choices": STATUSES,
+            "ocr_period_choices": PERIODS, "ocr_engine_choices": ENGINES,
+            "ocr_monitor_query": urlencode(filters)}
+
+
+def recent_attachments(filters=None):
+    filters = filters or {}
+    jobs = WorkItem.objects.filter(kind__in=dict(KINDS))
+    if filters.get("ocr_kind"):
+        jobs = jobs.filter(kind=filters["ocr_kind"])
+    if filters.get("ocr_status"):
+        jobs = jobs.filter(status=filters["ocr_status"])
+    if filters.get("ocr_period", "all") != "all":
+        jobs = jobs.filter(created_at__gte=timezone.now() - timedelta(hours=int(filters["ocr_period"])))
+    if filters.get("ocr_engine"):
+        providers = ["rapidocr", "paddleocr"] if filters["ocr_engine"] == "rapidocr" else [filters["ocr_engine"]]
+        jobs = jobs.filter(payload__ocr_configuration__provider__in=providers)
+    jobs = jobs.annotate(
         message_key=KeyTextTransform("message_id", "payload"),
         current_page=KeyTransform("ocr_current", "output"),
         configuration=KeyTransform("ocr_configuration", "payload"),
-    ).order_by("-created_at", "-pk").values("pk", "message_key", "status", "error", "current_page", "configuration")[:50]
+    ).order_by("-created_at", "-pk").values("pk", "message_key", "kind", "created_at", "status", "error", "current_page", "configuration")[:50]
     latest = {}
     for job in jobs:
         latest.setdefault(job["message_key"], job)
@@ -27,7 +67,7 @@ def recent_attachments():
     now = timezone.now()
     result = []
     for row in rows:
-        job = latest[row["message_id"]]
+        job = latest[str(row["message_id"])]
         progress = row["progress"]
         done, total, complete = coverage(progress) if progress else (0, 0, False)
         last = progress.get("last", {}) if progress else {}
@@ -45,8 +85,11 @@ def recent_attachments():
                 failures.append({"reason": document["error"]})
         sampled = bool((progress or {}).get("sampled"))
         settled = (complete or sampled) and not active and not (progress or {}).get("error")
+        attachment_status = "DONE" if settled else job["status"]
         result.append({
-            **row, "status": "DONE" if settled else job["status"], "job_status": job["status"],
+            **row, "job_kind": dict(KINDS)[job["kind"]], "job_created": job["created_at"],
+            "job_status_label": dict(STATUSES).get(job["status"], job["status"]), "status": attachment_status, "job_status": job["status"],
+            "status_label": dict(STATUSES).get(attachment_status, attachment_status),
             "sampled": sampled, "done": done, "failures": failures[-5:],
             "total": total if progress and progress["documents"] is not None else None,
             "complete": complete, "page": last.get("page"), "engine": last.get("engine") or configuration.get("provider"),

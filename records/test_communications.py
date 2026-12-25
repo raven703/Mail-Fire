@@ -121,6 +121,7 @@ class CommunicationDatabaseTests(TestCase):
         report = activity(["one@example.org", "two@example.org"], now=timezone.now())
         self.assertEqual(report["incoming"], 1)
         self.assertEqual(report["top"][0]["count"], 1)
+        self.assertEqual((report["top"][0]["incoming"], report["top"][0]["outgoing"]), (1, 0))
         message.recipients = ["one@example.org"]
         message.save(update_fields=["recipients"])
         self.assertTrue(index_message(message))
@@ -161,6 +162,7 @@ class CommunicationDatabaseTests(TestCase):
         for limit in (10, 20, 50):
             item, = json.loads(call(limit=limit).content)["top"]
             self.assertEqual(item["count"], 2)
+            self.assertEqual((item["incoming"], item["outgoing"]), (1, 1))
             self.assertIn("filter=first&filter=second", item["card"])
         data = json.loads(call(other=item["email"]).content)
         self.assertEqual((data["incoming"], data["outgoing"], data["incidents"]), (1, 1, 1))

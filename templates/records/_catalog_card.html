@@ -49,6 +49,7 @@
     <div id="card-network" class="editor-dialog-body" role="tabpanel" aria-labelledby="tab-network" hidden>
       <section data-network data-query="{{ graph_query }}">
         <div hidden data-network-json>{{ network_json }}</div>
+        <p class="muted catalog-direction-note">Стрелки показывают направление письма: от отправителя к получателю. Две стрелки — переписка в обе стороны.</p>
         <div class="catalog-heading">
           <h3 data-center></h3>
             <div class="detail-toolbar">
@@ -62,7 +63,7 @@
 
           <div class="network-grid">
             <div class="graph-canvas">
-              <svg class="catalog-graph" aria-label="Граф переписки" role="group"></svg>
+              <svg class="catalog-graph" aria-label="Граф переписки: стрелки от отправителя к получателю" role="group"></svg>
               <p data-empty hidden>Нет связей за выбранный период.</p>
             </div>
             <aside>

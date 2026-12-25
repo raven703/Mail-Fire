@@ -1,0 +1,30 @@
+<section id="ocr-monitor" class="ui-panel settings-panel">
+  {% url 'ocr-page' as ocr_refresh %}
+  <header><h2>Мониторинг OCR</h2><a class="action-button" href="{{ ocr_refresh }}?{{ ocr_monitor_query }}" hx-get="{{ ocr_refresh }}?{{ ocr_monitor_query }}" hx-target="#ocr-monitor" hx-select="#ocr-monitor" hx-swap="outerHTML show:none" hx-sync="#mice-content:replace">Обновить</a></header>
+  <form method="get" action="{{ ocr_refresh }}" class="ui-filter-bar" data-live-filter="ocr-monitor"
+        hx-get="{{ ocr_refresh }}" hx-target="#ocr-monitor" hx-select="#ocr-monitor" hx-swap="outerHTML show:none" hx-push-url="true">
+    <label>Тип задания<select name="ocr_kind"><option value="">Все виды</option>{% for key, label in ocr_kind_choices %}<option value="{{ key }}"{% if ocr_filters.ocr_kind == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Статус задания<select name="ocr_status"><option value="">Все статусы</option>{% for key, label in ocr_status_choices %}<option value="{{ key }}"{% if ocr_filters.ocr_status == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Период создания<select name="ocr_period">{% for key, label in ocr_period_choices %}<option value="{{ key }}"{% if ocr_filters.ocr_period == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Движок<select name="ocr_engine"><option value="">Все движки</option>{% for key, label in ocr_engine_choices %}<option value="{{ key }}"{% if ocr_filters.ocr_engine == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <button data-live-submit>Применить</button>
+    <a class="action-button" href="{{ ocr_refresh }}" hx-get="{{ ocr_refresh }}" hx-target="#ocr-monitor" hx-select="#ocr-monitor" hx-swap="outerHTML show:none" hx-sync="#mice-content:replace" hx-push-url="true">Сбросить</a>
+  </form>
+  <p class="muted">Последние 50 подходящих заданий (до 100 вложений). Показан текущий прогресс вложений и статус последнего подходящего задания письма.</p>
+  <div class="ui-table-scroll" role="region" aria-label="Мониторинг OCR" tabindex="0">
+    <table class="ui-data-table">
+      <thead><tr><th>Задание</th><th>Письмо</th><th>Вложение</th><th>Размер</th><th>Страница</th><th>Прогресс вложения</th><th>Движок</th><th>Время страницы</th><th>Причина ошибки</th></tr></thead>
+      <tbody>{% for row in ocr_monitor %}
+        <tr>
+          <td><strong>{{ row.job_kind }}</strong><br><span class="badge {% if row.job_status == 'DEAD' %}HIGH{% elif row.job_status == 'DONE' %}OK{% elif row.job_status == 'RUNNING' or row.job_status == 'PENDING' %}MEDIUM{% endif %}" title="{{ row.job_status }}">{{ row.job_status_label }}</span><br><small class="muted">{{ row.job_created|date:"d.m.Y H:i:s" }}</small></td>
+          <td><a href="{% url 'message-detail' row.message_id %}">{{ row.message_id }}</a></td>
+          <td>{{ row.name }}</td><td>{{ row.blob_sha_ref__size|filesizeformat }}</td>
+          <td>{% if row.active and row.page == None %}Подготовка{% else %}{{ row.page|default_if_none:"—" }}{% endif %}</td>
+          <td>{{ row.done }} / {{ row.total|default_if_none:"—" }}{% if row.complete %} · Полный охват{% elif row.sampled %} · Выборка{% endif %}<br><span title="{{ row.status }}">{{ row.status_label }}</span>{% if row.progress.cache_hits %} · Из кэша {{ row.progress.cache_hits }}{% endif %}</td>
+          <td>{{ row.engine|default:"—" }}</td><td>{% if row.seconds != None %}{{ row.seconds|floatformat:1 }} с{% else %}—{% endif %}</td>
+          <td>{{ row.reason|default_if_none:"" }}{% for failure in row.failures %}<div>{% if failure.page %}Стр. {{ failure.page }} · {% endif %}{{ failure.reason }}</div>{% empty %}{% if not row.reason %}—{% endif %}{% endfor %}</td>
+        </tr>
+      {% empty %}<tr><td colspan="9">Нет заданий OCR по выбранным фильтрам</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</section>

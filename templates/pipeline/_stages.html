@@ -1,7 +1,7 @@
-<section>
+<section class="system-stages">
   <header><h2>Задания по этапам обработки</h2>
     <nav class="tabs" aria-label="Период истории заданий">
-      {% for key, label, query in stage_periods %}<a href="?{{ query }}"{% if key == stage_period %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+      {% for key, label, query in stage_periods %}<a href="?{{ query }}" data-stage-filter hx-get="?{{ query }}" hx-target="#monitor-live" hx-select="#monitor-live" hx-swap="outerHTML show:none" hx-sync="#monitor-live:replace" hx-push-url="true"{% if key == stage_period %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
     </nav>
   </header>
   <p class="muted">Активные задания показаны независимо от возраста. Завершения, ошибки и отмены — по времени завершения за выбранный период.</p>

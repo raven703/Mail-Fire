@@ -28,6 +28,14 @@ class OCRSettingsTests(TestCase):
         self.assertFalse(configuration()['enabled'])
         self.assertEqual(self.client.get('/settings/ocr/').status_code, 200)
 
+    @patch("records.ocr_settings.availability")
+    def test_monitor_fragment_does_not_query_providers(self, available):
+        response = self.client.get("/settings/ocr/", {"ocr_period": "24"}, HTTP_HX_TARGET="ocr-monitor")
+        self.assertContains(response, 'id="ocr-monitor"')
+        self.assertNotContains(response, "Настройки OCR")
+        self.assertContains(response, 'value="24" selected')
+        available.assert_not_called()
+
     def test_removed_paddle_setting_is_persistently_migrated(self):
         Setting.objects.create(pk='ocr', value={'enabled': True, 'provider': 'paddleocr'})
         self.assertEqual(configuration(), defaults() | {'enabled': True, 'provider': 'rapidocr'})

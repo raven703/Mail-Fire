@@ -35,6 +35,9 @@ class MonitoringPanelTests(SimpleTestCase):
         self.assertIn("parse", html)
         self.assertIn("p95", html)
         self.assertIn("period=6", html)
+        self.assertIn('hx-target="#monitor-live"', html)
+        self.assertIn('hx-swap="outerHTML show:none"', html)
+        self.assertNotIn("<summary>Подробности</summary>", html)
         self.assertIn("1 мин 20 с", html)
         self.assertIn("7,2 с", html)
 
@@ -42,7 +45,8 @@ class MonitoringPanelTests(SimpleTestCase):
         from django.template.loader import get_template
 
         for name in ("identity/base.html", "pipeline/operations.html", "records/messages.html",
-                     "records/incidents.html", "records/_selection_filters.html", "records/_investigation_filters.html"):
+                     "records/incidents.html", "records/_selection_filters.html", "records/_investigation_filters.html",
+                     "records/ocr.html", "records/_ocr_monitor.html", "records/_catalog_card.html"):
             with self.subTest(template=name):
                 get_template(name)
 

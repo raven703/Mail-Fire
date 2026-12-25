@@ -146,12 +146,12 @@ def correspondents(addresses, start, now, limit=10, offset=0):
     with connection.cursor() as cursor:
         cursor.execute("""
             WITH peers AS (
-                SELECT recipient AS email, projection_id
+                SELECT recipient AS email, projection_id, true AS outgoing
                 FROM records_communicationedge
                 WHERE sender = ANY(%s) AND recipient <> '' AND NOT recipient = ANY(%s)
                   AND observed_at >= %s AND observed_at < %s
                 UNION ALL
-                SELECT sender AS email, projection_id
+                SELECT sender AS email, projection_id, false AS outgoing
                 FROM records_communicationedge
                 WHERE recipient = ANY(%s) AND sender <> '' AND NOT sender = ANY(%s)
                   AND observed_at >= %s AND observed_at < %s
@@ -159,16 +159,25 @@ def correspondents(addresses, start, now, limit=10, offset=0):
                 -- Bulk imports can leave PostgreSQL estimating only two edges.
                 -- Resolve each distinct peer once, without joining its owner
                 -- list back to every edge in a potentially quadratic loop.
-                SELECT k.email, k.ids, owner.identity_id, owner.address_id
-                FROM (SELECT email, array_agg(projection_id) AS ids FROM peers GROUP BY email) k
+                SELECT k.email, k.incoming_ids, k.outgoing_ids, owner.identity_id, owner.address_id
+                FROM (SELECT email,
+                        array_agg(projection_id) FILTER (WHERE NOT outgoing) AS incoming_ids,
+                        array_agg(projection_id) FILTER (WHERE outgoing) AS outgoing_ids
+                      FROM peers GROUP BY email) k
                 LEFT JOIN LATERAL (
                     SELECT min(identity_id) AS identity_id, min(id) AS address_id
                     FROM addresses WHERE lower(email) = k.email
                     HAVING count(*) = 1
                 ) owner ON true
             )
-            SELECT min(p.email), p.identity_id, min(p.address_id), count(DISTINCT edge.id) AS n
-            FROM resolved p CROSS JOIN LATERAL unnest(p.ids) AS edge(id)
+            SELECT min(p.email), p.identity_id, min(p.address_id), count(DISTINCT edge.id) AS n,
+                   count(DISTINCT edge.id) FILTER (WHERE NOT edge.outgoing) AS incoming,
+                   count(DISTINCT edge.id) FILTER (WHERE edge.outgoing) AS outgoing
+            FROM resolved p CROSS JOIN LATERAL (
+                SELECT unnest(p.incoming_ids) AS id, false AS outgoing
+                UNION ALL
+                SELECT unnest(p.outgoing_ids) AS id, true AS outgoing
+            ) edge
             GROUP BY p.identity_id, CASE WHEN p.identity_id IS NULL THEN p.email ELSE '' END
             ORDER BY n DESC, min(p.email) LIMIT %s OFFSET %s
         """, [list(addresses), list(addresses), start, now,
@@ -181,11 +190,12 @@ def correspondents(addresses, start, now, limit=10, offset=0):
     for row in peer_addresses([r[1] for r in ranked if r[1]]).values("email", "identity_id"):
         aliases_by_identity.setdefault(row["identity_id"], []).append(row["email"])
     top = []
-    for email, identity_id, address_id, count in ranked:
+    for email, identity_id, address_id, count, incoming, outgoing in ranked:
         address = known.get(address_id)
         top.append({"email": email, "label": address.identity.name if address and identity_id else email,
                     "identity_id": identity_id, "address_id": address_id,
                     "kind": address.kind if address else "unknown", "count": count,
+                    "incoming": incoming, "outgoing": outgoing,
                     "aliases": contacts(aliases_by_identity.get(identity_id, [email]))})
     for peer in top:
         peer["aliases"] = [email for email in peer["aliases"] if email not in addresses]

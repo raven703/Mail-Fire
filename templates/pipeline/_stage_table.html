@@ -1,14 +1,14 @@
 {% load stage_time %}
 <div class="ui-table-scroll" role="region" aria-label="Задания по этапам" tabindex="0">
-  <table class="ui-data-table">
+  <table class="ui-data-table system-stage-table">
     <thead>
       <tr><th></th><th colspan="4" scope="colgroup">Сейчас</th><th colspan="4" scope="colgroup">За период</th><th colspan="3" scope="colgroup">Время успешных заданий</th></tr>
-      <tr>{% for col in stage_columns %}<th scope="col" aria-sort="{{ col.aria_sort }}"><a class="ui-date-sort" href="?{{ col.query }}">{{ col.label }} <span aria-hidden="true">{% if col.aria_sort == 'ascending' %}↑{% elif col.aria_sort == 'descending' %}↓{% else %}↕{% endif %}</span></a></th>{% endfor %}</tr>
+      <tr>{% for col in stage_columns %}<th scope="col" aria-sort="{{ col.aria_sort }}"><a class="ui-date-sort" href="?{{ col.query }}" data-stage-filter hx-get="?{{ col.query }}" hx-target="#monitor-live" hx-select="#monitor-live" hx-swap="outerHTML show:none" hx-sync="#monitor-live:replace" hx-push-url="true">{{ col.label }} <span aria-hidden="true">{% if col.aria_sort == 'ascending' %}↑{% elif col.aria_sort == 'descending' %}↓{% else %}↕{% endif %}</span></a></th>{% endfor %}</tr>
     </thead>
     <tbody>{% for row in rows %}
     {% with link=row.kind|urlencode %}
     <tr>
-      <td><strong>{{ row.kind_label|default:row.kind }}</strong><br><small class="muted">{{ row.kind }}</small><details><summary>Подробности</summary><small>Макс. использованных попыток: {{ row.max_attempts }}</small></details></td>
+      <td><strong>{{ row.kind_label|default:row.kind }}</strong><br><small class="muted">{{ row.kind }}</small><small class="muted system-attempt-count"> · Макс. попыток: {{ row.max_attempts }}</small></td>
       <td><a href="?tab=jobs&amp;kind={{ link }}&amp;status=PENDING&amp;scope=all&amp;period={{ stage_period }}">{{ row.pending }}</a></td>
       <td><a href="?tab=jobs&amp;kind={{ link }}&amp;status=RUNNING&amp;scope=all&amp;period={{ stage_period }}">{{ row.running }}</a></td>
       <td>{% if row.oldest_seconds is not None %}<a href="?tab=jobs&amp;kind={{ link }}&amp;status=active&amp;scope=all&amp;period={{ stage_period }}">{{ row.oldest_seconds|stage_duration }}</a>{% else %}—{% endif %}</td>
