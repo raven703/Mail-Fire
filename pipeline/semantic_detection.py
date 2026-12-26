@@ -28,7 +28,9 @@ def schedule(message, key):
     config = analysis.get("configuration_snapshot", {})
     if not config.get("settings", {}).get("detectors", {}).get("semantic", True):
         return None
-    semantic_rules = [r for b in config.get('groups', []) for r in b['rules'] if r['kind'] == 'semantic']
+    from app.rule_scope import rule_allowed
+    semantic_rules = [r for b in config.get('groups', []) for r in b['rules'] if r['kind'] == 'semantic'
+                      and rule_allowed(b["category"], r, config.get("mail_direction"))]
     if "SEMANTIC_REFERENCE" in config.get("inactive_categories", []) and not semantic_rules:
         return None
     # Keep only references present at deterministic-analysis time.
@@ -38,8 +40,7 @@ def schedule(message, key):
         return None
     try:
         minimum = threshold(config.get("settings", {}).get("semantic_detection", {}))
-        rule_thresholds = [r['config'].get('min_similarity', .8) for b in config.get('groups', [])
-                           for r in b['rules'] if r['kind'] == 'semantic']
+        rule_thresholds = [r['config'].get('min_similarity', .8) for r in semantic_rules]
         if rule_thresholds:
             minimum = min(minimum, *rule_thresholds)
     except (ValueError, TypeError):

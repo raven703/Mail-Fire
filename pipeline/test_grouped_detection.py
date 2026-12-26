@@ -7,6 +7,30 @@ from pipeline.grouped_detection import analyze, priority_result, filter_ocr_text
 
 
 class GroupedDetectionTests(SimpleTestCase):
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.enabled", return_value=True)
+    @patch("pipeline.grouped_detection.local_prediction", return_value={"confidence": .2, "threshold": .7})
+    def test_rule_direction_and_attachment_limit_skip_only_target(self, predict, enabled, models):
+        group = {"title": "Models", "role": "neural", "mode": "any", "rules": ["h", "m"], "scope": "document"}
+        config = self.config(group)
+        bucket = config["groups"][0]
+        bucket["category"].update(id="scope-test", mail_directions=["INBOUND"])
+        bucket["rules"] = [r for r in bucket["rules"] if r["id"] in group["rules"]]
+        next(r for r in bucket["rules"] if r["id"] == "m")["config"] = {"max_attachment_chars": 10}
+        parts = [("body", "", "sample content"), ("attachment", "report.pdf", "long attachment content")]
+        config["mail_direction"] = "INBOUND"
+        result = analyze(parts, config)
+        self.assertEqual([call.args[0].id for call in predict.call_args_list].count("m"), 1)
+        self.assertEqual([call.args[0].id for call in predict.call_args_list].count("h"), 2)
+        self.assertTrue(any(row["reason_code"] == "attachment_rule_limit" for row in result["rule_checks"]))
+        self.assertTrue(all(step["coverage"] != "incomplete" for step in result["trace"]))
+        predict.reset_mock()
+        config["mail_direction"] = "INTERNAL"
+        result = analyze(parts, config)
+        predict.assert_not_called()
+        self.assertTrue(result["rule_checks"])
+        self.assertFalse(result["trace"])
+
     def test_dual_exact_candidates_project_original_offsets(self):
         from types import SimpleNamespace
         from app.semantic_text import prepare

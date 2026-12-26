@@ -200,6 +200,7 @@ def _process_attachment(job, row, values, deadline, background, leases):
         reason = ""
         unavailable = False
         rejected = False
+        parser_called = False
         try:
             if cache_hit:
                 result = cached
@@ -216,6 +217,7 @@ def _process_attachment(job, row, values, deadline, background, leases):
                         except (ValueError, httpx.HTTPError):
                             data = None
                             raise ParserUnavailable("ocr_page", "converter", "transport") from None
+                parser_called = True
                 result = call("ocr_page", data, converted_name or routed_name, ocr=True, provider=provider,
                               page_seconds=page_seconds, options={"target": target, "max_pixels": max_pixels,
                                                                    "cpu_budget": values["cpu_budget"]},
@@ -248,6 +250,8 @@ def _process_attachment(job, row, values, deadline, background, leases):
         delay = 0
         with transaction.atomic():
             current = locked_current(job.pk, job.token)
+            from pipeline.ocr_cache_stats import record_attempt
+            record_attempt(current.output, eligible=bool(cache_key), hit=cache_hit, called=parser_called)
             if unavailable:
                 progress["service_attempts"] += 1
                 if background and values["mode"] == "adaptive" and reason in BACKGROUND_PRESSURE:
@@ -409,7 +413,9 @@ def complete(job):
     with transaction.atomic():
         current = locked_current(job.pk, job.token)
         message = Message.objects.select_for_update().get(pk=job.payload["message_id"])
+        from pipeline.ocr_cache_stats import COUNTERS
         output = {
+            **{key: current.output[key] for key in COUNTERS if key in current.output},
             "text": "\n".join([parsed["text"]] + [row.text for row in rows]),
             "attachment_ids": ids, "partial": any(row.status != "ANALYZED" for row in rows),
             "next_stage": "ocr_deep" if needs_deep else "detection", "ocr_configuration": values,

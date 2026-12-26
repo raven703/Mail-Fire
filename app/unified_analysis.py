@@ -21,6 +21,8 @@ def analyze_message(payload, ocr):
         raise ValueError("Message limit")
     config = payload["configuration"]
     parsed = parse_mail(original)
+    from app.rule_scope import with_direction
+    config = with_direction(config, parsed["sender"], parsed["recipients"])
     del original
     timings = {"mail": time.monotonic() - started}
     raw = parsed.pop("attachments")

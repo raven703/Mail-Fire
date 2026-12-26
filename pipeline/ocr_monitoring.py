@@ -1,7 +1,8 @@
 """Administrator-facing OCR diagnostics with no text or raw document bytes."""
 from datetime import timedelta
 
-from django.db.models import Q
+from django.db.models import Q, BigIntegerField, Count, Sum
+from django.db.models.functions import Cast
 from django.db.models.fields.json import KeyTransform, KeyTextTransform
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -32,13 +33,13 @@ def monitor_filters(params):
 def monitor_context(params):
     from urllib.parse import urlencode
     filters = monitor_filters(params)
-    return {"ocr_monitor": recent_attachments(filters), "ocr_filters": filters,
+    return {"ocr_monitor": recent_attachments(filters), "ocr_cache_stats": cache_statistics(filters), "ocr_filters": filters,
             "ocr_kind_choices": KINDS, "ocr_status_choices": STATUSES,
             "ocr_period_choices": PERIODS, "ocr_engine_choices": ENGINES,
             "ocr_monitor_query": urlencode(filters)}
 
 
-def recent_attachments(filters=None):
+def filtered_jobs(filters=None):
     filters = filters or {}
     jobs = WorkItem.objects.filter(kind__in=dict(KINDS))
     if filters.get("ocr_kind"):
@@ -50,7 +51,24 @@ def recent_attachments(filters=None):
     if filters.get("ocr_engine"):
         providers = ["rapidocr", "paddleocr"] if filters["ocr_engine"] == "rapidocr" else [filters["ocr_engine"]]
         jobs = jobs.filter(payload__ocr_configuration__provider__in=providers)
-    jobs = jobs.annotate(
+    return jobs
+
+
+def cache_statistics(filters=None):
+    from pipeline.ocr_cache_stats import COUNTERS
+    values = filtered_jobs(filters).aggregate(
+        tracked=Count("pk", filter=Q(output__has_key="ocr_cache_requests")),
+        **{key: Sum(Cast(KeyTextTransform(key, "output"), BigIntegerField())) for key in COUNTERS},
+    )
+    result = {key: values[key] or 0 for key in COUNTERS}
+    result["tracked"] = values["tracked"]
+    requests = result["ocr_cache_requests"]
+    result["percent"] = round(100 * result["ocr_cache_hits"] / requests, 1) if requests else None
+    return result
+
+
+def recent_attachments(filters=None):
+    jobs = filtered_jobs(filters).annotate(
         message_key=KeyTextTransform("message_id", "payload"),
         current_page=KeyTransform("ocr_current", "output"),
         configuration=KeyTransform("ocr_configuration", "payload"),

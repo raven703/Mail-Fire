@@ -5,12 +5,13 @@
   <header class="diagnostic-heading"><span><strong>Причины неполного анализа и ручной проверки</strong><small>По сохранённым результатам этого запуска</small></span></header>
   <div class="diagnostic-content">
     {% for attachment in attachments %}{% if attachment.status != 'ANALYZED' and attachment.processing_reason %}<div class="diagnostic-rule"><p><strong>{{ attachment.name }}</strong> · Вложение</p><p>{{ attachment.processing_reason }}</p></div>{% endif %}{% endfor %}
-    {% for issue in issues %}
+    {% for issue in issues %}{% if issue.kind != "Предупреждение о качестве" %}
       <div class="diagnostic-rule">
         <p><strong>{{ issue.rule|default:issue.kind }}</strong>{% if issue.category %} · {{ issue.category }}{% endif %}{% if issue.document %} · {{ issue.document }}{% endif %}</p>
         <p><span class="badge {% if issue.kind == 'Ошибка' or issue.kind == 'Ошибка проверки' %}ERROR{% else %}WARNING{% endif %}">{{ issue.kind }}</span> {{ issue.reason }}{% if issue.error %} · {{ issue.error }}{% endif %}</p>
       </div>
-    {% endfor %}
+    {% endif %}{% endfor %}
+    {% for issue in issues %}{% if issue.kind == "Предупреждение о качестве" %}<details class="dlp-disclosure"><summary>Диагностика качества · {{ issue.document|default:"OCR" }}</summary><p>{{ issue.reason }}{% if issue.error %} · {{ issue.error }}{% endif %}</p></details>{% endif %}{% endfor %}
   </div>
 </section>
 {% endif %}

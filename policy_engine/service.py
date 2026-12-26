@@ -203,7 +203,7 @@ def evaluate(job):
         for group in saved_config.get('groups', []):
             old_category = group['category']
             current_category = config['risk']['categories'].get(old_category['id'])
-            if current_category and any(old_category.get(k) != current_category.get(k) for k in ('mode', 'match_mode', 'combination') if k in old_category):
+            if current_category and any(old_category.get(k) != current_category.get(k) for k in ('mode', 'match_mode', 'combination', 'mail_directions') if k in old_category):
                 reanalysis_required = True
             old_ids = {r['id'] for r in group['rules']}
             current_ids = {rid for rid, r in config['risk']['rules'].items()

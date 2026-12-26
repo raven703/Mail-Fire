@@ -121,11 +121,15 @@ def priority_result(group, scores):
     return "incomplete" if leader is None or support is None else "negative"
 
 
+from app.rule_scope import omission, rule_allowed
+
+
 def worker_kind(config):
     flags = config.get("settings", {}).get("detectors", {})
     return "neural.grouped" if any(
         rule["kind"] in {"ml", "horizon"} and enabled(rule["kind"]) and flags.get(rule["kind"], True)
         for bucket in config["groups"] if grouped(bucket) for rule in bucket["rules"]
+        if rule_allowed(bucket["category"], rule, config.get("mail_direction"))
     ) else "analysis.grouped"
 
 
@@ -233,7 +237,9 @@ def analyze(parts, config, references=()):
     from app.text_match import CompiledRuleSet, PreparedDocument, excluded
     started = monotonic()
     buckets = [bucket for bucket in config["groups"] if grouped(bucket)]
-    models = ml_models(buckets)
+    direction = config.get("mail_direction")
+    models = ml_models([{**b, "rules": [r for r in b["rules"]
+                       if rule_allowed(b["category"], r, direction)]} for b in buckets])
     findings, trace, disputes, rule_checks = [], [], [], []
     settings = config["settings"]
     subject = prepare(next((text for identifier, _, text in parts if identifier == "subject"), ""))
@@ -259,10 +265,17 @@ def analyze(parts, config, references=()):
                     category = SimpleNamespace(**bucket["category"])
                     rules = {row["id"]: SimpleNamespace(**row) for row in bucket["rules"]}
                     groups = effective_groups(bucket["category"], bucket["rules"])
+                    omissions = {r["id"]: reason for r in bucket["rules"]
+                                 if (reason := omission(bucket["category"], r, direction, identifier, original))}
+                    rule_checks.extend(rule_record(category, rules[key], identifier, "skipped", reason)
+                                       for key, reason in omissions.items())
+                    groups = [g for g in groups if any(key in rules and key not in omissions for key in g["rules"])]
+                    if not groups:
+                        continue
                     if identifier == "subject":
                         excluded_ids = {key for group in groups if group.get("scope") == "document" for key in group["rules"]}
                         rule_checks.extend(rule_record(category, rules[key], identifier, "skipped", "subject_outside_scope")
-                                           for key in sorted(excluded_ids) if key in rules)
+                                           for key in sorted(excluded_ids) if key in rules and key not in omissions)
                         groups = [group for group in groups if group.get("scope") != "document"]
                         if not groups:
                             continue
@@ -281,7 +294,7 @@ def analyze(parts, config, references=()):
                                 reason = "ocr_quality_coverage"
                             incomplete = reason not in {"no_text", "ocr_empty"}
                             rule_checks.extend(rule_record(category, rule, identifier,
-                                "incomplete" if incomplete else "not_applicable", reason) for rule in rules.values())
+                                "incomplete" if incomplete else "not_applicable", reason) for rule in rules.values() if rule.id not in omissions)
                             if ocr:
                                 trace.append({"category": category.id, "category_name": category.name,
                                     "group": "Нейросетевое обнаружение", "role": "neural",
@@ -292,7 +305,7 @@ def analyze(parts, config, references=()):
                             continue
                     elif not text.strip() and not local_refs:
                         rule_checks.extend(rule_record(category, rule, identifier, "skipped", "no_text")
-                                           for rule in rules.values())
+                                           for rule in rules.values() if rule.id not in omissions)
                         continue
                     prepared = PreparedDocument(text)
                     variant = normalized_variant(text, normalizer.get("sensitivity", "medium")) if (
@@ -300,7 +313,7 @@ def analyze(parts, config, references=()):
                     variant_prepared = PreparedDocument(variant[0]) if variant else None
                     exact, exact_times, exact_errors = {}, {}, {}
                     for rule in rules.values():
-                        if rule.kind not in EXACT or not rule_enabled(rule, flags, settings) or not rule_applicable(rule, identifier, filename):
+                        if rule.id in omissions or rule.kind not in EXACT or not rule_enabled(rule, flags, settings) or not rule_applicable(rule, identifier, filename):
                             continue
                         tick = monotonic()
                         try:
@@ -346,9 +359,12 @@ def analyze(parts, config, references=()):
                                        or r.kind not in EXACT]
                             if not members:
                                 continue
+                            active_members = [r for r in members if r.id not in omissions]
+                            if not active_members:
+                                continue
                             # Local rules retain exact original coordinates; semantic
                             # groups use one prepared view BEFORE chunks and limits.
-                            semantic_group = any(r.kind in {"ml", "horizon", "llm"} for r in members)
+                            semantic_group = any(r.kind in {"ml", "horizon", "llm"} for r in active_members)
                             raw_text = filtered if windowed and not any(g.get("scope") == "document" for g in groups) else original
                             skip_table = False
                             if semantic_group:
@@ -363,7 +379,7 @@ def analyze(parts, config, references=()):
                                     if all(r.kind in {"ml", "horizon", "llm"} for r in members):
                                         continue
                                 base_semantic_text = text
-                                if not skip_table and any(r.kind in {"ml", "horizon"} and enabled(r.kind) and flags.get(r.kind, True) for r in members):
+                                if not skip_table and any(r.kind in {"ml", "horizon"} and enabled(r.kind) and flags.get(r.kind, True) for r in active_members):
                                     if raw_text not in normalized_inputs:
                                         normalized_inputs[raw_text] = normalized_input(
                                             text, normalizer if flags.get("normalizer", True) else {})
@@ -401,12 +417,15 @@ def analyze(parts, config, references=()):
                             # containing it must compare document-level detector scores,
                             # not re-score the complete document for each external window.
                             whole |= any(r.kind == 'ml' and getattr(models.get(r.config.get('model_sha256')),
-                                         'engine', '') == 'rubert-multitask' for r in members)
+                                         'engine', '') == 'rubert-multitask' for r in active_members)
                             if group.get("legacy_priority") and not context_only:
                                 # Historical priority ignored rules outside the selected pair.
                                 rule_checks.extend(rule_record(category, r, identifier, "skipped", "legacy_priority_unused")
                                                    for r in members if r.id not in {group.get("leader"), group.get("supporter")})
                                 members = [r for r in members if r.id in {group.get("leader"), group.get("supporter")}]
+                                active_members = [r for r in members if r.id not in omissions]
+                                if members and not active_members:
+                                    continue
                                 if not members:
                                     trace.append({"category": category.id, "group": group["title"], "role": group.get("role"),
                                                   "document_id": identifier, "coverage": "incomplete", "reason_code": "invalid_priority", "windows": [{"state": "review"}]})
@@ -417,7 +436,7 @@ def analyze(parts, config, references=()):
                                     "document": filename or "Письмо", "coverage": "incomplete", "reason_code": "invalid_priority", "windows": [{"state": "review"}]})
                                 continue
                             budget = budgets[category.id]
-                            exact_only = all(rule.kind in EXACT for rule in members)
+                            exact_only = all(rule.kind in EXACT for rule in active_members)
                             spans = [(0, text)] if exact_only or whole else list(candidates.items())
                             model_sampled = False
                             if sample_limit and semantic_group and not exact_only and not whole:
@@ -490,6 +509,10 @@ def analyze(parts, config, references=()):
                                 end = start + len(fragment)
                                 scores, evidence, thresholds, details = {}, {}, {}, {}
                                 for rule in members:
+                                    if rule.id in omissions:
+                                        details[rule.id] = {"check_status": "skipped", "reason_code": omissions[rule.id],
+                                                            "optional_omission": True}
+                                        continue
                                     if (skip_table
                                             and rule.kind in {"ml", "horizon", "llm"}):
                                         details[rule.id] = {"check_status": "skipped", "reason_code": SKIP, "optional_omission": True}
@@ -684,7 +707,9 @@ def analyze(parts, config, references=()):
                                     state = priority_result(group, scores)
                                     matched = {key for key, threshold in ((group["leader"], group["lower"]),
                                                (group["supporter"], group["support_threshold"])) if scores.get(key, -1) >= threshold}
-                                    if benign and state in {"incomplete", "review"} and set(scores) == expected:
+                                    if set(omissions).intersection(r.id for r in members) and set(scores) == expected:
+                                        state = "not_applicable"
+                                    elif benign and state in {"incomplete", "review"} and set(scores) == expected:
                                         state = "not_applicable"
                                 elif matched and (group["mode"] == "any" or len(matched) == len(members)):
                                     state = "detected" if exact_only else "confirmed"
@@ -727,7 +752,14 @@ def analyze(parts, config, references=()):
                                 # LLM receives original prepared coordinates, not generated RuT5 text.
                                 llm_start, llm_end = (source_window(text, base_semantic_text, start, end)
                                     if semantic_group and (direct or state == "disputed") else (start, end))
-                                if direct and not context_only:
+                                if direct and not context_only and group["mode"] != "any" and set(omissions).intersection(r.id for r in members):
+                                    # A configured group exclusion cannot be replaced by an LLM decision.
+                                    observation["state"] = "not_applicable"
+                                    for direct_rule in observation["rules"]:
+                                        if direct_rule["id"] in direct:
+                                            direct_rule.update(check_status="skipped", reason_code="group_scope_not_applicable",
+                                                               optional_omission=True)
+                                elif direct and not context_only:
                                     # Preserve local evidence while the existing LLM worker scores direct rules.
                                     if group["mode"] == "any" and accepted:
                                         findings.extend(accepted)

@@ -48,7 +48,8 @@ def detect(job):
     attachments = [by_id[identifier] for identifier in ordered_ids]
     if finish_excluded(job, message):
         return
-    config = configuration()
+    from app.rule_scope import with_direction
+    config = with_direction(configuration(), message.sender, message.recipients)
     documents = [{"id": "body", "text": parsed["text"]}] + [
         {"id": row.pk, "text": row.text} for row in attachments
     ]
