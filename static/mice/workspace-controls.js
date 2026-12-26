@@ -216,6 +216,13 @@
       editor.addEventListener('input', summary);
       editor.addEventListener('change', summary);
       summary();
+      const directionMode = editor.querySelector('[name$="direction_mode"]');
+      const directions = editor.querySelector('[data-rule-directions]');
+      if (directionMode && directions) {
+        const updateDirections = () => { directions.disabled = directionMode.value !== 'custom'; };
+        directionMode.addEventListener('change', updateDirections);
+        updateDirections();
+      }
       const mlModel = editor.querySelector('[name$="model_sha256"]');
       const mlThreshold = editor.querySelector('[name$="min_confidence"]');
       const modelThresholds = editor.querySelector('[name$="model_thresholds"]');
@@ -243,7 +250,7 @@
         } else if (effective && !modelThresholds.checked) {
           effective.textContent = 'Фактический порог: ' + mlThreshold.value + ' · Источник: Индивидуальное правило';
         } else if (effective) {
-          effective.textContent = 'Источник: Модель · Пороги активных моделей: ' + (mlModel.dataset.activeThresholds || 'нет доступных моделей');
+          effective.textContent = 'Выберите модель, чтобы увидеть её порог.';
         }
         editor.querySelector('[data-ml-context]').hidden = !explicit || multitask;
         if (multitask) splitting.checked = false;

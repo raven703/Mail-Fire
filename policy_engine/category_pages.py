@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from django import forms
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.forms import modelformset_factory
 from django.forms.models import BaseModelFormSet
@@ -16,7 +16,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
 from app.category_catalog import CONTEXT_CATEGORIES, CONTEXT_MARKER, LEGACY_ALIASES
-from policy_engine.rule_forms import BuiltinContextRuleForm
+from policy_engine.rule_forms import BuiltinContextRuleForm, StandaloneMLRuleForm
 from policy_engine.rule_forms import StructuredRuleForm as RuleForm
 from records.models import Audit, Category, CategoryRule
 from app.rule_groups import fixed_groups
@@ -101,6 +101,16 @@ def category_rules(data, category=None, *, prefix="rules"):
                          form_kwargs={"category_id": category.pk if category else None})
 
 
+def save_category_rule(rule):
+    try:
+        with transaction.atomic():
+            rule.save()
+    except IntegrityError as exc:
+        if getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None) != "ml_rule_model_binding":
+            raise
+        raise ValueError("Назначенная модель больше недоступна.") from exc
+
+
 @transaction.atomic
 def save_category(actor, form, rules, groups=None):
     row = form.save(commit=False)
@@ -131,7 +141,7 @@ def save_category(actor, form, rules, groups=None):
             if previous and all(getattr(previous, key) == getattr(rule, key) for key in fields):
                 continue
             rule.created_at = timezone.now()
-            rule.save()
+            save_category_rule(rule)
     if form.cleaned_data.get('inherit_all'):
         count = CategoryRule.objects.filter(category=row).exclude(config__contains={'builtin_context': True}).update(inherit_risk=True)
         Audit.objects.create(actor=actor.pk, action='category_inherit_all', target=row.pk, details={'rules': count})
@@ -198,6 +208,7 @@ def categories(request, category_id=None, rule_id=None):
     rule = get_object_or_404(CategoryRule, pk=rule_id, category=category) if rule_id else None
     system = category and (category.mode == 'label' or category.mode == 'builtin' and not category.unified_rules)
     context_allowed = bool(category and category.mode == "builtin" and not category.unified_rules and category.pk in CONTEXT_CATEGORIES)
+    standalone_ml = bool(system and rule and rule.kind == "ml" and rule.config.get("legacy_standalone"))
     if category and category.pk in LEGACY_ALIASES and request.method == "GET":
         return redirect(filtered_url("category-detail", category_id=LEGACY_ALIASES[category.pk]))
     data = request.POST if request.method == "POST" else None
@@ -220,21 +231,25 @@ def categories(request, category_id=None, rule_id=None):
     groups_context = {}
     group_error = ""
     builtin_risk_edit = bool(category and category.mode == 'builtin' and not category.unified_rules and not editing_rule and editing)
-    if request.method == "POST" and system and not builtin_risk_edit and not (context_allowed and editing_rule and action in {"save", "delete_context"}):
+    delete_rule = (action == "delete_context" and context_allowed and not standalone_ml
+                   or action == "delete_standalone_ml" and standalone_ml)
+    system_rule_save = action == "save" and editing_rule and (context_allowed or standalone_ml)
+    if request.method == "POST" and system and not (builtin_risk_edit or delete_rule or system_rule_save):
         return HttpResponseForbidden("Встроенный детектор и метки обучения нельзя менять здесь")
-    if action == "delete_context" and context_allowed:
+    if delete_rule:
         if request.method != "POST" or not admin or rule is None:
             return HttpResponseForbidden("Недостаточно прав")
         with transaction.atomic():
             Category.objects.select_for_update().get(pk=category.pk)
+            marker = "legacy_standalone" if standalone_ml else CONTEXT_MARKER
             rule = get_object_or_404(CategoryRule.objects.select_for_update(), pk=rule.pk, category=category,
-                                     config__builtin_context=True)
+                                     config__contains={marker: True})
             rule.deleted_at = timezone.now()
             rule.save(update_fields=["deleted_at"])
             Audit.objects.create(actor=request.user.pk, action="rule_delete", target=rule.pk,
                                  details={"category_id": category.pk, "title": rule.title})
         return redirect(filtered_url("category-detail", category_id=category.pk))
-    if context_allowed and rule and rule.config.get(CONTEXT_MARKER) is not True:
+    if context_allowed and rule and not standalone_ml and rule.config.get(CONTEXT_MARKER) is not True:
         return HttpResponseForbidden("Историческое правило не является правилом контекста")
     if action == "archive" and category:
         with transaction.atomic():
@@ -258,15 +273,19 @@ def categories(request, category_id=None, rule_id=None):
             if keep_editor:
                 return saved_editor(current)
             return redirect(filtered_url('category-detail', category_id=category.pk))
-    elif editing and (not system or (context_allowed and editing_rule)):
+    elif editing and (not system or standalone_ml or (context_allowed and editing_rule)):
         if editing_rule:
             if not category:
                 return HttpResponseForbidden("Правила недоступны для этой категории")
-            form = (BuiltinContextRuleForm if context_allowed else RuleForm)(data, instance=rule or CategoryRule(category=category))
+            form_class = StandaloneMLRuleForm if standalone_ml else BuiltinContextRuleForm if context_allowed else RuleForm
+            form = form_class(data, instance=rule or CategoryRule(category=category))
             if data is not None and form.is_valid():
                 with transaction.atomic():
                     current = Category.objects.select_for_update().get(pk=category.pk)
-                    if context_allowed:
+                    if standalone_ml:
+                        if current.mode != "builtin" or current.unified_rules:
+                            return HttpResponseForbidden("Категория изменилась")
+                    elif context_allowed:
                         if current.mode != 'builtin' or current.pk not in CONTEXT_CATEGORIES:
                             return HttpResponseForbidden('Категория изменилась')
                         if not rule and CategoryRule.objects.filter(category=current, config__builtin_context=True).count() >= 30:
@@ -275,7 +294,7 @@ def categories(request, category_id=None, rule_id=None):
                         return HttpResponseForbidden("Категория изменилась")
                     item = form.save(commit=False)
                     groups = None
-                    if not context_allowed:
+                    if not (context_allowed or standalone_ml):
                         rows = [r for r in group_rows(current) if r["id"] != item.pk]
                         rows.append({"id": item.pk, "kind": item.kind, "enabled": item.enabled})
                         try:
@@ -285,7 +304,11 @@ def categories(request, category_id=None, rule_id=None):
                     if not form.errors:
                         item.category = current
                         item.created_at = timezone.now()
-                        item.save()
+                        try:
+                            save_category_rule(item)
+                        except ValueError as exc:
+                            form.add_error(None, str(exc))
+                    if not form.errors:
                         if groups is not None:
                             current.combination = {"groups": groups}
                             current.match_mode = "any"
@@ -336,21 +359,24 @@ def categories(request, category_id=None, rule_id=None):
     if category and category.mode == "label":
         return redirect("/models/?tab=label")
     if query:
-        rows = rows.filter(Q(name__icontains=query) | Q(group_name__icontains=query) | Q(pk__icontains=query))
+        needle = query.casefold()
+        rows = [row for row in rows if any(needle in value.casefold()
+                for value in (row.name, row.group_name, row.pk))]
     response = render(request, "policy_engine/categories.html", {
         "category_list_url": category_list_url,
         "categories": rows, "category": category, "system": system, "admin": admin, "kind": kind, "query": query,
-        "rules": (CategoryRule.objects.filter(category=category, config__builtin_context=True) if context_allowed else
+        "rules": (CategoryRule.objects.filter(category=category).filter(
+                  Q(config__builtin_context=True) | Q(config__legacy_standalone=True)) if context_allowed else
                   CategoryRule.objects.filter(category=category)).order_by("priority", "created_at") if category else [],
         "form": form, "rules_form": rules_form, "editing_rule": editing_rule,
-        "context_allowed": context_allowed,
+        "context_allowed": context_allowed, "standalone_ml": standalone_ml,
         **groups_context,
         "category_initial_tab": "groups" if group_error else ("rules" if rules_form is not None and data is not None and any(rules_form.errors) else tab),
         "category_editor_saved": bool(data is None and request.GET.get("saved") == "1" and form is not None),
         "category_editor_url": request.get_full_path(),
         'risk_category': category,
         'builtin_risk_edit': builtin_risk_edit,
-        'risk_editor_data': risk_editor_data(category, form, rules_form, editing_rule),
+        'risk_editor_data': risk_editor_data(category, None if standalone_ml else form, rules_form, editing_rule),
     }, status=400 if data is not None else 200)
     if data is not None:
         response["X-MICE-Form-Errors"] = "true"

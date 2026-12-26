@@ -76,12 +76,30 @@ class InferenceRoutingTests(SimpleTestCase):
 
     @patch.dict("os.environ", {"MICE_ML_INFERENCE_ENABLED": "true"}, clear=True)
     @patch("pipeline.inference.MLModel.objects")
-    @patch("pipeline.inference.Category.objects")
     @patch("pipeline.inference.enqueue")
     @patch("policy_engine.service.request_evaluation")
-    def test_custom_bound_models_use_only_the_grouped_worker(self, evaluate, enqueue, categories, models):
-        categories.filter.return_value.values.return_value = []
-        models.filter.return_value.filter.return_value.defer.return_value.order_by.return_value.iterator.return_value = []
+    def test_standalone_worker_loads_only_assigned_models(self, evaluate, enqueue, models):
+        sha = "a" * 64
+        model = SimpleNamespace(pk="model", engine="tfidf", category_id=None, metrics={}, active=False,
+                                artifact_sha256=sha, eligible=True, artifact_size=4, inference_config={})
+        models.filter.return_value.defer.return_value.order_by.return_value.iterator.return_value = [model]
+        def bucket(key, assigned):
+            return {"category": {"id": key, "mode": "builtin"},
+                    "rules": [{"kind": "ml", "config": {"legacy_standalone": True, "model_sha256": assigned}}]}
+        configuration = {"explicit_ml_bindings": True, "groups": [bucket("A", sha), bucket("B", "b"*64)],
+                         "inactive_categories": ["B"]}
+        message = SimpleNamespace(pk="m", content_id="c", content=SimpleNamespace(
+            analysis={"configuration_snapshot": configuration}))
+        route(message, "explicit")
+        self.assertEqual(list(models.filter.call_args.kwargs["artifact_sha256__in"]), [sha])
+        self.assertEqual(enqueue.call_args.args[0], "ml.infer")
+        self.assertEqual(enqueue.call_args.args[1]["snapshot"]["bindings"], {"model": ["A"]})
+
+    @patch.dict("os.environ", {"MICE_ML_INFERENCE_ENABLED": "true"}, clear=True)
+    @patch("pipeline.inference.MLModel.objects")
+    @patch("pipeline.inference.enqueue")
+    @patch("policy_engine.service.request_evaluation")
+    def test_custom_bound_models_use_only_the_grouped_worker(self, evaluate, enqueue, models):
         rule = {"id": "selected", "kind": "ml", "config": {"model_sha256": "a" * 64}}
         category = {"id": "custom", "mode": "custom", "combination": {
             "groups": [{"role": "neural", "title": "ML", "mode": "any", "rules": ["selected"]}]}}

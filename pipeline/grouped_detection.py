@@ -10,6 +10,7 @@ from django.db import transaction
 from app.categories import _hits, _make_finding
 from app.attachment_sampling import model_window_limit, select_indexes
 from app.check_diagnostics import SCOPE_REASONS, ocr_coverage_lost, rule_record, unavailable
+from app.ml_bindings import model_hashes
 from app.horizon import analyze_document, chunks, score_pairs
 from app.ocr_evidence import filter_ocr_text
 from app.rule_groups import effective_groups, grouped
@@ -128,21 +129,15 @@ def worker_kind(config):
         rule["kind"] in {"ml", "horizon"} and enabled(rule["kind"]) and flags.get(rule["kind"], True)
         for bucket in config["groups"] if grouped(bucket) for rule in bucket["rules"]
         if rule_allowed(bucket["category"], rule, config.get("mail_direction"))
+        and (rule["kind"] != "ml" or not config.get("explicit_ml_bindings") or model_hashes(rule["config"]))
     ) else "analysis.grouped"
 
 
 def ml_models(buckets):
     from app.model_cache import ArtifactRef
-    bindings = {r["config"]["model_sha256"] for b in buckets for r in b["rules"]
-                if r["kind"] == "ml" and r["config"].get("model_sha256")}
-    from django.db.models import Q
-    automatic_categories = {b["category"]["id"] for b in buckets for r in b["rules"]
-                            if r["kind"] == "ml" and not r["config"].get("model_sha256")}
-    selection = Q(artifact_sha256__in=bindings)
-    if automatic_categories:
-        selection |= Q(active=True) & (Q(engine="tfidf", category_id__isnull=True)
-                                      | Q(category_id__in=automatic_categories))
-    rows = MLModel.objects.filter(selection).defer('artifact').order_by('created_at', 'pk')
+    bindings = {sha for bucket in buckets for rule in bucket["rules"] if rule["kind"] == "ml"
+                for sha in model_hashes(rule["config"])}
+    rows = MLModel.objects.filter(artifact_sha256__in=bindings).defer('artifact').order_by('created_at', 'pk')
     return {row.artifact_sha256: SimpleNamespace(
             id=row.pk, name=row.name, engine=row.engine, metrics=row.metrics, active=row.active,
             eligible=row.eligible, category_id=row.category_id,
@@ -163,17 +158,21 @@ def local_prediction(rule, text, category, models, settings):
         if config.get('dual_threshold'):
             config['_context_spans'] = settings.get('_context_spans', ())
         sha = config.get("model_sha256")
-        if not sha:
+        hashes = model_hashes(config)
+        if not hashes:
+            return {"coverage": "not_applicable", "reason_code": "no_model_binding"}
+        if config.get("legacy_ml_inference") or config.get("legacy_model_sha256s"):
             from app.ml_thresholds import effective_threshold
             try:
-                active_models = [model for model in models.values() if model.active
-                                 and not model.metrics.get('smoke_only')
-                                 and supports_category(model, category.id)]
+                bound_models = [SimpleNamespace(**{**vars(model), "active": True})
+                                for key, model in models.items() if key in hashes and supports_category(model, category.id)]
             except Exception as exc:
-                return unavailable('inference_error', [{'error': type(exc).__name__}])
-            if not active_models:
-                return {'coverage': 'not_applicable', 'reason_code': 'no_active_model'}
-            predictions, errors = infer_models(active_models, text, subject=settings.get("_subject", ""),
+                return unavailable("inference_error", [{"error": type(exc).__name__}])
+            if not bound_models:
+                if set(hashes) - models.keys():
+                    return unavailable("model_not_found")
+                return {"coverage": "not_applicable", "reason_code": "no_model_binding"}
+            predictions, errors = infer_models(bound_models, text, subject=settings.get("_subject", ""),
                 **({"attachment": True} if settings.get("_attachment") else {}))
             resolved = []
             for prediction in predictions:
@@ -196,10 +195,7 @@ def local_prediction(rule, text, category, models, settings):
         if model and model.category_id in (None, category.id):
             if model.engine in {"rubert", "setfit"} and "context" not in config and settings.get("_group_scope") != "document":
                 config["context"] = {"text_mode": "windows", "context_size": 512, "overlap": .25}
-            if config.get('dual_threshold'):
-                # Only the bound rule is consumed here; avoid an unused global
-                # prediction and a second model load if the cache cannot retain it.
-                model = SimpleNamespace(**{**vars(model), 'active': False})
+            model = SimpleNamespace(**{**vars(model), "active": False})
             predictions, errors = infer_models([model], text, rules=[{**vars(rule), "config": config}], subject=settings.get("_subject", ""),
                 **({"attachment": True, "sample_limit": settings.get("_sample_limit", 0) if not config.get("dual_threshold") else 0,
                     "priority_spans": settings.get("_context_spans", ())} if settings.get("_attachment") else {}))
@@ -228,6 +224,23 @@ def local_prediction(rule, text, category, models, settings):
 
 def regex_spans(text, pattern):
     return call("regex", text.encode(), pattern)["spans"]
+
+
+def restore_ml_bindings(config):
+    if config.get("explicit_ml_bindings"):
+        return config
+    pending = {r["id"] for b in config["groups"] for r in b["rules"]
+               if r["kind"] == "ml" and not model_hashes(r["config"])}
+    if not pending:
+        return config
+    saved = dict(CategoryRule.all_objects.filter(pk__in=pending).values_list("pk", "config"))
+    bindings = {key: {k: v for k, v in options.items()
+                      if k in {"model_sha256", "legacy_ml_inference", "legacy_model_sha256s"}}
+                for key, options in saved.items()
+                if options.get("legacy_ml_inference") or options.get("legacy_model_sha256s")}
+    return {**config, "groups": [{**b, "rules": [
+        {**r, "config": {**r["config"], **bindings[r["id"]]}} if r["id"] in bindings else r
+        for r in b["rules"]]} for b in config["groups"]]}
 
 
 def analyze(parts, config, references=()):
@@ -413,7 +426,7 @@ def analyze(parts, config, references=()):
                             # The shared-encoder artifact owns its token windows. A group
                             # containing it must compare document-level detector scores,
                             # not re-score the complete document for each external window.
-                            whole |= any(r.kind == 'ml' and getattr(models.get(r.config.get('model_sha256')),
+                            whole |= any(r.kind == 'ml' and not r.config.get('legacy_ml_inference') and getattr(models.get(r.config.get('model_sha256')),
                                          'engine', '') == 'rubert-multitask' for r in active_members)
                             if group.get("legacy_priority") and not context_only:
                                 # Historical priority ignored rules outside the selected pair.
@@ -539,7 +552,7 @@ def analyze(parts, config, references=()):
                                         step.pop("ocr_quality_limited", None)
                                         step.pop("scope_limited", None)
                                     elif rule.kind in {"ml", "horizon"}:
-                                        multitask = rule.kind == 'ml' and getattr(models.get(rule.config.get('model_sha256')), 'engine', '') == 'rubert-multitask'
+                                        multitask = rule.kind == 'ml' and not rule.config.get('legacy_ml_inference') and getattr(models.get(rule.config.get('model_sha256')), 'engine', '') == 'rubert-multitask'
                                         model_input = text if multitask else fragment
                                         model_subject = subject if whole else ""
                                         if whole and model_subject:
@@ -678,7 +691,7 @@ def analyze(parts, config, references=()):
                                     details.get(r.id, {}).get('check_status') in {'disabled', 'not_applicable'}
                                     and group['mode'] == 'any'
                                     and r.config.get('evidence_role') not in {'required', 'confirmation'}
-                                    and not r.config.get('model_sha256')}
+                                    and not model_hashes(r.config)}
                                 # Deliberate empty input is a completed omission in every mode.
                                 benign = {r.id for r in members if details.get(r.id, {}).get('optional_omission')}
                                 omitted |= benign
@@ -933,6 +946,7 @@ def run(job):
         finish(job.pk, job.token, {"superseded": True})
         return
     parts, config, references = inputs
+    config = restore_ml_bindings(config)
     result = analyze(parts, config, references)
     from pipeline.llm_control import active, configuration
     options = configuration() if result["disputes"] else {}

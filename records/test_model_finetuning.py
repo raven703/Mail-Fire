@@ -29,15 +29,15 @@ class TrainingStatusTests(SimpleTestCase):
     def test_header_uses_actual_status(self):
         for label in ("Включён", "Отключён", "Нет модели"):
             html = render_to_string("records/ml_base.html", {
-                "ml_status": {"status_label": label, "published_count": 2}})
+                "ml_status": {"status_label": label, "assigned_count": 2}})
             self.assertIn(f"ML-анализ (конфигурация): {label}", html)
-            self.assertIn("Активных моделей: 2", html)
+            self.assertIn("Моделей назначено: 2", html)
             self.assertNotIn("ML-анализ выключен", html)
 
     @patch("records.templatetags.ml_display.ml_status")
     def test_header_fetches_status_on_other_ml_pages(self, status):
-        status.return_value = {"status_label": "Включён", "published_count": 1}
-        self.assertIn("Активных моделей: 1", render_to_string("records/ml_base.html"))
+        status.return_value = {"status_label": "Включён", "assigned_count": 1}
+        self.assertIn("Моделей назначено: 1", render_to_string("records/ml_base.html"))
         status.assert_called_once()
 
 

@@ -34,10 +34,10 @@ class MLCompatibilityTests(SimpleTestCase):
         return {"title": "ML", "kind": "ml", "priority": 10, "risk": 70,
                 "model_sha256": sha, "model_thresholds": "on", "enabled": "on" if enabled else ""}
 
-    def test_only_compatible_models_in_choices_and_auto_summary(self):
+    def test_only_compatible_models_in_choices(self):
         form = self.form()
         self.assertEqual(set(dict(form.fields["model_sha256"].choices)), {"", "a"*64, "d"*64})
-        self.assertNotIn("b", form.fields["model_sha256"].widget.attrs["data-active-thresholds"].split(":")[0])
+        self.assertNotIn("data-active-thresholds", form.fields["model_sha256"].widget.attrs)
         self.assertEqual(form.model_threshold(self.shared), .4)
 
     def test_tfidf_requires_category_and_valid_metadata(self):
@@ -82,11 +82,12 @@ class MLCompatibilityTests(SimpleTestCase):
         self.assertEqual(form.instance.config, original)
 
     @patch.object(CategoryRule, "validate_unique")
-    def test_no_category_yet_allows_auto_not_explicit(self, _):
+    def test_enabled_ml_rule_requires_an_explicit_model(self, _):
         form = self.form(category_id=None)
         self.assertEqual(set(dict(form.fields["model_sha256"].choices)), {""})
         self.assertFalse(self.form(self.data("a"*64), category_id=None).is_valid())
-        self.assertTrue(self.form(self.data(""), category_id=None).is_valid())
+        self.assertFalse(self.form(self.data(""), category_id=None).is_valid())
+        self.assertTrue(self.form(self.data("", enabled=False), category_id=None).is_valid())
 
     def test_category_formset_passes_trusted_id_to_empty_rule(self):
         from policy_engine.category_pages import category_rules
