@@ -36,6 +36,7 @@ def configuration():
             category["match_mode"] = "any"
     return {
         'explicit_native_rules': True,
+        'explicit_ml_bindings': True,
         'internal_domains': internal_domains(),
         "builtin_mail_directions": dict(Category.objects.filter(active=True, mode="builtin", unified_rules=False)
             .exclude(mail_directions=[]).values_list("pk", "mail_directions")),

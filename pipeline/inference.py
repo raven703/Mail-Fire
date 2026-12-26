@@ -5,10 +5,9 @@ import os
 from types import SimpleNamespace
 
 from django.db import transaction
-from django.db.models import Q
 
 from pipeline.services import enqueue, finish, locked_current
-from records.models import Category, Content, InferenceArtifact, Message, MLModel
+from records.models import CategoryRule, Content, InferenceArtifact, Message, MLModel
 
 
 def enabled(engine):
@@ -40,24 +39,38 @@ def route(message, key, *, after_semantic=False, after_visual=False):
         return enqueue(worker_kind(config), {'message_id': message.pk, 'content_id': message.content_id},
                        'grouped:' + key, max_attempts=1)
     if enabled("ml") and config.get("settings", {}).get("detectors", {}).get("ml", True):
-        # This worker supplements native categories only. Every custom rule,
-        # including a model bound to an inactive artifact, uses grouped detection.
-        categories = list(Category.objects.filter(active=True, mode="builtin", unified_rules=False).exclude(pk__in=config.get("inactive_categories", [])).values("id", "name", "mode"))
-        candidates = MLModel.objects.filter(active=True).filter(
-            Q(category_id__in=[row["id"] for row in categories]) |
-            Q(engine="tfidf", category_id__isnull=True)).defer("artifact").order_by("pk")
-        models = [{"id": row.pk, "engine": row.engine, "category_id": row.category_id,
+        from app.rule_scope import rule_allowed
+
+        buckets = config.get("groups", [])
+        if not config.get("explicit_ml_bindings"):
+            # Pending work may still carry a snapshot predating the migration.
+            buckets = [{"category": {"id": rule.category_id, "mail_directions": rule.category.mail_directions},
+                        "rules": [{"kind": rule.kind, "config": rule.config}]}
+                       for rule in CategoryRule.objects.filter(
+                           enabled=True, category__active=True, category__mode="builtin",
+                           category__unified_rules=False, config__legacy_standalone=True).select_related("category")]
+        bindings = {}
+        for bucket in buckets:
+            category = bucket["category"]
+            if category["id"] in config.get("inactive_categories", []):
+                continue
+            for rule in bucket["rules"]:
+                if rule.get("config", {}).get("legacy_standalone") and rule_allowed(category, rule, config.get("mail_direction")):
+                    bindings.setdefault(rule["config"]["model_sha256"], set()).add(category["id"])
+        candidates = MLModel.objects.filter(artifact_sha256__in=bindings).defer("artifact").order_by("created_at", "pk")
+        models = {row.artifact_sha256: {"id": row.pk, "engine": row.engine, "category_id": row.category_id,
                    "active": True, "metrics": row.metrics, "sha256": row.artifact_sha256,
                    "eligible": row.eligible, "artifact_size": row.artifact_size,
                    "inference_config": row.inference_config}
-                  for row in candidates.iterator(chunk_size=100)]
+                  for row in candidates.iterator(chunk_size=100)}
         if models:
             request_evaluation(message.pk, "before-inference:" + key)
             normalizer = config.get("settings", {}).get("normalizer", {})
             use_rut5 = normalizer.get("enabled") and normalizer.get("apply_neural") and normalizer.get("rut5_enabled")
-            kind = "neural.infer" if use_rut5 or any(row["engine"] != "tfidf" for row in models) else "ml.infer"
+            kind = "neural.infer" if use_rut5 or any(row["engine"] != "tfidf" for row in models.values()) else "ml.infer"
             return enqueue(kind, {"message_id": message.pk, "content_id": message.content_id,
-                                  "snapshot": {"models": models, "categories": categories}}, "inference:" + key)
+                                  "snapshot": {"models": list(models.values()),
+                                               "bindings": {models[sha]["id"]: sorted(bindings[sha]) for sha in models}}}, "inference:" + key)
     return request_evaluation(message.pk, key)
 
 
@@ -125,9 +138,10 @@ def run(job):
             # Preserve original prediction metadata; policy ML rules consume
             # predictions separately from deterministic findings.
             analysis["ml_predictions"] = predictions
-            builtin = {row["id"] for row in snapshot["categories"] if row["mode"] == "builtin"}
+            builtin = {row["id"] for row in snapshot.get("categories", []) if row["mode"] == "builtin"}
             for prediction in predictions:
-                if prediction["matched"] and prediction["category"] in builtin:
+                targets = snapshot["bindings"].get(prediction["model_id"], []) if "bindings" in snapshot else builtin
+                if prediction["matched"] and prediction["category"] in targets:
                     findings.append({
                         "category": prediction["category"], "rule_id": "ml-classification", "risk": 50,
                         "confidence": prediction["confidence"], "start": 0, "end": 0, "excerpt": "", 'document_id':prediction.get('document_id','body'),

@@ -88,14 +88,15 @@ class DetectionSettingsTests(SimpleTestCase):
     def test_context_can_be_explicitly_removed_from_existing_ml_rule(self):
         from policy_engine.rule_forms import StructuredRuleForm
         from records.models import CategoryRule
-        instance = CategoryRule(kind='ml', config={'model_sha256': 'a'*64, 'min_confidence': .7,
+        instance = CategoryRule(category_id="custom-test", kind='ml', config={'model_sha256': 'a'*64, 'min_confidence': .7,
             'context': {'text_mode': 'windows', 'context_size': 512}})
         with patch('policy_engine.rule_forms.Reference.objects') as refs, patch('policy_engine.rule_forms.MLModel.objects') as models:
             refs.order_by.return_value.values_list.return_value = []
-            models.defer.return_value.order_by.return_value = []
+            models.defer.return_value.order_by.return_value = [SimpleNamespace(
+                name="SetFit", engine="setfit", category_id="custom-test", artifact_sha256="a"*64, metrics={"threshold": .7})]
             form = StructuredRuleForm({'kind': 'ml', 'title': 'ML', 'risk': 50, 'priority': 100,
-                'enabled': 'on', 'min_confidence': .7}, instance=instance)
+                'enabled': 'on', 'min_confidence': .7, 'model_sha256': 'a'*64}, instance=instance)
             with patch.object(CategoryRule, 'validate_unique'):
                 self.assertTrue(form.is_valid(), form.errors)
-        self.assertNotIn('model_sha256', form.instance.config)
+        self.assertEqual(form.instance.config['model_sha256'], 'a'*64)
         self.assertNotIn('context', form.instance.config)

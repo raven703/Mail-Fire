@@ -73,11 +73,11 @@ class TrainerImportTests(TestCase):
         self.assertEqual(job.status, 'DONE')
 
     def test_import_delete_and_reimport_same_zip(self):
-        from records.model_management import model_action
+        from records.model_management import delete_model
         first = self.submit_package()
         self.finish_import(first)
         model = MLModel.objects.get()
-        model_action(self.user, model.pk, 'delete')
+        delete_model(self.user, model.pk)
         self.assertFalse(MLModel.objects.exists())
         second = self.submit_package()
         self.assertNotEqual(first.pk, second.pk)

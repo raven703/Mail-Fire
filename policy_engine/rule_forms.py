@@ -62,7 +62,7 @@ class StructuredRuleForm(forms.ModelForm):
     reference_ids = forms.MultipleChoiceField(required=False, label="Эталонные документы (текстовые и визуальные)", widget=forms.CheckboxSelectMultiple)
     min_similarity = forms.FloatField(required=False, initial=.8, min_value=.5, max_value=1, label="Минимальное сходство")
     min_confidence = forms.FloatField(required=False, min_value=0, max_value=1, label="Индивидуальный порог правила")
-    model_sha256 = forms.ChoiceField(required=False, label='Режим выбора ML-модели')
+    model_sha256 = forms.ChoiceField(required=False, label='Модель')
     model_thresholds = forms.BooleanField(required=False, initial=True,
         label='Наследовать порог обученной модели',
         help_text='Выключите только для явного переопределения. Используется один порог: модели либо правила.')
@@ -138,7 +138,7 @@ class StructuredRuleForm(forms.ModelForm):
         self._compatible_models = {}
         self.saved_model_sha = config.get('model_sha256', '') if self.instance.kind == 'ml' else ''
         self.model_binding_warning = ''
-        choices = [('', 'Автоматически — активные модели категории')]
+        choices = [('', 'Выберите модель')]
         thresholds = {}
         # Read metadata only; inactive/experimental but compatible models remain
         # selectable explicitly, just as before. Smoke models never qualify.
@@ -163,7 +163,6 @@ class StructuredRuleForm(forms.ModelForm):
                 thresholds[self.saved_model_sha] = self.model_threshold(model)
         self.fields['model_sha256'].choices = choices
         self.no_compatible_models = not self._compatible_models
-        self.no_active_compatible_models = not any(model.active for model in self._compatible_models.values())
         import json
         self.fields['model_sha256'].widget.attrs['data-model-thresholds'] = json.dumps(thresholds)
         self.initial['model_sha256'] = config.get('model_sha256', '')
@@ -177,13 +176,12 @@ class StructuredRuleForm(forms.ModelForm):
             {sha: model.engine for sha, model in self._models.items()})
         self.initial['configure_context'] = 'context' in config
         self.ml_threshold_summary = []
-        self.fields['model_sha256'].widget.attrs['data-active-thresholds'] = '; '.join(
-            f'{model.name}: {self.model_threshold(model)}' for model in self._compatible_models.values()
-            if getattr(model, 'active', False))
+        self.legacy_models = [self._models[sha].name if sha in self._models else sha[:12]
+                              for sha in config.get("legacy_model_sha256s", ())]
         selected_sha = self.data.get(self.add_prefix('model_sha256'), '') if self.is_bound else config.get('model_sha256', '')
         inherit = bool(self.data.get(self.add_prefix('model_thresholds'))) if self.is_bound else uses_model_threshold(config)
         for sha, model in self._compatible_models.items():
-            if sha != selected_sha and (selected_sha or not getattr(model, 'active', False)):
+            if sha != selected_sha:
                 continue
             self.ml_threshold_summary.append({'name': model.name, 'threshold': self.model_threshold(model) if inherit else (
                 self.data.get(self.add_prefix('min_confidence')) if self.is_bound else config.get('min_confidence', .7)),
@@ -289,6 +287,16 @@ class StructuredRuleForm(forms.ModelForm):
                 config['native_risk'] = True
         elif kind == "ml":
             sha = values.get('model_sha256')
+            if self.add_prefix("model_sha256") not in self.data and self.saved_model_sha:
+                sha = values["model_sha256"] = self.saved_model_sha
+            previous = self.instance.config or {}
+            if not sha and values.get("enabled") and (
+                    self.instance._state.adding or self.instance.kind != "ml" or self.saved_model_sha):
+                self.add_error("model_sha256", "Назначьте модель включённому ML-правилу.")
+                return values
+            if previous.get("legacy_standalone") and not sha:
+                self.add_error("model_sha256", "Назначьте модель существующей проверке.")
+                return values
             mode = values.get('ml_exclusion_mode') or 'off'
             if mode == 'evidence' and (not sha or getattr(self._models.get(sha), 'engine', '') != 'rubert-multitask'):
                 raise forms.ValidationError('Исключение доказательств требует конкретной модели 2HEAD.')
@@ -365,6 +373,10 @@ class StructuredRuleForm(forms.ModelForm):
                     **{key: value for key, value in validated.items() if value != previous.get(key)},
                 }
                 if kind == 'ml':
+                    if values.get("model_sha256"):
+                        updated.pop("legacy_model_sha256s", None)
+                    if original.get("model_sha256") != validated.get("model_sha256") or validated.get("context"):
+                        updated.pop("legacy_ml_inference", None)
                     if validated.get('model_thresholds'):
                         updated['model_thresholds'] = True
                     # Explicitly clearing a selected model/context must not leave
@@ -419,3 +431,25 @@ class BuiltinContextRuleForm(StructuredRuleForm):
         values['inherit_risk'] = False
         self.instance.config = {**self.instance.config, CONTEXT_MARKER: True}
         return values
+
+
+class StandaloneMLRuleForm(forms.ModelForm):
+    model_sha256 = forms.ChoiceField(label="Модель")
+
+    class Meta:
+        model = CategoryRule
+        fields = ["title", "enabled"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        model_sha = self.instance.config["model_sha256"]
+        self.initial["model_sha256"] = model_sha
+        self.fields["model_sha256"].choices = [
+            (model.artifact_sha256, model.name)
+            for model in MLModel.objects.defer("artifact").order_by("name", "pk")
+            if model.artifact_sha256 == model_sha or not incompatibility(model, self.instance.category_id)
+        ]
+
+    def save(self, commit=True):
+        self.instance.config = {**self.instance.config, "model_sha256": self.cleaned_data["model_sha256"]}
+        return super().save(commit=commit)

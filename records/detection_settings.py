@@ -13,13 +13,14 @@ from django.shortcuts import render
 from django.views.decorators.http import require_http_methods
 
 from app.detector_combination import validate as validate_combination
+from app.ml_bindings import model_hashes
 from policy_engine.rule_config import validate_config
 from records.models import Audit, Category, CategoryRule, MLModel, Policy, Reference, Setting
 from records.operations import admin_access
 
 LIMIT = 4 * 1024 * 1024
 SETTING_KEYS = {'normalizer', 'detectors', 'semantic_detection', 'horizon_detection', 'visual_detection'}
-CATEGORY_FIELDS = ('id', 'name', 'group_name', 'description', 'mode', 'match_mode', 'active', 'combination', 'keywords', 'base_risk', 'override_builtin_risk', 'unified_rules')
+CATEGORY_FIELDS = ('id', 'name', 'group_name', 'description', 'mode', 'match_mode', 'active', 'combination', 'keywords', 'base_risk', 'override_builtin_risk', 'unified_rules', 'mail_directions')
 RULE_FIELDS = ('id', 'category_id', 'kind', 'title', 'enabled', 'risk', 'priority', 'config', 'inherit_risk')
 POLICY_FIELDS = ('id', 'name', 'enabled', 'shadow', 'archived', 'priority', 'conditions')
 
@@ -36,7 +37,7 @@ def model_identity(model):
 
 def export_settings():
     rules = list(CategoryRule.objects.order_by('pk').values(*RULE_FIELDS))
-    hashes = {r['config']['model_sha256'] for r in rules if r['config'].get('model_sha256')}
+    hashes = {sha for r in rules if r['kind'] == 'ml' for sha in model_hashes(r['config'])}
     models = [model_identity(m) for m in MLModel.objects.defer('artifact').order_by('pk')]
     identities = {m['sha256']: m for m in models}
     if hashes - identities.keys():
@@ -90,7 +91,7 @@ def parse(raw):
             raise ValueError('Invalid normalizer configuration')
     categories, rules, models = {}, {}, {}
     for cat in pack['categories']:
-        if set(cat) - set(CATEGORY_FIELDS) or set(CATEGORY_FIELDS) - {'base_risk', 'override_builtin_risk', 'unified_rules'} - set(cat) or not isinstance(cat['id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', cat['id']):
+        if set(cat) - set(CATEGORY_FIELDS) or set(CATEGORY_FIELDS) - {'base_risk', 'override_builtin_risk', 'unified_rules', 'mail_directions'} - set(cat) or not isinstance(cat['id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', cat['id']):
             raise ValueError('Invalid category fields/ID')
         if cat['id'] in categories or cat['mode'] not in {'custom', 'rules', 'ml', 'builtin'} or cat['match_mode'] not in {'any', 'all', 'priority'}:
             raise ValueError('Invalid or duplicate category')
@@ -99,6 +100,9 @@ def parse(raw):
         for key, maximum in [('name', 160), ('group_name', 120), ('description', 10000)]:
             if not isinstance(cat[key], str) or len(cat[key]) > maximum or (key != 'description' and not cat[key].strip()):
                 raise ValueError('Invalid category text')
+        if cat.get("mail_directions", []) != []:
+            from app.rule_scope import validate_directions
+            cat["mail_directions"] = validate_directions(cat["mail_directions"])
         categories[cat['id']] = cat
         if type(cat.get('unified_rules', False)) is not bool:
             raise ValueError('Invalid unified rules marker')
@@ -130,8 +134,9 @@ def parse(raw):
         if type(rule.get('inherit_risk', False)) is not bool:
             raise ValueError('Invalid risk inheritance')
         validate_config(rule['kind'], rule['config'])
-        sha = rule['config'].get('model_sha256')
-        if sha:
+        if rule["kind"] != "ml" and model_hashes(rule["config"]):
+            raise ValueError("Only ML rules can reference models")
+        for sha in model_hashes(rule['config']) if rule['kind'] == 'ml' else ():
             if sha not in models or rule['category_id'] not in models[sha]['labels']:
                 raise ValueError('ML rule/model binding mismatch')
             if 'context' in rule['config'] and models[sha]['engine'] == 'tfidf':
@@ -193,13 +198,22 @@ def inspect(pack, *, require_models=True):
             raise ValueError('Category name belongs to another ID')
     for rule in pack['rules']:
         cat = next(c for c in pack['categories'] if c['id'] == rule['category_id'])
-        if cat['mode'] == 'builtin' and not cat.get('unified_rules'):
+        standalone = rule["kind"] == "ml" and rule["config"].get("legacy_standalone") is True
+        if standalone and (cat["mode"] != "builtin" or cat.get("unified_rules")):
+            raise ValueError("Migrated standalone ML rules require a standalone built-in category")
+        if cat['mode'] == 'builtin' and not cat.get('unified_rules') and not standalone:
             from app.category_catalog import CONTEXT_CATEGORIES, CONTEXT_KINDS
             if cat['id'] not in CONTEXT_CATEGORIES or rule['kind'] not in CONTEXT_KINDS or rule['config'].get('builtin_context') is not True or rule['risk'] != 0:
                 raise ValueError('Only zero-risk native context annotations may be transferred')
         current = CategoryRule.all_objects.filter(pk=rule['id']).first()
         if current and (current.category_id != rule['category_id'] or current.deleted_at):
             raise ValueError('Rule ID conflict with another category or historical rule')
+        if require_models and rule["kind"] == "ml" and rule["enabled"] and not model_hashes(rule["config"]):
+            if current and current.kind == "ml" and model_hashes(current.config):
+                rule["config"] = {**rule["config"], **{key: current.config[key] for key in
+                    ("model_sha256", "legacy_model_sha256s", "legacy_ml_inference") if key in current.config}}
+            else:
+                raise ValueError("Назначьте модель ML-правилу перед импортом: " + rule["id"])
         ids = rule['config'].get('reference_ids', [])
         if Reference.objects.filter(pk__in=ids).count() != len(ids):
             raise ValueError('Reference documents must be installed separately')
@@ -240,7 +254,8 @@ def apply_settings(pack, actor, *, stage_categories=False, overwrite=False):
             # Native rule behavior is deliberately immutable.
             if cat['match_mode'] != 'any' or cat['combination']:
                 raise ValueError('Native categories do not support custom combination')
-            Category.objects.filter(pk=cat['id']).update(base_risk=cat.get('base_risk', 70), override_builtin_risk=cat.get('override_builtin_risk', False))
+            Category.objects.filter(pk=cat['id']).update(base_risk=cat.get('base_risk', 70), override_builtin_risk=cat.get('override_builtin_risk', False),
+                **({'mail_directions': cat['mail_directions']} if 'mail_directions' in cat else {}))
             continue
         from app.rule_groups import upgrade_groups, validate_staged_groups
         members = [r for r in pack["rules"] if r["category_id"] == cat["id"]]
@@ -249,7 +264,7 @@ def apply_settings(pack, actor, *, stage_categories=False, overwrite=False):
         fields.update(combination={"groups": groups}, match_mode="any")
         Category.objects.update_or_create(pk=cat["id"], defaults=fields)
     for rule in pack['rules']:
-        if Category.objects.filter(pk=rule['category_id'], mode='builtin', unified_rules=False).exists() and not rule['config'].get('builtin_context'):
+        if Category.objects.filter(pk=rule['category_id'], mode='builtin', unified_rules=False).exists() and not (rule['config'].get('builtin_context') or rule['config'].get('legacy_standalone')):
             raise ValueError('Native categories accept context annotations only')
         CategoryRule.objects.update_or_create(pk=rule['id'], defaults={**{k: v for k, v in rule.items() if k != 'id'}, 'inherit_risk': rule.get('inherit_risk', False)})
     from policy_engine.catalog_service import revision, validate

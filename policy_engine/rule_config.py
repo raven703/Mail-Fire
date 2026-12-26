@@ -124,11 +124,23 @@ def _validate_config(kind, config):
             result['model_thresholds'] = True
         else:
             result['min_confidence'] = number("min_confidence", 0.7, 0, 1)
+        import re
         if config.get('model_sha256'):
-            import re
             if not isinstance(config['model_sha256'], str) or not re.fullmatch('[0-9a-f]{64}', config['model_sha256']):
                 raise ValueError('Invalid model SHA-256')
             result['model_sha256'] = config['model_sha256']
+        for key in ("legacy_ml_inference", "legacy_standalone"):
+            if key in config:
+                if config[key] is not True or not result.get("model_sha256"):
+                    raise ValueError("Invalid migrated ML binding")
+                result[key] = True
+        if "legacy_model_sha256s" in config:
+            hashes = config["legacy_model_sha256s"]
+            if (not isinstance(hashes, list) or not 2 <= len(hashes) <= 100
+                    or any(not isinstance(sha, str) or not re.fullmatch("[0-9a-f]{64}", sha) for sha in hashes)
+                    or len(set(hashes)) != len(hashes) or result.get("model_sha256")):
+                raise ValueError("Invalid migrated ML model set")
+            result["legacy_model_sha256s"] = sorted(hashes)
         dual = config.get('dual_threshold', False)
         if type(dual) is not bool:
             raise ValueError('dual_threshold должен быть логическим')

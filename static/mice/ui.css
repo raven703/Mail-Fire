@@ -374,3 +374,5 @@ label :is(input, select, textarea) { color: var(--text); }
 }
 [data-action-tooltip]:hover::after { opacity: 1; visibility: visible; transition-delay: .5s; }
 [data-action-tooltip]:focus-visible::after { opacity: 1; visibility: visible; transition-delay: 0s; }
+
+[data-rule-directions]:disabled { opacity: .55; }

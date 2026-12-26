@@ -1,4 +1,4 @@
-"""Native model lifecycle; publication does not enable detection inference."""
+"""Native model training and management."""
 
 import hashlib
 import re
@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from django import forms
 from django.core.paginator import Paginator
-from django.db import connection, transaction
+from django.db import IntegrityError, transaction
 from django.db.models.functions import Left
 from django.db.models import Case, CharField, Count, Exists, OuterRef, Q, Value, When
 from django.urls import reverse
@@ -15,12 +15,13 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 
 from app.category_catalog import LEGACY_ALIASES
+from app.ml_bindings import model_hashes
 from pipeline.models import WorkItem
 from pipeline.services import enqueue, finish, locked_current
 from records.category_picker import LabelForm
 from records.datasets import update_dataset
 from records.ml_status import ml_status
-from records.models import Audit, Category, MLDataset, MLModel, TrainingExample, TrainingExampleUse
+from records.models import Audit, Category, CategoryRule, MLDataset, MLModel, TrainingExample, TrainingExampleUse
 from records.operations import admin_access
 from records.workspace import access
 
@@ -271,28 +272,28 @@ def train_job(job):
 
 
 @transaction.atomic
-def model_action(actor, model_id, action):
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_advisory_xact_lock(hashtext('ml-publication'))")
-    row = get_object_or_404(MLModel.objects.select_for_update().defer('artifact'), pk=model_id)
-    before = list(MLModel.objects.filter(category_id=row.category_id, engine=row.engine, active=True).values_list("pk", flat=True))
-    if action in {"publish", "rollback"}:
-        if row.metrics.get('smoke_only'):
-            raise ValueError("Smoke-модели запрещены в правилах")
-        # Publication is additive; explicit rule bindings are independent of active.
-        row.active = True
-        row.save(update_fields=["active"])
-    elif action == "deactivate":
-        row.active = False
-        row.save(update_fields=["active"])
-    elif action == "delete":
-        if row.active:
-            raise ValueError("Активную модель удалить нельзя")
-        row.delete()
-    else:
-        raise ValueError("Неизвестное действие")
-    Audit.objects.create(actor=actor.pk, action="model_" + action, target=model_id,
-                         details={"previous_active": before, "inference_enabled": False})
+def delete_model(actor, model_id):
+    row = get_object_or_404(MLModel.objects.select_for_update().defer("artifact"), pk=model_id)
+    try:
+        with transaction.atomic():
+            row.delete()
+    except IntegrityError as exc:
+        if getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None) != "ml_model_rule_binding":
+            raise
+        raise ValueError("Удаление невозможно: модель привязана к правилу.") from exc
+    Audit.objects.create(actor=actor.pk, action="model_delete", target=model_id)
+
+
+def with_model_rules(rows):
+    by_sha = {}
+    rules = CategoryRule.objects.filter(kind="ml").select_related("category").order_by("category__name", "title", "pk")
+    for rule in rules:
+        for sha in model_hashes(rule.config):
+            by_sha.setdefault(sha, []).append(rule)
+    for row in rows:
+        row.linked_rules = by_sha.get(row.artifact_sha256, [])
+        row.used = any(rule.enabled and rule.category.active for rule in row.linked_rules)
+    return rows
 
 
 class ModelRenameForm(forms.Form):
@@ -630,9 +631,9 @@ def models(request):
                     error = str(exc)
                 else:
                     return redirect(reverse("models-page") + "?tab=models&metrics=" + model_id)
-            elif action in {"publish", "rollback", "deactivate", "delete"}:
+            elif action == "delete":
                 try:
-                    model_action(request.user, request.POST.get("model_id"), action)
+                    delete_model(request.user, request.POST.get("model_id"))
                 except ValueError as exc:
                     error = str(exc)
                 else:
@@ -659,10 +660,9 @@ def models(request):
             return HttpResponseForbidden("Недостаточно прав")
         rename_row = get_object_or_404(MLModel.objects.only("id", "name"), pk=request.GET["rename"])
         rename_form = ModelRenameForm(initial={"name": rename_row.name})
-    active = MLModel.objects.filter(active=True)
     rows = MLModel.objects.select_related("category").defer("artifact").order_by("-created_at", "-pk")
     context = {"bulk_training_notice": getattr(request, "session", {}).pop("bulk_training_notice", ""), "tab": tab, "admin": admin, "can_label": can_label, "train_form": train_form,
-               "example_form": example_form, "error": error, "active_count": active.count(), "ml_status": ml_status()}
+               "example_form": example_form, "error": error, "ml_status": ml_status()}
     context.update(rename_form=rename_form, rename_row=rename_row)
     if tab == "label":
         context["training_labels"] = Category.objects.filter(mode="label").order_by("name")
@@ -698,9 +698,9 @@ def models(request):
         context["preview_stats"] = preview_stats
         context["jobs"] = WorkItem.objects.filter(kind__in=["training.model", "training.neural"]).order_by("-created_at")[:30]
     elif tab == "quality":
-        context["active_models"] = rows.filter(active=True)[:100]
+        context["quality_models"] = rows[:100]
     else:
-        context["models"] = rows[:100]
+        context["models"] = with_model_rules(list(rows[:100]))
         metric_id = (request.POST.get("model_id") if action in {"onnx_export", "inference_backend"}
                      else request.GET.get("metrics"))
         if metric_id:

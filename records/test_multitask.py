@@ -178,15 +178,6 @@ class MultiTaskDatabaseTests(TestCase):
         session['mice_access_version'] = self.actor.access_version
         session.save()
 
-    def test_administrator_can_publish_without_changing_metrics(self):
-        from records.model_management import model_action
-        for action in ['publish', 'rollback']:
-            model_action(self.actor, self.model.pk, action)
-        self.model.refresh_from_db()
-        self.assertTrue(self.model.active)
-        self.assertFalse(self.model.eligible)
-        self.assertTrue(self.model.metrics['development_only'])
-
     def test_duplicate_trial_route_removed(self):
         self.assertEqual(self.client.get(f'/models/{self.model.pk}/trial/').status_code, 404)
 

@@ -16,7 +16,7 @@ from django.views.decorators.http import require_http_methods
 
 from pipeline.parser_client import call
 from records.category_picker import LabelForm
-from records.models import Audit, Category, MLDataset, TrainingExample, MLModel
+from records.models import Audit, Category, MLDataset, TrainingExample
 from records.workspace import access
 
 MAX_IMPORT_BYTES = 12 * 1024**2
@@ -190,7 +190,7 @@ def datasets(request, dataset_id=None):
             if params:
                 location["Location"] += "?" + urlencode(params)
             return location
-    context = {"bulk_training_notice": getattr(request, "session", {}).pop("bulk_training_notice", ""), "active_count": MLModel.objects.filter(active=True).count(), "datasets": MLDataset.objects.order_by("-created_at")[:100], "dataset": dataset,
+    context = {"bulk_training_notice": getattr(request, "session", {}).pop("bulk_training_notice", ""), "datasets": MLDataset.objects.order_by("-created_at")[:100], "dataset": dataset,
                "import_form": import_form, "admin": admin, "review_form": review_form, "review_example": example}
     if example:
         from records.span_review import review_fragments
