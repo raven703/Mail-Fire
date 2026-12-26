@@ -133,6 +133,35 @@ class CategoryEditorTests(TestCase):
         row = next(row for row in group_rows(self.category) if row['id'] == rule_id)
         self.assertFalse(row['independent_detection'])
 
+    def test_category_save_rolls_back_when_model_binding_disappears(self):
+        from unittest.mock import patch
+        from policy_engine.category_pages import save_category_rule
+
+        data = self.payload()
+        original_name = self.category.name
+        rule_ids = [data["rules-0-id"], data["rules-1-id"]]
+        original_titles = dict(CategoryRule.objects.filter(pk__in=rule_ids).values_list("pk", "title"))
+        data.update(name="Изменённая категория", **{
+            "rules-0-title": "Changed first rule",
+            "rules-1-title": "Changed second rule",
+        })
+        calls = []
+
+        def fail_second(rule):
+            calls.append(rule.pk)
+            if len(calls) == 2:
+                raise ValueError("Назначенная модель больше недоступна.")
+            return save_category_rule(rule)
+
+        with patch("policy_engine.category_pages.save_category_rule", side_effect=fail_second):
+            response = self.client.post(self.url, data)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(response.status_code, 400)
+        self.category.refresh_from_db()
+        self.assertEqual(self.category.name, original_name)
+        self.assertEqual(dict(CategoryRule.objects.filter(pk__in=rule_ids).values_list("pk", "title")),
+                         original_titles)
+
     def test_missing_management_form_never_saves(self):
         data = self.payload()
         del data['rules-TOTAL_FORMS']

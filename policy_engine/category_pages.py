@@ -101,7 +101,6 @@ def category_rules(data, category=None, *, prefix="rules"):
                          form_kwargs={"category_id": category.pk if category else None})
 
 
-@transaction.atomic
 def save_category_rule(rule):
     try:
         with transaction.atomic():
@@ -112,6 +111,7 @@ def save_category_rule(rule):
         raise ValueError("Назначенная модель больше недоступна.") from exc
 
 
+@transaction.atomic
 def save_category(actor, form, rules, groups=None):
     row = form.save(commit=False)
     creating = not row.pk
