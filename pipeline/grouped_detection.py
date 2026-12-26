@@ -1,4 +1,5 @@
 """Grouped detection on the neural worker, with optional LLM adjudication."""
+from records.result_cache import tracked
 import hashlib
 from functools import partial
 from pathlib import PurePath
@@ -173,7 +174,8 @@ def local_prediction(rule, text, category, models, settings):
                     return unavailable("model_not_found")
                 return {"coverage": "not_applicable", "reason_code": "no_model_binding"}
             predictions, errors = infer_models(bound_models, text, subject=settings.get("_subject", ""),
-                **({"attachment": True} if settings.get("_attachment") else {}))
+                **({"attachment": True, "attachment_identity": settings.get("_attachment_identity")}
+                   if settings.get("_attachment") else {}))
             resolved = []
             for prediction in predictions:
                 if prediction["category"] == category.id:
@@ -198,7 +200,8 @@ def local_prediction(rule, text, category, models, settings):
             model = SimpleNamespace(**{**vars(model), "active": False})
             predictions, errors = infer_models([model], text, rules=[{**vars(rule), "config": config}], subject=settings.get("_subject", ""),
                 **({"attachment": True, "sample_limit": settings.get("_sample_limit", 0) if not config.get("dual_threshold") else 0,
-                    "priority_spans": settings.get("_context_spans", ())} if settings.get("_attachment") else {}))
+                    "priority_spans": settings.get("_context_spans", ()),
+                    "attachment_identity": settings.get("_attachment_identity")} if settings.get("_attachment") else {}))
             if config.get('dual_threshold') and errors:
                 return unavailable("inference_error", errors)
             selected = next((p for p in predictions if p.get("category") == category.id
@@ -596,6 +599,7 @@ def analyze(parts, config, references=()):
                                             predictions[key] = observed_call(rule.title, rule.kind, local_prediction, rule, model_input, category, models,
                                                 {**settings, "_group_scope": group.get("scope"), "_subject": model_subject,
                                                  "_context_spans": context_spans, "_attachment": attachment,
+                                                 "_attachment_identity": config.get("attachment_identity", {}).get(identifier),
                                                  "_sample_limit": sample_limit})
                                             prediction_times[key] = round((monotonic() - tick) * 1000, 2)
                                         prediction = predictions[key]
@@ -927,7 +931,12 @@ def read_inputs(job):
         return None
     from records.models import Attachment
     config = source.analysis["configuration_snapshot"]
-    ocr = dict(Attachment.objects.filter(message_id=message.pk).values_list("pk", "details"))
+    from pipeline.attachment_cache import file_route
+    attachments = Attachment.objects.filter(message_id=message.pk).values_list(
+        "pk", "details", "blob_sha_ref_id", "name", "mime")
+    ocr = {identifier: details for identifier, details, *_ in attachments}
+    identities = {identifier: [sha, *file_route(name, mime)]
+                  for identifier, _, sha, name, mime in attachments}
     representations = source.analysis.get('body_representations', [])
     if not representations:
         from app.semantic_text import body_representations
@@ -935,10 +944,11 @@ def read_inputs(job):
         if reconstructed == documents(source, message.pk)[0][2]:
             representations = recovered
     return [("subject", "", message.subject), *documents(source, message.pk)], {
-        **config, "attachment_ocr": ocr,
+        **config, "attachment_ocr": ocr, "attachment_identity": identities,
         "body_representations": representations}, source.analysis["findings"] + source.analysis.get('visual_candidates', []) + source.analysis.get('detector_candidates', []) + source.analysis.get('semantic_candidates', [])
 
 
+@tracked
 @trial_execution('Анализ сообщения', 'analysis')
 def run(job):
     inputs = read_inputs(job)

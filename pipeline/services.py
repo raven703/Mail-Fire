@@ -156,6 +156,8 @@ def finish(job_id, token, output, *, terminal_error=""):
     job.finished_at = now
     job.deadline = None
     job.output = {**({'execution': job.output['execution']} if 'execution' in job.output else {}), **output}
+    from records.result_cache import statistics
+    job.output.update(statistics())
     job.error = terminal_error
     if terminal_error:
         job.status = WorkItem.Status.DEAD

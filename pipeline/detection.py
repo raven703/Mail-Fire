@@ -7,6 +7,9 @@ from types import SimpleNamespace
 from django.conf import settings
 from django.db import transaction
 
+from app.attachment_results import static_filename, static_result
+from pipeline.attachment_cache import file_route, native_revision
+from records import result_cache
 from pipeline.evidence import configuration, without_grouped
 from pipeline.mail_exclusions import finish_excluded
 from pipeline.models import WorkItem
@@ -16,6 +19,7 @@ from pipeline.services import finish, locked_current
 from records.models import Address, Attachment, Content, Message
 
 
+@result_cache.tracked
 def detect(job):
     native = "extraction_job_id" in job.payload
     if native:
@@ -97,16 +101,28 @@ def detect(job):
             continue
         try:
             import base64
-            scanned = call("scan_configured", json.dumps({
-                "data": base64.b64encode(data).decode(), "name": name,
-                "engines": {key: enabled.get(key, True) for key in ("static_files", "secrets")},
-                "extracted_text": extracted_text,
-            }, ensure_ascii=False).encode())
+
+            def compute():
+                value = call("scan_configured", json.dumps({
+                    "data": base64.b64encode(data).decode(), "name": name,
+                    "engines": engines, "extracted_text": extracted_text,
+                }, ensure_ascii=False).encode())
+                return static_filename(value, "") if row is not None else value
+
+            engines = {key: enabled.get(key, True) for key in ("static_files", "secrets")}
+            row = by_id.get(document_id)
+            if row is None:
+                scanned = compute()
+            else:
+                key = result_cache.key("static-v1", native_revision(),
+                    [row.blob_sha_ref_id, file_route(name, row.mime), engines,
+                     hashlib.sha256(extracted_text.encode()).hexdigest()])
+                scanned = static_filename(result_cache.reuse(key, "static", compute, static_result), name)
             findings.extend({**hit, "document_id": document_id} for hit in scanned["findings"])
             for engine, state in scanned["engines"].items():
                 if state not in {"OK", "DISABLED"}:
                     errors.append({"engine": engine, "error": state})
-        except ParserUnavailable:
+        except (ParserUnavailable, result_cache.CacheBusy):
             raise
         except Exception as exc:
             errors.append({"engine": "static_scan", "error": type(exc).__name__})
