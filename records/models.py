@@ -731,6 +731,7 @@ class VisualIndex(models.Model):
     reference = models.OneToOneField("Reference", on_delete=models.CASCADE, null=True, related_name="visual_index")
     source_sha = models.CharField(max_length=64, db_index=True)
     model = models.CharField(max_length=160)
+    cache_signature = models.CharField(max_length=64, blank=True, default="")
     complete = models.BooleanField(default=False)
     errors = models.JSONField(default=list)
     pages = models.PositiveIntegerField(default=0)

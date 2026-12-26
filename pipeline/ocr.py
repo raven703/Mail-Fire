@@ -82,9 +82,11 @@ def saved_image(row, key, target):
     if target not in (None, (0, 1)):
         return None
     field = "image_plan_key" if target is None else "image_page_key"
+    pixel = pixel_key(row, target)
+    identity = {"pixel_sha256": pixel} if pixel else {"blob_sha_ref_id": row.blob_sha_ref_id}
     previous = Attachment.objects.filter(
         status="ANALYZED",
-        **({"pixel_sha256": row.pixel_sha256} if pixel_key(row, target) else {"blob_sha_ref_id": row.blob_sha_ref_id}),
+        **identity,
         **{"details__ocr_progress__" + field: key},
     ).exclude(pk=row.pk).values("details", "text").first()
     if not previous:
@@ -143,10 +145,13 @@ def _process_attachment(job, row, values, deadline, background, leases):
             converter_revision = os.getenv("MICE_LEGACY_CONVERTER_REVISION")
             revision = f"{revision}:{converter_revision}" if revision and converter_revision else None
         image = suffix in IMAGE_SUFFIXES
-        route = suffix if image else routed_name
+        name_independent = image or suffix == ".pdf"
+        route = suffix if name_independent else routed_name
         pixel = pixel_key(row, target) if image else None
+        # Container metadata affects plans, but exact rendered pixels can share
+        # a page result, including checkpoints written before the cache changes.
         identity = [pixel, "rgb-alpha-v1"] if pixel else [row.blob_sha_ref_id, route]
-        cache_key = result_cache.key("ocr-v3", revision, [*identity, provider, target,
+        cache_key = result_cache.key("ocr-v3" if pixel else "ocr-v4", revision, [*identity, provider, target,
             max_pixels, values["cpu_budget"], page_seconds,
             os.getenv("MICE_LEGACY_CONVERTER_REVISION")])
         cached = result_cache.get(cache_key)
@@ -229,7 +234,7 @@ def _process_attachment(job, row, values, deadline, background, leases):
             elif not cache_hit:
                 if target is None and result.get("incomplete") is False and result.get("documents") and not any(
                         doc.get("error") for doc in result["documents"]):
-                    result_cache.put(cache_key, result)
+                    result_cache.put(cache_key, {**result, "source_name": routed_name})
                 elif target is not None and isinstance(result.get("regions"), list):
                     result_cache.put(cache_key, result)
         except ParserError as exc:
@@ -273,8 +278,9 @@ def _process_attachment(job, row, values, deadline, background, leases):
                     if not reason:
                         if image and cache_key and not result["incomplete"]:
                             progress["image_plan_key"] = cache_key
-                            if len(result["documents"]) == 1:
-                                result["documents"][0]["name"] = routed_name
+                        if (cache_hit and name_independent and len(result["documents"]) == 1
+                                and (image or result.get("source_name") == result["documents"][0]["name"])):
+                            result["documents"][0]["name"] = routed_name
                         if image and not result["incomplete"] and len(result["documents"]) == 1:
                             doc = result["documents"][0]
                             if (doc["pages"] == 1 and not doc.get("error")

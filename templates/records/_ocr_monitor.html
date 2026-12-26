@@ -10,12 +10,17 @@
     <button data-live-submit>Применить</button>
     <a class="action-button" href="{{ ocr_refresh }}" hx-get="{{ ocr_refresh }}" hx-target="#ocr-monitor" hx-select="#ocr-monitor" hx-swap="outerHTML show:none" hx-sync="#mice-content:replace" hx-push-url="true">Сбросить</a>
   </form>
-  <section class="policy-info" aria-label="Статистика кеша OCR">
-    <strong>Кеш OCR</strong>
-    {% if ocr_cache_stats.tracked %}
-    <p>Запросы: {{ ocr_cache_stats.ocr_cache_requests }} · Попадания: {{ ocr_cache_stats.ocr_cache_hits }} · Промахи: {{ ocr_cache_stats.ocr_cache_misses }} · Вызовы OCR: {{ ocr_cache_stats.ocr_parser_calls }} · Доля попаданий: {% if ocr_cache_stats.percent != None %}{{ ocr_cache_stats.percent|floatformat:1 }}%{% else %}—{% endif %}</p>
-    {% else %}<p>Нет учтённых обращений к кешу за выбранный период.</p>{% endif %}
-    <p class="muted">По заданиям выбранного периода создания, включая повторы обработки. Подготовка документа и страницы считаются отдельными операциями; вызовы OCR могут включать операции без ключа кеша. История до введения счётчиков не учитывается.</p>
+  <section class="policy-info" aria-label="Статистика кеша вложений">
+    <strong>Кеш вложений</strong>
+    <div class="ui-table-scroll" role="region" aria-label="Показатели кеша вложений" tabindex="0">
+      <table class="ui-data-table">
+        <thead><tr><th>Обработка</th><th>Запросы</th><th>Попадания</th><th>Промахи</th><th>Доля попаданий</th><th>Вызовы</th></tr></thead>
+        <tbody>{% for row in attachment_cache_stats %}
+          <tr><th scope="row">{{ row.label }}</th><td>{{ row.requests }}</td><td>{{ row.hits }}</td><td>{{ row.misses }}</td><td>{% if row.percent != None %}{{ row.percent|floatformat:1 }}%{% else %}—{% endif %}</td><td>{{ row.calls }}</td></tr>
+        {% endfor %}</tbody>
+      </table>
+    </div>
+    <p class="muted">Период создания заданий общий для всех обработчиков. Тип, статус и движок ограничивают список заданий OCR.</p>
   </section>
   <p class="muted">Последние 50 подходящих заданий (до 100 вложений). Показан текущий прогресс вложений и статус последнего подходящего задания письма.</p>
   <div class="ui-table-scroll" role="region" aria-label="Мониторинг OCR" tabindex="0">
