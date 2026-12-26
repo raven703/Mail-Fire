@@ -46,6 +46,8 @@ class RuleScopeTests(TestCase):
         )
         for bcc, expected in ((b"", "INTERNAL"), (b"Bcc: hidden@outside.test\r\n", "OUTBOUND")):
             parsed = parse_mail(headers + bcc + b"\r\ntext")
+            self.assertNotIn("collector@archive.test", parsed["recipients"])
+            self.assertEqual("hidden@outside.test" in parsed["recipients"], bool(bcc))
             self.assertEqual(with_direction(config, parsed["sender"], parsed["recipients"])["mail_direction"], expected)
 
         parsed = parse_mail(b"From: partner@outside.test\r\nTo: peer@outside.test\r\n"

@@ -13,6 +13,32 @@ from records.processing_status import describe
 
 
 class ExecutionStatusTests(SimpleTestCase):
+    def test_attachment_format_and_extraction_limits_are_scope(self):
+        samples = [
+            ("UNSUPPORTED", {}, "unsupported_attachment_format"),
+            ("PARTIAL", {"error": "Превышен лимит текста XLSX", "ocr_state": "sampled"}, "document_limit"),
+            ("PARTIAL", {"error": "attachment_expansion_limit"}, "attachment_expansion_limit"),
+            ("FAILED", {"error": "BadZipFile"}, "parser_failure"),
+            ("PARTIAL", {"error": "legacy_office_conversion_failed"}, "legacy_office_conversion_failed"),
+            ("PARTIAL", {"error": "Превышен лимит текста XLSX", "ocr_state": "error"}, "ocr_failed"),
+        ]
+        policy = {"pk": "p", "status": "DONE"}
+        evaluation = {"job_id": "p", "decisions_present": True, "incomplete": True}
+        for status, details, code in samples:
+            with self.subTest(code=code):
+                check = extraction_check(status, details)
+                self.assertEqual(check["reason_code"], code)
+                diagnostics = execution_diagnostics({"extraction_checks": [check]})
+                scope = code in {"unsupported_attachment_format", "document_limit", "attachment_expansion_limit"}
+                self.assertEqual(diagnostics["scope"], [code] if scope else [])
+                self.assertEqual(diagnostics["errors"], [] if scope else [code])
+                meta = {"analysis__execution_diagnostics": diagnostics}
+                cycle = classify_cycle("PARTIAL", meta, [], policy, evaluation)
+                self.assertEqual(cycle["state"], "PARTIAL" if scope else "FAILED")
+        self.assertEqual(execution_diagnostics({
+            "engine_errors": [{"engine": "visual", "error": "unsupported_visual"}],
+        })["scope"], ["unsupported_visual"])
+
     def test_common_contract(self):
         cases = [
             ({"status": "not_matched", "match_count": 0}, "ANALYZED"),
