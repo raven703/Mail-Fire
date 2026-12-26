@@ -36,6 +36,22 @@ class RuleScopeTests(TestCase):
         self.assertEqual(mixed["inactive_categories"], [])
         self.assertEqual(with_direction(config, "unknown", [])["mail_direction"], "UNKNOWN")
 
+    def test_header_bcc_counts_and_smtp_collector_does_not(self):
+        from app.mail import parse_mail
+
+        config = {"internal_domains": "corp.test"}
+        headers = (
+            b"From: employee@corp.test\r\nTo: peer@corp.test\r\n"
+            b"Cc: colleague@sub.corp.test\r\nDelivered-To: collector@archive.test\r\n"
+        )
+        for bcc, expected in ((b"", "INTERNAL"), (b"Bcc: hidden@outside.test\r\n", "OUTBOUND")):
+            parsed = parse_mail(headers + bcc + b"\r\ntext")
+            self.assertEqual(with_direction(config, parsed["sender"], parsed["recipients"])["mail_direction"], expected)
+
+        parsed = parse_mail(b"From: partner@outside.test\r\nTo: peer@outside.test\r\n"
+                            b"Bcc: employee@corp.test\r\n\r\ntext")
+        self.assertEqual(with_direction(config, parsed["sender"], parsed["recipients"])["mail_direction"], "INBOUND")
+
 
 class OCRCacheCounterTests(TestCase):
     def test_logical_attempts_and_parser_calls(self):

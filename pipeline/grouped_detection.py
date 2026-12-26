@@ -13,6 +13,7 @@ from app.check_diagnostics import SCOPE_REASONS, ocr_coverage_lost, rule_record,
 from app.horizon import analyze_document, chunks, score_pairs
 from app.ocr_evidence import filter_ocr_text
 from app.rule_groups import effective_groups, grouped
+from app.rule_scope import omission, rule_allowed
 from app.semantic_text import prepare
 from app.table_text import project, SKIP
 from app.normalizer_pipeline import normalized_input, apply_input_exclusions, exclude_evidence, source_window
@@ -119,9 +120,6 @@ def priority_result(group, scores):
             return "review"
         return group["strong_action"] if strong else "diagnostic"
     return "incomplete" if leader is None or support is None else "negative"
-
-
-from app.rule_scope import omission, rule_allowed
 
 
 def worker_kind(config):
@@ -269,8 +267,7 @@ def analyze(parts, config, references=()):
                                  if (reason := omission(bucket["category"], r, direction, identifier, original))}
                     rule_checks.extend(rule_record(category, rules[key], identifier, "skipped", reason)
                                        for key, reason in omissions.items())
-                    groups = [g for g in groups if any(key in rules and key not in omissions for key in g["rules"])]
-                    if not groups:
+                    if not any(key in rules and key not in omissions for g in groups for key in g["rules"]):
                         continue
                     if identifier == "subject":
                         excluded_ids = {key for group in groups if group.get("scope") == "document" for key in group["rules"]}
@@ -375,8 +372,8 @@ def analyze(parts, config, references=()):
                                 skip_table = text.stats.get('skip_reason') == SKIP
                                 if skip_table:
                                     rule_checks.extend(rule_record(category, r, identifier, "skipped", SKIP)
-                                                       for r in members if r.kind in {"ml", "horizon", "llm"})
-                                    if all(r.kind in {"ml", "horizon", "llm"} for r in members):
+                                                       for r in active_members if r.kind in {"ml", "horizon", "llm"})
+                                    if all(r.kind in {"ml", "horizon", "llm"} for r in active_members):
                                         continue
                                 base_semantic_text = text
                                 if not skip_table and any(r.kind in {"ml", "horizon"} and enabled(r.kind) and flags.get(r.kind, True) for r in active_members):
@@ -900,7 +897,8 @@ def persist(job, result, *, terminal=False):
     request_evaluation(message.pk, "grouped:" + str(job.pk))
     if not terminal:
         horizon_scores = [rule.get("score") for step in result["trace"] for window in step["windows"]
-                          for rule in window.get("rules", []) if rule["kind"] == "horizon"]
+                          for rule in window.get("rules", []) if rule["kind"] == "horizon"
+                          and rule.get("reason_code") not in {"attachment_rule_limit", "mail_direction_excluded"}]
         output = {"content_id": content.pk, "needs_review": review_needed(result)}
         if horizon_scores:
             output["horizon"] = "OK" if all(score is not None for score in horizon_scores) else "PARTIAL"
