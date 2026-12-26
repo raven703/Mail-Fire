@@ -8,6 +8,12 @@
     {% include 'ui/field.html' with field=form.description label='Описание' field_class='ui-span-full ui-field-description' %}
   </div>
 </section>
+<section class="category-section">
+  <h3>Направление проверки</h3>
+  <input type="hidden" name="mail_directions_present" value="1">
+  {{ form.mail_directions }}{{ form.mail_directions.errors }}
+  <p class="muted">Правила наследуют выбранные направления, если в них не задана индивидуальная настройка.</p>
+</section>
 <section class="category-section category-risk-section">
   {% if not split_layout %}<h3>Уровень риска</h3>{% endif %}
   {% include 'ui/risk_slider.html' with name=form.base_risk.html_name control_id=form.base_risk.auto_id value=form.base_risk.value label='Базовый риск категории' category_control=True compact=True %}{{ form.base_risk.errors }}

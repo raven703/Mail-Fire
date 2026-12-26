@@ -6,7 +6,15 @@ from policy_engine.ml_compatibility import incompatibility
 from records.models import CategoryRule, MLModel, Reference
 
 
+from app.rule_scope import DIRECTION_CHOICES, NEURAL_KINDS
+
+
 class StructuredRuleForm(forms.ModelForm):
+    direction_mode = forms.ChoiceField(required=False, choices=[("inherit", "Наследовать категорию"), ("custom", "Индивидуально")], label="Направление проверки")
+    mail_directions = forms.MultipleChoiceField(required=False, choices=DIRECTION_CHOICES, widget=forms.CheckboxSelectMultiple, label="Индивидуальные направления")
+    max_attachment_chars = forms.IntegerField(required=False, min_value=0, max_value=100_000_000,
+        label="Максимум символов текста вложения", help_text="0 — без ограничения. Лимит относится только к этому нейросетевому правилу.")
+
     detector = forms.ChoiceField(required=False, label='Встроенный детектор')
     reset_native = forms.BooleanField(required=False, label='Восстановить параметры детектора по умолчанию')
     native_risk = forms.BooleanField(required=False, label='Использовать штатный риск детектора')
@@ -101,6 +109,9 @@ class StructuredRuleForm(forms.ModelForm):
             self.initial['risk'] = self.instance.risk
         self.fields["reference_ids"].choices = list(Reference.objects.order_by('name').values_list('pk', 'name'))
         config = self.instance.config or {}
+        self.initial.update(direction_mode="custom" if config.get("mail_directions") else "inherit",
+                            mail_directions=config.get("mail_directions", [key for key, _ in DIRECTION_CHOICES]),
+                            max_attachment_chars=config.get("max_attachment_chars", 0))
         if self.instance.kind == 'reference' and config.get('native_risk'):
             self.fields['min_similarity'].min_value = 0
             self.fields['min_similarity'].validators = [
@@ -335,6 +346,14 @@ class StructuredRuleForm(forms.ModelForm):
                     config[key] = value
             if values.get('independent_detection') and kind in INDEPENDENT_KINDS:
                 config['independent_detection'] = True
+            original_scope = self.instance.config or {}
+            if values.get("direction_mode") == "custom":
+                config["mail_directions"] = values.get("mail_directions") or []
+            elif not values.get("direction_mode") and original_scope.get("mail_directions"):
+                config["mail_directions"] = original_scope["mail_directions"]
+            if kind in NEURAL_KINDS:
+                limit = values.get("max_attachment_chars")
+                config["max_attachment_chars"] = original_scope.get("max_attachment_chars", 0) if limit is None else limit
             validated = validate_config(kind, config)
             original = self.instance.config or {}
             if not self.instance._state.adding and self.instance.kind == kind:
@@ -361,6 +380,11 @@ class StructuredRuleForm(forms.ModelForm):
                 self.instance.config = updated
             else:
                 self.instance.config = validated
+            for key in ("mail_directions", "max_attachment_chars"):
+                if key not in validated:
+                    self.instance.config.pop(key, None)
+                else:
+                    self.instance.config[key] = validated[key]
             if not validated.get('independent_detection'):
                 self.instance.config.pop('independent_detection', None)
         except (ValueError, TypeError, KeyError) as exc:

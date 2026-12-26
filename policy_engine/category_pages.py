@@ -23,7 +23,28 @@ from app.rule_groups import fixed_groups
 from policy_engine.group_pages import group_editor_context, group_rows, initial_groups, parse_groups, validate_group_submission
 
 
-class CategoryForm(forms.ModelForm):
+from app.rule_scope import DIRECTION_CHOICES, DIRECTIONS
+
+
+class CategoryDirectionForm(forms.ModelForm):
+    mail_directions = forms.MultipleChoiceField(required=False, choices=DIRECTION_CHOICES,
+        widget=forms.CheckboxSelectMultiple, label="Направление проверки")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.initial["mail_directions"] = self.instance.mail_directions or [key for key, _ in DIRECTION_CHOICES]
+
+    def clean_mail_directions(self):
+        if (self.add_prefix("mail_directions_present") not in self.data
+                and self.add_prefix("mail_directions") not in self.data):
+            return self.instance.mail_directions
+        values = self.cleaned_data["mail_directions"]
+        if not values:
+            raise forms.ValidationError("Выберите хотя бы одно направление.")
+        return [] if set(values) == DIRECTIONS else values
+
+
+class CategoryForm(CategoryDirectionForm):
     base_risk = forms.IntegerField(required=False, min_value=0, max_value=100, initial=70)
     inherit_all = forms.BooleanField(required=False, label='Использовать базовый риск для всех правил')
 
@@ -44,7 +65,7 @@ class CategoryForm(forms.ModelForm):
 
     class Meta:
         model = Category
-        fields = ["name", "group_name", "description", "active", "base_risk", 'override_builtin_risk']
+        fields = ["name", "group_name", "description", "active", "base_risk", 'override_builtin_risk', 'mail_directions']
 
     def clean_base_risk(self):
         value = self.cleaned_data["base_risk"]
@@ -61,10 +82,10 @@ class CategoryRuleSet(BaseModelFormSet):
         # Empty/disabled rule sets are legitimate: detection must really stop.
 
 
-class BuiltinRiskForm(forms.ModelForm):
+class BuiltinRiskForm(CategoryDirectionForm):
     class Meta:
         model = Category
-        fields = ['base_risk', 'override_builtin_risk']
+        fields = ['base_risk', 'override_builtin_risk', 'mail_directions']
         labels = {'override_builtin_risk': 'Использовать базовый риск категории вместо штатного риска детектора'}
 
 
@@ -230,7 +251,8 @@ def categories(request, category_id=None, rule_id=None):
                 before = {'base_risk': current.base_risk, 'override_builtin_risk': current.override_builtin_risk}
                 current.base_risk = form.cleaned_data['base_risk']
                 current.override_builtin_risk = form.cleaned_data['override_builtin_risk']
-                current.save(update_fields=['base_risk', 'override_builtin_risk'])
+                current.mail_directions = form.cleaned_data['mail_directions']
+                current.save(update_fields=['base_risk', 'override_builtin_risk', 'mail_directions'])
                 Audit.objects.create(actor=request.user.pk, action='category_risk_update', target=current.pk,
                                      details={'before': before, 'after': form.cleaned_data})
             if keep_editor:

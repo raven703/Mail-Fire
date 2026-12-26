@@ -3,10 +3,40 @@ from unittest.mock import patch
 from django.test import SimpleTestCase, TestCase
 
 from app.rule_groups import OFFICE_CATEGORY, validate_groups, validate_threat_groups, threat_groups
-from pipeline.grouped_detection import analyze, priority_result, filter_ocr_text
+from pipeline.grouped_detection import analyze, priority_result, filter_ocr_text, review_needed
 
 
 class GroupedDetectionTests(SimpleTestCase):
+    @patch("pipeline.grouped_detection.ml_models", return_value={})
+    @patch("pipeline.grouped_detection.enabled", return_value=True)
+    @patch("pipeline.grouped_detection.local_prediction", return_value={"confidence": .2, "threshold": .7})
+    def test_rule_direction_and_attachment_limit_skip_only_target(self, predict, enabled, models):
+        group = {"title": "Models", "role": "neural", "mode": "any", "rules": ["h", "m"], "scope": "document"}
+        config = self.config(group)
+        bucket = config["groups"][0]
+        bucket["category"].update(id="scope-test", mail_directions=["INBOUND"])
+        bucket["rules"] = [r for r in bucket["rules"] if r["id"] in group["rules"]]
+        next(r for r in bucket["rules"] if r["id"] == "m")["config"] = {"max_attachment_chars": 10}
+        parts = [("body", "", "sample content"), ("attachment", "report.pdf", "long attachment content")]
+        config["mail_direction"] = "INBOUND"
+        result = analyze(parts, config)
+        self.assertEqual([call.args[0].id for call in predict.call_args_list].count("m"), 1)
+        self.assertEqual([call.args[0].id for call in predict.call_args_list].count("h"), 2)
+        self.assertTrue(any(row["reason_code"] == "attachment_rule_limit" for row in result["rule_checks"]))
+        self.assertTrue(all(step["coverage"] != "incomplete" for step in result["trace"]))
+        predict.reset_mock()
+        config["mail_direction"] = "INTERNAL"
+        result = analyze(parts, config)
+        predict.assert_not_called()
+        self.assertTrue(result["rule_checks"])
+        self.assertFalse(result["trace"])
+        bucket["rules"][0]["config"]["mail_directions"] = ["INTERNAL"]
+        allowed = bucket["rules"][0]["id"]
+        result = analyze(parts, config)
+        self.assertTrue(predict.call_args_list)
+        self.assertEqual({call.args[0].id for call in predict.call_args_list}, {allowed})
+        self.assertFalse(review_needed(result))
+
     def test_dual_exact_candidates_project_original_offsets(self):
         from types import SimpleNamespace
         from app.semantic_text import prepare
@@ -499,7 +529,10 @@ class GroupedTrialTests(TestCase):
         from django.core.files.uploadedfile import SimpleUploadedFile
         from django.urls import reverse
         from identity.models import User
+        from app.mail import parse_mail
         from pipeline.models import WorkItem
+        from pipeline.services import claim
+        from policy_engine.group_pages import prepare_trial
         from records.models import Blob, Category, CategoryRule, Content, Message
 
         user = User.objects.create_user("rule-editor", role="admin", originals=True)
@@ -507,7 +540,8 @@ class GroupedTrialTests(TestCase):
         session = self.client.session
         session["mice_access_version"] = user.access_version
         session.save()
-        category = Category.objects.create(pk=OFFICE_CATEGORY, name="Synthetic threat", mode="custom")
+        category = Category.objects.create(pk=OFFICE_CATEGORY, name="Synthetic threat", mode="custom",
+                                           mail_directions=["INBOUND"])
         for key, kind in (("h", "horizon"), ("m", "ml")):
             CategoryRule.objects.create(pk=key, category=category, title=key, kind=kind)
         stored = {"groups": [
@@ -517,14 +551,17 @@ class GroupedTrialTests(TestCase):
         category.combination = stored
         category.save(update_fields=["combination"])
         url = reverse("category-groups", args=[category.pk])
-        raw = b"Subject: Synthetic\r\n\r\nBody"
+        raw = b"From: employee@corp.test\r\nTo: peer@corp.test\r\nBcc: hidden@outside.test\r\nSubject: Synthetic\r\n\r\nBody"
+        parsed = parse_mail(raw)
+        parsed.pop("attachments")
         blob = Blob.objects.create(sha="a" * 64, data=raw, size=len(raw))
         content = Content.objects.create(normalized_sha="b" * 64, text="Body",
                                          analysis={"semantic_body_length": 4, "findings": []})
-        saved = Message.objects.create(original_sha_ref=blob, content=content, status="ANALYZED", format="eml")
+        saved = Message.objects.create(original_sha_ref=blob, content=content, status="ANALYZED", format="eml",
+                                       sender="partner@outside.test", recipients=["employee@corp.test"])
         with patch("pipeline.llm_control.active", return_value=False), patch(
             "pipeline.grouped_detection.enabled", return_value=True
-        ):
+        ), self.settings(MICE_INTERNAL_DOMAINS="corp.test"):
             response = self.client.get(url, HTTP_HX_REQUEST="true", follow=True)
             self.assertContains(response, "/mice/rule_groups.js")
             self.assertContains(response, "data-group-embedded")
@@ -546,13 +583,22 @@ class GroupedTrialTests(TestCase):
             job = WorkItem.objects.get(kind="analysis.group_trial")
             self.assertEqual(job.payload["configuration"]["groups"][0]["category"]["combination"]["groups"][1]["lower"], .42)
             self.assertFalse(job.payload["trial"]["allow_llm"])
+            with patch("pipeline.parser_client.call", return_value={
+                "parsed": parsed, "attachments": [], "text": "Body",
+                "evidence": {"version": "test", "findings": [], "engine_errors": [], "skipped_checks": []},
+            }):
+                prepare_trial(claim(job.pk, "test"))
+            uploaded = WorkItem.objects.get(kind="analysis.grouped")
+            self.assertEqual(uploaded.payload["configuration"]["mail_direction"], "OUTBOUND")
             response = self.client.post(url, {"action": "trial", "groups": json.dumps(draft), "message": saved.pk})
             self.assertEqual(response.status_code, 302)
             job = WorkItem.objects.get(kind="neural.grouped")
+            self.assertEqual(job.payload["configuration"]["mail_direction"], "INBOUND")
             self.assertIn(["body", "", "Body"], job.payload["parts"])
             self.assertEqual(job.payload["configuration"]["groups"][0]["category"]["combination"]["groups"][1]["lower"], .42)
             saved.refresh_from_db()
             self.assertEqual(saved.content_id, content.pk)
+            self.assertEqual(saved.status, "ANALYZED")
             category.refresh_from_db()
             self.assertEqual(category.combination, stored)
             response = self.client.post(url, {"action": "save", "groups": json.dumps(draft)})

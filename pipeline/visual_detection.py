@@ -41,11 +41,15 @@ def visual_category(spec):
     return "RU_PASSPORT" if spec.get("kind") == "passport_ru" else "REFERENCE_DOCUMENT"
 
 
+from app.rule_scope import rule_allowed
+
+
 def references(snapshot):
     result = {}
     flags = snapshot.get("settings", {}).get("detectors", {})
     rules = [r for b in snapshot.get('groups', []) for r in b['rules']
              if r['kind'] == 'visual' and r.get('enabled', True)
+             and rule_allowed(b['category'], r, snapshot.get('mail_direction'))
              and b['category']['id'] not in snapshot.get('inactive_categories', [])]
     if not flags.get('visual', True) or not flags.get('reference', True):
         return result
@@ -66,6 +70,7 @@ def russian_rules(snapshot):
         return []
     return [r for b in snapshot.get("groups", []) if b["category"]["id"] not in snapshot.get("inactive_categories", [])
             for r in b["rules"] if r["kind"] == "visual" and r.get("enabled", True)
+            and rule_allowed(b["category"], r, snapshot.get("mail_direction"))
             and r["config"].get("method") == "russian_docs"]
 
 

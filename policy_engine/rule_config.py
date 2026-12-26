@@ -16,7 +16,16 @@ def validate_config(kind, config):
     distance = config.get('context_distance', 500)
     if type(distance) is not int or not 20 <= distance <= 10000:
         raise ValueError('Окно сопоставления: 20–10000 символов')
-    result = _validate_config(kind, {k: v for k, v in config.items() if k not in ('evidence_role', 'context_scope', 'context_distance')})
+    result = _validate_config(kind, {k: v for k, v in config.items() if k not in ('evidence_role', 'context_scope', 'context_distance', 'mail_directions', 'max_attachment_chars')})
+    from app.rule_scope import NEURAL_KINDS, validate_directions
+    if "mail_directions" in config:
+        result["mail_directions"] = validate_directions(config["mail_directions"])
+    if "max_attachment_chars" in config and kind in NEURAL_KINDS:
+        limit = config["max_attachment_chars"]
+        if type(limit) is not int or not 0 <= limit <= 100_000_000:
+            raise ValueError("Некорректный лимит текста вложения")
+        if limit:
+            result["max_attachment_chars"] = limit
     if config.get('builtin_context') is True:
         result['builtin_context'] = True
     for key, value, default in [('evidence_role', role, 'detection'), ('context_scope', scope, 'attachment'), ('context_distance', distance, 500)]:

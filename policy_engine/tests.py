@@ -17,7 +17,7 @@ class PolicyRulesTests(SimpleTestCase):
 
     def test_extracted_algorithms_are_unchanged(self):
         root = Path(__file__).resolve().parents[1]
-        extracted = ast.parse((root / "policy_engine/rules.py").read_text())
+        extracted = ast.parse((root / "app/rule_scope.py").read_text())
         functions = {
             node.name: ast.dump(node, include_attributes=False)
             for node in extracted.body

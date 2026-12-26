@@ -30,9 +30,13 @@ def analyze(payload):
     from app.text_match import CompiledRuleSet, PreparedDocument
     compiled = CompiledRuleSet()
     findings, checks = [], []
+    from app.rule_scope import rule_allowed
+    from app.check_diagnostics import rule_record
+    direction = config.get("mail_direction")
     groups = [
         {"category": SimpleNamespace(**bucket["category"]),
-         "rules": [SimpleNamespace(**rule) for rule in bucket["rules"]]}
+         "rules": [SimpleNamespace(**rule) for rule in bucket["rules"]
+                   if rule_allowed(bucket["category"], rule, direction)]}
         for bucket in config["groups"]
     ]
     for document in documents:
@@ -56,6 +60,10 @@ def analyze(payload):
             if grouped(raw):
                 continue
             category = bucket["category"]
+            for row in raw["rules"]:
+                if not rule_allowed(raw["category"], row, direction):
+                    checks.append(rule_record(category, SimpleNamespace(**row), document["id"],
+                                              "skipped", "mail_direction_excluded"))
             for rule in bucket["rules"]:
                 if (category.id, rule.id) not in recorded:
                     checks.append(rule_record(category, rule, document["id"], "skipped", "not_routed"))

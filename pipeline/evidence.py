@@ -19,7 +19,7 @@ def configuration():
         bucket = groups.setdefault(category.pk, {
             "category": {"id": category.pk, "name": category.name, "mode": category.mode,
                          "match_mode": category.match_mode, "combination": category.combination,
-                         "base_risk": category.base_risk},
+                         "base_risk": category.base_risk, "mail_directions": category.mail_directions},
             "rules": [],
         })
         bucket['category'].update(unified_rules=category.unified_rules,
@@ -37,6 +37,8 @@ def configuration():
     return {
         'explicit_native_rules': True,
         'internal_domains': internal_domains(),
+        "builtin_mail_directions": dict(Category.objects.filter(active=True, mode="builtin", unified_rules=False)
+            .exclude(mail_directions=[]).values_list("pk", "mail_directions")),
         "inactive_categories": list(Category.objects.filter(active=False).values_list("pk", flat=True)),
         "settings": settings,
         "groups": list(groups.values()),

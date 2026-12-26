@@ -7,7 +7,7 @@ from app.ocr_limits import sampled_pages
 from pipeline.ingestion import accept
 from pipeline.models import WorkItem
 from pipeline.ocr import complete, enqueue_deep, enqueue_initial
-from pipeline.ocr_monitoring import recent_attachments
+from pipeline.ocr_monitoring import cache_statistics, recent_attachments
 from pipeline.parser_errors import ParserUnavailable
 from pipeline.services import claim, retry
 from records.models import Attachment
@@ -104,8 +104,9 @@ class OCRCheckpointTests(TestCase):
         enqueue_initial(self.upstream, defaults() | {"mode": "fast"})
         job = WorkItem.objects.get(kind="ocr.complete")
         def key(kind, revision, inputs):
-            return inputs[3]
-        def cached(target):
+            return ("ocr", inputs[3])
+        def cached(key):
+            _, target = key
             return self.plan if target is None else self.result(target[1])
         with patch("pipeline.ocr.result_cache.key", side_effect=key), patch("pipeline.ocr.result_cache.get", side_effect=cached):
             self.run_ocr(job, lambda *args, **kwargs: self.fail("cached page called parser"))
@@ -113,6 +114,12 @@ class OCRCheckpointTests(TestCase):
         self.assertTrue(all(p["cached"] for p in self.row.details["ocr_progress"]["pages"].values()))
         self.assertIn("ocr-1", self.row.text)
         self.assertIn("ocr-11", self.row.text)
+        requests = 1 + len(sampled_pages(11, "fast"))
+        self.assertEqual(cache_statistics({"ocr_status": "DONE"}), {
+            "tracked": 1, "ocr_cache_requests": requests, "ocr_cache_hits": requests,
+            "ocr_cache_misses": 0, "ocr_parser_calls": 0, "percent": 100.0,
+        })
+        self.assertEqual(cache_statistics({"ocr_status": "DEAD"})["tracked"], 0)
 
     def test_timeout_keeps_successes_and_adaptive_background_revisits_only_missing_pages(self):
         enqueue_initial(self.upstream, defaults() | {"page_attempts": 2})
@@ -254,6 +261,9 @@ class OCRCheckpointTests(TestCase):
             self.assertEqual(process_attachment(job, self.row, defaults(), time.monotonic()+100, False), (False, 0))
         parser.assert_not_called()
         released.assert_called_once_with("key", "owner")
+        job.refresh_from_db()
+        self.assertEqual(job.output, {"ocr_cache_requests": 1, "ocr_cache_hits": 1,
+                                     "ocr_cache_misses": 0, "ocr_parser_calls": 0})
 
 
 class BulkRetryTests(TestCase):

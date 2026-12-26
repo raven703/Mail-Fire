@@ -7,7 +7,7 @@ from policy_engine.rules import policy_matches
 def risk_snapshot():
     from records.models import Category, CategoryRule
     categories = {r['id']: r for r in Category.objects.values(
-        'id', 'mode', 'base_risk', 'override_builtin_risk', 'active', 'match_mode', 'combination', 'unified_rules')}
+        'id', 'mode', 'base_risk', 'override_builtin_risk', 'active', 'match_mode', 'combination', 'unified_rules', 'mail_directions')}
     rules = {r.pk: {'category_id': r.category_id, 'risk': r.risk, 'inherit_risk': r.inherit_risk,
                    'active': r.enabled and r.deleted_at is None,
                     'context': r.config.get('builtin_context', False) or r.config.get('evidence_role', 'detection') != 'detection', 'kind': r.kind, 'config': r.config}

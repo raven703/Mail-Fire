@@ -48,7 +48,8 @@ def detect(job):
     attachments = [by_id[identifier] for identifier in ordered_ids]
     if finish_excluded(job, message):
         return
-    config = configuration()
+    from app.rule_scope import with_direction
+    config = with_direction(configuration(), message.sender, message.recipients)
     documents = [{"id": "body", "text": parsed["text"]}] + [
         {"id": row.pk, "text": row.text} for row in attachments
     ]
@@ -136,6 +137,7 @@ def detect(job):
         "findings": findings, 'detector_candidates': candidates, "engine_errors": errors,
         "skipped_checks": sorted(skipped | set(status_skipped)),
         "normalization": result.get("normalization", {}),
+        "rule_checks": result.get("rule_checks", []),
         "configuration_snapshot": config, 'analysis_generation':str(job.pk),
         "configuration_sha256": config_sha,
         "semantic_body_length": len(parsed["text"]),

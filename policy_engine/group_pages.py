@@ -13,6 +13,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods
 
 from app.rule_groups import fixed_groups, validate_fixed_groups
+from app.rule_scope import rule_allowed, with_direction
 from policy_engine.rule_config import INDEPENDENT_KINDS
 from pipeline.evidence import configuration
 from pipeline.models import WorkItem
@@ -52,6 +53,7 @@ def prepare_trial(job):
         "ocr_enabled": ocr["enabled"], "ocr_provider": ocr["provider"],
     }).encode())
     parsed, rows, evidence = validate(result)
+    config = with_direction(config, parsed["sender"], parsed["recipients"])
     reference_hits = list(evidence['findings'])
     # Uploaded trial artifacts stay transient: never create Message/Attachment
     # rows or update archive indexes merely to test a category.
@@ -106,7 +108,8 @@ def prepare_trial(job):
                                     'confidence': score, 'start': 0, 'end': 0, 'excerpt': 'Визуальное совпадение',
                                     'document_id': row['id'], 'visual': {'page': page['page'], 'page_index': page['index'],
                                         'part': page['part'], 'box': [v/(image.width if i % 2 == 0 else image.height) for i, v in enumerate(box)], 'opencv': cv}})
-    semantic_rules = [r for b in config['groups'] for r in b['rules'] if r['kind'] == 'semantic']
+    semantic_rules = [r for b in config['groups'] for r in b['rules'] if r['kind'] == 'semantic'
+                      and rule_allowed(b['category'], r, config['mail_direction'])]
     if semantic_rules and flags.get('semantic', True):
         from pipeline.semantic_detection import compare_documents
         ids = sorted({key for r in semantic_rules for key in r['config']['reference_ids']})
@@ -158,6 +161,7 @@ def start_trial(request, category, groups):
     trial.update(sender=message.sender, recipients=message.recipients, subject=message.subject,
                  baseline={"incident": bool(incident and any(h.get("active") for h in incident.policy_hits)),
                            "exists": incident is not None, "risk": incident.risk if incident else 0})
+    config = with_direction(config, message.sender, message.recipients)
     from records.models import Attachment
     attachments = list(Attachment.objects.filter(message=message).order_by("pk"))
     representations = message.content.analysis.get("body_representations", [])

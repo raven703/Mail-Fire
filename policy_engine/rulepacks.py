@@ -67,7 +67,7 @@ def parse(raw):
     policies = objects(pack.setdefault("policies", []), 100)
     ids, names = set(), set()
     for cat in cats:
-        if set(cat) - {"id", "name", "group_name", "description", "active", "match_mode", "rules", "builtin_context", "confirm_distinct", 'base_risk'}:
+        if set(cat) - {"id", "name", "group_name", "description", "active", "match_mode", "rules", "builtin_context", "confirm_distinct", 'base_risk', "mail_directions"}:
             raise ValueError("Неизвестные поля категории")
         identifier = cat.get("id", "")
         context = boolean(cat.get("builtin_context", False))
@@ -86,6 +86,11 @@ def parse(raw):
         cat["group_name"] = text(cat.get("group_name"), 1, 120)
         cat["description"] = text(cat.get("description", ""), 0, 2000)
         cat["active"] = boolean(cat.get("active", True))
+        if "mail_directions" in cat and context:
+            raise ValueError("Настройте направление встроенной категории в её карточке")
+        if "mail_directions" in cat:
+            from app.rule_scope import validate_directions
+            cat["mail_directions"] = [] if cat["mail_directions"] == [] else validate_directions(cat["mail_directions"])
         cat['base_risk'] = number(cat.get('base_risk', 70), 0, 100)
         cat.setdefault("match_mode", "any")
         if cat["match_mode"] not in {"any", "all"}:
@@ -95,7 +100,7 @@ def parse(raw):
             raise ValueError("Категория без правил")
         for rule in rules:
             metadata = {"kind", "title", "enabled", "risk", "priority", 'inherit_risk'}
-            allowed = metadata | {"phrases", "match_type", "terms", "min_score", "window", "ordered", "pattern", "reference_ids", "min_similarity", "min_confidence", "exclude_phrases", "independent_detection"}
+            allowed = metadata | {"phrases", "match_type", "terms", "min_score", "window", "ordered", "pattern", "reference_ids", "min_similarity", "min_confidence", "exclude_phrases", "independent_detection", "mail_directions", "max_attachment_chars"}
             if set(rule) - allowed:
                 raise ValueError("Неизвестные поля правила")
             rule["title"] = text(rule.get("title", ""), 0, 160)
@@ -213,6 +218,7 @@ def apply(pack, actor, update=False):
             continue
         row, _ = Category.objects.update_or_create(pk=spec["id"], defaults={
             **{key: spec[key] for key in ("name", "group_name", "description", "active", "match_mode", 'base_risk')},
+            **({"mail_directions": spec["mail_directions"]} if "mail_directions" in spec else {}),
             "mode": "custom", "keywords": [],
         })
         from django.utils import timezone
@@ -245,7 +251,7 @@ def export():
         rules = [{"kind": rule.kind, "title": rule.title, "enabled": rule.enabled, "risk": rule.risk, 'inherit_risk': rule.inherit_risk, "priority": rule.priority, **rule.config} for rule in CategoryRule.objects.filter(category=row).order_by("priority", "pk")]
         if rules:
             settings = detection_combination({"match_mode": row.match_mode, "combination": row.combination})
-            categories.append({"id": row.pk, "name": row.name, "group_name": row.group_name, "description": row.description, "active": row.active, 'base_risk': row.base_risk, "match_mode": settings["match_mode"], "rules": rules})
+            categories.append({"id": row.pk, "name": row.name, "group_name": row.group_name, "description": row.description, "active": row.active, 'base_risk': row.base_risk, "match_mode": settings["match_mode"], **({"mail_directions": row.mail_directions} if row.mail_directions else {}), "rules": rules})
     for row in Category.objects.filter(mode="builtin", pk__in=CONTEXT_CATEGORIES).order_by("pk"):
         rules = [{"kind": rule.kind, "title": rule.title, "enabled": rule.enabled, "risk": 0, "priority": rule.priority,
                   **{key: value for key, value in rule.config.items() if key != CONTEXT_MARKER}}

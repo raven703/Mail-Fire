@@ -10,6 +10,13 @@
     <button data-live-submit>Применить</button>
     <a class="action-button" href="{{ ocr_refresh }}" hx-get="{{ ocr_refresh }}" hx-target="#ocr-monitor" hx-select="#ocr-monitor" hx-swap="outerHTML show:none" hx-sync="#mice-content:replace" hx-push-url="true">Сбросить</a>
   </form>
+  <section class="policy-info" aria-label="Статистика кеша OCR">
+    <strong>Кеш OCR</strong>
+    {% if ocr_cache_stats.tracked %}
+    <p>Запросы: {{ ocr_cache_stats.ocr_cache_requests }} · Попадания: {{ ocr_cache_stats.ocr_cache_hits }} · Промахи: {{ ocr_cache_stats.ocr_cache_misses }} · Вызовы OCR: {{ ocr_cache_stats.ocr_parser_calls }} · Доля попаданий: {% if ocr_cache_stats.percent != None %}{{ ocr_cache_stats.percent|floatformat:1 }}%{% else %}—{% endif %}</p>
+    {% else %}<p>Нет учтённых обращений к кешу за выбранный период.</p>{% endif %}
+    <p class="muted">По заданиям выбранного периода создания, включая повторы обработки. Подготовка документа и страницы считаются отдельными операциями; вызовы OCR могут включать операции без ключа кеша. История до введения счётчиков не учитывается.</p>
+  </section>
   <p class="muted">Последние 50 подходящих заданий (до 100 вложений). Показан текущий прогресс вложений и статус последнего подходящего задания письма.</p>
   <div class="ui-table-scroll" role="region" aria-label="Мониторинг OCR" tabindex="0">
     <table class="ui-data-table">

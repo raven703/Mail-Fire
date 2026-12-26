@@ -199,11 +199,17 @@ def evaluate(job):
     ]
     reanalysis_required = False
     saved_config = evidence['analysis'].get('configuration_snapshot', {})
-    if 'risk' in config:
+    if 'risk' in config and saved_config:
+        builtin_directions = {key: row['mail_directions'] for key, row in config['risk']['categories'].items()
+                              if row['active'] and row['mode'] == 'builtin' and not row['unified_rules']
+                              and row.get('mail_directions')}
+        reanalysis_required = (saved_config.get('builtin_mail_directions', {}) != builtin_directions)
         for group in saved_config.get('groups', []):
             old_category = group['category']
             current_category = config['risk']['categories'].get(old_category['id'])
-            if current_category and any(old_category.get(k) != current_category.get(k) for k in ('mode', 'match_mode', 'combination') if k in old_category):
+            if current_category and (
+                    any(old_category.get(k) != current_category.get(k) for k in ('mode', 'match_mode', 'combination') if k in old_category)
+                    or old_category.get('mail_directions', []) != current_category.get('mail_directions', [])):
                 reanalysis_required = True
             old_ids = {r['id'] for r in group['rules']}
             current_ids = {rid for rid, r in config['risk']['rules'].items()

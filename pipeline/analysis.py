@@ -67,6 +67,8 @@ def analyze(job):
         "ocr_enabled": False, "ocr_provider": ocr["provider"],
     }).encode())
     parsed, rows, evidence = validate(result)
+    from app.rule_scope import with_direction
+    config = with_direction(config, parsed["sender"], parsed["recipients"])
     needs_ocr = False
     if ocr["enabled"]:
         for row in rows:
