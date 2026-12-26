@@ -13,7 +13,7 @@ from django.conf import settings
 
 def call(operation, data, name="", *, ocr=False, provider=None, force_ocr=False, page_seconds=None, options=None, background=False):
     if operation not in {
-        "mail", "extract", "ocr_page", "extract_native", "detect", "probe", "scan", "scan_configured", "preview",
+        "mail", "attachment_manifest", "extract", "ocr_page", "extract_native", "detect", "probe", "scan", "scan_configured", "preview",
         "upload_members", "upload_members_partial", "visual_pages", "detection_evidence", "dataset_import", "analyze_message", "regex",
     }:
         raise ValueError("Unsupported parser operation")
