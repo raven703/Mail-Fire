@@ -686,6 +686,8 @@ services:
     logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
+      MICE_NATIVE_CACHE_REVISION: ${MICE_PARSER_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}:${MICE_CONVERTER_IMAGE:-mice-converter:${MICE_IMAGE_REVISION:?set built Git revision}}
+      MICE_ATTACHMENT_CACHE_ENABLED: ${MICE_ATTACHMENT_CACHE_ENABLED:-true}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
       MICE_DB_NAME: mice
       MICE_DB_USER: mice
@@ -736,6 +738,7 @@ services:
       - store
       - analysis
     networks:
+    - workspace-cache
     - default
     - parsing
     mem_limit: ${MICE_ANALYSIS_MEMORY:-4g}
@@ -901,6 +904,8 @@ services:
     logging: *mice-logging
     image: mice-runtime:${MICE_RUNTIME_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
+      MICE_NATIVE_CACHE_REVISION: ${MICE_PARSER_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}:${MICE_CONVERTER_IMAGE:-mice-converter:${MICE_IMAGE_REVISION:?set built Git revision}}
+      MICE_ATTACHMENT_CACHE_ENABLED: ${MICE_ATTACHMENT_CACHE_ENABLED:-true}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
       MICE_DB_NAME: mice
       MICE_DB_USER: mice
@@ -952,6 +957,7 @@ services:
       - store
       - detection
     networks:
+    - workspace-cache
     - default
     - parsing
     mem_limit: ${MICE_DETECTION_MEMORY:-1g}
@@ -1261,6 +1267,8 @@ services:
     logging: *mice-logging
     image: mice-semantic:${MICE_SEMANTIC_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
     environment:
+      MICE_VISUAL_CACHE_REVISION: ${MICE_SEMANTIC_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}:${MICE_PARSER_REVISION:-${MICE_IMAGE_REVISION:?set built Git revision}}
+      MICE_ATTACHMENT_CACHE_ENABLED: ${MICE_ATTACHMENT_CACHE_ENABLED:-true}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set dedicated secret}
       MICE_DB_NAME: mice
       MICE_DB_USER: mice
@@ -1310,6 +1318,7 @@ services:
       - store
       - semantic
     networks:
+    - workspace-cache
     - default
     - parsing
     # Required worker for visual references and document classification.

@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import os
 from time import monotonic
 
 from django.db import transaction
@@ -10,7 +11,9 @@ from pgvector.django import CosineDistance
 from app.visual_pages import supported
 from app.evidence import box_overlap
 from app.visual_vectors import MODEL, decode, embeddings, regions, verify
+from pipeline.attachment_cache import file_route
 from pipeline.parser_client import call
+from records import result_cache
 from pipeline.parser_errors import ParserUnavailable
 from pipeline.services import enqueue, finish, locked_current
 from records.models import Attachment, Content, Message, Reference, VisualIndex, VisualRegion
@@ -74,36 +77,59 @@ def russian_rules(snapshot):
             and r["config"].get("method") == "russian_docs"]
 
 
+def visual_signature(name, mime):
+    from django.conf import settings
+    from app.config import settings as parser_settings
+    return [os.getenv("MICE_VISUAL_CACHE_REVISION"), file_route(name, mime), MAX_PAGES, MAX_REGIONS,
+            settings.MICE_IMPORT_MAX_OBJECTS, settings.MICE_IMPORT_MAX_BYTES, parser_settings().max_archive_depth]
+
+
 def classify_attachment(raw, name, mime, document_id, rules):
     from app.russian_docs import MODEL as DOC_MODEL, DEFAULT_THRESHOLD, recognize, rule_accepts
     if not rules or not supported(name, mime):
         return [], []
     allowed = {kind for r in rules for kind in r["config"]["doc_types"]}
     threshold = min(r["config"].get("min_similarity", DEFAULT_THRESHOLD) for r in rules)
-    hits, errors = [], []
-    for batch in page_batches(raw, name, mime=mime):
-        errors.extend(e for e in batch.get("errors", []) if e != "image_too_small")
-        for page in batch["pages"]:
-            try:
-                image = decode(base64.b64decode(page["image"], validate=True))
-                classified = recognize(image, allowed=allowed, threshold=threshold)
-            except Exception as exc:
-                errors.append('russian_docs_page_' + str(page['index']) + ':' + type(exc).__name__)
-                continue
-            for hit in classified:
-                accepted = [r["id"] for r in rules if rule_accepts(r["config"], hit)]
-                if not accepted:
+    signature = visual_signature(name, mime)
+    key = result_cache.key("russian-docs-v1", signature[0],
+                           [hashlib.sha256(raw).hexdigest(), DOC_MODEL, signature, sorted(allowed), threshold])
+    root = name[:450]
+
+    def compute():
+        pages, errors = [], []
+        for batch in page_batches(raw, name, mime=mime):
+            errors.extend(e for e in batch.get("errors", []) if e != "image_too_small")
+            for page in batch["pages"]:
+                try:
+                    image = decode(base64.b64decode(page["image"], validate=True))
+                    classified = recognize(image, allowed=allowed, threshold=threshold)
+                except Exception as exc:
+                    errors.append("russian_docs_page_" + str(page["index"]) + ":" + type(exc).__name__)
                     continue
-                hits.append({"category": "VISUAL_CANDIDATE", "source": "visual-reference",
-                             "visual_rule_ids": accepted, "rule_id": accepted[0], "document_id": document_id,
-                             "filename": name, "confidence": hit["score"], "threshold": threshold, "risk": 75,
-                             "excerpt": "RussianDocsOCR: " + hit["label"], "reason": "Визуальная классификация документа",
-                             "status": "ANALYZED", "start": 0, "end": 0, "version": DOC_MODEL,
-                             "visual": {"page": page["page"], "page_index": page["index"], "part": page["part"],
-                                        "box": hit["box"], "method": "russian_docs", "doc_type": hit["doc_type"],
-                                        "label": hit["label"], "model": DOC_MODEL,
-                                        "score_kind": "centroid_distance", "object_count_uncertain": True}})
-    return hits, sorted(set(errors))
+                part = page["part"]
+                pages.append({"page": page["page"], "index": page["index"], "classified": classified,
+                              "part": part[len(root):] if part.startswith(root) else part,
+                              "relative": part.startswith(root)})
+        return {"pages": pages, "errors": sorted(set(errors))}
+
+    result = result_cache.reuse(key, "visual", compute, lambda value: not value["errors"])
+    hits = []
+    for page in result["pages"]:
+        for hit in page["classified"]:
+            accepted = [r["id"] for r in rules if rule_accepts(r["config"], hit)]
+            if not accepted:
+                continue
+            hits.append({"category": "VISUAL_CANDIDATE", "source": "visual-reference",
+                         "visual_rule_ids": accepted, "rule_id": accepted[0], "document_id": document_id,
+                         "filename": name, "confidence": hit["score"], "threshold": threshold, "risk": 75,
+                         "excerpt": "RussianDocsOCR: " + hit["label"], "reason": "Визуальная классификация документа",
+                         "status": "ANALYZED", "start": 0, "end": 0, "version": DOC_MODEL,
+                         "visual": {"page": page["page"], "page_index": page["index"],
+                                    "part": root + page["part"] if page["relative"] else page["part"],
+                                    "box": hit["box"], "method": "russian_docs", "doc_type": hit["doc_type"],
+                                    "label": hit["label"], "model": DOC_MODEL,
+                                    "score_kind": "centroid_distance", "object_count_uncertain": True}})
+    return hits, result["errors"]
 
 
 def needed(snapshot):
@@ -156,33 +182,43 @@ def ensure_index(source, *, reference=False, job=None):
     field = "reference" if reference else "attachment"
     lookup = {field + "_id": source.pk}
     sha = source.blob_sha_ref_id
-    current = VisualIndex.objects.filter(**lookup, source_sha=sha, model=MODEL, complete=True).first()
-    if current:
-        return current
-    # Reuse completed vectors of identical attachments (never reuse reference crops as pages).
-    cached = None if reference else VisualIndex.objects.filter(attachment__isnull=False,
-                  source_sha=sha, model=MODEL, complete=True).first()
-    if cached:
-        rows = list(cached.regions.values("page","page_index","part","box","rotation","embedding"))
-        # part contains attachment filename; use the current filename instead of the old one.
-        old = cached.attachment.name
-        for row in rows:
-            if row["part"].startswith(old):
-                row["part"] = source.name + row["part"][len(old):]
-        errors, pages = [], cached.pages
-    else:
-        rows, errors, pages = make_rows(bytes(source.blob_sha_ref.data), source.name, reference=reference, mime=getattr(source, "mime", ""))
-    with transaction.atomic():
-        if job is not None:
-            locked_current(job.pk,job.token)
-        parent = type(source).objects.select_for_update().get(pk=source.pk)
-        if parent.blob_sha_ref_id != sha:
-            raise ValueError("Visual source changed")
-        index, _ = VisualIndex.objects.update_or_create(**lookup, defaults={
-            "source_sha": sha, "model": MODEL, "complete": not errors,
-            "errors": errors, "pages": pages})
-        index.regions.all().delete()
-        VisualRegion.objects.bulk_create([VisualRegion(index=index, **row) for row in rows], batch_size=100)
+    mime = getattr(source, "mime", "")
+    signature = visual_signature(source.name, mime)
+    stamp = hashlib.sha256(json.dumps(signature).encode()).hexdigest()
+    complete = VisualIndex.objects.filter(source_sha=sha, model=MODEL, cache_signature=stamp, complete=True)
+    key = None if reference else result_cache.key("dinov2-index", signature[0], [sha, MODEL, stamp])
+
+    def lookup_ready():
+        current = complete.filter(**lookup).first()
+        if current or reference:
+            return current
+        return complete.filter(attachment__isnull=False).select_related("attachment").first()
+
+    with result_cache.fill(key, lookup=lookup_ready, seconds=720) as (cached, _):
+        if not reference:
+            result_cache.record("visual", eligible=True, hit=cached is not None, called=cached is None)
+        if cached and getattr(cached, field + "_id") == source.pk:
+            return cached
+        if cached:
+            rows = list(cached.regions.values("page", "page_index", "part", "box", "rotation", "embedding"))
+            old = cached.attachment.name[:450]
+            for row in rows:
+                if row["part"].startswith(old):
+                    row["part"] = source.name[:450] + row["part"][len(old):]
+            errors, pages = [], cached.pages
+        else:
+            rows, errors, pages = make_rows(bytes(source.blob_sha_ref.data), source.name, reference=reference, mime=mime)
+        with transaction.atomic():
+            if job is not None:
+                locked_current(job.pk, job.token)
+            parent = type(source).objects.select_for_update().get(pk=source.pk)
+            if parent.blob_sha_ref_id != sha:
+                raise ValueError("Visual source changed")
+            index, _ = VisualIndex.objects.update_or_create(**lookup, defaults={
+                "source_sha": sha, "model": MODEL, "cache_signature": stamp, "complete": not errors,
+                "errors": errors, "pages": pages})
+            index.regions.all().delete()
+            VisualRegion.objects.bulk_create([VisualRegion(index=index, **row) for row in rows], batch_size=100)
         return index
 
 
@@ -280,7 +316,7 @@ def analyze_message(message, snapshot, *, archive_only=False, job=None):
             if not idx.complete:
                 raise ValueError("Reference index incomplete")
             ref_indexes[ref_id] = idx
-        except ParserUnavailable:
+        except (ParserUnavailable, result_cache.CacheBusy):
             # The worker defers temporary parser pressure; never publish partial evidence.
             raise
         except Exception as exc:
@@ -296,7 +332,7 @@ def analyze_message(message, snapshot, *, archive_only=False, job=None):
                 local, warnings = compare_attachment(source,index,refs,ref_indexes)
                 hits.extend(local)
                 errors.extend({"engine":"visual","document_id":source.pk,"error":e} for e in warnings)
-            except ParserUnavailable:
+            except (ParserUnavailable, result_cache.CacheBusy):
                 raise
             except Exception as exc:
                 errors.append({"engine":"visual","document_id":source.pk, **failure(exc)})
@@ -305,7 +341,7 @@ def analyze_message(message, snapshot, *, archive_only=False, job=None):
                 local, warnings = classify_attachment(bytes(source.blob_sha_ref.data), source.name, source.mime, source.pk, doc_rules)
                 hits.extend(local)
                 errors.extend({"engine":"visual","method":"russian_docs","document_id":source.pk,"error":e} for e in warnings)
-            except ParserUnavailable:
+            except (ParserUnavailable, result_cache.CacheBusy):
                 raise
             except Exception as exc:
                 errors.append({"engine":"visual","method":"russian_docs","document_id":source.pk, **failure(exc)})
@@ -356,6 +392,7 @@ def persist(job, hits, errors, indexed, *, terminal=False):
                                 "indexed":indexed,"errors":len(errors),"next_job_id":str(next_job.pk)})
 
 
+@result_cache.tracked
 def run(job):
     from pipeline.evidence import same_generation
     source = Content.objects.get(pk=job.payload["content_id"])

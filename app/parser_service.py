@@ -218,6 +218,7 @@ class Handler(BaseHTTPRequestHandler):
                 "scan",
                 "scan_configured",
                 "preview",
+                "attachment_manifest",
                 "visual_pages",
                 "ocr_page",
             }:

@@ -6,6 +6,25 @@ from pipeline.parser_client import call
 
 
 class ParserBoundaryTests(SimpleTestCase):
+    @override_settings(MICE_PARSER_URL="http://parser:8090")
+    def test_attachment_manifest_uses_parse_endpoint_and_leaves_hashes_intact(self):
+        import json
+        import httpx
+
+        payload = {"attachments": [["a" * 64, ".txt", "text/plain"]], "max_archive_depth": 3}
+
+        def respond(request):
+            self.assertEqual(request.url.path, "/parse")
+            self.assertEqual(json.loads(request.content), {
+                "operation": "attachment_manifest", "data": "ZW1s", "name": "",
+            })
+            return httpx.Response(200, json=payload)
+
+        factory = httpx.Client
+        transport = httpx.MockTransport(respond)
+        with patch("pipeline.parser_client.httpx.Client", side_effect=lambda **kw: factory(transport=transport, **kw)):
+            self.assertEqual(call("attachment_manifest", b"eml"), payload)
+
     @override_settings(MICE_PARSER_URL='http://parser:8090')
     def test_unified_http_envelope_is_not_base64_wrapped(self):
         import json

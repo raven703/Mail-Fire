@@ -121,6 +121,54 @@ class OCRCheckpointTests(TestCase):
         })
         self.assertEqual(cache_statistics({"ocr_status": "DEAD"})["tracked"], 0)
 
+    def test_equal_pixels_with_different_metadata_reuse_ocr_page(self):
+        from hashlib import sha256
+        from io import BytesIO
+        from time import monotonic
+
+        from PIL import Image, PngImagePlugin
+
+        from app.ocr_pages import run
+        from pipeline.ocr import process_attachment
+        from pipeline.test_attachment_cache import MemoryRedis
+        from records.models import Blob
+
+        calls = []
+
+        def parser(operation, data, name, *, options, **kwargs):
+            calls.append((name, options["target"]))
+            return run(data, name, options) if options["target"] is None else self.result(1)
+
+        image = Image.new("RGB", (90, 40), "white")
+        image.paste("black", (20, 7, 42, 30))
+        redis = MemoryRedis()
+        rows = []
+        with patch.dict("os.environ", {"MICE_OCR_CACHE_REVISION": "pixel-test"}), patch(
+            "pipeline.ocr.call", side_effect=parser
+        ):
+            for label, backend in (("original", redis), ("renamed", redis), ("db-fallback", OSError)):
+                metadata = PngImagePlugin.PngInfo()
+                metadata.add_text("Comment", label)
+                stream = BytesIO()
+                image.save(stream, format="PNG", pnginfo=metadata)
+                data = stream.getvalue()
+                blob = Blob.objects.create(sha=sha256(data).hexdigest(), data=data, size=len(data))
+                mail = accept(f"Subject: {label}\r\n\r\nbody".encode(), "upload", label, "test.eml").message
+                row = Attachment.objects.create(message=mail, blob_sha_ref=blob, name=f"{label}.png", mime="image/png",
+                    status="PARTIAL", details={"ocr_required": True})
+                job = WorkItem.objects.create(kind="ocr.complete", queue="ocr", deduplication_key=f"pixel:{label}")
+                with patch("records.result_cache.redis_request", side_effect=backend):
+                    self.assertEqual(process_attachment(claim(job.pk, label), row, defaults(), monotonic() + 100, False),
+                                     (False, 0))
+                row.refresh_from_db()
+                rows.append(row)
+        self.assertEqual(calls, [("original.png", None), ("original.png", (0, 1)),
+                                 ("renamed.png", None), ("db-fallback.png", None)])
+        self.assertEqual(len({row.blob_sha_ref_id for row in rows}), 3)
+        self.assertEqual(len({row.pixel_sha256 for row in rows}), 1)
+        self.assertEqual(len({row.details["ocr_progress"]["image_page_key"] for row in rows}), 1)
+        self.assertEqual([row.text for row in rows], ["ocr-1"] * 3)
+
     def test_timeout_keeps_successes_and_adaptive_background_revisits_only_missing_pages(self):
         enqueue_initial(self.upstream, defaults() | {"page_attempts": 2})
         foreground = WorkItem.objects.get(kind="ocr.complete")

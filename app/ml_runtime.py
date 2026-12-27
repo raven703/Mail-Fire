@@ -1,7 +1,7 @@
 """Predict with active global TF-IDF and independent per-category classifiers."""
 
 
-def infer_models(active, text, *, rules=(), subject="", attachment=False, sample_limit=0, priority_spans=()):
+def infer_models(active, text, *, rules=(), subject="", attachment=False, sample_limit=0, priority_spans=(), attachment_identity=None):
     import hashlib
     import os
     from time import monotonic
@@ -11,6 +11,8 @@ def infer_models(active, text, *, rules=(), subject="", attachment=False, sample
 
     text = prepare(text)
     subject = prepare(subject)
+
+    from records import result_cache
 
     import copy
     import json
@@ -43,48 +45,49 @@ def infer_models(active, text, *, rules=(), subject="", attachment=False, sample
                 compatible(model.metrics.get('text_preparation_version'))
                 from app.onnx_fp32 import reference
                 selected = reference(inference_config, sha)
-                shared_key = previous = None
+                def compute():
+                    if selected is not None:
+                        if model.engine == 'tfidf':
+                            raise ValueError('TF-IDF does not support ONNX')
+                        from app.onnx_fp32 import infer as infer_onnx
+                        from pipeline.trial_progress import observed_call
+                        return [observed_call(getattr(model, 'name', model.id), model.engine,
+                            infer_onnx, selected, sha, model.engine, text, model.category_id,
+                            float(model.metrics['threshold']), options=options, subject=subject,
+                            dual=dual, exact_spans=exact_spans)]
+                    elif model.engine == 'tfidf':
+                        if model.category_id is not None or options is not None:
+                            raise ValueError('TF-IDF must be global without BERT fragmentation')
+                        from pipeline.trial_progress import observed_call
+                        return observed_call(getattr(model, 'name', model.id), model.engine,
+                                                  infer, model.artifact, text)
+                    elif dual is not None:
+                        from app.ml_engines import infer_binary_dual
+                        if model.engine != 'rubert-multitask' or options is not None:
+                            raise ValueError('Dual thresholds require an exact multi-task model without external windows')
+                        from pipeline.trial_progress import observed_call
+                        return [observed_call(getattr(model, 'name', model.id), model.engine,
+                            infer_binary_dual, model.artifact, text, model.category_id,
+                            float(model.metrics['threshold']), dual, exact_spans=exact_spans)]
+                    else:
+                        from pipeline.trial_progress import observed_call
+                        return [observed_call(getattr(model, 'name', model.id), model.engine,
+                            infer_binary, model.artifact, text, model.category_id,
+                            float(model.metrics['threshold']), options=options, subject=subject,
+                            **({"sample_limit": sampling, "priority_spans": priority_spans} if sampling else {}))]
                 if attachment:
-                    from records import result_cache
-                    shared_key = result_cache.key("ml", os.getenv("MICE_INFERENCE_CACHE_REVISION"),
-                        [sha, inference_config, model.engine, model.category_id, str(text), str(subject),
-                         options, dual, list(exact_spans), sampling, list(priority_spans) if sampling else [],
+                    shared_key = result_cache.key("ml-v2", os.getenv("MICE_INFERENCE_CACHE_REVISION"),
+                        [attachment_identity, sha, inference_config, model.engine, model.category_id,
+                         hashlib.sha256(text.encode()).hexdigest(), str(subject), options, dual,
+                         list(exact_spans), sampling, list(priority_spans) if sampling else [],
                          model.metrics.get("threshold"), model.metrics.get("text_preparation_version")])
-                    previous = result_cache.get(shared_key)
-                if isinstance(previous, list) and all(isinstance(p, dict) and "confidence" in p for p in previous):
-                    cache[key] = previous
-                elif selected is not None:
-                    if model.engine == 'tfidf':
-                        raise ValueError('TF-IDF does not support ONNX')
-                    from app.onnx_fp32 import infer as infer_onnx
-                    from pipeline.trial_progress import observed_call
-                    cache[key] = [observed_call(getattr(model, 'name', model.id), model.engine,
-                        infer_onnx, selected, sha, model.engine, text, model.category_id,
-                        float(model.metrics['threshold']), options=options, subject=subject,
-                        dual=dual, exact_spans=exact_spans)]
-                elif model.engine == 'tfidf':
-                    if model.category_id is not None or options is not None:
-                        raise ValueError('TF-IDF must be global without BERT fragmentation')
-                    from pipeline.trial_progress import observed_call
-                    cache[key] = observed_call(getattr(model, 'name', model.id), model.engine,
-                                              infer, model.artifact, text)
-                elif dual is not None:
-                    from app.ml_engines import infer_binary_dual
-                    if model.engine != 'rubert-multitask' or options is not None:
-                        raise ValueError('Dual thresholds require an exact multi-task model without external windows')
-                    from pipeline.trial_progress import observed_call
-                    cache[key] = [observed_call(getattr(model, 'name', model.id), model.engine,
-                        infer_binary_dual, model.artifact, text, model.category_id,
-                        float(model.metrics['threshold']), dual, exact_spans=exact_spans)]
+                    cache[key] = result_cache.reuse(shared_key, "ml", compute, lambda output:
+                        bool(output) and all("confidence" in p and p.get("coverage") not in {"incomplete", "sampled"}
+                                             and not p.get("error") for p in output))
                 else:
-                    from pipeline.trial_progress import observed_call
-                    cache[key] = [observed_call(getattr(model, 'name', model.id), model.engine,
-                        infer_binary, model.artifact, text, model.category_id,
-                        float(model.metrics['threshold']), options=options, subject=subject,
-                        **({"sample_limit": sampling, "priority_spans": priority_spans} if sampling else {}))]
-                if shared_key and previous is None and all(p.get("coverage") != "incomplete"
-                                            for p in cache[key]):
-                    result_cache.put(shared_key, cache[key])
+                    cache[key] = compute()
+            except result_cache.CacheBusy:
+                raise
             except Exception as exc:
                 cache[key] = exc
             if not isinstance(cache[key], Exception):
@@ -137,6 +140,8 @@ def infer_models(active, text, *, rules=(), subject="", attachment=False, sample
                     outputs = resolved
                     predictions.extend({**p, 'rule_id': rule['id'], 'model_sha256': sha,
                          'model_id': model.id, 'engine': model.engine} for p in outputs)
+                except result_cache.CacheBusy:
+                    raise
                 except Exception as exc:
                     errors.append({'model_id': model.id, 'rule_id': rule['id'], 'engine': model.engine,
                                    'category_id': model.category_id, **failure(exc, text, rule_started),
@@ -162,6 +167,8 @@ def infer_models(active, text, *, rules=(), subject="", attachment=False, sample
                 predictions.append({**prediction, 'threshold_source': 'model', "model_id": model.id, "engine": model.engine, 'model_sha256': sha})
             else:
                 raise ValueError("Invalid ML model metadata")
+        except result_cache.CacheBusy:
+            raise
         except Exception as exc:
             errors.append(
                 {

@@ -1,10 +1,12 @@
 """One isolated request owns the deterministic analysis of one mail."""
 import base64
 import hashlib
+import json
 from copy import deepcopy
 import time
 import uuid
 
+from app.attachment_results import reusable_native, identity, static_filename, static_result, valid_cost
 from app.config import settings
 
 
@@ -36,21 +38,33 @@ def analyze_message(payload, ocr):
         raise ValueError("Attachment extraction limit")
     start = time.monotonic()
     native_cache = {}
-    for name, mime, data in raw:
-        key = (hashlib.sha256(data).digest(), name, mime)
-        previous = native_cache.get(key)
-        if (previous is not None and budget[0] + previous[2] <= settings().max_objects
-                and budget[1] + previous[3] <= settings().max_expanded_bytes):
-            text, details, objects, expanded = previous
-            budget[0] += objects
-            budget[1] += expanded
-            details = deepcopy(details)
-            status = "ANALYZED"
+    shared = payload.get("attachment_cache") if not payload["ocr_enabled"] else None
+    accounting, fingerprints = [], []
+    for index, (name, mime, data) in enumerate(raw):
+        fingerprint = identity(name, mime, data)
+        fingerprints.append(fingerprint)
+        key = tuple(fingerprint)
+        candidate = shared[index] if shared is not None and index < len(shared) else None
+        if not candidate or candidate["identity"] != fingerprint:
+            candidate = {}
+        previous = native_cache.get(key) or candidate.get("native")
+        reused = isinstance(previous, dict) and valid_cost(previous.get("cost")) and (
+            budget[0] + previous["cost"][0] <= settings().max_objects
+            and budget[1] + previous["cost"][1] <= settings().max_expanded_bytes
+        )
+        cost = None
+        if reused:
+            text, details = previous["text"], deepcopy(previous["details"])
+            budget[0] += previous["cost"][0]
+            budget[1] += previous["cost"][1]
+            status = previous["status"]
         else:
             before = budget.copy()
             text, status, details = extract(data, name, budget=budget, mime=mime, use_ocr=False, precharged=True)
-            if status == "ANALYZED" and not details.get("ocr_required") and not details.get("error"):
-                native_cache[key] = (text, details, budget[0] - before[0], budget[1] - before[1])
+            if reusable_native(status, details):
+                cost = [budget[0] - before[0], budget[1] - before[1]]
+                native_cache[key] = {"text": text, "status": status, "details": details, "cost": cost}
+        accounting.append({"native_hit": reused, "native_cost": cost})
         required = bool(details.get("ocr_required"))
         attempted = required and payload["ocr_enabled"]
         if attempted:
@@ -78,12 +92,29 @@ def analyze_message(payload, ocr):
     start = time.monotonic()
     enabled = config["settings"].get("detectors", {})
     engines = {key: enabled.get(key, True) for key in ("static_files", "secrets")}
+    cache_bytes = 0
     if any(engines.values()):
         objects = [("body", "body.txt", parsed["text"].encode(), None)]
         objects.extend((row["id"], name, data, row["text"]) for row, (name, _, data) in zip(rows, raw))
-        for identifier, name, data, extracted_text in objects:
+        for index, (identifier, name, data, extracted_text) in enumerate(objects, start=-1):
             try:
-                scanned = static_scan(data, name, engines=engines, extracted_text=extracted_text)
+                entry = accounting[index] if index >= 0 else None
+                candidate = shared[index] if shared is not None and 0 <= index < len(shared) else None
+                previous = candidate.get("static") if candidate and candidate["identity"] == fingerprints[index] else None
+                digest = hashlib.sha256((extracted_text or "").encode()).hexdigest() if entry is not None else None
+                if previous is not None and previous["text_sha"] == digest:
+                    scanned = static_filename(previous["result"], name)
+                    entry["static_hit"] = True
+                else:
+                    if entry is not None:
+                        entry["static_hit"] = False
+                    scanned = static_scan(data, name, engines=engines, extracted_text=extracted_text)
+                    if candidate and candidate.get("store") and static_result(scanned):
+                        value = {"text_sha": digest, "result": static_filename(scanned, "")}
+                        size = len(json.dumps(value, ensure_ascii=False).encode())
+                        if size <= 256 * 1024 and cache_bytes + size <= 2 * 1024**2:
+                            entry["static"] = value
+                            cache_bytes += size
                 result["findings"].extend({**hit, "document_id": identifier} for hit in scanned["findings"])
                 for engine, state in scanned["engines"].items():
                     if state not in {"OK", "DISABLED"}:
@@ -98,4 +129,4 @@ def analyze_message(payload, ocr):
         result["findings"].extend(row["details"].get("findings", []))
     timings["static_scan"] = time.monotonic() - start
     return {"parsed": parsed, "attachments": rows, "text": combined, "evidence": result,
-            "timings": timings}
+            "timings": timings, **({"attachment_cache": accounting} if shared is not None else {})}

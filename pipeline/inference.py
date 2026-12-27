@@ -1,4 +1,5 @@
 """Optional sequential inference with immutable input content and fenced commits."""
+from records.result_cache import tracked
 
 import hashlib
 import os
@@ -74,6 +75,7 @@ def route(message, key, *, after_semantic=False, after_visual=False):
     return request_evaluation(message.pk, key)
 
 
+@tracked
 def run(job):
     engine = "ml"
     snapshot = job.payload["snapshot"]
@@ -114,6 +116,11 @@ def run(job):
             settings = analysis.get("configuration_snapshot", {}).get("settings", {})
             normalizer = settings.get("normalizer", {}) if settings.get("detectors", {}).get("normalizer", True) else {}
             normalized_subject = normalized_input(message.subject, normalizer)
+            from pipeline.attachment_cache import file_route
+            from records.models import Attachment
+            identities = {pk: [sha, *file_route(name, mime)] for pk, sha, name, mime in
+                          Attachment.objects.filter(message_id=message.pk).values_list(
+                              "pk", "blob_sha_ref_id", "name", "mime")}
             analysis['ml_skipped_documents'] = []
             for identifier, filename, document_text in documents(source, job.payload['message_id']):
                 if not document_text.strip():
@@ -128,7 +135,8 @@ def run(job):
                 from app.attachment_sampling import model_window_limit
                 attachment = identifier not in {'body', 'subject'}
                 local, failures = infer_models(models, prepared, subject=normalized_subject if identifier == 'body' else '',
-                    **({'attachment': True, 'sample_limit': model_window_limit()} if attachment else {}))
+                    **({'attachment': True, 'sample_limit': model_window_limit(),
+                        'attachment_identity': identities.get(identifier)} if attachment else {}))
                 if any(prediction.get('coverage') == 'sampled' for prediction in local):
                     errors.append({'document_id': identifier, 'error': 'attachment_sampling'})
                 if prepared.stats.get('normalization', {}).get('rut5', {}).get('error'):

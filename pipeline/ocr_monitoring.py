@@ -15,7 +15,7 @@ from records.models import Attachment
 KINDS = (("ocr.complete", "Основной OCR"), ("ocr.deep", "Фоновый OCR"))
 STATUSES = (("PENDING", "Ожидает"), ("RUNNING", "В работе"), ("DONE", "Завершено"),
             ("DEAD", "Ошибка"), ("CANCELLED", "Отменено"))
-PERIODS = (("all", "Всё время"), ("1", "Час"), ("6", "6 часов"), ("24", "Сутки"), ("168", "Неделя"))
+PERIODS = (("all", "Всё время"), ("1", "Час"), ("24", "Сутки"))
 ENGINES = (("rapidocr", "RapidOCR"), ("tesseract", "Tesseract"), ("surya", "Surya"))
 
 
@@ -33,7 +33,7 @@ def monitor_filters(params):
 def monitor_context(params):
     from urllib.parse import urlencode
     filters = monitor_filters(params)
-    return {"ocr_monitor": recent_attachments(filters), "ocr_cache_stats": cache_statistics(filters), "ocr_filters": filters,
+    return {"ocr_monitor": recent_attachments(filters), "attachment_cache_stats": attachment_statistics(filters["ocr_period"]), "ocr_filters": filters,
             "ocr_kind_choices": KINDS, "ocr_status_choices": STATUSES,
             "ocr_period_choices": PERIODS, "ocr_engine_choices": ENGINES,
             "ocr_monitor_query": urlencode(filters)}
@@ -64,6 +64,27 @@ def cache_statistics(filters=None):
     result["tracked"] = values["tracked"]
     requests = result["ocr_cache_requests"]
     result["percent"] = round(100 * result["ocr_cache_hits"] / requests, 1) if requests else None
+    return result
+
+
+def attachment_statistics(period):
+    from records.result_cache import COUNTERS, STAGES
+    from pipeline.ocr_cache_stats import COUNTERS as OCR_COUNTERS
+
+    jobs = WorkItem.objects.filter(kind__in=(*dict(KINDS), "analysis.analyze", "extraction.extract",
+                                               "detection.detect", "ml.infer", "neural.grouped", "visual.detect"))
+    if period != "all":
+        jobs = jobs.filter(created_at__gte=timezone.now() - timedelta(hours=int(period)))
+    columns = {stage: [f"attachment_cache_{stage}_{key}" for key in COUNTERS] for stage in STAGES}
+    columns["ocr"] = OCR_COUNTERS
+    values = jobs.aggregate(**{key: Sum(Cast(KeyTextTransform(key, "output"), BigIntegerField()))
+                               for keys in columns.values() for key in keys})
+    result = []
+    for stage, label in STAGES.items():
+        counts = {name: values[key] or 0 for name, key in zip(COUNTERS, columns[stage], strict=True)}
+        requests = counts["requests"]
+        result.append({"label": label, **counts,
+                       "percent": round(100 * counts["hits"] / requests, 1) if requests else None})
     return result
 
 

@@ -354,13 +354,19 @@ def _main(protocol):
 
             text = data.decode("utf-8")
             output = {"findings": detect(text) + pii(text), "version": VERSION}
-        elif request["operation"] == "mail":
+        elif request["operation"] in {"mail", "attachment_manifest"}:
             from app.mail import parse_mail
 
             output = parse_mail(data)
-            output["attachments"] = [
-                [name, mime, base64.b64encode(value).decode()] for name, mime, value in output["attachments"]
-            ]
+            if request["operation"] == "attachment_manifest":
+                from app.attachment_results import identity
+                output = {"attachments": [identity(name, mime, value)
+                                          for name, mime, value in output["attachments"]],
+                          "max_archive_depth": settings().max_archive_depth}
+            else:
+                output["attachments"] = [
+                    [name, mime, base64.b64encode(value).decode()] for name, mime, value in output["attachments"]
+                ]
         elif request["operation"] == "visual_pages":
             from app.visual_pages import render
             output = render(data, request["name"])
