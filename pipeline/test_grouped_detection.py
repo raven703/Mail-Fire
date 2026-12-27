@@ -22,7 +22,11 @@ class GroupedDetectionTests(SimpleTestCase):
         result = analyze(parts, config)
         self.assertEqual([call.args[0].id for call in predict.call_args_list].count("m"), 1)
         self.assertEqual([call.args[0].id for call in predict.call_args_list].count("h"), 2)
-        self.assertTrue(any(row["reason_code"] == "attachment_rule_limit" for row in result["rule_checks"]))
+        self.assertEqual(
+            {(row["rule_id"], row["document_id"]) for row in result["rule_checks"]
+             if row["reason_code"] == "attachment_rule_limit"},
+            {("m", "attachment")},
+        )
         self.assertTrue(all(step["coverage"] != "incomplete" for step in result["trace"]))
         predict.reset_mock()
         config["mail_direction"] = "INTERNAL"

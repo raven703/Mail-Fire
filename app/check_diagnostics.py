@@ -9,6 +9,9 @@ LABELS = {
     "attachment_rule_limit": "Вложение превышает настроенный лимит правила",
     "ocr_reduced_raster": "OCR выполнен с уменьшенным разрешением после ошибки",
     "parser_failure": "Не выполнена подготовка документа сервисом parser",
+    "unsupported_attachment_format": "Формат вложения не поддерживается",
+    "unsupported_visual": "Формат не поддерживает визуальную проверку",
+    "encrypted_attachment": "Вложение защищено паролем",
     "engine_disabled": "Детектор отключён в настройках",
     "deployment_disabled": "Детектор отключён в развёртывании",
     "no_active_model": "Нет подходящей активной модели",
@@ -70,6 +73,7 @@ def reason_label(code):
 # exception messages. Unknown/missing execution evidence remains unknown.
 SCOPE_REASONS = {"inference_token_limit", "ocr_quality_coverage", "ocr_sampled", "ocr_disabled", "document_limit", "window_limit", "attachment_sampling",
                  "attachment_expansion_limit", "unsupported_nested_format", "legacy_office_pdf_fallback",
+                 "unsupported_attachment_format", "unsupported_visual", "encrypted_attachment",
                  "page_limit", "visual_page_limit",
                  "visual_region_limit", "visual_candidate_limit", "document_chunk_limit",
                  "match_limit"}
@@ -77,6 +81,16 @@ OUTPUT_REASONS = {"finding_limit"}
 QUALITY_REASONS = {"ocr_low_confidence", "low_quality", "low_confidence"}
 SUCCESS_STATUSES = {"matched", "not_matched", "done", "ok", "success", "negative"}
 OMISSION_STATUSES = {"skipped", "disabled", "not_applicable"}
+
+EXTRACTION_LIMIT_ERRORS = {
+    "attachment_expansion_limit": "attachment_expansion_limit",
+    "Превышен лимит текста XLSX": "document_limit",
+    "page limit": "document_limit",
+    "Page limit": "document_limit",
+    "office media depth": "document_limit",
+    "archive depth": "document_limit",
+    "mail depth": "document_limit",
+}
 
 
 def extraction_check(status, details):
@@ -94,16 +108,19 @@ def extraction_check(status, details):
         return {"status": "done"}
     if details.get("error") in {"legacy_office_conversion_failed", "legacy_office_conversion_required"}:
         return {"status": "error", "reason_code": details["error"]}
-    code = details.get("reason_code")
-    if code in SCOPE_REASONS or details.get("error") in {"page limit", "Page limit", "office media depth", "archive depth", "mail depth"}:
-        return {"status": "incomplete", "reason_code": code or "document_limit"}
+    format_code = {"UNSUPPORTED": "unsupported_attachment_format", "ENCRYPTED": "encrypted_attachment"}.get(status)
+    if format_code:
+        return {"status": "incomplete", "reason_code": format_code}
+    code = details.get("reason_code") or EXTRACTION_LIMIT_ERRORS.get(details.get("error"))
+    if code in SCOPE_REASONS:
+        return {"status": "incomplete", "reason_code": code}
     if details.get("ocr_required") and not details.get("error"):
         if details.get("ocr_state") == "pending":
             return {"status": "pending", "reason_code": "ocr_pending"}
         if details.get("ocr_state") == "skipped":
             return {"status": "incomplete", "reason_code": "ocr_disabled"}
         return {"status": "unavailable", "reason_code": "ocr_unavailable"}
-    if status in {"FAILED", "ENCRYPTED", "UNSUPPORTED"} or details.get("error"):
+    if status == "FAILED" or details.get("error"):
         return {"status": "error", "reason_code": "parser_failure"}
     return {"status": "incomplete", "reason_code": "no_saved_result"}
 

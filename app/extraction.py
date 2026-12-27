@@ -1,3 +1,4 @@
+import codecs
 import io
 from subprocess import TimeoutExpired
 import zipfile
@@ -5,12 +6,30 @@ from pathlib import PurePosixPath
 
 from bs4 import BeautifulSoup
 
+from app.check_diagnostics import EXTRACTION_LIMIT_ERRORS, SCOPE_REASONS
 from app.config import settings
 from app.ocr_formats import IMAGE_MIME_SUFFIX, IMAGE_SUFFIXES, ocr_filename as ocr_filename
 
 
 class ArchiveLimit(ValueError):
     pass
+
+
+def _dat_text(data):
+    encoding = "utf-8-sig"
+    if data.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        encoding = "utf-32"
+    elif data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        encoding = "utf-16"
+    try:
+        text = data.decode(encoding)
+    except UnicodeDecodeError:
+        return None
+    # Check the whole, already budgeted payload. Legacy 8-bit encodings and
+    # BOM-less UTF-16 are deliberately ambiguous for this extension.
+    if text.strip() and all(char.isprintable() or char in "\t\r\n" for char in text):
+        return text
+    return None
 
 
 def _archive_members(archive, budget, include=None):
@@ -141,7 +160,8 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=Non
         native_page_limit |= details.get("native_page_limit") is True
         incomplete |= state != "ANALYZED" and (not needs_ocr or bool(details.get("error")))
         if details.get("error"):
-            child_errors.append({"name": name, "error": details["error"]})
+            child_errors.append({"name": name, "error": details["error"],
+                                 **({"reason_code": details["reason_code"]} if details.get("reason_code") else {})})
         elif state in {"UNSUPPORTED", "ENCRYPTED"}:
             child_errors.append({"name": name, "error": "unsupported_nested_format" if state == "UNSUPPORTED"
                                  else "encrypted_attachment"})
@@ -155,10 +175,10 @@ def _extract_children(children, depth, budget, use_ocr, force_ocr, page_work=Non
     if incomplete or child_errors:
         details["error"] = "nested attachment extraction incomplete"
         details["child_errors"] = child_errors
-        reasons = {child["error"] for child in child_errors}
-        if reasons and reasons <= {"attachment_expansion_limit", "unsupported_nested_format"}:
-            details["reason_code"] = ("attachment_expansion_limit" if "attachment_expansion_limit" in reasons
-                                      else "unsupported_nested_format")
+        reasons = {child.get("reason_code") or EXTRACTION_LIMIT_ERRORS.get(child["error"], child["error"])
+                   for child in child_errors}
+        if reasons and reasons <= SCOPE_REASONS:
+            details["reason_code"] = min(reasons, key=lambda code: (code != "attachment_expansion_limit", code))
     return "\n".join(texts), "PARTIAL" if incomplete or child_errors or ocr_required else "ANALYZED", details
 
 
@@ -438,7 +458,8 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
             except (ValueError, SyntaxError, OSError, RuntimeError, zipfile.BadZipFile):
                 details["table_notes_unavailable"] = True
             if truncated:
-                details.setdefault("error", "Превышен лимит текста XLSX")
+                if not details.get("error"):
+                    details.update(error="Превышен лимит текста XLSX", reason_code="document_limit")
                 details["xlsx_text_limit"] = XLSX_TEXT_LIMIT
                 status = "PARTIAL"
             return text, status, details
@@ -457,6 +478,10 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
                 return _extract_children(_archive_members(archive, budget), depth, budget, use_ocr, force_ocr, page_work)
         if page_work is not None:
             return "", "ANALYZED", {}
+        if suffix == ".dat":
+            text = _dat_text(data)
+            if text is not None:
+                return text, "ANALYZED", {}
         if suffix in {
             ".txt",
             ".csv",
@@ -482,6 +507,7 @@ def _extract(data, name, depth=0, budget=None, *, mime="", use_ocr=True, force_o
             if suffix in {".html", ".htm"}:
                 text = BeautifulSoup(text, "html.parser").get_text(" ")
             return text, "ANALYZED", {}
-        return "", "UNSUPPORTED", {"reason": "Parser not installed or format unsupported"}
+        return "", "UNSUPPORTED", {"reason_code": "unsupported_attachment_format",
+                                   "reason": "Parser not installed or format unsupported"}
     except Exception as exc:
         return "", "FAILED", {"error": type(exc).__name__}

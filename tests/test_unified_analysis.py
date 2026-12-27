@@ -5,6 +5,7 @@ import io
 import os
 import socket
 import tempfile
+import zipfile
 from email.message import EmailMessage
 from pathlib import Path
 from types import SimpleNamespace
@@ -202,6 +203,7 @@ def test_filesystem_and_network_confinement():
 
 
 def test_xlsx_text_limit_is_explicit_and_shared_across_sheets():
+    from app.check_diagnostics import extraction_check
     from openpyxl import Workbook
 
     book = Workbook()
@@ -217,3 +219,41 @@ def test_xlsx_text_limit_is_explicit_and_shared_across_sheets():
         if state == "PARTIAL":
             assert details["xlsx_text_limit"] == limit and details["error"]
             assert classify_analysis([(status, details)], [], [], [], ocr_enabled=False)[0] == "PARTIAL"
+            assert extraction_check(status, details) == {"status": "incomplete", "reason_code": "document_limit"}
+
+    for damaged in (False, True):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as nested:
+            nested.writestr("limited.xlsx", data.getvalue())
+            if damaged:
+                nested.writestr("damaged.xlsx", b"invalid archive")
+        with patch("app.extraction.XLSX_TEXT_LIMIT", 8), patch(
+            "app.advanced_detectors.static_scan", return_value={"findings": [], "engines": {}}
+        ):
+            _, status, details = extract(archive.getvalue(), "nested.zip", use_ocr=False)
+        assert extraction_check(status, details) == (
+            {"status": "error", "reason_code": "parser_failure"} if damaged
+            else {"status": "incomplete", "reason_code": "document_limit"}
+        )
+
+
+def test_dat_decodes_only_verified_text_within_extraction_budget():
+    from app.config import settings
+
+    text = "Проверка\r\nПример\t123"
+    for encoding in ("utf-8", "utf-8-sig", "utf-16", "utf-32"):
+        extracted, status, details = extract(text.encode(encoding), "payload.DAT", use_ocr=False)
+        assert (extracted, status) == (text, "ANALYZED")
+        assert details["native_text_ranges"] == [[0, len(text)]]
+
+    for binary in (b"letters\x00tail", b"letters\x7ftail", b"letters\xfftail",
+                   b"\xff\xfe\x00\x00x", text.encode("utf-16-le")):
+        extracted, status, details = extract(binary, "payload.dat", mime="text/plain", use_ocr=False)
+        assert (extracted, status) == ("", "UNSUPPORTED")
+        assert details["reason_code"] == "unsupported_attachment_format"
+
+    limits = settings()
+    for budget in ([limits.max_objects, 0], [0, limits.max_expanded_bytes - 1]):
+        extracted, status, details = extract(b"abc", "payload.dat", budget=budget, use_ocr=False)
+        assert (extracted, status) == ("", "PARTIAL")
+        assert details["error"] == "attachment_expansion_limit"
